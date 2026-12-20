@@ -65,6 +65,24 @@ impl DeviceShared {
 }
 
 impl DeviceShared {
+    /// The ash device, for calls this crate doesn't wrap yet.
+    pub fn raw(&self) -> &ash::Device {
+        &self.device
+    }
+
+    /// The physical device this device was opened on.
+    pub fn physical_device(&self) -> vk::PhysicalDevice {
+        self.physical_device
+    }
+
+    /// The graphics and present queue.
+    ///
+    /// Vulkan requires calls that use a queue to be externally synchronized, so callers
+    /// must not use it from two threads at once.
+    pub fn queue(&self) -> vk::Queue {
+        self.queue
+    }
+
     /// Fails when this device's queue can't present to `surface`, as can happen for a
     /// second window on another display.
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {

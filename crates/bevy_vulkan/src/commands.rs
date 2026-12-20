@@ -71,8 +71,8 @@ pub fn submit_frame(
     // signaled by the acquire that produced `image`; the timeline value increases.
     unsafe {
         device
-            .device
-            .queue_submit2(device.queue, &[submit], vk::Fence::null())
+            .raw()
+            .queue_submit2(device.queue(), &[submit], vk::Fence::null())
     }
     .during("vkQueueSubmit2")
 }

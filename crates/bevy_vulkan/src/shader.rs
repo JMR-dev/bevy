@@ -23,7 +23,7 @@ impl Drop for VulkanShaderModule {
     fn drop(&mut self) {
         // SAFETY: pipelines built from this module do not need it after creation,
         // and nothing else holds the handle.
-        unsafe { self.device.device.destroy_shader_module(self.module, None) };
+        unsafe { self.device.raw().destroy_shader_module(self.module, None) };
     }
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn load_module(
     let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
     // SAFETY: `words` is SPIR-V from naga's validated output or a caller-supplied
     // blob whose magic number was checked.
-    let module = unsafe { device.device.create_shader_module(&create_info, None) }
+    let module = unsafe { device.raw().create_shader_module(&create_info, None) }
         .map_err(|result| ShaderCacheError::CreateShaderModule(result.to_string()))?;
     info!(
         "Shader module: {} words, translated in {:?}, created in {:?}",

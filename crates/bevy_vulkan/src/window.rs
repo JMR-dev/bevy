@@ -110,7 +110,7 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created = DeviceShared::new(instance, Some(surface.surface))?;
+            let created = DeviceShared::new(instance, Some(surface.raw()))?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());
@@ -186,7 +186,7 @@ fn rebuild_reason(
     if window_matches {
         return None;
     }
-    match state.surface.support(device.physical_device) {
+    match state.surface.support(device.physical_device()) {
         Ok(support) if surface_extent_changed(support.capabilities.current_extent, built) => {
             Some("surface extent changed")
         }

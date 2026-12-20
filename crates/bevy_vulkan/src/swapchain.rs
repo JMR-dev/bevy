@@ -234,7 +234,7 @@ impl Drop for Swapchain {
 }
 
 /// The single color mip and layer of a swapchain image.
-pub(crate) fn color_subresource_range() -> vk::ImageSubresourceRange {
+pub fn color_subresource_range() -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange::default()
         .aspect_mask(vk::ImageAspectFlags::COLOR)
         .level_count(1)

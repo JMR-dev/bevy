@@ -68,6 +68,11 @@ impl WindowSurface {
         })
     }
 
+    /// The surface handle.
+    pub fn raw(&self) -> vk::SurfaceKHR {
+        self.surface
+    }
+
     /// Queries capabilities, formats and present modes for `physical_device`.
     pub fn support(
         &self,

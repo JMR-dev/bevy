@@ -159,7 +159,7 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
         extent: swapchain.extent,
         pipeline: pipeline.pipeline,
     };
-    record_frame(&device.device, slot, &target)?;
+    record_frame(device.raw(), slot, &target)?;
     submit_frame(device, slot, &ticket, frames.timeline, &image)?;
     frames.mark_submitted(&ticket);
     let present_wants_rebuild = swapchain.present(&image)?;

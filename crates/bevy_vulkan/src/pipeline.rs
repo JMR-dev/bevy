@@ -28,11 +28,11 @@ impl TrianglePipeline {
         // SAFETY: an empty layout on a live device.
         let layout = unsafe {
             device
-                .device
+                .raw()
                 .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default(), None)
         }
         .during("vkCreatePipelineLayout")?;
-        let pipeline = create_pipeline(&device.device, module, layout, color_format);
+        let pipeline = create_pipeline(device.raw(), module, layout, color_format);
         match pipeline {
             Ok(pipeline) => Ok(Self {
                 device: device.clone(),
@@ -42,7 +42,7 @@ impl TrianglePipeline {
             }),
             Err(error) => {
                 // SAFETY: the layout is unused, since pipeline creation failed.
-                unsafe { device.device.destroy_pipeline_layout(layout, None) };
+                unsafe { device.raw().destroy_pipeline_layout(layout, None) };
                 Err(error)
             }
         }
@@ -55,13 +55,11 @@ impl Drop for TrianglePipeline {
         // the pipeline. A replaced or torn-down pipeline may be referenced by frames
         // still in flight, so its owner cannot promise that by itself.
         unsafe {
-            if let Err(result) = self.device.device.device_wait_idle() {
+            if let Err(result) = self.device.raw().device_wait_idle() {
                 error!("vkDeviceWaitIdle failed before pipeline destruction: {result}");
             }
-            self.device.device.destroy_pipeline(self.pipeline, None);
-            self.device
-                .device
-                .destroy_pipeline_layout(self.layout, None);
+            self.device.raw().destroy_pipeline(self.pipeline, None);
+            self.device.raw().destroy_pipeline_layout(self.layout, None);
         }
     }
 }
