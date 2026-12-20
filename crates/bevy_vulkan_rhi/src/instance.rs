@@ -3,6 +3,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::{c_void, CStr};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use raw_window_handle::RawDisplayHandle;
@@ -47,9 +48,8 @@ struct DebugSetup {
 impl InstanceShared {
     /// Creates a Vulkan 1.3 instance.
     pub fn new(options: InstanceOptions) -> Result<Arc<Self>, VulkanError> {
-        // SAFETY: loading the system Vulkan loader runs its initialization code,
-        // which is the documented way to obtain an entry.
-        let entry = unsafe { ash::Entry::load() }?;
+        let mut loader = lock_loader();
+        let entry = loaded_entry(&mut loader)?;
         let debug_setup = choose_debug_setup(&entry)?;
         let extensions = instance_extensions(options.display, &debug_setup)?;
         let log = options.validation_log;
@@ -93,6 +93,7 @@ impl InstanceShared {
 
 impl Drop for InstanceShared {
     fn drop(&mut self) {
+        let _loader = lock_loader();
         // SAFETY: every child object holds an `Arc` to this instance, so none remain.
         unsafe {
             if let Some((debug_fn, messenger)) = self.debug.take() {
@@ -105,6 +106,32 @@ impl Drop for InstanceShared {
             error!("Vulkan validation reported {errors} error(s) for this instance");
         }
     }
+}
+
+/// The Vulkan loader, loaded once and never unloaded, behind the lock that
+/// serializes its global commands and instance creation and destruction.
+///
+/// The spec makes those commands thread-safe, but with NVIDIA 620.85 two
+/// threads creating instances at once crashed: one called a null pointer in
+/// the loader's `loader_icd_scan` while the other was in the driver's
+/// `vk_icdNegotiateLoaderICDInterfaceVersion`.
+static LOADER: Mutex<Option<ash::Entry>> = Mutex::new(None);
+
+fn lock_loader() -> MutexGuard<'static, Option<ash::Entry>> {
+    // The guarded value is only ever replaced whole, so a poisoned lock still holds
+    // a usable entry or none.
+    LOADER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn loaded_entry(loader: &mut Option<ash::Entry>) -> Result<ash::Entry, VulkanError> {
+    if let Some(entry) = loader {
+        return Ok(entry.clone());
+    }
+    // SAFETY: loading the system Vulkan loader runs its initialization code,
+    // which is the documented way to obtain an entry; the lock is held.
+    let entry = unsafe { ash::Entry::load() }?;
+    *loader = Some(entry.clone());
+    Ok(entry)
 }
 
 fn choose_debug_setup(entry: &ash::Entry) -> Result<DebugSetup, VulkanError> {
