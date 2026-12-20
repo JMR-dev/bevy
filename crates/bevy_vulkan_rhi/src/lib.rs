@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+pub mod barrier;
 pub mod buffer;
 pub mod capabilities;
 pub mod debug_names;
