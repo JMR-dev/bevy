@@ -1,0 +1,229 @@
+//! Unit tests for sampler descriptions, keys and checks.
+
+use ash::vk;
+
+use super::*;
+
+fn limits() -> SamplerLimits {
+    SamplerLimits {
+        max_anisotropy: 16.0,
+        max_lod_bias: 15.0,
+        anisotropy: true,
+        filter_minmax: true,
+        custom_border_colors: true,
+        border_color_without_format: true,
+    }
+}
+
+#[test]
+fn equal_descriptions_have_equal_keys() {
+    let a = SamplerDesc::linear();
+    let b = SamplerDesc::linear();
+    assert_eq!(SamplerKey::new(&a), SamplerKey::new(&b));
+    let biased = SamplerDesc {
+        mip_lod_bias: 0.5,
+        ..SamplerDesc::linear()
+    };
+    assert_ne!(SamplerKey::new(&a), SamplerKey::new(&biased));
+    let clamped = SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::linear()
+    };
+    assert_ne!(SamplerKey::new(&a), SamplerKey::new(&clamped));
+}
+
+#[test]
+fn border_colors_and_reduction_are_part_of_the_key() {
+    let custom = SamplerDesc {
+        border: BorderColor::CustomFloat {
+            color: [0.25, 0.5, 0.75, 1.0],
+            format: vk::Format::R8G8B8A8_UNORM,
+        },
+        ..SamplerDesc::linear()
+    };
+    let other = SamplerDesc {
+        border: BorderColor::CustomFloat {
+            color: [0.25, 0.5, 0.75, 0.5],
+            format: vk::Format::R8G8B8A8_UNORM,
+        },
+        ..SamplerDesc::linear()
+    };
+    assert_ne!(SamplerKey::new(&custom), SamplerKey::new(&other));
+    let min = SamplerDesc {
+        reduction: Some(vk::SamplerReductionMode::MIN),
+        ..SamplerDesc::linear()
+    };
+    assert_ne!(
+        SamplerKey::new(&min),
+        SamplerKey::new(&SamplerDesc::linear())
+    );
+}
+
+#[test]
+fn a_plain_description_passes() {
+    assert_eq!(check(&SamplerDesc::linear(), &limits()), Ok(()));
+    assert_eq!(check(&SamplerDesc::default(), &limits()), Ok(()));
+}
+
+#[test]
+fn anisotropy_needs_the_feature_and_a_valid_amount() {
+    let desc = SamplerDesc {
+        max_anisotropy: Some(8.0),
+        ..SamplerDesc::linear()
+    };
+    assert_eq!(check(&desc, &limits()), Ok(()));
+    let disabled = SamplerLimits {
+        anisotropy: false,
+        ..limits()
+    };
+    assert_eq!(
+        check(&desc, &disabled),
+        Err(SamplerError::FeatureNotEnabled("samplerAnisotropy"))
+    );
+    for amount in [0.5, 32.0, f32::NAN] {
+        let bad = SamplerDesc {
+            max_anisotropy: Some(amount),
+            ..SamplerDesc::linear()
+        };
+        assert!(
+            matches!(check(&bad, &limits()), Err(SamplerError::Invalid(_))),
+            "{amount}"
+        );
+    }
+}
+
+#[test]
+fn lod_values_must_be_ordered_and_in_range() {
+    let backwards = SamplerDesc {
+        min_lod: 4.0,
+        max_lod: 2.0,
+        ..SamplerDesc::linear()
+    };
+    let biased = SamplerDesc {
+        mip_lod_bias: 20.0,
+        ..SamplerDesc::linear()
+    };
+    let nan = SamplerDesc {
+        min_lod: f32::NAN,
+        ..SamplerDesc::linear()
+    };
+    for desc in [backwards, biased, nan] {
+        assert!(
+            matches!(check(&desc, &limits()), Err(SamplerError::Invalid(_))),
+            "{desc:?}"
+        );
+    }
+}
+
+#[test]
+fn reduction_and_custom_borders_need_their_features() {
+    let min = SamplerDesc {
+        reduction: Some(vk::SamplerReductionMode::MIN),
+        ..SamplerDesc::linear()
+    };
+    let no_minmax = SamplerLimits {
+        filter_minmax: false,
+        ..limits()
+    };
+    assert_eq!(
+        check(&min, &no_minmax),
+        Err(SamplerError::FeatureNotEnabled("samplerFilterMinmax"))
+    );
+    let custom = SamplerDesc {
+        border: BorderColor::CustomInt {
+            color: [1, 2, 3, 4],
+            format: vk::Format::R8G8B8A8_UINT,
+        },
+        ..SamplerDesc::linear()
+    };
+    let no_custom = SamplerLimits {
+        custom_border_colors: false,
+        ..limits()
+    };
+    assert_eq!(
+        check(&custom, &no_custom),
+        Err(SamplerError::FeatureNotEnabled("customBorderColors"))
+    );
+}
+
+#[test]
+fn a_custom_border_without_a_format_needs_its_feature() {
+    let desc = SamplerDesc {
+        border: BorderColor::CustomFloat {
+            color: [0.0; 4],
+            format: vk::Format::UNDEFINED,
+        },
+        ..SamplerDesc::linear()
+    };
+    assert_eq!(check(&desc, &limits()), Ok(()));
+    let without = SamplerLimits {
+        border_color_without_format: false,
+        ..limits()
+    };
+    assert_eq!(
+        check(&desc, &without),
+        Err(SamplerError::FeatureNotEnabled(
+            "customBorderColorWithoutFormat"
+        ))
+    );
+}
+
+#[test]
+fn ycbcr_samplers_clamp_and_match_the_chroma_filter() {
+    let ok = SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::linear()
+    };
+    assert_eq!(check_ycbcr(&ok, vk::Filter::LINEAR), Ok(()));
+    let repeat = SamplerDesc::linear();
+    let anisotropic = SamplerDesc {
+        max_anisotropy: Some(4.0),
+        ..ok
+    };
+    let unnormalized = SamplerDesc {
+        unnormalized_coordinates: true,
+        ..ok
+    };
+    for desc in [repeat, anisotropic, unnormalized] {
+        assert!(
+            matches!(
+                check_ycbcr(&desc, vk::Filter::LINEAR),
+                Err(SamplerError::Invalid(_))
+            ),
+            "{desc:?}"
+        );
+    }
+    assert!(matches!(
+        check_ycbcr(&ok, vk::Filter::NEAREST),
+        Err(SamplerError::Invalid(_))
+    ));
+}
+
+#[test]
+fn unnormalized_coordinates_restrict_the_rest() {
+    let ok = SamplerDesc {
+        unnormalized_coordinates: true,
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        max_lod: 0.0,
+        ..SamplerDesc::default()
+    };
+    assert_eq!(check(&ok, &limits()), Ok(()));
+    let repeat = SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::REPEAT; 3],
+        ..ok
+    };
+    let linear_mips = SamplerDesc {
+        mipmap_mode: vk::SamplerMipmapMode::LINEAR,
+        ..ok
+    };
+    let compare = SamplerDesc {
+        compare: Some(vk::CompareOp::LESS),
+        ..ok
+    };
+    for desc in [repeat, linear_mips, compare] {
+        assert!(
+            matches!(check(&desc, &limits()), Err(SamplerError::Invalid(_))),
+            "{desc:?}"
+        );
+    }
+}

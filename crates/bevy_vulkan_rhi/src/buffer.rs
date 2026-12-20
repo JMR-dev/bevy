@@ -222,7 +222,6 @@ fn requirements(
 #[cfg(test)]
 mod tests {
     use alloc::sync::Arc;
-    use core::ffi::CStr;
 
     use ash::vk;
 
@@ -230,7 +229,9 @@ mod tests {
     use crate::device_request::DeviceRequest;
     use crate::error::VulkanError;
     use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
-    use crate::test_support::{skip, test_device, test_device_with, TestDevice};
+    use crate::test_support::{
+        offers, skip, test_device, test_device_offering, test_device_with, TestDevice,
+    };
 
     const CORE_USAGES: [vk::BufferUsageFlags; 9] = [
         vk::BufferUsageFlags::TRANSFER_SRC,
@@ -380,38 +381,18 @@ mod tests {
         test.finish();
     }
 
-    /// Whether the device offers `extension`, or `None` when there is no device.
-    fn offers(test: &'static str, extension: &CStr) -> Option<bool> {
-        let probe = test_device(test)?;
-        let offered = probe
-            .device
-            .support()
-            .extension_names()
-            .contains(&extension);
-        probe.finish();
-        Some(offered)
-    }
-
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
     fn maps_raw_memory_through_map_memory2() {
         const TEST: &str = "maps_raw_memory_through_map_memory2";
-        let wanted = [ash::ext::memory_priority::NAME, ash::khr::map_memory2::NAME];
-        for extension in wanted {
-            match offers(TEST, extension) {
-                None => return,
-                Some(false) => return skip(TEST, &format!("{extension:?} is unavailable")),
-                Some(true) => {}
-            }
-        }
         let mut request = DeviceRequest {
-            extensions: wanted.to_vec(),
+            extensions: vec![ash::ext::memory_priority::NAME, ash::khr::map_memory2::NAME],
             ..DeviceRequest::default()
         };
         request
             .features
             .enable(|f: vk::PhysicalDeviceMemoryPriorityFeaturesEXT| f.memory_priority(true));
-        let Some(test) = test_device_with(TEST, &request) else {
+        let Some(test) = test_device_offering(TEST, &request) else {
             return;
         };
         let allocator = small_allocator(&test);

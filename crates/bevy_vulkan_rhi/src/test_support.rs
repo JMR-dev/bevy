@@ -2,6 +2,7 @@
 //! with validation errors checked at the end.
 
 use alloc::sync::Arc;
+use core::ffi::CStr;
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -128,6 +129,34 @@ pub(crate) fn test_device_with(
             None
         }
     }
+}
+
+/// Like [`test_device_with`], but skips the test when the device doesn't
+/// offer every extension `request` names.
+pub(crate) fn test_device_offering(
+    test_name: &'static str,
+    request: &DeviceRequest,
+) -> Option<TestDevice> {
+    for &extension in &request.extensions {
+        if !offers(test_name, extension)? {
+            skip(test_name, &format_args!("{extension:?} is unavailable"));
+            return None;
+        }
+    }
+    test_device_with(test_name, request)
+}
+
+/// Whether the default test device offers `extension`, or `None` when there
+/// is no device.
+pub(crate) fn offers(test_name: &'static str, extension: &CStr) -> Option<bool> {
+    let probe = test_device(test_name)?;
+    let offered = probe
+        .device
+        .support()
+        .extension_names()
+        .contains(&extension);
+    probe.finish();
+    Some(offered)
 }
 
 /// Prints a machine-readable line saying `test_name` didn't run, and why.

@@ -1,0 +1,207 @@
+//! Device tests for the sampler cache and YCbCr conversions.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{
+    BorderColor, SamplerCache, SamplerDesc, SamplerError, YcbcrConversion, YcbcrConversionDesc,
+};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::image::format::format_features;
+use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::memory::{AllocatorConfig, MemoryAllocator};
+use crate::test_support::{skip, test_device, test_device_offering, test_device_with};
+
+const YCBCR_FORMAT: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
+
+fn clamped() -> SamplerDesc {
+    SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::linear()
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn caches_samplers_by_description() {
+    let Some(test) = test_device("caches_samplers_by_description") else {
+        return;
+    };
+    let cache = SamplerCache::new(&test.device);
+    let first = cache.get(&SamplerDesc::linear()).unwrap();
+    let again = cache.get(&SamplerDesc::linear()).unwrap();
+    assert!(Arc::ptr_eq(&first, &again));
+    let other = cache.get(&clamped()).unwrap();
+    assert!(!Arc::ptr_eq(&first, &other));
+    assert_eq!(cache.len(), 2);
+
+    let invalid = SamplerDesc {
+        min_lod: 2.0,
+        max_lod: 1.0,
+        ..SamplerDesc::linear()
+    };
+    assert!(matches!(
+        cache.get(&invalid),
+        Err(VulkanError::Sampler(SamplerError::Invalid(_)))
+    ));
+    let minmax = SamplerDesc {
+        reduction: Some(vk::SamplerReductionMode::MAX),
+        ..SamplerDesc::linear()
+    };
+    assert_eq!(
+        cache.get(&minmax).err().map(|error| error.to_string()),
+        Some(SamplerError::FeatureNotEnabled("samplerFilterMinmax").to_string())
+    );
+    let conversion = YcbcrConversion::new(
+        &test.device,
+        &YcbcrConversionDesc::new("nv12", YCBCR_FORMAT),
+    );
+    assert!(matches!(
+        conversion,
+        Err(VulkanError::Sampler(SamplerError::FeatureNotEnabled(
+            "samplerYcbcrConversion"
+        )))
+    ));
+    drop((first, again, other, cache));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn evicts_unused_samplers_at_its_cap() {
+    let Some(test) = test_device("evicts_unused_samplers_at_its_cap") else {
+        return;
+    };
+    let cache = SamplerCache::with_capacity(&test.device, 2);
+    let kept = cache.get(&SamplerDesc::linear()).unwrap();
+    drop(cache.get(&SamplerDesc::default()).unwrap());
+    let third = cache.get(&clamped()).unwrap();
+    assert_eq!(cache.len(), 2);
+    assert!(Arc::ptr_eq(
+        &kept,
+        &cache.get(&SamplerDesc::linear()).unwrap()
+    ));
+    let full = cache.get(&SamplerDesc::default());
+    assert!(matches!(
+        full,
+        Err(VulkanError::Sampler(SamplerError::LimitReached(2)))
+    ));
+    drop((kept, third, cache));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn makes_samplers_that_need_features() {
+    const TEST: &str = "makes_samplers_that_need_features";
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::custom_border_color::NAME],
+        ..DeviceRequest::default()
+    };
+    request.features.enable_core(|f| f.sampler_anisotropy(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.sampler_filter_minmax(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceCustomBorderColorFeaturesEXT| {
+            f.custom_border_colors(true)
+                .custom_border_color_without_format(true)
+        });
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let cache = SamplerCache::new(&test.device);
+    let border = |border| SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_BORDER; 3],
+        border,
+        ..SamplerDesc::linear()
+    };
+    let descs = [
+        SamplerDesc {
+            max_anisotropy: Some(16.0),
+            ..SamplerDesc::linear()
+        },
+        SamplerDesc {
+            reduction: Some(vk::SamplerReductionMode::MIN),
+            ..SamplerDesc::linear()
+        },
+        SamplerDesc {
+            compare: Some(vk::CompareOp::LESS_OR_EQUAL),
+            ..clamped()
+        },
+        border(BorderColor::CustomFloat {
+            color: [0.25, 0.5, 0.75, 1.0],
+            format: vk::Format::R8G8B8A8_UNORM,
+        }),
+        border(BorderColor::CustomInt {
+            color: [1, 2, 3, 4],
+            format: vk::Format::UNDEFINED,
+        }),
+    ];
+    let samplers: Vec<_> = descs
+        .iter()
+        .map(|desc| {
+            cache
+                .get(desc)
+                .unwrap_or_else(|error| panic!("{desc:?}: {error}"))
+        })
+        .collect();
+    assert_eq!(cache.len(), descs.len());
+    drop((samplers, cache));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn samples_through_a_ycbcr_conversion() {
+    const TEST: &str = "samples_through_a_ycbcr_conversion";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.sampler_ycbcr_conversion(true));
+    let Some(test) = test_device_with(TEST, &request) else {
+        return;
+    };
+    let needed =
+        vk::FormatFeatureFlags2::SAMPLED_IMAGE | vk::FormatFeatureFlags2::MIDPOINT_CHROMA_SAMPLES;
+    if !format_features(&test.device, YCBCR_FORMAT)
+        .optimal
+        .contains(needed)
+    {
+        skip(
+            TEST,
+            &format_args!("{YCBCR_FORMAT:?} can't be sampled with midpoint chroma"),
+        );
+        return test.finish();
+    }
+    let conversion = YcbcrConversion::new(
+        &test.device,
+        &YcbcrConversionDesc::new("nv12", YCBCR_FORMAT),
+    )
+    .unwrap();
+    let cache = SamplerCache::new(&test.device);
+    let sampler = cache.get_ycbcr(&clamped(), &conversion).unwrap();
+    assert!(!Arc::ptr_eq(&sampler, &cache.get(&clamped()).unwrap()));
+    let repeating = cache.get_ycbcr(&SamplerDesc::linear(), &conversion);
+    assert!(matches!(
+        repeating,
+        Err(VulkanError::Sampler(SamplerError::Invalid(_)))
+    ));
+
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let image = Image::new(
+        &allocator,
+        &ImageDesc::new("nv12", YCBCR_FORMAT, vk::ImageUsageFlags::SAMPLED),
+    )
+    .unwrap();
+    let desc = ImageViewDesc {
+        ycbcr: Some(&conversion),
+        ..ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D)
+    };
+    let view = ImageView::new(&image, &desc).unwrap();
+    drop((view, image, allocator, sampler, cache, conversion));
+    test.finish();
+}

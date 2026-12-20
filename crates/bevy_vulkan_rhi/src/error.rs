@@ -7,6 +7,7 @@ use crate::commands::CommandError;
 use crate::device_selection::DeviceSelectionError;
 use crate::image::ImageError;
 use crate::memory::MemoryError;
+use crate::sampler::SamplerError;
 
 /// A failure in the Vulkan backend.
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +35,9 @@ pub enum VulkanError {
     /// An image or view can't be created.
     #[error(transparent)]
     Image(#[from] ImageError),
+    /// A sampler or YCbCr conversion can't be created.
+    #[error(transparent)]
+    Sampler(#[from] SamplerError),
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),

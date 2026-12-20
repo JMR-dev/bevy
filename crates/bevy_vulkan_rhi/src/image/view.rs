@@ -6,6 +6,7 @@ use ash::vk;
 
 use super::{full_range, Image};
 use crate::error::{VkResultExt, VulkanError};
+use crate::sampler::YcbcrConversion;
 
 /// How to create an [`ImageView`].
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +23,8 @@ pub struct ImageViewDesc<'a> {
     pub range: vk::ImageSubresourceRange,
     /// A subset of the image's usage the view is limited to.
     pub usage: Option<vk::ImageUsageFlags>,
+    /// The YCbCr conversion to sample through; the view retains it.
+    pub ycbcr: Option<&'a Arc<YcbcrConversion>>,
 }
 
 impl ImageViewDesc<'static> {
@@ -34,6 +37,7 @@ impl ImageViewDesc<'static> {
             components: vk::ComponentMapping::default(),
             range: full_range(image),
             usage: None,
+            ycbcr: None,
         }
     }
 }
@@ -46,6 +50,7 @@ pub struct ImageView {
     format: vk::Format,
     range: vk::ImageSubresourceRange,
     image: Arc<Image>,
+    ycbcr: Option<Arc<YcbcrConversion>>,
 }
 
 impl ImageView {
@@ -63,6 +68,11 @@ impl ImageView {
             usage = usage.usage(flags);
             info = info.push_next(&mut usage);
         }
+        let mut conversion = vk::SamplerYcbcrConversionInfo::default();
+        if let Some(ycbcr) = desc.ycbcr {
+            conversion = conversion.conversion(ycbcr.raw());
+            info = info.push_next(&mut conversion);
+        }
         // SAFETY: the image is alive and belongs to this device.
         let raw =
             unsafe { device.raw().create_image_view(&info, None) }.during("vkCreateImageView")?;
@@ -72,6 +82,7 @@ impl ImageView {
             format: desc.format,
             range: desc.range,
             image: image.clone(),
+            ycbcr: desc.ycbcr.cloned(),
         });
         // SAFETY: the view belongs to this device.
         unsafe { device.set_object_name(raw, desc.name) }?;
@@ -96,6 +107,11 @@ impl ImageView {
     /// The format the view reads texels as.
     pub fn format(&self) -> vk::Format {
         self.format
+    }
+
+    /// The YCbCr conversion the view samples through, if any.
+    pub fn ycbcr(&self) -> Option<&Arc<YcbcrConversion>> {
+        self.ycbcr.as_ref()
     }
 
     /// The subresources the view covers.
