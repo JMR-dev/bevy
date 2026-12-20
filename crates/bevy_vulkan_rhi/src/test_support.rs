@@ -136,6 +136,23 @@ fn extras_from_env() -> ValidationExtras {
 }
 
 impl TestDevice {
+    /// Whether the validation layer is checking this test's calls.
+    pub(crate) fn validation_enabled(&self) -> bool {
+        self.instance.validation_enabled()
+    }
+
+    /// Asserts the validation layer reported `message_id` since the last check,
+    /// and counts the errors reported so far as expected.
+    pub(crate) fn expect_validation_error(&mut self, message_id: &str) {
+        let reported = self.log.take_recent_error_ids();
+        assert!(
+            reported.iter().any(|id| id == message_id),
+            "{}: expected {message_id}, got {reported:?}",
+            self.name
+        );
+        self.expected_errors = self.log.error_count();
+    }
+
     /// Destroys the device and instance, then fails on unexpected validation errors.
     pub(crate) fn finish(self) {
         let Self {

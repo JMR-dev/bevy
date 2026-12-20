@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 use tracing::{error, info};
 
+use crate::debug_names::with_c_name;
 use crate::device_selection::{
     select_physical_device, DeviceCandidate, Presentation, SelectedDevice,
 };
@@ -24,6 +25,8 @@ pub struct DeviceShared {
     pub(crate) queue_family: u32,
     /// `None` on a headless device, which doesn't enable `VK_KHR_swapchain`.
     swapchain_fn: Option<ash::khr::swapchain::Device>,
+    /// `None` when the instance doesn't enable `VK_EXT_debug_utils`.
+    pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
     /// Device name, for logs.
     pub name: String,
 }
@@ -60,6 +63,9 @@ impl DeviceShared {
         let queue = unsafe { device.get_device_queue(selected.queue_family, 0) };
         let swapchain_fn = (presentation == Presentation::Required)
             .then(|| ash::khr::swapchain::Device::new(&instance.instance, &device));
+        let debug_utils = instance
+            .has_debug_utils()
+            .then(|| ash::ext::debug_utils::Device::new(&instance.instance, &device));
         Ok(Arc::new(Self {
             instance: instance.clone(),
             physical_device,
@@ -67,6 +73,7 @@ impl DeviceShared {
             queue,
             queue_family: selected.queue_family,
             swapchain_fn,
+            debug_utils,
             name,
         }))
     }
@@ -96,6 +103,31 @@ impl DeviceShared {
         self.swapchain_fn.as_ref().ok_or(VulkanError::Call {
             call: "VK_KHR_swapchain (not enabled on a headless device)",
             result: vk::Result::ERROR_EXTENSION_NOT_PRESENT,
+        })
+    }
+
+    /// Names `object` for debuggers and validation messages. Does nothing when the
+    /// instance doesn't enable `VK_EXT_debug_utils`.
+    ///
+    /// # Safety
+    /// `object` must be a live handle created from this device, its queues, or its
+    /// physical device.
+    pub unsafe fn set_object_name<H: vk::Handle>(
+        &self,
+        object: H,
+        name: &str,
+    ) -> Result<(), VulkanError> {
+        let Some(debug_utils) = &self.debug_utils else {
+            return Ok(());
+        };
+        with_c_name(name, |c_name| {
+            let info = vk::DebugUtilsObjectNameInfoEXT::default()
+                .object_handle(object)
+                .object_name(c_name);
+            // SAFETY: the caller guarantees `object` belongs to this device, and
+            // `info` points at a name that outlives the call.
+            unsafe { debug_utils.set_debug_utils_object_name(&info) }
+                .during("vkSetDebugUtilsObjectNameEXT")
         })
     }
 
@@ -264,7 +296,9 @@ fn create_logical_device(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_device;
+    use ash::vk;
+
+    use crate::test_support::{skip, test_device};
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
@@ -273,6 +307,46 @@ mod tests {
             return;
         };
         assert!(test.device.swapchain_fn().is_err());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn names_a_queue_without_validation_errors() {
+        let Some(test) = test_device("names_a_queue_without_validation_errors") else {
+            return;
+        };
+        let long_name = "graphics queue ".repeat(10);
+        for name in ["graphics queue", long_name.as_str()] {
+            // SAFETY: the queue belongs to this device.
+            let named = unsafe { test.device.set_object_name(test.device.queue(), name) };
+            assert!(named.is_ok(), "{named:?}");
+        }
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn reports_an_expected_validation_error() {
+        const TEST: &str = "reports_an_expected_validation_error";
+        let Some(mut test) = test_device(TEST) else {
+            return;
+        };
+        if !test.validation_enabled() {
+            skip(TEST, &"the validation layer is off");
+            return test.finish();
+        }
+        let info = vk::BufferCreateInfo::default()
+            .size(0)
+            .usage(vk::BufferUsageFlags::TRANSFER_DST);
+        // SAFETY: deliberately invalid; the layer's stateless check reports the size
+        // and doesn't pass the call on to the driver.
+        let created = unsafe { test.device.raw().create_buffer(&info, None) };
+        if let Ok(buffer) = created {
+            // SAFETY: the buffer was never used.
+            unsafe { test.device.raw().destroy_buffer(buffer, None) };
+        }
+        test.expect_validation_error("VUID-VkBufferCreateInfo-size-00912");
         test.finish();
     }
 }

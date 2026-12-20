@@ -75,6 +75,11 @@ impl InstanceShared {
         }))
     }
 
+    /// Whether `VK_EXT_debug_utils` is enabled, for object names and labels.
+    pub fn has_debug_utils(&self) -> bool {
+        self.debug.is_some()
+    }
+
     /// Whether the Khronos validation layer is active, with a messenger to report to.
     pub fn validation_enabled(&self) -> bool {
         self.validation_layer && self.debug.is_some()

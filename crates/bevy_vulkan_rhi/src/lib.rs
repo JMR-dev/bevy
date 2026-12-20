@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+pub mod debug_names;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod device;
 pub mod device_selection;
