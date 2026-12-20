@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use crate::capabilities::resolver::ResolveError;
 use crate::device_selection::DeviceSelectionError;
 
 /// A failure in the Vulkan backend.
@@ -21,6 +22,9 @@ pub enum VulkanError {
     /// No physical device meets the backend's requirements.
     #[error(transparent)]
     DeviceSelection(#[from] DeviceSelectionError),
+    /// The instance extensions could not be resolved.
+    #[error("instance extensions: {0}")]
+    InstanceExtensions(#[from] ResolveError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

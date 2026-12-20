@@ -24,6 +24,7 @@ pub mod error;
 pub mod frame;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod instance;
+pub mod instance_extensions;
 pub mod queue_selection;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod surface;

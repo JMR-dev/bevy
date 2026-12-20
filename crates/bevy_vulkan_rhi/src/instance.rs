@@ -1,5 +1,6 @@
 //! The Vulkan instance, validation layer setup and debug messenger.
 
+use alloc::ffi::CString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::{c_void, CStr};
@@ -10,6 +11,7 @@ use raw_window_handle::RawDisplayHandle;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::error::{VkResultExt, VulkanError};
+use crate::instance_extensions::{choose_instance_extensions, InstanceExtensionInput};
 use crate::validation::{layer_bool_settings, ValidationExtras, ValidationLog};
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -54,8 +56,7 @@ impl InstanceShared {
     pub fn new(options: InstanceOptions) -> Result<Arc<Self>, VulkanError> {
         let mut loader = lock_loader();
         let entry = loaded_entry(&mut loader)?;
-        let debug_setup = choose_debug_setup(&entry)?;
-        let extensions = instance_extensions(options.display, &debug_setup)?;
+        let (debug_setup, extensions) = instance_setup(&entry, options.display)?;
         let log = options.validation_log;
         let settings = if debug_setup.layer_settings {
             layer_bool_settings(true, options.validation_extras)
@@ -144,80 +145,97 @@ fn loaded_entry(loader: &mut Option<ash::Entry>) -> Result<ash::Entry, VulkanErr
     Ok(entry)
 }
 
-fn choose_debug_setup(entry: &ash::Entry) -> Result<DebugSetup, VulkanError> {
+/// Whether to load the validation layer: in debug builds, when it is installed.
+fn wants_validation_layer(entry: &ash::Entry) -> Result<bool, VulkanError> {
     if !cfg!(debug_assertions) {
-        return Ok(DebugSetup {
-            validation_layer: false,
-            layer_settings: false,
-            debug_utils: false,
-        });
+        return Ok(false);
     }
-    // SAFETY: plain queries on a loaded entry.
+    // SAFETY: plain query on a loaded entry.
     let layers = unsafe { entry.enumerate_instance_layer_properties() }
         .during("vkEnumerateInstanceLayerProperties")?;
-    let validation_layer = layers
+    let installed = layers
         .iter()
         .any(|layer| layer.layer_name_as_c_str() == Ok(VALIDATION_LAYER));
-    if !validation_layer {
+    if !installed {
         warn!("{VALIDATION_LAYER:?} is not installed; running without validation");
     }
-    let layer_settings =
-        validation_layer && layer_has_extension(entry, ash::ext::layer_settings::NAME)?;
+    Ok(installed)
+}
+
+/// Instance extensions offered by the loader and drivers, and by the
+/// validation layer when it is loaded.
+fn available_extensions(
+    entry: &ash::Entry,
+    validation_layer: bool,
+) -> Result<Vec<CString>, VulkanError> {
+    // SAFETY: plain query on a loaded entry.
+    let mut properties = unsafe { entry.enumerate_instance_extension_properties(None) }
+        .during("vkEnumerateInstanceExtensionProperties")?;
+    if validation_layer {
+        // SAFETY: plain query on a loaded entry, for a layer known to be present.
+        let layer =
+            unsafe { entry.enumerate_instance_extension_properties(Some(VALIDATION_LAYER)) }
+                .during("vkEnumerateInstanceExtensionProperties (validation layer)")?;
+        properties.extend(layer);
+    }
+    let mut names: Vec<CString> = properties
+        .iter()
+        .filter_map(|extension| extension.extension_name_as_c_str().ok())
+        .map(CStr::to_owned)
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn choose_debug_setup(validation_layer: bool, available: &[&CStr]) -> DebugSetup {
+    let layer_settings = validation_layer && available.contains(&ash::ext::layer_settings::NAME);
     if validation_layer && !layer_settings {
         warn!("VK_EXT_layer_settings is unavailable; synchronization validation is off");
     }
-    let debug_utils = has_instance_extension(entry, ash::ext::debug_utils::NAME)?;
-    Ok(DebugSetup {
+    DebugSetup {
         validation_layer,
         layer_settings,
-        debug_utils,
-    })
+        debug_utils: cfg!(debug_assertions) && available.contains(&ash::ext::debug_utils::NAME),
+    }
 }
 
-fn layer_has_extension(entry: &ash::Entry, name: &CStr) -> Result<bool, VulkanError> {
-    // SAFETY: plain query on a loaded entry, for a layer known to be present.
-    let extensions =
-        unsafe { entry.enumerate_instance_extension_properties(Some(VALIDATION_LAYER)) }
-            .during("vkEnumerateInstanceExtensionProperties")?;
-    Ok(contains_extension(&extensions, name))
-}
-
-fn has_instance_extension(entry: &ash::Entry, name: &CStr) -> Result<bool, VulkanError> {
-    // SAFETY: plain query on a loaded entry.
-    let extensions = unsafe { entry.enumerate_instance_extension_properties(None) }
-        .during("vkEnumerateInstanceExtensionProperties")?;
-    Ok(contains_extension(&extensions, name))
-}
-
-fn contains_extension(extensions: &[vk::ExtensionProperties], name: &CStr) -> bool {
-    extensions
-        .iter()
-        .any(|extension| extension.extension_name_as_c_str() == Ok(name))
-}
-
-fn instance_extensions(
+/// The window system's surface extensions for `display`, if any.
+fn surface_extensions(
     display: Option<RawDisplayHandle>,
-    debug_setup: &DebugSetup,
 ) -> Result<Vec<&'static CStr>, VulkanError> {
-    let mut extensions = Vec::new();
-    if let Some(display) = display {
-        let surface_extensions = ash_window::enumerate_required_extensions(display)
-            .during("ash_window::enumerate_required_extensions")?;
-        // SAFETY: ash-window returns pointers to ash's static, NUL-terminated
-        // extension name constants.
-        extensions.extend(
-            surface_extensions
-                .iter()
-                .map(|&name| unsafe { CStr::from_ptr(name) }),
-        );
-    }
-    if debug_setup.debug_utils {
-        extensions.push(ash::ext::debug_utils::NAME);
-    }
-    if debug_setup.layer_settings {
-        extensions.push(ash::ext::layer_settings::NAME);
-    }
-    Ok(extensions)
+    let Some(display) = display else {
+        return Ok(Vec::new());
+    };
+    let names = ash_window::enumerate_required_extensions(display)
+        .during("ash_window::enumerate_required_extensions")?;
+    // SAFETY: ash-window returns pointers to ash's static, NUL-terminated
+    // extension name constants.
+    Ok(names
+        .iter()
+        .map(|&name| unsafe { CStr::from_ptr(name) })
+        .collect())
+}
+
+/// The debugging aids and the resolved extension list for a new instance.
+fn instance_setup(
+    entry: &ash::Entry,
+    display: Option<RawDisplayHandle>,
+) -> Result<(DebugSetup, Vec<&'static CStr>), VulkanError> {
+    let validation_layer = wants_validation_layer(entry)?;
+    let owned = available_extensions(entry, validation_layer)?;
+    let available: Vec<&CStr> = owned.iter().map(CString::as_c_str).collect();
+    let debug_setup = choose_debug_setup(validation_layer, &available);
+    let surface = surface_extensions(display)?;
+    let resolved = choose_instance_extensions(&InstanceExtensionInput {
+        surface: &surface,
+        requested: &[],
+        available: &available,
+        debug_utils: debug_setup.debug_utils,
+        layer_settings: debug_setup.layer_settings,
+    })?;
+    debug!("Enabling instance extensions {:?}", resolved.enabled);
+    Ok((debug_setup, resolved.enabled))
 }
 
 fn create_instance(
