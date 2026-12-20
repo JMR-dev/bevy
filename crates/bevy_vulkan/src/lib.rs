@@ -25,7 +25,8 @@ pub mod timing;
 pub mod window;
 
 pub use bevy_vulkan_rhi as rhi;
-pub use bevy_vulkan_rhi::validation_error_count;
+
+use alloc::sync::Arc;
 
 use bevy_app::{App, AppLabel, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetApp, Assets, Handle};
@@ -41,8 +42,9 @@ use raw_window_handle::HasDisplayHandle;
 use crate::render::{FrameTimer, TriangleShaderId};
 use crate::resources::VulkanInstance;
 use crate::window::RequestedPresentMode;
-use bevy_vulkan_rhi::instance::InstanceShared;
+use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 use bevy_vulkan_rhi::surface_config::{parse_present_mode, PRESENT_MODE_ENV};
+use bevy_vulkan_rhi::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
 
 /// Label for the Vulkan rendering sub-app.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, AppLabel, Default)]
@@ -84,7 +86,11 @@ impl VulkanRender {
 
 /// Adds the Vulkan sub-app. Add it after `WinitPlugin`, so the display handle exists.
 #[derive(Default)]
-pub struct VulkanPlugin;
+pub struct VulkanPlugin {
+    /// Receives the instance's validation errors; clone it before adding the plugin
+    /// to read the count after the app exits.
+    pub validation_log: Arc<ValidationLog>,
+}
 
 /// Keeps the triangle shader loaded in the main world.
 #[derive(Resource)]
@@ -154,7 +160,12 @@ impl Plugin for VulkanPlugin {
                 return;
             }
         };
-        match InstanceShared::new(Some(display)) {
+        let options = InstanceOptions {
+            display: Some(display),
+            validation_log: self.validation_log.clone(),
+            validation_extras: validation_extras_from_env(),
+        };
+        match InstanceShared::new(options) {
             Ok(instance) => {
                 app.sub_app_mut(VulkanApp)
                     .insert_resource(VulkanInstance(instance));
@@ -162,6 +173,15 @@ impl Plugin for VulkanPlugin {
             Err(error) => error!("Vulkan instance creation failed: {error}"),
         }
     }
+}
+
+/// Reads [`VALIDATION_EXTRA_ENV`]; an unknown name turns no extras on.
+fn validation_extras_from_env() -> ValidationExtras {
+    let value = std::env::var(VALIDATION_EXTRA_ENV).unwrap_or_default();
+    ValidationExtras::parse(&value).unwrap_or_else(|error| {
+        warn!("Ignoring {VALIDATION_EXTRA_ENV}: {error}");
+        ValidationExtras::default()
+    })
 }
 
 /// Marks windows for syncing into the sub-app, as `bevy_render` does for its own.
@@ -219,7 +239,7 @@ mod tests {
     #[test]
     fn registers_shader_assets() {
         let mut app = headless_app();
-        app.add_plugins(VulkanPlugin);
+        app.add_plugins(VulkanPlugin::default());
         app.finish();
         assert!(app.world().contains_resource::<Assets<Shader>>());
     }
@@ -229,7 +249,7 @@ mod tests {
         let mut app = headless_app();
         app.init_asset::<Shader>()
             .init_asset_loader::<ShaderLoader>();
-        app.add_plugins(VulkanPlugin);
+        app.add_plugins(VulkanPlugin::default());
         app.finish();
         app.update();
         assert!(app.world().contains_resource::<Assets<Shader>>());
@@ -238,7 +258,7 @@ mod tests {
     #[test]
     fn runs_the_render_schedule_each_update() {
         let mut app = headless_app();
-        app.add_plugins(VulkanPlugin);
+        app.add_plugins(VulkanPlugin::default());
         let sub_app = app.sub_app_mut(VulkanApp);
         sub_app.init_resource::<RenderRuns>();
         sub_app.add_systems(VulkanRender, count_render_run.in_set(VulkanSystems::Render));
@@ -252,7 +272,7 @@ mod tests {
     #[test]
     fn creates_no_vulkan_instance_without_a_display() {
         let mut app = headless_app();
-        app.add_plugins(VulkanPlugin);
+        app.add_plugins(VulkanPlugin::default());
         app.finish();
         app.update();
         let sub_world = app.sub_app(VulkanApp).world();

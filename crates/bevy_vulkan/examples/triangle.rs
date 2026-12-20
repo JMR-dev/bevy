@@ -19,7 +19,7 @@ use bevy_asset::AssetPlugin;
 use bevy_ecs::prelude::*;
 use bevy_input::InputPlugin;
 use bevy_log::{error, info, LogPlugin};
-use bevy_vulkan::{validation_error_count, VulkanPlugin};
+use bevy_vulkan::VulkanPlugin;
 use bevy_window::{PrimaryWindow, Window, WindowPlugin};
 use bevy_winit::WinitPlugin;
 
@@ -27,6 +27,8 @@ use bevy_winit::WinitPlugin;
 const MINIMIZED_FRAMES: u32 = 120;
 
 fn main() -> ExitCode {
+    let vulkan = VulkanPlugin::default();
+    let validation_log = vulkan.validation_log.clone();
     let exit = App::new()
         .add_plugins((
             TaskPoolPlugin::default(),
@@ -43,14 +45,14 @@ fn main() -> ExitCode {
             AssetPlugin::default(),
             WinitPlugin::default(),
             // Must come after `WinitPlugin`, which provides the display handle.
-            VulkanPlugin,
+            vulkan,
         ))
         .insert_resource(Script::from_env())
         .add_systems(Update, run_script)
         .run();
 
     // The App, and with it every Vulkan object, has been dropped by now.
-    let validation_errors = validation_error_count();
+    let validation_errors = validation_log.error_count();
     if cfg!(debug_assertions) && validation_errors > 0 {
         error!("Exiting with failure: {validation_errors} Vulkan validation error(s)");
         return ExitCode::FAILURE;

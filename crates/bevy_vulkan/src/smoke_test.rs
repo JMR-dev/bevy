@@ -9,7 +9,7 @@ use bevy_shader::{ShaderCacheSource, ValidateShader};
 use crate::pipeline::TrianglePipeline;
 use crate::shader::load_module;
 use bevy_vulkan_rhi::device::DeviceShared;
-use bevy_vulkan_rhi::instance::{validation_error_count, InstanceShared};
+use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 
 const TRIANGLE_WGSL: &str = r#"
     @vertex
@@ -27,7 +27,8 @@ const TRIANGLE_WGSL: &str = r#"
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn builds_a_pipeline_headless() {
-    let instance = InstanceShared::new(None).expect("instance");
+    let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+    let log = instance.validation_log().clone();
     let device = DeviceShared::new(&instance, None).expect("device");
     let source = ShaderCacheSource::Wgsl(TRIANGLE_WGSL.to_string());
     let module = load_module(&device, source, &ValidateShader::Disabled).expect("shader module");
@@ -35,5 +36,5 @@ fn builds_a_pipeline_headless() {
         TrianglePipeline::new(&device, module.module, vk::Format::B8G8R8A8_SRGB).expect("pipeline");
 
     drop((pipeline, module, device, instance));
-    assert_eq!(validation_error_count(), 0);
+    assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
 }

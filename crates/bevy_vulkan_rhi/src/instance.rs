@@ -1,26 +1,28 @@
 //! The Vulkan instance, validation layer setup and debug messenger.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::ffi::{c_void, CStr};
-use core::sync::atomic::{AtomicU32, Ordering};
 
 use ash::vk;
 use raw_window_handle::RawDisplayHandle;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::error::{VkResultExt, VulkanError};
+use crate::validation::{layer_bool_settings, ValidationExtras, ValidationLog};
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
-/// Validation errors reported since startup.
-///
-/// A static, because the messenger callback is a C function pointer and the count
-/// must stay readable after the instance and the `App` are gone.
-static VALIDATION_ERRORS: AtomicU32 = AtomicU32::new(0);
-
-/// Number of validation-layer errors reported so far in this process.
-pub fn validation_error_count() -> u32 {
-    VALIDATION_ERRORS.load(Ordering::Relaxed)
+/// How to create an instance.
+#[derive(Default)]
+pub struct InstanceOptions {
+    /// Adds the surface extensions for this display; `None` for headless use.
+    pub display: Option<RawDisplayHandle>,
+    /// Receives this instance's validation errors. Keep a clone to read it after the
+    /// instance is gone.
+    pub validation_log: Arc<ValidationLog>,
+    /// Opt-in checks beyond core and synchronization validation.
+    pub validation_extras: ValidationExtras,
 }
 
 /// Owns the loader entry, the instance and the debug messenger. Destroyed last.
@@ -29,27 +31,36 @@ pub struct InstanceShared {
     pub(crate) instance: ash::Instance,
     pub(crate) surface_fn: ash::khr::surface::Instance,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
+    /// The messenger callback holds a raw pointer to this log, so it must outlive
+    /// the messenger and the instance; `Drop` destroys both before fields drop.
+    validation_log: Arc<ValidationLog>,
 }
 
 /// Which debugging aids the instance turns on.
 struct DebugSetup {
     validation_layer: bool,
-    sync_validation: bool,
+    layer_settings: bool,
     debug_utils: bool,
 }
 
 impl InstanceShared {
-    /// Creates a Vulkan 1.3 instance. `display` adds the surface extensions for that display.
-    pub fn new(display: Option<RawDisplayHandle>) -> Result<Arc<Self>, VulkanError> {
+    /// Creates a Vulkan 1.3 instance.
+    pub fn new(options: InstanceOptions) -> Result<Arc<Self>, VulkanError> {
         // SAFETY: loading the system Vulkan loader runs its initialization code,
         // which is the documented way to obtain an entry.
         let entry = unsafe { ash::Entry::load() }?;
         let debug_setup = choose_debug_setup(&entry)?;
-        let extensions = instance_extensions(display, &debug_setup)?;
-        let instance = create_instance(&entry, &extensions, &debug_setup)?;
+        let extensions = instance_extensions(options.display, &debug_setup)?;
+        let log = options.validation_log;
+        let settings = if debug_setup.layer_settings {
+            layer_bool_settings(true, options.validation_extras)
+        } else {
+            Vec::new()
+        };
+        let instance = create_instance(&entry, &extensions, &debug_setup, &settings, &log)?;
         let surface_fn = ash::khr::surface::Instance::new(&entry, &instance);
         let debug = if debug_setup.debug_utils {
-            Some(create_messenger(&entry, &instance)?)
+            Some(create_messenger(&entry, &instance, &log)?)
         } else {
             None
         };
@@ -58,7 +69,13 @@ impl InstanceShared {
             instance,
             surface_fn,
             debug,
+            validation_log: log,
         }))
+    }
+
+    /// The log that receives this instance's validation errors.
+    pub fn validation_log(&self) -> &Arc<ValidationLog> {
+        &self.validation_log
     }
 }
 
@@ -71,9 +88,9 @@ impl Drop for InstanceShared {
             }
             self.instance.destroy_instance(None);
         }
-        let errors = validation_error_count();
+        let errors = self.validation_log.error_count();
         if errors > 0 {
-            error!("Vulkan validation reported {errors} error(s) during this run");
+            error!("Vulkan validation reported {errors} error(s) for this instance");
         }
     }
 }
@@ -82,7 +99,7 @@ fn choose_debug_setup(entry: &ash::Entry) -> Result<DebugSetup, VulkanError> {
     if !cfg!(debug_assertions) {
         return Ok(DebugSetup {
             validation_layer: false,
-            sync_validation: false,
+            layer_settings: false,
             debug_utils: false,
         });
     }
@@ -95,15 +112,15 @@ fn choose_debug_setup(entry: &ash::Entry) -> Result<DebugSetup, VulkanError> {
     if !validation_layer {
         warn!("{VALIDATION_LAYER:?} is not installed; running without validation");
     }
-    let sync_validation =
+    let layer_settings =
         validation_layer && layer_has_extension(entry, ash::ext::layer_settings::NAME)?;
-    if validation_layer && !sync_validation {
+    if validation_layer && !layer_settings {
         warn!("VK_EXT_layer_settings is unavailable; synchronization validation is off");
     }
     let debug_utils = has_instance_extension(entry, ash::ext::debug_utils::NAME)?;
     Ok(DebugSetup {
         validation_layer,
-        sync_validation,
+        layer_settings,
         debug_utils,
     })
 }
@@ -142,7 +159,7 @@ fn instance_extensions(
     if debug_setup.debug_utils {
         extensions.push(ash::ext::debug_utils::NAME.as_ptr());
     }
-    if debug_setup.sync_validation {
+    if debug_setup.layer_settings {
         extensions.push(ash::ext::layer_settings::NAME.as_ptr());
     }
     Ok(extensions)
@@ -152,6 +169,8 @@ fn create_instance(
     entry: &ash::Entry,
     extensions: &[*const core::ffi::c_char],
     debug_setup: &DebugSetup,
+    setting_names: &[&'static CStr],
+    log: &Arc<ValidationLog>,
 ) -> Result<ash::Instance, VulkanError> {
     let app_info = vk::ApplicationInfo::default()
         .application_name(c"bevy")
@@ -163,40 +182,56 @@ fn create_instance(
         Vec::new()
     };
 
-    let sync_on = vk::TRUE.to_ne_bytes();
-    let mut settings = [vk::LayerSettingEXT::default()
-        .layer_name(VALIDATION_LAYER)
-        .setting_name(c"validate_sync")
-        .ty(vk::LayerSettingTypeEXT::BOOL32)
-        .values(&sync_on)];
-    // ash 0.38's `values` takes bytes and stores the byte count, but the count is
-    // in values of `ty`: one 32-bit bool here.
-    settings[0].value_count = 1;
+    let enabled = vk::TRUE.to_ne_bytes();
+    let settings = bool_layer_settings(setting_names, &enabled);
     let mut layer_settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
     // Chained so that instance creation and destruction are validated too.
-    let mut messenger_info = messenger_create_info();
+    let mut messenger_info = messenger_create_info(log);
 
     let mut create_info = vk::InstanceCreateInfo::default()
         .application_info(&app_info)
         .enabled_layer_names(&layers)
         .enabled_extension_names(extensions);
-    if debug_setup.sync_validation {
+    if !settings.is_empty() {
         create_info = create_info.push_next(&mut layer_settings);
     }
     if debug_setup.debug_utils {
         create_info = create_info.push_next(&mut messenger_info);
     }
-    // SAFETY: every pointer in `create_info` refers to locals that outlive the call.
+    // SAFETY: every pointer in `create_info` refers to locals that outlive the call,
+    // and the messenger's user data points at a log the caller keeps alive.
     let instance =
         unsafe { entry.create_instance(&create_info, None) }.during("vkCreateInstance")?;
     info!(
-        "Vulkan instance created (validation: {}, sync validation: {})",
-        debug_setup.validation_layer, debug_setup.sync_validation
+        "Vulkan instance created (validation: {}, layer settings: {setting_names:?})",
+        debug_setup.validation_layer
     );
     Ok(instance)
 }
 
-fn messenger_create_info() -> vk::DebugUtilsMessengerCreateInfoEXT<'static> {
+/// One `VK_TRUE` setting per name, for the Khronos layer.
+fn bool_layer_settings<'a>(
+    names: &[&'a CStr],
+    enabled: &'a [u8; 4],
+) -> Vec<vk::LayerSettingEXT<'a>> {
+    names
+        .iter()
+        .map(|name| {
+            let mut setting = vk::LayerSettingEXT::default()
+                .layer_name(VALIDATION_LAYER)
+                .setting_name(name)
+                .ty(vk::LayerSettingTypeEXT::BOOL32)
+                .values(enabled);
+            // ash 0.38's `values` takes bytes and stores the byte count, but the count
+            // is in values of `ty`: one 32-bit bool here.
+            setting.value_count = 1;
+            setting
+        })
+        .collect()
+}
+
+fn messenger_create_info(log: &Arc<ValidationLog>) -> vk::DebugUtilsMessengerCreateInfoEXT<'_> {
+    let user_data = Arc::as_ptr(log).cast_mut().cast::<c_void>();
     vk::DebugUtilsMessengerCreateInfoEXT::default()
         .message_severity(
             vk::DebugUtilsMessageSeverityFlagsEXT::ERROR
@@ -209,42 +244,51 @@ fn messenger_create_info() -> vk::DebugUtilsMessengerCreateInfoEXT<'static> {
                 | vk::DebugUtilsMessageTypeFlagsEXT::PERFORMANCE,
         )
         .pfn_user_callback(Some(debug_callback))
+        .user_data(user_data)
 }
 
 fn create_messenger(
     entry: &ash::Entry,
     instance: &ash::Instance,
+    log: &Arc<ValidationLog>,
 ) -> Result<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT), VulkanError> {
     let debug_fn = ash::ext::debug_utils::Instance::new(entry, instance);
-    // SAFETY: the instance was created with VK_EXT_debug_utils enabled.
+    // SAFETY: the instance was created with VK_EXT_debug_utils enabled, and the user
+    // data points at a log that `InstanceShared` keeps alive past the messenger.
     let messenger =
-        unsafe { debug_fn.create_debug_utils_messenger(&messenger_create_info(), None) }
+        unsafe { debug_fn.create_debug_utils_messenger(&messenger_create_info(log), None) }
             .during("vkCreateDebugUtilsMessengerEXT")?;
     Ok((debug_fn, messenger))
 }
 
-/// Routes layer and driver messages to `bevy_log`, and counts validation errors.
+/// Routes layer and driver messages to `tracing`, and records validation errors.
 ///
 /// # Safety
-/// Called only by the Vulkan loader, with null or valid callback data.
+/// Called only by the Vulkan loader, with null or valid callback data, and with
+/// `user_data` set by [`messenger_create_info`] to a live [`ValidationLog`].
 unsafe extern "system" fn debug_callback(
     severity: vk::DebugUtilsMessageSeverityFlagsEXT,
     message_type: vk::DebugUtilsMessageTypeFlagsEXT,
     callback_data: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
-    _user_data: *mut c_void,
+    user_data: *mut c_void,
 ) -> vk::Bool32 {
     // SAFETY: the loader passes either null or valid callback data for the call's duration.
-    let message = unsafe { callback_data.as_ref() }
-        .and_then(|data| {
-            // SAFETY: `p_message` is null or a NUL-terminated string owned by the caller.
-            unsafe { data.message_as_c_str() }
-        })
-        .map_or_else(|| "<no message>".into(), CStr::to_string_lossy);
+    let data = unsafe { callback_data.as_ref() };
+    // SAFETY: `p_message` is null or a NUL-terminated string owned by the caller.
+    let message = data.and_then(|data| unsafe { data.message_as_c_str() });
+    // SAFETY: `p_message_id_name` is null or a NUL-terminated string owned by the caller.
+    let message_id = data.and_then(|data| unsafe { data.message_id_name_as_c_str() });
+    let message = message.map_or_else(|| "<no message>".into(), CStr::to_string_lossy);
 
     match severity {
         vk::DebugUtilsMessageSeverityFlagsEXT::ERROR => {
             if message_type.contains(vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION) {
-                VALIDATION_ERRORS.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: the user data is the instance's `ValidationLog`, which lives
+                // until after the messenger and the instance are destroyed.
+                if let Some(log) = unsafe { user_data.cast::<ValidationLog>().as_ref() } {
+                    let message_id = message_id.map(CStr::to_string_lossy);
+                    log.record_error(message_id.as_deref());
+                }
             }
             error!("[vulkan {message_type:?}] {message}");
         }
