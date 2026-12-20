@@ -101,6 +101,15 @@ pub enum MemoryError {
     InUseByGpu,
 }
 
+/// The resource an allocation is for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MemoryTarget {
+    /// A buffer; its memory is linear.
+    Buffer(vk::Buffer),
+    /// An optimally tiled image.
+    Image(vk::Image),
+}
+
 /// What to allocate memory for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AllocationRequest<'a> {
@@ -110,8 +119,8 @@ pub(crate) struct AllocationRequest<'a> {
     pub usage: MemoryUsage,
     pub lifetime: Lifetime,
     pub priority: Option<f32>,
-    /// The buffer the memory is for, for dedicated allocations.
-    pub buffer: vk::Buffer,
+    /// The resource the memory is for, for dedicated allocations.
+    pub target: MemoryTarget,
     pub device_address: bool,
 }
 
@@ -204,7 +213,10 @@ impl MemoryAllocator {
                 let raw = raw::allocate(self, request, priority)?;
                 return Ok(MemoryBlock::raw(self.clone(), raw, request));
             }
-            Placement::Dedicated => AllocationScheme::DedicatedBuffer(request.buffer),
+            Placement::Dedicated => match request.target {
+                MemoryTarget::Buffer(buffer) => AllocationScheme::DedicatedBuffer(buffer),
+                MemoryTarget::Image(image) => AllocationScheme::DedicatedImage(image),
+            },
             Placement::Suballocated => AllocationScheme::GpuAllocatorManaged,
         };
         let allocation = self
@@ -213,7 +225,7 @@ impl MemoryAllocator {
                 name: request.name,
                 requirements: request.requirements,
                 location: request.usage.location(),
-                linear: true,
+                linear: matches!(request.target, MemoryTarget::Buffer(_)),
                 allocation_scheme: scheme,
             })
             .map_err(MemoryError::from)?;

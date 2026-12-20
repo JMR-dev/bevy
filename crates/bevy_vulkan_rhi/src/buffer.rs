@@ -12,7 +12,7 @@ use crate::commands::{QueueTimeline, Submission};
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
     AllocationRequest, DedicatedRequirements, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
-    MemoryError, MemoryUsage,
+    MemoryError, MemoryTarget, MemoryUsage,
 };
 
 /// One submission that uses a buffer.
@@ -186,7 +186,7 @@ fn bind_memory(
         usage: desc.memory,
         lifetime: desc.lifetime,
         priority: desc.priority,
-        buffer,
+        target: MemoryTarget::Buffer(buffer),
         device_address: desc
             .usage
             .contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS),

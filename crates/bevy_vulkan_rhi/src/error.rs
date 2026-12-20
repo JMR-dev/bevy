@@ -5,6 +5,7 @@ use ash::vk;
 use crate::capabilities::resolver::ResolveError;
 use crate::commands::CommandError;
 use crate::device_selection::DeviceSelectionError;
+use crate::image::ImageError;
 use crate::memory::MemoryError;
 
 /// A failure in the Vulkan backend.
@@ -30,6 +31,9 @@ pub enum VulkanError {
     /// Recording or submitting commands failed.
     #[error(transparent)]
     Command(#[from] CommandError),
+    /// An image or view can't be created.
+    #[error(transparent)]
+    Image(#[from] ImageError),
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),

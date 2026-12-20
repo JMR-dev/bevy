@@ -6,6 +6,7 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod image_commands;
 mod pool;
 mod recorder;
 #[cfg(test)]

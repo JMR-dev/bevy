@@ -1,0 +1,307 @@
+//! Images, their views, and format queries.
+
+#![expect(unsafe_code, reason = "creates, binds and destroys Vulkan images")]
+
+pub mod format;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use self::format::{aspects, image_format_properties};
+pub use self::view::{ImageView, ImageViewDesc};
+use crate::error::{VkResultExt, VulkanError};
+use crate::memory::{
+    AllocationRequest, DedicatedRequirements, Lifetime, MemoryAllocator, MemoryBlock, MemoryTarget,
+    MemoryUsage,
+};
+
+/// How to create an [`Image`]. Images are optimally tiled and device local.
+#[derive(Clone, Copy, Debug)]
+pub struct ImageDesc<'a> {
+    /// Debug name, for tools and validation messages.
+    pub name: &'a str,
+    /// 1D, 2D or 3D.
+    pub image_type: vk::ImageType,
+    /// Texel format.
+    pub format: vk::Format,
+    /// Size of mip level 0.
+    pub extent: vk::Extent3D,
+    /// Number of mip levels.
+    pub mip_levels: u32,
+    /// Number of array layers; 6 per cube.
+    pub array_layers: u32,
+    /// Samples per texel.
+    pub samples: vk::SampleCountFlags,
+    /// What the image is used for.
+    pub usage: vk::ImageUsageFlags,
+    /// Creation flags, such as `CUBE_COMPATIBLE` or `MUTABLE_FORMAT`.
+    pub flags: vk::ImageCreateFlags,
+    /// Formats views may use, for `MUTABLE_FORMAT` images; empty for any.
+    pub view_formats: &'a [vk::Format],
+    /// How long the image is expected to live.
+    pub lifetime: Lifetime,
+    /// Memory priority from 0 to 1, applied to dedicated allocations.
+    pub priority: Option<f32>,
+}
+
+impl<'a> ImageDesc<'a> {
+    /// A single-sampled 64x64 2D image with one mip level and one layer;
+    /// override fields with struct update syntax.
+    pub fn new(name: &'a str, format: vk::Format, usage: vk::ImageUsageFlags) -> Self {
+        Self {
+            name,
+            image_type: vk::ImageType::TYPE_2D,
+            format,
+            extent: vk::Extent3D {
+                width: 64,
+                height: 64,
+                depth: 1,
+            },
+            mip_levels: 1,
+            array_layers: 1,
+            samples: vk::SampleCountFlags::TYPE_1,
+            usage,
+            flags: vk::ImageCreateFlags::empty(),
+            view_formats: &[],
+            lifetime: Lifetime::General,
+            priority: None,
+        }
+    }
+}
+
+/// Why an image can't be created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ImageError {
+    /// The device can't make the image as described.
+    #[error("{format:?} images: {reason}")]
+    Unsupported {
+        /// The requested format.
+        format: vk::Format,
+        /// What the device doesn't support.
+        reason: &'static str,
+    },
+}
+
+/// An optimally tiled image and its memory. The image is destroyed before its
+/// memory is freed.
+#[derive(Debug)]
+pub struct Image {
+    raw: vk::Image,
+    image_type: vk::ImageType,
+    format: vk::Format,
+    extent: vk::Extent3D,
+    mip_levels: u32,
+    array_layers: u32,
+    samples: vk::SampleCountFlags,
+    usage: vk::ImageUsageFlags,
+    memory: MemoryBlock,
+}
+
+impl Image {
+    /// Checks the description against the device, then creates the image,
+    /// allocates its memory and binds the two.
+    pub fn new(
+        allocator: &Arc<MemoryAllocator>,
+        desc: &ImageDesc<'_>,
+    ) -> Result<Arc<Self>, VulkanError> {
+        check_support(allocator, desc)?;
+        let device = allocator.device();
+        let mut format_list =
+            vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
+        let mut info = vk::ImageCreateInfo::default()
+            .flags(desc.flags)
+            .image_type(desc.image_type)
+            .format(desc.format)
+            .extent(desc.extent)
+            .mip_levels(desc.mip_levels)
+            .array_layers(desc.array_layers)
+            .samples(desc.samples)
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(desc.usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .initial_layout(vk::ImageLayout::UNDEFINED);
+        if !desc.view_formats.is_empty() {
+            info = info.push_next(&mut format_list);
+        }
+        // SAFETY: the description passed the device's format checks.
+        let raw = unsafe { device.raw().create_image(&info, None) }.during("vkCreateImage")?;
+        match bind_memory(allocator, raw, desc) {
+            Ok(memory) => Ok(Arc::new(Self {
+                raw,
+                image_type: desc.image_type,
+                format: desc.format,
+                extent: desc.extent,
+                mip_levels: desc.mip_levels,
+                array_layers: desc.array_layers,
+                samples: desc.samples,
+                usage: desc.usage,
+                memory,
+            })),
+            Err(error) => {
+                // SAFETY: the image was never used; any memory was freed.
+                unsafe { device.raw().destroy_image(raw, None) };
+                Err(error)
+            }
+        }
+    }
+
+    /// The `VkImage`.
+    pub fn raw(&self) -> vk::Image {
+        self.raw
+    }
+
+    /// 1D, 2D or 3D.
+    pub fn image_type(&self) -> vk::ImageType {
+        self.image_type
+    }
+
+    /// Texel format.
+    pub fn format(&self) -> vk::Format {
+        self.format
+    }
+
+    /// Size of mip level 0.
+    pub fn extent(&self) -> vk::Extent3D {
+        self.extent
+    }
+
+    /// Number of mip levels.
+    pub fn mip_levels(&self) -> u32 {
+        self.mip_levels
+    }
+
+    /// Number of array layers.
+    pub fn array_layers(&self) -> u32 {
+        self.array_layers
+    }
+
+    /// Samples per texel.
+    pub fn samples(&self) -> vk::SampleCountFlags {
+        self.samples
+    }
+
+    /// The usage flags the image was created with.
+    pub fn usage(&self) -> vk::ImageUsageFlags {
+        self.usage
+    }
+
+    /// The memory bound to the image.
+    pub fn memory(&self) -> &MemoryBlock {
+        &self.memory
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: the last `Arc` is gone, so no view or list uses the image;
+        // its memory is freed after this, when the field drops.
+        unsafe { self.memory.device().raw().destroy_image(self.raw, None) };
+    }
+}
+
+/// Every mip level and layer of `image`, with all of its format's aspects.
+pub fn full_range(image: &Image) -> vk::ImageSubresourceRange {
+    vk::ImageSubresourceRange::default()
+        .aspect_mask(aspects(image.format))
+        .base_mip_level(0)
+        .level_count(image.mip_levels)
+        .base_array_layer(0)
+        .layer_count(image.array_layers)
+}
+
+fn check_support(allocator: &MemoryAllocator, desc: &ImageDesc<'_>) -> Result<(), VulkanError> {
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(desc.format)
+        .ty(desc.image_type)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(desc.usage)
+        .flags(desc.flags);
+    let unsupported = |reason| ImageError::Unsupported {
+        format: desc.format,
+        reason,
+    };
+    let Some(limits) = image_format_properties(allocator.device(), &info)? else {
+        return Err(unsupported("this type, usage and flags are unsupported").into());
+    };
+    let extent = desc.extent;
+    let max = limits.max_extent;
+    let checks = [
+        (
+            desc.mip_levels <= limits.max_mip_levels,
+            "too many mip levels",
+        ),
+        (
+            desc.array_layers <= limits.max_array_layers,
+            "too many array layers",
+        ),
+        (
+            limits.sample_counts.contains(desc.samples),
+            "unsupported sample count",
+        ),
+        (
+            extent.width <= max.width && extent.height <= max.height && extent.depth <= max.depth,
+            "extent too large",
+        ),
+    ];
+    match checks.iter().find(|(ok, _)| !ok) {
+        Some((_, reason)) => Err(unsupported(reason).into()),
+        None => Ok(()),
+    }
+}
+
+fn bind_memory(
+    allocator: &Arc<MemoryAllocator>,
+    image: vk::Image,
+    desc: &ImageDesc<'_>,
+) -> Result<MemoryBlock, VulkanError> {
+    let device = allocator.device();
+    let (requirements, dedicated) = requirements(device.raw(), image);
+    let usage = if desc
+        .usage
+        .contains(vk::ImageUsageFlags::TRANSIENT_ATTACHMENT)
+    {
+        MemoryUsage::LazilyAllocated
+    } else {
+        MemoryUsage::DeviceLocal
+    };
+    let memory = allocator.allocate(&AllocationRequest {
+        name: desc.name,
+        requirements,
+        dedicated,
+        usage,
+        lifetime: desc.lifetime,
+        priority: desc.priority,
+        target: MemoryTarget::Image(image),
+        device_address: false,
+    })?;
+    let bind = vk::BindImageMemoryInfo::default()
+        .image(image)
+        .memory(memory.memory())
+        .memory_offset(memory.offset());
+    // SAFETY: the memory was allocated for this image's requirements.
+    unsafe { device.raw().bind_image_memory2(&[bind]) }.during("vkBindImageMemory2")?;
+    // SAFETY: the image belongs to this device.
+    unsafe { device.set_object_name(image, desc.name) }?;
+    Ok(memory)
+}
+
+fn requirements(
+    device: &ash::Device,
+    image: vk::Image,
+) -> (vk::MemoryRequirements, DedicatedRequirements) {
+    let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
+    let mut dedicated = vk::MemoryDedicatedRequirements::default();
+    let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+    // SAFETY: the image belongs to this device and isn't disjoint.
+    unsafe { device.get_image_memory_requirements2(&info, &mut requirements) };
+    let memory_requirements = requirements.memory_requirements;
+    let dedicated = DedicatedRequirements {
+        prefers: dedicated.prefers_dedicated_allocation == vk::TRUE,
+        requires: dedicated.requires_dedicated_allocation == vk::TRUE,
+    };
+    (memory_requirements, dedicated)
+}

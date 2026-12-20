@@ -275,12 +275,16 @@ impl<'pool> CommandRecorder<'pool> {
         unsafe { self.device().cmd_end_rendering(self.raw) };
     }
 
-    fn device(&self) -> &ash::Device {
+    pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {
+        self.buffers.push(buffer.clone());
+    }
+
+    pub(super) fn device(&self) -> &ash::Device {
         self.pool.device.raw()
     }
 }
 
-fn require_usage(
+pub(super) fn require_usage(
     buffer: &Buffer,
     usage: vk::BufferUsageFlags,
     name: &'static str,

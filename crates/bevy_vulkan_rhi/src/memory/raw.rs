@@ -7,7 +7,7 @@ use core::ptr::NonNull;
 use ash::vk;
 
 use super::placement::find_memory_type;
-use super::{AllocationRequest, MemoryAllocator, MemoryError};
+use super::{AllocationRequest, MemoryAllocator, MemoryError, MemoryTarget};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
@@ -40,7 +40,10 @@ pub(super) fn allocate(
         &allocator.memory_types,
     )
     .ok_or(MemoryError::NoMemoryType(required))?;
-    let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(request.buffer);
+    let mut dedicated = match request.target {
+        MemoryTarget::Buffer(buffer) => vk::MemoryDedicatedAllocateInfo::default().buffer(buffer),
+        MemoryTarget::Image(image) => vk::MemoryDedicatedAllocateInfo::default().image(image),
+    };
     let mut priority_info =
         vk::MemoryPriorityAllocateInfoEXT::default().priority(priority.unwrap_or(0.5));
     let mut flags =

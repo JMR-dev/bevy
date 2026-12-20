@@ -25,6 +25,7 @@ pub mod device_selection;
 pub mod error;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod frame;
+pub mod image;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod instance;
 pub mod instance_extensions;

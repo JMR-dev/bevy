@@ -1,0 +1,277 @@
+//! Device tests for images, views and format queries.
+
+use alloc::sync::Arc;
+use core::time::Duration;
+
+use ash::vk;
+
+use super::{full_range, Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
+use crate::barrier::{Access, Contents};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandPool, QueueTimeline};
+use crate::error::VulkanError;
+use crate::image::format::first_supported;
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{test_device, TestDevice};
+
+const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const SAMPLED: vk::ImageUsageFlags = vk::ImageUsageFlags::SAMPLED;
+
+fn allocator(test: &TestDevice) -> Arc<MemoryAllocator> {
+    let config = AllocatorConfig {
+        device_block_size: 4 << 20,
+        host_block_size: 4 << 20,
+        transient_block_size: 4 << 20,
+        dedicated_threshold: 2 << 20,
+    };
+    MemoryAllocator::new(&test.device, config).expect("allocator")
+}
+
+fn view(image: &Arc<Image>, view_type: vk::ImageViewType) -> Result<Arc<ImageView>, VulkanError> {
+    ImageView::new(image, &ImageViewDesc::whole(image, view_type))
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn creates_images_and_views_of_every_kind() {
+    let Some(test) = test_device("creates_images_and_views_of_every_kind") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let kinds = [
+        (
+            ImageDesc {
+                extent: extent(64, 1, 1),
+                image_type: vk::ImageType::TYPE_1D,
+                mip_levels: 7,
+                ..ImageDesc::new("1d", RGBA8, SAMPLED)
+            },
+            vk::ImageViewType::TYPE_1D,
+        ),
+        (
+            ImageDesc {
+                array_layers: 4,
+                mip_levels: 3,
+                ..ImageDesc::new("2d array", RGBA8, SAMPLED)
+            },
+            vk::ImageViewType::TYPE_2D_ARRAY,
+        ),
+        (
+            ImageDesc {
+                extent: extent(16, 16, 16),
+                image_type: vk::ImageType::TYPE_3D,
+                ..ImageDesc::new("3d", RGBA8, SAMPLED)
+            },
+            vk::ImageViewType::TYPE_3D,
+        ),
+        (
+            ImageDesc {
+                array_layers: 6,
+                flags: vk::ImageCreateFlags::CUBE_COMPATIBLE,
+                ..ImageDesc::new("cube", RGBA8, SAMPLED)
+            },
+            vk::ImageViewType::CUBE,
+        ),
+        (
+            ImageDesc {
+                samples: vk::SampleCountFlags::TYPE_4,
+                ..ImageDesc::new("msaa", RGBA8, vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            },
+            vk::ImageViewType::TYPE_2D,
+        ),
+    ];
+    for (desc, view_type) in kinds {
+        let image =
+            Image::new(&allocator, &desc).unwrap_or_else(|error| panic!("{}: {error}", desc.name));
+        assert!(view(&image, view_type).is_ok(), "{}", desc.name);
+    }
+
+    let depth_usage = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
+    let depth = first_supported(
+        &test.device,
+        &[vk::Format::D32_SFLOAT, vk::Format::D16_UNORM],
+        vk::FormatFeatureFlags2::DEPTH_STENCIL_ATTACHMENT,
+    )
+    .expect("a depth format");
+    let stencil = first_supported(
+        &test.device,
+        &[
+            vk::Format::D24_UNORM_S8_UINT,
+            vk::Format::D32_SFLOAT_S8_UINT,
+        ],
+        vk::FormatFeatureFlags2::DEPTH_STENCIL_ATTACHMENT,
+    )
+    .expect("a depth/stencil format");
+    for format in [depth, stencil] {
+        let image = Image::new(&allocator, &ImageDesc::new("depth", format, depth_usage)).unwrap();
+        assert!(
+            view(&image, vk::ImageViewType::TYPE_2D).is_ok(),
+            "{format:?}"
+        );
+    }
+
+    let storage = Image::new(
+        &allocator,
+        &ImageDesc::new("storage", RGBA8, SAMPLED | vk::ImageUsageFlags::STORAGE),
+    )
+    .unwrap();
+    let swizzled = ImageViewDesc {
+        components: vk::ComponentMapping {
+            r: vk::ComponentSwizzle::B,
+            b: vk::ComponentSwizzle::R,
+            ..Default::default()
+        },
+        usage: Some(SAMPLED),
+        ..ImageViewDesc::whole(&storage, vk::ImageViewType::TYPE_2D)
+    };
+    assert!(ImageView::new(&storage, &swizzled).is_ok());
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_images_the_device_cannot_make() {
+    let Some(test) = test_device("rejects_images_the_device_cannot_make") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let too_many_mips = ImageDesc {
+        mip_levels: 40,
+        ..ImageDesc::new("mips", RGBA8, SAMPLED)
+    };
+    let compressed_target = ImageDesc::new(
+        "bc1",
+        vk::Format::BC1_RGBA_UNORM_BLOCK,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT,
+    );
+    for desc in [too_many_mips, compressed_target] {
+        assert!(
+            matches!(
+                Image::new(&allocator, &desc),
+                Err(VulkanError::Image(ImageError::Unsupported { .. }))
+            ),
+            "{}",
+            desc.name
+        );
+    }
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn clears_an_image_and_reads_it_back() {
+    let Some(test) = test_device("clears_an_image_and_reads_it_back") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
+    let image = Image::new(
+        &allocator,
+        &ImageDesc {
+            extent: extent(4, 4, 1),
+            ..ImageDesc::new("target", RGBA8, usage)
+        },
+    )
+    .unwrap();
+    let target = view(&image, vk::ImageViewType::TYPE_2D).unwrap();
+    let readback = Buffer::new(
+        &allocator,
+        &BufferDesc {
+            name: "readback",
+            size: 64,
+            usage: vk::BufferUsageFlags::TRANSFER_DST,
+            memory: MemoryUsage::Readback,
+            lifetime: Lifetime::General,
+            priority: None,
+        },
+    )
+    .unwrap();
+
+    let mut pool = CommandPool::new(&timeline, "clear").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let attachment = [vk::RenderingAttachmentInfo::default()
+        .image_view(target.raw())
+        .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .clear_value(vk::ClearValue {
+            color: vk::ClearColorValue {
+                float32: [1.0, 0.0, 0.0, 1.0],
+            },
+        })];
+    let info = vk::RenderingInfo::default()
+        .render_area(vk::Rect2D::default().extent(vk::Extent2D {
+            width: 4,
+            height: 4,
+        }))
+        .layer_count(1)
+        .color_attachments(&attachment);
+    let range = full_range(&image);
+    let region = vk::BufferImageCopy::default()
+        .image_subresource(
+            vk::ImageSubresourceLayers::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .layer_count(1),
+        )
+        .image_extent(extent(4, 4, 1));
+    // SAFETY: the barriers move the image through each layout in order, and
+    // the view is retained for the rendering below.
+    unsafe {
+        recorder
+            .image_barrier_on(
+                &image,
+                range,
+                &[],
+                &[Access::ColorAttachmentWrite],
+                Contents::Discard,
+            )
+            .unwrap();
+        recorder.retain(target.clone());
+        recorder.begin_rendering(&info);
+        recorder.end_rendering();
+        recorder
+            .image_barrier_on(
+                &image,
+                range,
+                &[Access::ColorAttachmentWrite],
+                &[Access::TransferRead],
+                Contents::Keep,
+            )
+            .unwrap();
+        recorder
+            .copy_image_to_buffer(
+                &image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                &readback,
+                &[region],
+            )
+            .unwrap();
+        recorder
+            .buffer_barrier(&readback, &[Access::TransferWrite], &[Access::HostRead])
+            .unwrap();
+    }
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores; the list is synchronized above.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    let mut pixels = [0_u8; 64];
+    readback.map().unwrap().read(0, &mut pixels).unwrap();
+    assert!(
+        pixels.chunks(4).all(|pixel| pixel == [255, 0, 0, 255]),
+        "{pixels:?}"
+    );
+    drop((readback, target, image, pool, timeline, allocator));
+    test.finish();
+}
+
+fn extent(width: u32, height: u32, depth: u32) -> vk::Extent3D {
+    vk::Extent3D {
+        width,
+        height,
+        depth,
+    }
+}

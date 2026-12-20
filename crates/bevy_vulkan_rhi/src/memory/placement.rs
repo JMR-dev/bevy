@@ -13,13 +13,16 @@ pub enum MemoryUsage {
     Upload,
     /// The GPU writes it and the CPU reads it.
     Readback,
+    /// Only the GPU touches it, and only within a render pass, as for
+    /// transient attachments; memory may be committed lazily.
+    LazilyAllocated,
 }
 
 impl MemoryUsage {
     /// Flags a memory type must have.
     pub fn required_flags(self) -> vk::MemoryPropertyFlags {
         match self {
-            Self::DeviceLocal => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Self::DeviceLocal | Self::LazilyAllocated => vk::MemoryPropertyFlags::DEVICE_LOCAL,
             Self::Upload | Self::Readback => vk::MemoryPropertyFlags::HOST_VISIBLE,
         }
     }
@@ -28,6 +31,9 @@ impl MemoryUsage {
     pub fn preferred_flags(self) -> vk::MemoryPropertyFlags {
         match self {
             Self::DeviceLocal => vk::MemoryPropertyFlags::DEVICE_LOCAL,
+            Self::LazilyAllocated => {
+                vk::MemoryPropertyFlags::DEVICE_LOCAL | vk::MemoryPropertyFlags::LAZILY_ALLOCATED
+            }
             Self::Upload => {
                 vk::MemoryPropertyFlags::HOST_VISIBLE
                     | vk::MemoryPropertyFlags::HOST_COHERENT
@@ -41,12 +47,12 @@ impl MemoryUsage {
 
     /// Whether the CPU maps this memory.
     pub fn is_host_visible(self) -> bool {
-        self != Self::DeviceLocal
+        matches!(self, Self::Upload | Self::Readback)
     }
 
     pub(super) fn location(self) -> MemoryLocation {
         match self {
-            Self::DeviceLocal => MemoryLocation::GpuOnly,
+            Self::DeviceLocal | Self::LazilyAllocated => MemoryLocation::GpuOnly,
             Self::Upload => MemoryLocation::CpuToGpu,
             Self::Readback => MemoryLocation::GpuToCpu,
         }
@@ -97,6 +103,11 @@ pub enum Placement {
 /// Decides where an allocation goes. Priority applies only to dedicated
 /// allocations, since a suballocation shares its block's priority.
 pub fn choose_placement(input: &PlacementInput) -> Placement {
+    // gpu-allocator never picks lazily allocated memory types.
+    if input.usage == MemoryUsage::LazilyAllocated {
+        let priority = input.priority.filter(|_| input.priority_enabled);
+        return Placement::RawDedicated { priority };
+    }
     let dedicated = input.dedicated.requires
         || input.dedicated.prefers
         || input.size >= input.dedicated_threshold;
@@ -239,6 +250,30 @@ mod tests {
         for (required, preferred) in [(DL, DL), (HV, HV | CACHED), (HV | HC, HV | HC)] {
             assert_eq!(find_memory_type(1, required, preferred, &types), Some(0));
         }
+    }
+
+    #[test]
+    fn lazily_allocated_memory_takes_the_raw_path_and_prefers_lazy_types() {
+        let mut lazy = input(4096);
+        lazy.usage = MemoryUsage::LazilyAllocated;
+        assert_eq!(
+            choose_placement(&lazy),
+            Placement::RawDedicated { priority: None }
+        );
+        let lazy_flags = vk::MemoryPropertyFlags::LAZILY_ALLOCATED;
+        assert_eq!(MemoryUsage::LazilyAllocated.required_flags(), DL);
+        assert_eq!(
+            MemoryUsage::LazilyAllocated.preferred_flags(),
+            DL | lazy_flags
+        );
+        assert!(!MemoryUsage::LazilyAllocated.is_host_visible());
+        // Neither GPU here has a lazily allocated type, so plain device-local
+        // memory serves.
+        let types = nvidia_types();
+        assert_eq!(
+            find_memory_type(u32::MAX, DL, DL | lazy_flags, &types),
+            Some(1)
+        );
     }
 
     #[test]

@@ -1,0 +1,114 @@
+//! Image views, which keep their image alive.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{full_range, Image};
+use crate::error::{VkResultExt, VulkanError};
+
+/// How to create an [`ImageView`].
+#[derive(Clone, Copy, Debug)]
+pub struct ImageViewDesc<'a> {
+    /// Debug name, for tools and validation messages.
+    pub name: &'a str,
+    /// 1D, 2D, 3D, cube, or an array of these.
+    pub view_type: vk::ImageViewType,
+    /// Format to view the texels as; the image's unless it is `MUTABLE_FORMAT`.
+    pub format: vk::Format,
+    /// Swizzle applied when reading.
+    pub components: vk::ComponentMapping,
+    /// Mip levels, layers and aspects the view covers.
+    pub range: vk::ImageSubresourceRange,
+    /// A subset of the image's usage the view is limited to.
+    pub usage: Option<vk::ImageUsageFlags>,
+}
+
+impl ImageViewDesc<'static> {
+    /// A view of every mip level, layer and aspect of `image`, in its format.
+    pub fn whole(image: &Image, view_type: vk::ImageViewType) -> Self {
+        Self {
+            name: "view",
+            view_type,
+            format: image.format(),
+            components: vk::ComponentMapping::default(),
+            range: full_range(image),
+            usage: None,
+        }
+    }
+}
+
+/// A view of an image, holding the image alive.
+#[derive(Debug)]
+pub struct ImageView {
+    raw: vk::ImageView,
+    view_type: vk::ImageViewType,
+    format: vk::Format,
+    range: vk::ImageSubresourceRange,
+    image: Arc<Image>,
+}
+
+impl ImageView {
+    /// Creates a view of `image`.
+    pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        let device = image.memory().device();
+        let mut usage = vk::ImageViewUsageCreateInfo::default();
+        let mut info = vk::ImageViewCreateInfo::default()
+            .image(image.raw())
+            .view_type(desc.view_type)
+            .format(desc.format)
+            .components(desc.components)
+            .subresource_range(desc.range);
+        if let Some(flags) = desc.usage {
+            usage = usage.usage(flags);
+            info = info.push_next(&mut usage);
+        }
+        // SAFETY: the image is alive and belongs to this device.
+        let raw =
+            unsafe { device.raw().create_image_view(&info, None) }.during("vkCreateImageView")?;
+        let view = Arc::new(Self {
+            raw,
+            view_type: desc.view_type,
+            format: desc.format,
+            range: desc.range,
+            image: image.clone(),
+        });
+        // SAFETY: the view belongs to this device.
+        unsafe { device.set_object_name(raw, desc.name) }?;
+        Ok(view)
+    }
+
+    /// The `VkImageView`.
+    pub fn raw(&self) -> vk::ImageView {
+        self.raw
+    }
+
+    /// The viewed image.
+    pub fn image(&self) -> &Arc<Image> {
+        &self.image
+    }
+
+    /// The view type.
+    pub fn view_type(&self) -> vk::ImageViewType {
+        self.view_type
+    }
+
+    /// The format the view reads texels as.
+    pub fn format(&self) -> vk::Format {
+        self.format
+    }
+
+    /// The subresources the view covers.
+    pub fn range(&self) -> vk::ImageSubresourceRange {
+        self.range
+    }
+}
+
+impl Drop for ImageView {
+    fn drop(&mut self) {
+        let device = self.image.memory().device();
+        // SAFETY: the last `Arc` is gone, so no list or descriptor uses the
+        // view; the image outlives it through the field.
+        unsafe { device.raw().destroy_image_view(self.raw, None) };
+    }
+}
