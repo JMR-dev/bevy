@@ -12,8 +12,8 @@ publish = false
 [dependencies]
 ash = "0.38"
 ash-window = "0.13"
-raw-window-handle = "0.6"
-thiserror = { version = "2", default-features = false }
+raw-window-handle = { version = "0.6", features = ["std"] }
+thiserror = { version = "2", default-features = false, features = ["std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [lints]
