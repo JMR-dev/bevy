@@ -3,7 +3,7 @@
 use alloc::sync::Arc;
 
 use ash::vk;
-use bevy_log::{error, info};
+use tracing::{error, info};
 
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};

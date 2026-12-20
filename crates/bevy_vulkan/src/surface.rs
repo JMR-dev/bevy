@@ -1,21 +1,25 @@
 //! Window surfaces and the queries the swapchain needs from them.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
+use core::any::Any;
 
 use ash::vk;
-use bevy_log::info;
-use bevy_window::RawHandleWrapper;
-use raw_window_handle::RawWindowHandle;
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use tracing::info;
 
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
+
+/// Whatever keeps a window's native handles valid, such as a shared window object.
+pub type WindowOwner = Box<dyn Any + Send + Sync>;
 
 /// A `VkSurfaceKHR` for one window.
 pub struct WindowSurface {
     pub(crate) instance: Arc<InstanceShared>,
     pub(crate) surface: vk::SurfaceKHR,
     /// Keeps the underlying window alive until the surface is destroyed.
-    _window: RawHandleWrapper,
+    _window: WindowOwner,
 }
 
 /// What the surface supports on a given device, queried fresh before each swapchain build.
@@ -29,23 +33,29 @@ pub struct SurfaceSupport {
 }
 
 impl WindowSurface {
-    /// Creates a surface for the window behind `window`.
-    pub fn new(
+    /// Creates a surface for the window behind `window_handle`.
+    ///
+    /// # Safety
+    /// `display_handle` and `window_handle` must refer to a live window that stays
+    /// valid for as long as `owner` is alive, and the instance must have been created
+    /// with the surface extensions for `display_handle`.
+    pub unsafe fn new(
         instance: &Arc<InstanceShared>,
-        window: &RawHandleWrapper,
+        display_handle: RawDisplayHandle,
+        window_handle: RawWindowHandle,
+        owner: WindowOwner,
     ) -> Result<Self, VulkanError> {
-        let window_handle = window.get_window_handle();
         info!(
             "Creating Vulkan surface for a {} window",
             window_system_name(&window_handle)
         );
-        // SAFETY: the handles come from a live window that `window` keeps alive, and
-        // the instance was created with the surface extensions for this display.
+        // SAFETY: the caller guarantees the handles are live while `owner` lives, and
+        // `owner` is stored in the surface; the instance has the surface extensions.
         let surface = unsafe {
             ash_window::create_surface(
                 &instance.entry,
                 &instance.instance,
-                window.get_display_handle(),
+                display_handle,
                 window_handle,
                 None,
             )
@@ -54,7 +64,7 @@ impl WindowSurface {
         Ok(Self {
             instance: instance.clone(),
             surface,
-            _window: window.clone(),
+            _window: owner,
         })
     }
 

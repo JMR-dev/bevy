@@ -21,6 +21,7 @@ pub mod frame;
 pub mod instance;
 pub mod pipeline;
 pub mod render;
+pub mod resources;
 pub mod shader;
 pub mod shader_translation;
 #[cfg(test)]
@@ -44,8 +45,9 @@ use bevy_shader::{load_shader_library, Shader, ShaderLoader};
 use bevy_window::{DisplayHandleResource, Window};
 use raw_window_handle::HasDisplayHandle;
 
-use crate::instance::{InstanceShared, VulkanInstance};
+use crate::instance::InstanceShared;
 use crate::render::{FrameTimer, TriangleShaderId};
+use crate::resources::VulkanInstance;
 use crate::surface_config::{parse_present_mode, PRESENT_MODE_ENV};
 use crate::window::RequestedPresentMode;
 

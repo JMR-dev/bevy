@@ -1,5 +1,6 @@
 //! Per-window Vulkan state in the sub-app: surface, swapchain, frame sync and pipeline.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 
 use ash::vk;
@@ -7,13 +8,14 @@ use bevy_ecs::prelude::*;
 use bevy_log::{error, info};
 use bevy_window::RawHandleWrapper;
 
-use crate::device::{DeviceShared, VulkanDevice};
-use crate::error::{VkResultExt, VulkanError};
+use crate::device::DeviceShared;
+use crate::error::VulkanError;
 use crate::frame::FrameSync;
-use crate::instance::{InstanceShared, VulkanInstance};
+use crate::instance::InstanceShared;
 use crate::pipeline::TrianglePipeline;
+use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
-use crate::surface::WindowSurface;
+use crate::surface::{WindowOwner, WindowSurface};
 use crate::surface_config::surface_extent_changed;
 use crate::swapchain::Swapchain;
 
@@ -89,10 +91,22 @@ fn create_window_state(
     commands: &mut Commands,
     handle: &RawHandleWrapper,
 ) -> Result<VulkanWindowState, VulkanError> {
-    let surface = Arc::new(WindowSurface::new(instance, handle)?);
+    let owner: WindowOwner = Box::new(handle.clone());
+    // SAFETY: `handle` comes from a live Bevy window, and the cloned `RawHandleWrapper`
+    // stored as the owner keeps that window alive; the instance was created for the
+    // app's display.
+    let surface = unsafe {
+        WindowSurface::new(
+            instance,
+            handle.get_display_handle(),
+            handle.get_window_handle(),
+            owner,
+        )
+    }?;
+    let surface = Arc::new(surface);
     let device = match device {
         Some(device) => {
-            ensure_can_present(device, &surface)?;
+            device.ensure_can_present_to(&surface)?;
             device.clone()
         }
         None => {
@@ -111,30 +125,6 @@ fn create_window_state(
         rebuild_reason: Some("new window"),
         surface,
     })
-}
-
-/// A second window may sit on a display the already-open device cannot present to.
-fn ensure_can_present(device: &DeviceShared, surface: &WindowSurface) -> Result<(), VulkanError> {
-    // SAFETY: the surface and the device's physical device share one instance.
-    let supported = unsafe {
-        device
-            .instance
-            .surface_fn
-            .get_physical_device_surface_support(
-                device.physical_device,
-                device.queue_family,
-                surface.surface,
-            )
-    }
-    .during("vkGetPhysicalDeviceSurfaceSupportKHR")?;
-    if supported {
-        Ok(())
-    } else {
-        Err(VulkanError::Call {
-            call: "vkGetPhysicalDeviceSurfaceSupportKHR (unsupported)",
-            result: vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
-        })
-    }
 }
 
 /// Builds or rebuilds swapchains for windows that are new, resized or out of date.

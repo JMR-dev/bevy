@@ -5,9 +5,8 @@ use core::ffi::{c_void, CStr};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use ash::vk;
-use bevy_ecs::resource::Resource;
-use bevy_log::{debug, error, info, trace, warn};
 use raw_window_handle::RawDisplayHandle;
+use tracing::{debug, error, info, trace, warn};
 
 use crate::error::{VkResultExt, VulkanError};
 
@@ -31,10 +30,6 @@ pub struct InstanceShared {
     pub(crate) surface_fn: ash::khr::surface::Instance,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
 }
-
-/// The instance, shared with the Vulkan sub-app's systems.
-#[derive(Resource, Clone)]
-pub struct VulkanInstance(pub Arc<InstanceShared>);
 
 /// Which debugging aids the instance turns on.
 struct DebugSetup {

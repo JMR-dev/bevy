@@ -3,12 +3,12 @@
 use alloc::sync::Arc;
 
 use ash::vk;
-use bevy_ecs::resource::Resource;
-use bevy_log::{error, info};
+use tracing::{error, info};
 
 use crate::device_selection::{select_physical_device, DeviceCandidate, SelectedDevice};
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
+use crate::surface::WindowSurface;
 
 /// Environment variable holding a lowercase substring of the device name to prefer.
 pub const ADAPTER_NAME_ENV: &str = "BEVY_VULKAN_ADAPTER_NAME";
@@ -24,10 +24,6 @@ pub struct DeviceShared {
     /// Device name, for logs.
     pub name: String,
 }
-
-/// The device, shared with the Vulkan sub-app's systems.
-#[derive(Resource, Clone)]
-pub struct VulkanDevice(pub Arc<DeviceShared>);
 
 impl DeviceShared {
     /// Picks a physical device that can present to `surface` (or any device when `None`) and opens it.
@@ -65,6 +61,32 @@ impl DeviceShared {
             swapchain_fn,
             name,
         }))
+    }
+}
+
+impl DeviceShared {
+    /// Fails when this device's queue can't present to `surface`, as can happen for a
+    /// second window on another display.
+    pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
+        // SAFETY: the surface and this device's physical device share one instance.
+        let supported = unsafe {
+            self.instance
+                .surface_fn
+                .get_physical_device_surface_support(
+                    self.physical_device,
+                    self.queue_family,
+                    surface.surface,
+                )
+        }
+        .during("vkGetPhysicalDeviceSurfaceSupportKHR")?;
+        if supported {
+            Ok(())
+        } else {
+            Err(VulkanError::Call {
+                call: "vkGetPhysicalDeviceSurfaceSupportKHR (unsupported)",
+                result: vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
+            })
+        }
     }
 }
 

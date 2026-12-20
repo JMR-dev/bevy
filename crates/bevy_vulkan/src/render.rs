@@ -8,9 +8,10 @@ use bevy_log::{debug, error, info};
 use bevy_shader::{Shader, ShaderCacheError};
 
 use crate::commands::{record_frame, submit_frame, FrameTarget};
-use crate::device::{DeviceShared, VulkanDevice};
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::pipeline::TrianglePipeline;
+use crate::resources::VulkanDevice;
 use crate::shader::VulkanShaderCache;
 use crate::swapchain::Acquire;
 use crate::timing::FrameTimeStats;
