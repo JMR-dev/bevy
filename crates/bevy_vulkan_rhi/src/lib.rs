@@ -1,0 +1,30 @@
+#![doc(
+    html_logo_url = "https://bevy.org/assets/icon.png",
+    html_favicon_url = "https://bevy.org/assets/icon.png"
+)]
+
+//! Experimental Vulkan rendering hardware interface for Bevy, built on [`ash`].
+//!
+//! This crate has no ECS or other Bevy dependencies: it owns Vulkan objects and
+//! wraps Vulkan calls. `bevy_vulkan` builds the Bevy plugin on top of it.
+//!
+//! Modules that call Vulkan allow `unsafe` code individually; the pure decision
+//! modules don't, so the compiler keeps them free of it.
+
+extern crate alloc;
+
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod device;
+pub mod device_selection;
+pub mod error;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod frame;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod instance;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod surface;
+pub mod surface_config;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod swapchain;
+
+pub use instance::validation_error_count;

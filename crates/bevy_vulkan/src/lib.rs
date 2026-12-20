@@ -13,12 +13,7 @@
 extern crate alloc;
 
 pub mod commands;
-pub mod device;
-pub mod device_selection;
-pub mod error;
 pub mod extract;
-pub mod frame;
-pub mod instance;
 pub mod pipeline;
 pub mod render;
 pub mod resources;
@@ -26,13 +21,11 @@ pub mod shader;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;
-pub mod surface;
-pub mod surface_config;
-pub mod swapchain;
 pub mod timing;
 pub mod window;
 
-pub use instance::validation_error_count;
+pub use bevy_vulkan_rhi as rhi;
+pub use bevy_vulkan_rhi::validation_error_count;
 
 use bevy_app::{App, AppLabel, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetApp, Assets, Handle};
@@ -45,11 +38,11 @@ use bevy_shader::{load_shader_library, Shader, ShaderLoader};
 use bevy_window::{DisplayHandleResource, Window};
 use raw_window_handle::HasDisplayHandle;
 
-use crate::instance::InstanceShared;
 use crate::render::{FrameTimer, TriangleShaderId};
 use crate::resources::VulkanInstance;
-use crate::surface_config::{parse_present_mode, PRESENT_MODE_ENV};
 use crate::window::RequestedPresentMode;
+use bevy_vulkan_rhi::instance::InstanceShared;
+use bevy_vulkan_rhi::surface_config::{parse_present_mode, PRESENT_MODE_ENV};
 
 /// Label for the Vulkan rendering sub-app.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, AppLabel, Default)]

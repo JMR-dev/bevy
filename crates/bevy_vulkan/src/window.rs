@@ -8,16 +8,16 @@ use bevy_ecs::prelude::*;
 use bevy_log::{error, info};
 use bevy_window::RawHandleWrapper;
 
-use crate::device::DeviceShared;
-use crate::error::VulkanError;
-use crate::frame::FrameSync;
-use crate::instance::InstanceShared;
 use crate::pipeline::TrianglePipeline;
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
-use crate::surface::{WindowOwner, WindowSurface};
-use crate::surface_config::surface_extent_changed;
-use crate::swapchain::Swapchain;
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::error::VulkanError;
+use bevy_vulkan_rhi::frame::FrameSync;
+use bevy_vulkan_rhi::instance::InstanceShared;
+use bevy_vulkan_rhi::surface::{WindowOwner, WindowSurface};
+use bevy_vulkan_rhi::surface_config::surface_extent_changed;
+use bevy_vulkan_rhi::swapchain::Swapchain;
 
 /// Rebuild reason while the surface has no area (minimized on X11).
 const ZERO_AREA: &str = "surface has no area";
@@ -35,7 +35,7 @@ pub struct ExtractedVulkanWindow {
 #[derive(Component)]
 pub struct VulkanWindowFailed;
 
-/// Present mode requested through [`PRESENT_MODE_ENV`](crate::surface_config::PRESENT_MODE_ENV).
+/// Present mode requested through [`PRESENT_MODE_ENV`](bevy_vulkan_rhi::surface_config::PRESENT_MODE_ENV).
 #[derive(Resource, Clone, Copy, Default)]
 pub struct RequestedPresentMode(pub Option<vk::PresentModeKHR>);
 

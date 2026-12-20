@@ -6,10 +6,10 @@
 use ash::vk;
 use bevy_shader::{ShaderCacheSource, ValidateShader};
 
-use crate::device::DeviceShared;
-use crate::instance::{validation_error_count, InstanceShared};
 use crate::pipeline::TrianglePipeline;
 use crate::shader::load_module;
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::instance::{validation_error_count, InstanceShared};
 
 const TRIANGLE_WGSL: &str = r#"
     @vertex

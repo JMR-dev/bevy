@@ -8,14 +8,14 @@ use bevy_log::{debug, error, info};
 use bevy_shader::{Shader, ShaderCacheError};
 
 use crate::commands::{record_frame, submit_frame, FrameTarget};
-use crate::device::DeviceShared;
-use crate::error::VulkanError;
 use crate::pipeline::TrianglePipeline;
 use crate::resources::VulkanDevice;
 use crate::shader::VulkanShaderCache;
-use crate::swapchain::Acquire;
 use crate::timing::FrameTimeStats;
 use crate::window::VulkanWindowState;
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::error::VulkanError;
+use bevy_vulkan_rhi::swapchain::Acquire;
 
 /// The `ShaderCache` pipeline id used for the triangle.
 const TRIANGLE_PIPELINE_ID: usize = 0;

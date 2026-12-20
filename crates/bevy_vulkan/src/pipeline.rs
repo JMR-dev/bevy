@@ -5,8 +5,8 @@ use alloc::sync::Arc;
 use ash::vk;
 use bevy_log::error;
 
-use crate::device::DeviceShared;
-use crate::error::{VkResultExt, VulkanError};
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 
 /// A graphics pipeline with no vertex buffers or bindings, drawing into one color attachment.
 pub struct TrianglePipeline {

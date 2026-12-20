@@ -19,13 +19,12 @@ bevy_log = { path = "../bevy_log", version = "0.20.0-dev" }
 bevy_platform = { path = "../bevy_platform", version = "0.20.0-dev" }
 bevy_shader = { path = "../bevy_shader", version = "0.20.0-dev" }
 bevy_window = { path = "../bevy_window", version = "0.20.0-dev" }
+bevy_vulkan_rhi = { path = "../bevy_vulkan_rhi", version = "0.20.0-dev" }
 
 # other
 ash = "0.38"
-ash-window = "0.13"
 naga = { version = "31", features = ["wgsl-in", "spv-out"] }
 raw-window-handle = "0.6"
-tracing = { version = "0.1", default-features = false, features = ["std"] }
 thiserror = { version = "2", default-features = false }
 
 [dev-dependencies]

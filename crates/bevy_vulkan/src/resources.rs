@@ -4,8 +4,8 @@ use alloc::sync::Arc;
 
 use bevy_ecs::resource::Resource;
 
-use crate::device::DeviceShared;
-use crate::instance::InstanceShared;
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::instance::InstanceShared;
 
 /// The instance, shared with the Vulkan sub-app's systems.
 #[derive(Resource, Clone)]

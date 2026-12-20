@@ -27,7 +27,8 @@ pub enum VulkanError {
 }
 
 /// Attaches the name of the failing Vulkan call to a raw result.
-pub(crate) trait VkResultExt<T> {
+pub trait VkResultExt<T> {
+    /// Converts a Vulkan error code into a [`VulkanError::Call`] naming `call`.
     fn during(self, call: &'static str) -> Result<T, VulkanError>;
 }
 

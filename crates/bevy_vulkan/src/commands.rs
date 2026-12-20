@@ -2,10 +2,10 @@
 
 use ash::vk;
 
-use crate::device::DeviceShared;
-use crate::error::{VkResultExt, VulkanError};
-use crate::frame::{FrameSlot, FrameTicket};
-use crate::swapchain::{color_subresource_range, AcquiredImage};
+use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
+use bevy_vulkan_rhi::frame::{FrameSlot, FrameTicket};
+use bevy_vulkan_rhi::swapchain::{color_subresource_range, AcquiredImage};
 
 /// Background color behind the triangle.
 pub const CLEAR_COLOR: [f32; 4] = [0.05, 0.05, 0.08, 1.0];

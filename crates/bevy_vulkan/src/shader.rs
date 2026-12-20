@@ -9,8 +9,8 @@ use bevy_ecs::resource::Resource;
 use bevy_log::info;
 use bevy_shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ValidateShader};
 
-use crate::device::DeviceShared;
 use crate::shader_translation::{spirv_bytes_to_words, wgsl_to_spirv};
+use bevy_vulkan_rhi::device::DeviceShared;
 
 /// A compiled shader module that destroys itself when dropped.
 pub struct VulkanShaderModule {
