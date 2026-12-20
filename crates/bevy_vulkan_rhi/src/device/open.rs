@@ -8,7 +8,9 @@ use ash::vk;
 use tracing::info;
 
 use super::extension_fns::ExtensionFns;
+use super::maintain::TimelineRegistry;
 use super::queue::Queue;
+use super::workarounds::Workarounds;
 use super::DeviceShared;
 use crate::capabilities::query::{query_device_support, DeviceSupport};
 use crate::capabilities::raw_features::RawFeatureChain;
@@ -166,6 +168,8 @@ fn open(
         extension_fns,
         enabled: validated,
         support,
+        workarounds: Workarounds::for_vendor(vendor_id(instance, physical_device)),
+        timelines: TimelineRegistry::default(),
         name,
     }))
 }
@@ -236,4 +240,9 @@ fn log_device_order(candidates: &[DeviceCandidate]) {
             vk::api_version_patch(candidate.api_version),
         );
     }
+}
+
+fn vendor_id(instance: &InstanceShared, physical: vk::PhysicalDevice) -> u32 {
+    // SAFETY: `physical` came from this instance's enumeration.
+    unsafe { instance.instance.get_physical_device_properties(physical) }.vendor_id
 }

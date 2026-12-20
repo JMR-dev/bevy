@@ -1,0 +1,55 @@
+//! Recording command buffers, submitting them on a queue's timeline, and
+//! keeping their resources alive until the GPU is done with them.
+
+#![expect(
+    unsafe_code,
+    reason = "records, submits and waits through Vulkan calls"
+)]
+
+mod pool;
+mod recorder;
+#[cfg(test)]
+mod tests;
+mod timeline;
+
+pub use self::pool::CommandPool;
+pub use self::recorder::{CommandList, CommandRecorder};
+pub use self::timeline::{QueueTimeline, Submission};
+use crate::barrier::BarrierError;
+use crate::queue_selection::QueueRole;
+
+/// Recording and submission failures that aren't a failed Vulkan call.
+#[derive(Debug, thiserror::Error)]
+pub enum CommandError {
+    /// The device has no queue for the role; the request didn't ask for it.
+    #[error("the device has no {0:?} queue")]
+    NoQueueForRole(QueueRole),
+    /// Another `QueueTimeline` already submits to this queue.
+    #[error("another timeline already owns this queue")]
+    TimelineTaken,
+    /// Command lists from the pool are still recorded or in flight.
+    #[error("command lists from this pool are still in use")]
+    PoolBusy,
+    /// A list or submission belongs to another timeline.
+    #[error("the command list or submission belongs to another queue timeline")]
+    WrongTimeline,
+    /// A buffer lacks the usage a command needs.
+    #[error("the buffer was not created with {0}")]
+    MissingUsage(&'static str),
+    /// A command reaches past the end of a buffer.
+    #[error("bytes {offset}..{offset}+{size} are outside a {buffer_size}-byte buffer")]
+    OutOfRange {
+        /// Start of the range.
+        offset: u64,
+        /// Length of the range.
+        size: u64,
+        /// Size of the buffer.
+        buffer_size: u64,
+    },
+    /// An offset or size breaks an alignment rule.
+    #[error("misaligned: {0}")]
+    Misaligned(&'static str),
+    /// The accesses don't form a barrier.
+    #[error(transparent)]
+    Barrier(#[from] BarrierError),
+}

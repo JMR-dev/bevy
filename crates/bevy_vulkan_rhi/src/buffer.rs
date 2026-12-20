@@ -2,15 +2,25 @@
 
 #![expect(unsafe_code, reason = "creates, binds and destroys Vulkan buffers")]
 
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
+use crate::commands::{QueueTimeline, Submission};
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
     AllocationRequest, DedicatedRequirements, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
     MemoryError, MemoryUsage,
 };
+
+/// One submission that uses a buffer.
+#[derive(Debug)]
+struct GpuUse {
+    timeline: Weak<QueueTimeline>,
+    submission: Submission,
+}
 
 /// How to create a [`Buffer`].
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +47,9 @@ pub struct Buffer {
     size: u64,
     usage: vk::BufferUsageFlags,
     memory: MemoryBlock,
+    /// Submissions that use the buffer, possibly unfinished; host access waits
+    /// for all of them.
+    gpu_uses: Mutex<Vec<GpuUse>>,
 }
 
 impl Buffer {
@@ -58,6 +71,7 @@ impl Buffer {
                 size: desc.size,
                 usage: desc.usage,
                 memory,
+                gpu_uses: Mutex::new(Vec::new()),
             })),
             Err(error) => {
                 // SAFETY: the buffer was never used; any memory was freed on the way out.
@@ -89,7 +103,47 @@ impl Buffer {
 
     /// Maps the buffer's memory for host access.
     pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
+        if self.in_use_by_gpu()? {
+            return Err(MemoryError::InUseByGpu.into());
+        }
         self.memory.map()
+    }
+
+    /// Records that `submission` on `timeline` uses the buffer.
+    pub(crate) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+        let mut uses = self.lock_gpu_uses();
+        uses.retain(|used| !used.timeline.ptr_eq(&Arc::downgrade(timeline)));
+        uses.push(GpuUse {
+            timeline: Arc::downgrade(timeline),
+            submission,
+        });
+    }
+
+    /// Whether a submission that uses the buffer may still be running.
+    /// Forgets the ones that finished.
+    fn in_use_by_gpu(&self) -> Result<bool, VulkanError> {
+        let mut uses = self.lock_gpu_uses();
+        let mut index = 0;
+        while index < uses.len() {
+            // A timeline waits for its submissions when dropped, so a gone
+            // timeline has nothing running.
+            let running = match uses[index].timeline.upgrade() {
+                Some(timeline) => !timeline.is_complete(uses[index].submission)?,
+                None => false,
+            };
+            if running {
+                index += 1;
+            } else {
+                uses.swap_remove(index);
+            }
+        }
+        Ok(!uses.is_empty())
+    }
+
+    fn lock_gpu_uses(&self) -> MutexGuard<'_, Vec<GpuUse>> {
+        // Entries are pushed and removed whole, so a poisoned lock still holds
+        // a usable list.
+        self.gpu_uses.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The buffer's GPU address. Getting it is safe; what reads through it on

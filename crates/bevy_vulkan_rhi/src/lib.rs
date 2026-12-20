@@ -16,6 +16,7 @@ extern crate alloc;
 pub mod barrier;
 pub mod buffer;
 pub mod capabilities;
+pub mod commands;
 pub mod debug_names;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod device;

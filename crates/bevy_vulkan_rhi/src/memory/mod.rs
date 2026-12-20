@@ -11,6 +11,7 @@ mod budget;
 mod mapping;
 mod placement;
 mod raw;
+mod retry;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -95,6 +96,9 @@ pub enum MemoryError {
     /// The resource lacks a usage flag the call needs.
     #[error("the resource was not created with {0}")]
     MissingUsage(&'static str),
+    /// A submission that uses the memory hasn't finished.
+    #[error("a submission that uses the memory has not finished")]
+    InUseByGpu,
 }
 
 /// What to allocate memory for.
@@ -168,8 +172,22 @@ impl MemoryAllocator {
         &self.device
     }
 
-    /// Allocates memory where [`choose_placement`] puts it.
+    /// Allocates memory where [`choose_placement`] puts it. When memory runs
+    /// out, releases finished submissions on every queue timeline and tries
+    /// once more.
     pub(crate) fn allocate(
+        self: &Arc<Self>,
+        request: &AllocationRequest<'_>,
+    ) -> Result<MemoryBlock, VulkanError> {
+        retry::retry_after_release(
+            || self.allocate_once(request),
+            || self.device.maintain(usize::MAX),
+        )
+    }
+
+    /// One allocation attempt. The allocator lock lasts one statement, so
+    /// releasing memory after a failure can take it again.
+    fn allocate_once(
         self: &Arc<Self>,
         request: &AllocationRequest<'_>,
     ) -> Result<MemoryBlock, VulkanError> {

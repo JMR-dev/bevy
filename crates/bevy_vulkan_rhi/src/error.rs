@@ -3,6 +3,7 @@
 use ash::vk;
 
 use crate::capabilities::resolver::ResolveError;
+use crate::commands::CommandError;
 use crate::device_selection::DeviceSelectionError;
 use crate::memory::MemoryError;
 
@@ -26,6 +27,9 @@ pub enum VulkanError {
     /// The instance extensions could not be resolved.
     #[error("instance extensions: {0}")]
     InstanceExtensions(#[from] ResolveError),
+    /// Recording or submitting commands failed.
+    #[error(transparent)]
+    Command(#[from] CommandError),
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),

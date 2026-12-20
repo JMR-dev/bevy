@@ -1,8 +1,10 @@
 //! The logical device: its queues, enabled extensions and features.
 
 mod extension_fns;
+mod maintain;
 mod open;
 mod queue;
+mod workarounds;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -15,6 +17,7 @@ use tracing::error;
 pub use self::extension_fns::ExtensionFns;
 pub use self::open::ADAPTER_NAME_ENV;
 pub use self::queue::Queue;
+pub use self::workarounds::{fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
 use crate::debug_names::with_c_name;
@@ -34,6 +37,9 @@ pub struct DeviceShared {
     pub(crate) extension_fns: ExtensionFns,
     enabled: ValidatedRequest,
     support: DeviceSupport,
+    workarounds: Workarounds,
+    /// Every queue timeline made for this device, for [`Self::maintain`].
+    timelines: maintain::TimelineRegistry,
     /// Device name, for logs.
     pub name: String,
 }

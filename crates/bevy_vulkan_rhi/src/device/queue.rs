@@ -1,5 +1,6 @@
 //! A device queue behind its own lock.
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
@@ -16,6 +17,8 @@ use crate::queue_selection::QueueSlot;
 pub struct Queue {
     slot: QueueSlot,
     raw: Mutex<vk::Queue>,
+    /// Whether a `QueueTimeline` owns submissions to this queue.
+    claimed: AtomicBool,
 }
 
 impl Queue {
@@ -23,7 +26,18 @@ impl Queue {
         Self {
             slot,
             raw: Mutex::new(raw),
+            claimed: AtomicBool::new(false),
         }
+    }
+
+    /// Claims the queue for one timeline; `false` when another has it.
+    pub(crate) fn claim(&self) -> bool {
+        !self.claimed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Gives up a claim made with [`Self::claim`].
+    pub(crate) fn release(&self) {
+        self.claimed.store(false, Ordering::Release);
     }
 
     /// The family and index this queue was created at.

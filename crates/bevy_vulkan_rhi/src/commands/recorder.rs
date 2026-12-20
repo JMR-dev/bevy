@@ -1,0 +1,310 @@
+//! Recording commands, and retaining every resource they use.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::marker::PhantomData;
+
+use ash::vk;
+
+use super::pool::PoolShared;
+use super::{CommandError, QueueTimeline, Submission};
+use crate::barrier::{image_masks, memory_masks, Access, Contents};
+use crate::buffer::Buffer;
+use crate::device::fill_ranges;
+use crate::error::{VkResultExt, VulkanError};
+
+/// Largest `vkCmdUpdateBuffer` payload the spec allows.
+const MAX_UPDATE_SIZE: usize = 65536;
+
+/// Records one command list. Commands whose correctness depends on barriers
+/// are `unsafe`; the barriers themselves are derived by [`crate::barrier`].
+#[derive(Debug)]
+pub struct CommandRecorder<'pool> {
+    raw: vk::CommandBuffer,
+    pool: Arc<PoolShared>,
+    buffers: Vec<Arc<Buffer>>,
+    retained: Vec<Arc<dyn Any + Send + Sync>>,
+    /// Ties the recorder to the pool's `&mut` borrow.
+    _pool: PhantomData<&'pool mut ()>,
+}
+
+/// A finished command list, ready to submit on its pool's timeline. It keeps
+/// its resources alive until the submission finishes and is maintained.
+#[derive(Debug)]
+pub struct CommandList {
+    raw: vk::CommandBuffer,
+    pool: Arc<PoolShared>,
+    buffers: Vec<Arc<Buffer>>,
+    _retained: Vec<Arc<dyn Any + Send + Sync>>,
+}
+
+impl CommandList {
+    pub(super) fn raw(&self) -> vk::CommandBuffer {
+        self.raw
+    }
+
+    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
+        self.pool.timeline_semaphore
+    }
+
+    pub(super) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+        for buffer in &self.buffers {
+            buffer.mark_in_flight(timeline, submission);
+        }
+    }
+}
+
+impl<'pool> CommandRecorder<'pool> {
+    pub(super) fn new(raw: vk::CommandBuffer, pool: &Arc<PoolShared>) -> Self {
+        Self {
+            raw,
+            pool: pool.clone(),
+            buffers: Vec::new(),
+            retained: Vec::new(),
+            _pool: PhantomData,
+        }
+    }
+
+    /// The command buffer, for commands this crate doesn't wrap yet. Retain
+    /// what they use with [`Self::retain`].
+    pub fn raw(&self) -> vk::CommandBuffer {
+        self.raw
+    }
+
+    /// Keeps `resource` alive until the list's submission finishes.
+    pub fn retain(&mut self, resource: Arc<dyn Any + Send + Sync>) {
+        self.retained.push(resource);
+    }
+
+    /// Ends recording.
+    pub fn finish(mut self) -> Result<CommandList, VulkanError> {
+        // SAFETY: the buffer is recording, on this thread.
+        unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
+        self.buffers.sort_by_key(Arc::as_ptr);
+        self.buffers.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        Ok(CommandList {
+            raw: self.raw,
+            pool: self.pool,
+            buffers: self.buffers,
+            _retained: self.retained,
+        })
+    }
+
+    /// Orders all memory accesses in `before` against those in `after`.
+    pub fn memory_barrier(
+        &mut self,
+        before: &[Access],
+        after: &[Access],
+    ) -> Result<(), VulkanError> {
+        let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
+            return Ok(());
+        };
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(masks.src_stage)
+            .src_access_mask(masks.src_access)
+            .dst_stage_mask(masks.dst_stage)
+            .dst_access_mask(masks.dst_access)];
+        let dependency = vk::DependencyInfo::default().memory_barriers(&barrier);
+        // SAFETY: a barrier only orders work; the buffer is recording.
+        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
+        Ok(())
+    }
+
+    /// Orders accesses to all of `buffer` in `before` against those in `after`.
+    pub fn buffer_barrier(
+        &mut self,
+        buffer: &Arc<Buffer>,
+        before: &[Access],
+        after: &[Access],
+    ) -> Result<(), VulkanError> {
+        let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
+            return Ok(());
+        };
+        let barrier = [vk::BufferMemoryBarrier2::default()
+            .src_stage_mask(masks.src_stage)
+            .src_access_mask(masks.src_access)
+            .dst_stage_mask(masks.dst_stage)
+            .dst_access_mask(masks.dst_access)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .buffer(buffer.raw())
+            .size(vk::WHOLE_SIZE)];
+        let dependency = vk::DependencyInfo::default().buffer_memory_barriers(&barrier);
+        // SAFETY: the buffer is retained below, so it outlives the list.
+        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
+        self.buffers.push(buffer.clone());
+        Ok(())
+    }
+
+    /// Orders accesses to `range` of `image`, changing its layout as needed.
+    ///
+    /// # Safety
+    /// `image` must belong to this device and outlive the list's submission,
+    /// and its current layout must be the one `before` implies.
+    pub unsafe fn image_barrier(
+        &mut self,
+        image: vk::Image,
+        range: vk::ImageSubresourceRange,
+        before: &[Access],
+        after: &[Access],
+        contents: Contents,
+    ) -> Result<(), VulkanError> {
+        let Some(masks) = image_masks(before, after, contents).map_err(CommandError::from)? else {
+            return Ok(());
+        };
+        let barrier = [vk::ImageMemoryBarrier2::default()
+            .src_stage_mask(masks.masks.src_stage)
+            .src_access_mask(masks.masks.src_access)
+            .dst_stage_mask(masks.masks.dst_stage)
+            .dst_access_mask(masks.masks.dst_access)
+            .old_layout(masks.old_layout)
+            .new_layout(masks.new_layout)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image)
+            .subresource_range(range)];
+        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barrier);
+        // SAFETY: the caller vouches for the image and its layout.
+        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
+        Ok(())
+    }
+
+    /// Copies `regions` from `src` to `dst`.
+    ///
+    /// # Safety
+    /// Barriers must order the copy against other accesses to both buffers,
+    /// and regions within one buffer must not overlap.
+    pub unsafe fn copy_buffer(
+        &mut self,
+        src: &Arc<Buffer>,
+        dst: &Arc<Buffer>,
+        regions: &[vk::BufferCopy],
+    ) -> Result<(), VulkanError> {
+        require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        for region in regions {
+            check_range(src, region.src_offset, region.size)?;
+            check_range(dst, region.dst_offset, region.size)?;
+        }
+        // SAFETY: usages and ranges were checked; the caller orders the copy.
+        unsafe {
+            self.device()
+                .cmd_copy_buffer(self.raw, src.raw(), dst.raw(), regions);
+        };
+        self.buffers.extend([src.clone(), dst.clone()]);
+        Ok(())
+    }
+
+    /// Fills `size` bytes of `dst` at `offset` with the 32-bit `data`.
+    ///
+    /// # Safety
+    /// Barriers must order the fill against other accesses to `dst`.
+    pub unsafe fn fill_buffer(
+        &mut self,
+        dst: &Arc<Buffer>,
+        offset: u64,
+        size: u64,
+        data: u32,
+    ) -> Result<(), VulkanError> {
+        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
+            return Err(
+                CommandError::Misaligned("fill offset and size must be multiples of 4").into(),
+            );
+        }
+        check_range(dst, offset, size)?;
+        let workarounds = self.pool.device.workarounds();
+        for (offset, size) in fill_ranges(workarounds, offset, size).into_iter().flatten() {
+            // SAFETY: as checked above; the caller orders the fill.
+            unsafe {
+                self.device()
+                    .cmd_fill_buffer(self.raw, dst.raw(), offset, size, data);
+            };
+        }
+        self.buffers.push(dst.clone());
+        Ok(())
+    }
+
+    /// Writes `data`, at most 65536 bytes, into `dst` at `offset`.
+    ///
+    /// # Safety
+    /// Barriers must order the update against other accesses to `dst`.
+    pub unsafe fn update_buffer(
+        &mut self,
+        dst: &Arc<Buffer>,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), VulkanError> {
+        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        if !offset.is_multiple_of(4)
+            || !data.len().is_multiple_of(4)
+            || data.len() > MAX_UPDATE_SIZE
+        {
+            return Err(CommandError::Misaligned(
+                "update offset and size must be multiples of 4, and size at most 65536",
+            )
+            .into());
+        }
+        check_range(dst, offset, data.len() as u64)?;
+        // SAFETY: as checked above; the data is copied into the command buffer.
+        unsafe {
+            self.device()
+                .cmd_update_buffer(self.raw, dst.raw(), offset, data);
+        };
+        self.buffers.push(dst.clone());
+        Ok(())
+    }
+
+    /// Begins dynamic rendering.
+    ///
+    /// # Safety
+    /// The attachments must belong to this device, be in the layouts named,
+    /// and outlive the list's submission; barriers must order their accesses.
+    pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
+        // SAFETY: the caller vouches for the attachments.
+        unsafe { self.device().cmd_begin_rendering(self.raw, info) };
+    }
+
+    /// Ends dynamic rendering.
+    ///
+    /// # Safety
+    /// Rendering must have begun in this list.
+    pub unsafe fn end_rendering(&mut self) {
+        // SAFETY: the caller guarantees rendering is active.
+        unsafe { self.device().cmd_end_rendering(self.raw) };
+    }
+
+    fn device(&self) -> &ash::Device {
+        self.pool.device.raw()
+    }
+}
+
+fn require_usage(
+    buffer: &Buffer,
+    usage: vk::BufferUsageFlags,
+    name: &'static str,
+) -> Result<(), VulkanError> {
+    if buffer.usage().contains(usage) {
+        Ok(())
+    } else {
+        Err(CommandError::MissingUsage(name).into())
+    }
+}
+
+fn check_range(buffer: &Buffer, offset: u64, size: u64) -> Result<(), VulkanError> {
+    let buffer_size = buffer.size();
+    if offset
+        .checked_add(size)
+        .is_some_and(|end| end <= buffer_size)
+    {
+        Ok(())
+    } else {
+        Err(CommandError::OutOfRange {
+            offset,
+            size,
+            buffer_size,
+        }
+        .into())
+    }
+}
