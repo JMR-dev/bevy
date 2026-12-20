@@ -32,6 +32,15 @@ pub struct SelectedDevice {
     pub queue_family: u32,
 }
 
+/// Whether the device must be able to present to a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presentation {
+    /// The device needs `VK_KHR_swapchain` and a queue that can present.
+    Required,
+    /// Headless use: no swapchain support is needed.
+    NotNeeded,
+}
+
 /// Why no device could be selected.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DeviceSelectionError {
@@ -47,12 +56,13 @@ pub enum DeviceSelectionError {
 pub fn select_physical_device(
     candidates: &[DeviceCandidate],
     name_filter: Option<&str>,
+    presentation: Presentation,
 ) -> Result<SelectedDevice, DeviceSelectionError> {
     let suitable: Vec<(usize, &DeviceCandidate, u32)> = candidates
         .iter()
         .enumerate()
         .filter_map(|(index, candidate)| {
-            let queue_family = suitable_queue_family(candidate)?;
+            let queue_family = suitable_queue_family(candidate, presentation)?;
             Some((index, candidate, queue_family))
         })
         .collect();
@@ -79,9 +89,10 @@ pub fn select_physical_device(
 }
 
 /// Returns the graphics and present queue family if the device meets the baseline.
-fn suitable_queue_family(candidate: &DeviceCandidate) -> Option<u32> {
+fn suitable_queue_family(candidate: &DeviceCandidate, presentation: Presentation) -> Option<u32> {
+    let can_swapchain = presentation == Presentation::NotNeeded || candidate.supports_swapchain;
     let meets_baseline = candidate.api_version >= vk::API_VERSION_1_3
-        && candidate.supports_swapchain
+        && can_swapchain
         && candidate.supports_dynamic_rendering
         && candidate.supports_synchronization2
         && candidate.supports_timeline_semaphore;
@@ -131,19 +142,23 @@ mod tests {
 
     #[test]
     fn prefers_discrete_over_integrated() {
-        let selected = select_physical_device(&optimus_pair(), None).unwrap();
+        let selected =
+            select_physical_device(&optimus_pair(), None, Presentation::Required).unwrap();
         assert_eq!(selected.index, 1);
     }
 
     #[test]
     fn name_filter_overrides_device_type_preference() {
-        let selected = select_physical_device(&optimus_pair(), Some("intel")).unwrap();
+        let selected =
+            select_physical_device(&optimus_pair(), Some("intel"), Presentation::Required).unwrap();
         assert_eq!(selected.index, 0);
     }
 
     #[test]
     fn unmatched_name_filter_falls_back_to_best_device() {
-        let selected = select_physical_device(&optimus_pair(), Some("radeon")).unwrap();
+        let selected =
+            select_physical_device(&optimus_pair(), Some("radeon"), Presentation::Required)
+                .unwrap();
         assert_eq!(selected.index, 1);
     }
 
@@ -151,7 +166,8 @@ mod tests {
     fn name_filter_ignores_unsuitable_devices() {
         let mut devices = optimus_pair();
         devices[0].supports_dynamic_rendering = false;
-        let selected = select_physical_device(&devices, Some("intel")).unwrap();
+        let selected =
+            select_physical_device(&devices, Some("intel"), Presentation::Required).unwrap();
         assert_eq!(selected.index, 1);
     }
 
@@ -159,7 +175,7 @@ mod tests {
     fn skips_devices_missing_a_baseline_feature() {
         let mut devices = optimus_pair();
         devices[1].supports_synchronization2 = false;
-        let selected = select_physical_device(&devices, None).unwrap();
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
         assert_eq!(selected.index, 0);
     }
 
@@ -167,7 +183,7 @@ mod tests {
     fn skips_devices_below_vulkan_1_3() {
         let mut devices = optimus_pair();
         devices[1].api_version = vk::API_VERSION_1_2;
-        let selected = select_physical_device(&devices, None).unwrap();
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
         assert_eq!(selected.index, 0);
     }
 
@@ -175,7 +191,7 @@ mod tests {
     fn skips_devices_that_cannot_present() {
         let mut devices = optimus_pair();
         devices[1].graphics_present_queue_family = None;
-        let selected = select_physical_device(&devices, None).unwrap();
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
         assert_eq!(selected.index, 0);
     }
 
@@ -183,7 +199,7 @@ mod tests {
     fn reports_the_chosen_queue_family() {
         let mut devices = optimus_pair();
         devices[1].graphics_present_queue_family = Some(2);
-        let selected = select_physical_device(&devices, None).unwrap();
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
         assert_eq!(selected.queue_family, 2);
     }
 
@@ -193,8 +209,24 @@ mod tests {
             capable("first", vk::PhysicalDeviceType::DISCRETE_GPU),
             capable("second", vk::PhysicalDeviceType::DISCRETE_GPU),
         ];
-        let selected = select_physical_device(&devices, None).unwrap();
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
         assert_eq!(selected.index, 0);
+    }
+
+    #[test]
+    fn presenting_skips_devices_without_swapchain_support() {
+        let mut devices = optimus_pair();
+        devices[1].supports_swapchain = false;
+        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
+        assert_eq!(selected.index, 0);
+    }
+
+    #[test]
+    fn headless_accepts_devices_without_swapchain_support() {
+        let mut devices = optimus_pair();
+        devices[1].supports_swapchain = false;
+        let selected = select_physical_device(&devices, None, Presentation::NotNeeded).unwrap();
+        assert_eq!(selected.index, 1);
     }
 
     #[test]
@@ -204,7 +236,7 @@ mod tests {
             device.supports_timeline_semaphore = false;
         }
         assert_eq!(
-            select_physical_device(&devices, None),
+            select_physical_device(&devices, None, Presentation::Required),
             Err(DeviceSelectionError::NoSuitableDevice)
         );
     }

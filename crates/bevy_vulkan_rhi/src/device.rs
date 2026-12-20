@@ -5,7 +5,9 @@ use alloc::sync::Arc;
 use ash::vk;
 use tracing::{error, info};
 
-use crate::device_selection::{select_physical_device, DeviceCandidate, SelectedDevice};
+use crate::device_selection::{
+    select_physical_device, DeviceCandidate, Presentation, SelectedDevice,
+};
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
 use crate::surface::WindowSurface;
@@ -20,7 +22,8 @@ pub struct DeviceShared {
     pub(crate) device: ash::Device,
     pub(crate) queue: vk::Queue,
     pub(crate) queue_family: u32,
-    pub(crate) swapchain_fn: ash::khr::swapchain::Device,
+    /// `None` on a headless device, which doesn't enable `VK_KHR_swapchain`.
+    swapchain_fn: Option<ash::khr::swapchain::Device>,
     /// Device name, for logs.
     pub name: String,
 }
@@ -43,15 +46,20 @@ impl DeviceShared {
         let name_filter = std::env::var(ADAPTER_NAME_ENV)
             .ok()
             .map(|name| name.to_lowercase());
-        let selected = select_physical_device(&candidates, name_filter.as_deref())?;
+        let presentation = match surface {
+            Some(_) => Presentation::Required,
+            None => Presentation::NotNeeded,
+        };
+        let selected = select_physical_device(&candidates, name_filter.as_deref(), presentation)?;
         let physical_device = physical_devices[selected.index];
         let name = candidates[selected.index].name.clone();
         info!("Using Vulkan device {selected:?}: {name}");
 
-        let device = create_logical_device(instance, physical_device, selected)?;
+        let device = create_logical_device(instance, physical_device, selected, presentation)?;
         // SAFETY: the device was created with one queue in `selected.queue_family`.
         let queue = unsafe { device.get_device_queue(selected.queue_family, 0) };
-        let swapchain_fn = ash::khr::swapchain::Device::new(&instance.instance, &device);
+        let swapchain_fn = (presentation == Presentation::Required)
+            .then(|| ash::khr::swapchain::Device::new(&instance.instance, &device));
         Ok(Arc::new(Self {
             instance: instance.clone(),
             physical_device,
@@ -81,6 +89,14 @@ impl DeviceShared {
     /// must not use it from two threads at once.
     pub fn queue(&self) -> vk::Queue {
         self.queue
+    }
+
+    /// The swapchain functions, or an error on a headless device.
+    pub(crate) fn swapchain_fn(&self) -> Result<&ash::khr::swapchain::Device, VulkanError> {
+        self.swapchain_fn.as_ref().ok_or(VulkanError::Call {
+            call: "VK_KHR_swapchain (not enabled on a headless device)",
+            result: vk::Result::ERROR_EXTENSION_NOT_PRESENT,
+        })
     }
 
     /// Fails when this device's queue can't present to `surface`, as can happen for a
@@ -215,19 +231,25 @@ fn create_logical_device(
     instance: &InstanceShared,
     physical: vk::PhysicalDevice,
     selected: SelectedDevice,
+    presentation: Presentation,
 ) -> Result<ash::Device, VulkanError> {
     let priorities = [1.0_f32];
     let queue_infos = [vk::DeviceQueueCreateInfo::default()
         .queue_family_index(selected.queue_family)
         .queue_priorities(&priorities)];
-    let extensions = [ash::khr::swapchain::NAME.as_ptr()];
+    // `VK_KHR_swapchain` requires the instance's surface extension, which a
+    // headless instance doesn't enable.
+    let extensions: &[*const core::ffi::c_char] = match presentation {
+        Presentation::Required => &[ash::khr::swapchain::NAME.as_ptr()],
+        Presentation::NotNeeded => &[],
+    };
     let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
         .synchronization2(true);
     let create_info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queue_infos)
-        .enabled_extension_names(&extensions)
+        .enabled_extension_names(extensions)
         .push_next(&mut features12)
         .push_next(&mut features13);
     // SAFETY: selection checked that the device supports every requested feature

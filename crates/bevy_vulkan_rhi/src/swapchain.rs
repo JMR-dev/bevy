@@ -21,6 +21,7 @@ const ACQUIRE_TIMEOUT_NS: u64 = 100_000_000;
 /// A swapchain, its image views, and one render-finished semaphore per image.
 pub struct Swapchain {
     device: Arc<DeviceShared>,
+    swapchain_fn: ash::khr::swapchain::Device,
     /// Keeps the surface alive until this swapchain is destroyed.
     _surface: Arc<WindowSurface>,
     handle: vk::SwapchainKHR,
@@ -103,13 +104,15 @@ impl Swapchain {
             .present_mode(present_mode)
             .clipped(true)
             .old_swapchain(old.map_or(vk::SwapchainKHR::null(), |old| old.handle));
+        let swapchain_fn = device.swapchain_fn()?.clone();
         // SAFETY: the surface and device are alive, and the parameters were chosen
         // from the surface's reported support.
-        let handle = unsafe { device.swapchain_fn.create_swapchain(&create_info, None) }
+        let handle = unsafe { swapchain_fn.create_swapchain(&create_info, None) }
             .during("vkCreateSwapchainKHR")?;
 
         let mut swapchain = Self {
             device: device.clone(),
+            swapchain_fn,
             _surface: surface.clone(),
             handle,
             images: Vec::new(),
@@ -126,7 +129,7 @@ impl Swapchain {
     fn create_per_image_objects(&mut self) -> Result<(), VulkanError> {
         let device = &self.device.device;
         // SAFETY: `self.handle` is a live swapchain created on this device.
-        self.images = unsafe { self.device.swapchain_fn.get_swapchain_images(self.handle) }
+        self.images = unsafe { self.swapchain_fn.get_swapchain_images(self.handle) }
             .during("vkGetSwapchainImagesKHR")?;
         for &image in &self.images {
             let view_info = vk::ImageViewCreateInfo::default()
@@ -152,7 +155,7 @@ impl Swapchain {
         // SAFETY: the swapchain is live, and `image_available` is unsignaled with no
         // pending operations (the caller waited for the frame that last used it).
         let result = unsafe {
-            self.device.swapchain_fn.acquire_next_image(
+            self.swapchain_fn.acquire_next_image(
                 self.handle,
                 ACQUIRE_TIMEOUT_NS,
                 image_available,
@@ -195,8 +198,7 @@ impl Swapchain {
         // SAFETY: the image was acquired from this swapchain and rendering into it
         // was submitted with `render_finished` as a signal.
         let result = unsafe {
-            self.device
-                .swapchain_fn
+            self.swapchain_fn
                 .queue_present(self.device.queue, &present_info)
         };
         match result {
@@ -226,9 +228,7 @@ impl Drop for Swapchain {
             for &semaphore in &self.render_finished {
                 device.destroy_semaphore(semaphore, None);
             }
-            self.device
-                .swapchain_fn
-                .destroy_swapchain(self.handle, None);
+            self.swapchain_fn.destroy_swapchain(self.handle, None);
         }
     }
 }
