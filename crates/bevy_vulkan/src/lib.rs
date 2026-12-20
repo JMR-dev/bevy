@@ -1,0 +1,266 @@
+#![expect(unsafe_code, reason = "Vulkan FFI through ash")]
+#![doc(
+    html_logo_url = "https://bevy.org/assets/icon.png",
+    html_favicon_url = "https://bevy.org/assets/icon.png"
+)]
+
+//! Experimental native Vulkan renderer backend for Bevy, built on [`ash`].
+//!
+//! This crate is a spike: it renders a clear and a triangle into each window,
+//! beside (not instead of) the wgpu-based `bevy_render`. Do not add both
+//! `RenderPlugin` and [`VulkanPlugin`] to the same app.
+
+extern crate alloc;
+
+pub mod commands;
+pub mod device;
+pub mod device_selection;
+pub mod error;
+pub mod extract;
+pub mod frame;
+pub mod instance;
+pub mod pipeline;
+pub mod render;
+pub mod shader;
+pub mod shader_translation;
+#[cfg(test)]
+mod smoke_test;
+pub mod surface;
+pub mod surface_config;
+pub mod swapchain;
+pub mod timing;
+pub mod window;
+
+pub use instance::validation_error_count;
+
+use bevy_app::{App, AppLabel, Plugin};
+use bevy_asset::{embedded_asset, load_embedded_asset, AssetApp, Assets, Handle};
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
+use bevy_ecs::system::RunSystemOnce;
+use bevy_extract::{ExtractPlugin, ExtractSchedule, SyncToSubWorld};
+use bevy_log::{error, info, warn};
+use bevy_shader::{load_shader_library, Shader, ShaderLoader};
+use bevy_window::{DisplayHandleResource, Window};
+use raw_window_handle::HasDisplayHandle;
+
+use crate::instance::{InstanceShared, VulkanInstance};
+use crate::render::{FrameTimer, TriangleShaderId};
+use crate::surface_config::{parse_present_mode, PRESENT_MODE_ENV};
+use crate::window::RequestedPresentMode;
+
+/// Label for the Vulkan rendering sub-app.
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, AppLabel, Default)]
+pub struct VulkanApp;
+
+/// The schedule the Vulkan sub-app runs every frame, after extraction.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct VulkanRender;
+
+/// Ordered phases of [`VulkanRender`].
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum VulkanSystems {
+    /// Applies commands queued during extraction.
+    ExtractCommands,
+    /// Creates devices, surfaces, swapchains and pipelines.
+    Prepare,
+    /// Records, submits and presents frames.
+    Render,
+    /// Despawns temporary entities.
+    Cleanup,
+}
+
+impl VulkanRender {
+    /// Builds the schedule with its phases chained in order.
+    pub fn base_schedule() -> Schedule {
+        let mut schedule = Schedule::new(Self);
+        schedule.configure_sets(
+            (
+                VulkanSystems::ExtractCommands,
+                VulkanSystems::Prepare,
+                VulkanSystems::Render,
+                VulkanSystems::Cleanup,
+            )
+                .chain(),
+        );
+        schedule
+    }
+}
+
+/// Adds the Vulkan sub-app. Add it after `WinitPlugin`, so the display handle exists.
+#[derive(Default)]
+pub struct VulkanPlugin;
+
+/// Keeps the triangle shader loaded in the main world.
+#[derive(Resource)]
+struct TriangleShader(
+    #[expect(dead_code, reason = "held only to keep the asset loaded")] Handle<Shader>,
+);
+
+impl Plugin for VulkanPlugin {
+    fn build(&self, app: &mut App) {
+        // `bevy_render` registers these in `RenderPlugin`; this backend can't rely on it.
+        if !app.world().contains_resource::<Assets<Shader>>() {
+            app.init_asset::<Shader>()
+                .init_asset_loader::<ShaderLoader>();
+        }
+        load_shader_library!(app, "triangle_colors.wesl");
+        embedded_asset!(app, "triangle.wesl");
+        let shader: Handle<Shader> = load_embedded_asset!(app, "triangle.wesl");
+        let shader_id = shader.id();
+        app.insert_resource(TriangleShader(shader));
+
+        app.add_plugins(ExtractPlugin::<VulkanApp>::new(
+            |_main_world, _sub_world| {},
+            VulkanRender::base_schedule,
+            VulkanRender.intern(),
+            VulkanSystems::ExtractCommands.intern(),
+            VulkanSystems::Cleanup.intern(),
+        ));
+        sync_windows_to_sub_app(app);
+
+        let sub_app = app.sub_app_mut(VulkanApp);
+        // `ExtractPlugin` leaves the update schedule unset.
+        sub_app.update_schedule = Some(VulkanRender.intern());
+        sub_app
+            .insert_resource(TriangleShaderId(shader_id))
+            .insert_resource(requested_present_mode())
+            .init_resource::<FrameTimer>()
+            .add_systems(
+                ExtractSchedule,
+                (extract::extract_windows, extract::extract_shaders),
+            )
+            .add_systems(
+                VulkanRender,
+                (
+                    render::start_frame_timer.in_set(VulkanSystems::ExtractCommands),
+                    (
+                        window::create_window_states,
+                        window::prepare_swapchains,
+                        render::prepare_pipelines,
+                    )
+                        .chain()
+                        .in_set(VulkanSystems::Prepare),
+                    render::render_windows.in_set(VulkanSystems::Render),
+                    render::finish_frame_timer.in_set(VulkanSystems::Cleanup),
+                ),
+            );
+    }
+
+    fn finish(&self, app: &mut App) {
+        let Some(display) = app.world().get_resource::<DisplayHandleResource>() else {
+            info!("No display handle; the Vulkan backend stays idle");
+            return;
+        };
+        let display = match display.display_handle() {
+            Ok(handle) => handle.as_raw(),
+            Err(error) => {
+                error!("Display handle unavailable; the Vulkan backend stays idle: {error}");
+                return;
+            }
+        };
+        match InstanceShared::new(Some(display)) {
+            Ok(instance) => {
+                app.sub_app_mut(VulkanApp)
+                    .insert_resource(VulkanInstance(instance));
+            }
+            Err(error) => error!("Vulkan instance creation failed: {error}"),
+        }
+    }
+}
+
+/// Marks windows for syncing into the sub-app, as `bevy_render` does for its own.
+fn sync_windows_to_sub_app(app: &mut App) {
+    app.add_observer(|add: On<Add<Window>>, mut commands: Commands| {
+        commands
+            .entity(add.entity)
+            .insert(SyncToSubWorld::<VulkanApp>::default());
+    });
+    // Windows spawned before this plugin was added never trigger the observer.
+    let result = app.world_mut().run_system_once(
+        |mut commands: Commands, windows: Query<Entity, With<Window>>| {
+            for entity in &windows {
+                commands
+                    .entity(entity)
+                    .insert(SyncToSubWorld::<VulkanApp>::default());
+            }
+        },
+    );
+    if let Err(error) = result {
+        error!("Could not mark existing windows for Vulkan rendering: {error}");
+    }
+}
+
+fn requested_present_mode() -> RequestedPresentMode {
+    let Ok(name) = std::env::var(PRESENT_MODE_ENV) else {
+        return RequestedPresentMode(None);
+    };
+    let mode = parse_present_mode(&name);
+    if mode.is_none() {
+        warn!("Ignoring unknown {PRESENT_MODE_ENV} value {name:?}; using FIFO");
+    }
+    RequestedPresentMode(mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_app::TaskPoolPlugin;
+    use bevy_asset::AssetPlugin;
+
+    #[derive(Resource, Default)]
+    struct RenderRuns(u32);
+
+    fn count_render_run(mut runs: ResMut<RenderRuns>) {
+        runs.0 += 1;
+    }
+
+    fn headless_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
+        app
+    }
+
+    #[test]
+    fn registers_shader_assets() {
+        let mut app = headless_app();
+        app.add_plugins(VulkanPlugin);
+        app.finish();
+        assert!(app.world().contains_resource::<Assets<Shader>>());
+    }
+
+    #[test]
+    fn tolerates_shader_assets_registered_elsewhere() {
+        let mut app = headless_app();
+        app.init_asset::<Shader>()
+            .init_asset_loader::<ShaderLoader>();
+        app.add_plugins(VulkanPlugin);
+        app.finish();
+        app.update();
+        assert!(app.world().contains_resource::<Assets<Shader>>());
+    }
+
+    #[test]
+    fn runs_the_render_schedule_each_update() {
+        let mut app = headless_app();
+        app.add_plugins(VulkanPlugin);
+        let sub_app = app.sub_app_mut(VulkanApp);
+        sub_app.init_resource::<RenderRuns>();
+        sub_app.add_systems(VulkanRender, count_render_run.in_set(VulkanSystems::Render));
+        app.finish();
+        app.update();
+        app.update();
+        let runs = app.sub_app(VulkanApp).world().resource::<RenderRuns>();
+        assert_eq!(runs.0, 2);
+    }
+
+    #[test]
+    fn creates_no_vulkan_instance_without_a_display() {
+        let mut app = headless_app();
+        app.add_plugins(VulkanPlugin);
+        app.finish();
+        app.update();
+        let sub_world = app.sub_app(VulkanApp).world();
+        assert!(!sub_world.contains_resource::<VulkanInstance>());
+    }
+}

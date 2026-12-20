@@ -1,0 +1,39 @@
+//! Headless GPU smoke test: instance, device, shader module and pipeline, with no window.
+//!
+//! Ignored by default because CI machines have no GPU. Run it with
+//! `cargo test -p bevy_vulkan -- --ignored`.
+
+use ash::vk;
+use bevy_shader::{ShaderCacheSource, ValidateShader};
+
+use crate::device::DeviceShared;
+use crate::instance::{validation_error_count, InstanceShared};
+use crate::pipeline::TrianglePipeline;
+use crate::shader::load_module;
+
+const TRIANGLE_WGSL: &str = r#"
+    @vertex
+    fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+        let x = f32(i32(index) - 1);
+        return vec4<f32>(x, 0.0, 0.0, 1.0);
+    }
+
+    @fragment
+    fn fragment() -> @location(0) vec4<f32> {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    }
+"#;
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn builds_a_pipeline_headless() {
+    let instance = InstanceShared::new(None).expect("instance");
+    let device = DeviceShared::new(&instance, None).expect("device");
+    let source = ShaderCacheSource::Wgsl(TRIANGLE_WGSL.to_string());
+    let module = load_module(&device, source, &ValidateShader::Disabled).expect("shader module");
+    let pipeline =
+        TrianglePipeline::new(&device, module.module, vk::Format::B8G8R8A8_SRGB).expect("pipeline");
+
+    drop((pipeline, module, device, instance));
+    assert_eq!(validation_error_count(), 0);
+}

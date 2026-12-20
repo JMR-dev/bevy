@@ -1,0 +1,201 @@
+//! Physical device discovery and logical device creation.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+use bevy_ecs::resource::Resource;
+use bevy_log::{error, info};
+
+use crate::device_selection::{select_physical_device, DeviceCandidate, SelectedDevice};
+use crate::error::{VkResultExt, VulkanError};
+use crate::instance::InstanceShared;
+
+/// Environment variable holding a lowercase substring of the device name to prefer.
+pub const ADAPTER_NAME_ENV: &str = "BEVY_VULKAN_ADAPTER_NAME";
+
+/// Owns the logical device and its single graphics and present queue.
+pub struct DeviceShared {
+    pub(crate) instance: Arc<InstanceShared>,
+    pub(crate) physical_device: vk::PhysicalDevice,
+    pub(crate) device: ash::Device,
+    pub(crate) queue: vk::Queue,
+    pub(crate) queue_family: u32,
+    pub(crate) swapchain_fn: ash::khr::swapchain::Device,
+    /// Device name, for logs.
+    pub name: String,
+}
+
+/// The device, shared with the Vulkan sub-app's systems.
+#[derive(Resource, Clone)]
+pub struct VulkanDevice(pub Arc<DeviceShared>);
+
+impl DeviceShared {
+    /// Picks a physical device that can present to `surface` (or any device when `None`) and opens it.
+    pub fn new(
+        instance: &Arc<InstanceShared>,
+        surface: Option<vk::SurfaceKHR>,
+    ) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the instance is alive for the duration of the call.
+        let physical_devices = unsafe { instance.instance.enumerate_physical_devices() }
+            .during("vkEnumeratePhysicalDevices")?;
+        let candidates = physical_devices
+            .iter()
+            .map(|&physical| describe_device(instance, physical, surface))
+            .collect::<Result<Vec<_>, _>>()?;
+        log_device_order(&candidates);
+
+        let name_filter = std::env::var(ADAPTER_NAME_ENV)
+            .ok()
+            .map(|name| name.to_lowercase());
+        let selected = select_physical_device(&candidates, name_filter.as_deref())?;
+        let physical_device = physical_devices[selected.index];
+        let name = candidates[selected.index].name.clone();
+        info!("Using Vulkan device {selected:?}: {name}");
+
+        let device = create_logical_device(instance, physical_device, selected)?;
+        // SAFETY: the device was created with one queue in `selected.queue_family`.
+        let queue = unsafe { device.get_device_queue(selected.queue_family, 0) };
+        let swapchain_fn = ash::khr::swapchain::Device::new(&instance.instance, &device);
+        Ok(Arc::new(Self {
+            instance: instance.clone(),
+            physical_device,
+            device,
+            queue,
+            queue_family: selected.queue_family,
+            swapchain_fn,
+            name,
+        }))
+    }
+}
+
+impl Drop for DeviceShared {
+    fn drop(&mut self) {
+        // SAFETY: every child object holds an `Arc` to this device, so none remain;
+        // waiting for idle makes sure the GPU has finished with them.
+        unsafe {
+            if let Err(result) = self.device.device_wait_idle() {
+                error!("vkDeviceWaitIdle failed before device destruction: {result}");
+            }
+            self.device.destroy_device(None);
+        }
+    }
+}
+
+fn log_device_order(candidates: &[DeviceCandidate]) {
+    for (index, candidate) in candidates.iter().enumerate() {
+        info!(
+            "Vulkan device {index}: {} ({:?}, API {}.{}.{})",
+            candidate.name,
+            candidate.device_type,
+            vk::api_version_major(candidate.api_version),
+            vk::api_version_minor(candidate.api_version),
+            vk::api_version_patch(candidate.api_version),
+        );
+    }
+}
+
+fn describe_device(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    surface: Option<vk::SurfaceKHR>,
+) -> Result<DeviceCandidate, VulkanError> {
+    // SAFETY: `physical` came from this instance's enumeration.
+    let properties = unsafe { instance.instance.get_physical_device_properties(physical) };
+    let mut features12 = vk::PhysicalDeviceVulkan12Features::default();
+    let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
+    let mut features = vk::PhysicalDeviceFeatures2::default()
+        .push_next(&mut features12)
+        .push_next(&mut features13);
+    // SAFETY: as above; the chained structs outlive the call.
+    unsafe {
+        instance
+            .instance
+            .get_physical_device_features2(physical, &mut features);
+    };
+    // SAFETY: as above.
+    let extensions = unsafe {
+        instance
+            .instance
+            .enumerate_device_extension_properties(physical)
+    }
+    .during("vkEnumerateDeviceExtensionProperties")?;
+    let supports_swapchain = extensions
+        .iter()
+        .any(|extension| extension.extension_name_as_c_str() == Ok(ash::khr::swapchain::NAME));
+
+    Ok(DeviceCandidate {
+        name: properties.device_name_as_c_str().map_or_else(
+            |_| "<unnamed>".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        device_type: properties.device_type,
+        api_version: properties.api_version,
+        supports_swapchain,
+        supports_dynamic_rendering: features13.dynamic_rendering == vk::TRUE,
+        supports_synchronization2: features13.synchronization2 == vk::TRUE,
+        supports_timeline_semaphore: features12.timeline_semaphore == vk::TRUE,
+        graphics_present_queue_family: graphics_present_family(instance, physical, surface)?,
+    })
+}
+
+/// First queue family with graphics support that can also present to `surface`, if given.
+fn graphics_present_family(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    surface: Option<vk::SurfaceKHR>,
+) -> Result<Option<u32>, VulkanError> {
+    // SAFETY: `physical` came from this instance's enumeration.
+    let families = unsafe {
+        instance
+            .instance
+            .get_physical_device_queue_family_properties(physical)
+    };
+    for (index, family) in (0_u32..).zip(families.iter()) {
+        if !family.queue_flags.contains(vk::QueueFlags::GRAPHICS) {
+            continue;
+        }
+        let can_present = match surface {
+            // SAFETY: the surface was created from this instance and is still alive.
+            Some(surface) => unsafe {
+                instance
+                    .surface_fn
+                    .get_physical_device_surface_support(physical, index, surface)
+            }
+            .during("vkGetPhysicalDeviceSurfaceSupportKHR")?,
+            None => true,
+        };
+        if can_present {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+fn create_logical_device(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    selected: SelectedDevice,
+) -> Result<ash::Device, VulkanError> {
+    let priorities = [1.0_f32];
+    let queue_infos = [vk::DeviceQueueCreateInfo::default()
+        .queue_family_index(selected.queue_family)
+        .queue_priorities(&priorities)];
+    let extensions = [ash::khr::swapchain::NAME.as_ptr()];
+    let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
+    let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
+        .dynamic_rendering(true)
+        .synchronization2(true);
+    let create_info = vk::DeviceCreateInfo::default()
+        .queue_create_infos(&queue_infos)
+        .enabled_extension_names(&extensions)
+        .push_next(&mut features12)
+        .push_next(&mut features13);
+    // SAFETY: selection checked that the device supports every requested feature
+    // and extension; all pointers refer to locals that outlive the call.
+    unsafe {
+        instance
+            .instance
+            .create_device(physical, &create_info, None)
+    }
+    .during("vkCreateDevice")
+}

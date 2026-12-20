@@ -1,0 +1,38 @@
+//! Errors raised while talking to Vulkan.
+
+use ash::vk;
+
+use crate::device_selection::DeviceSelectionError;
+
+/// A failure in the Vulkan backend.
+#[derive(Debug, thiserror::Error)]
+pub enum VulkanError {
+    /// The Vulkan loader library could not be loaded.
+    #[error("could not load the Vulkan loader: {0}")]
+    Loading(#[from] ash::LoadingError),
+    /// A Vulkan call returned an error code.
+    #[error("{call} failed: {result}")]
+    Call {
+        /// The Vulkan function that failed.
+        call: &'static str,
+        /// The error code it returned.
+        result: vk::Result,
+    },
+    /// No physical device meets the backend's requirements.
+    #[error(transparent)]
+    DeviceSelection(#[from] DeviceSelectionError),
+    /// A window or display handle was unavailable.
+    #[error("window handle unavailable: {0}")]
+    Handle(#[from] raw_window_handle::HandleError),
+}
+
+/// Attaches the name of the failing Vulkan call to a raw result.
+pub(crate) trait VkResultExt<T> {
+    fn during(self, call: &'static str) -> Result<T, VulkanError>;
+}
+
+impl<T> VkResultExt<T> for Result<T, vk::Result> {
+    fn during(self, call: &'static str) -> Result<T, VulkanError> {
+        self.map_err(|result| VulkanError::Call { call, result })
+    }
+}
