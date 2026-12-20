@@ -31,6 +31,7 @@ pub struct InstanceShared {
     pub(crate) instance: ash::Instance,
     pub(crate) surface_fn: ash::khr::surface::Instance,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
+    validation_layer: bool,
     /// The messenger callback holds a raw pointer to this log, so it must outlive
     /// the messenger and the instance; `Drop` destroys both before fields drop.
     validation_log: Arc<ValidationLog>,
@@ -69,8 +70,14 @@ impl InstanceShared {
             instance,
             surface_fn,
             debug,
+            validation_layer: debug_setup.validation_layer,
             validation_log: log,
         }))
+    }
+
+    /// Whether the Khronos validation layer is active, with a messenger to report to.
+    pub fn validation_enabled(&self) -> bool {
+        self.validation_layer && self.debug.is_some()
     }
 
     /// The log that receives this instance's validation errors.

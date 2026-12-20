@@ -26,4 +26,6 @@ pub mod surface;
 pub mod surface_config;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod swapchain;
+#[cfg(test)]
+mod test_support;
 pub mod validation;

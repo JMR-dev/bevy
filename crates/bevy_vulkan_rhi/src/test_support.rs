@@ -1,0 +1,187 @@
+//! Shared setup for device tests: a headless device per test, capped in number,
+//! with validation errors checked at the end.
+
+use alloc::sync::Arc;
+use core::time::Duration;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
+use crate::device::DeviceShared;
+use crate::instance::{InstanceOptions, InstanceShared};
+use crate::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
+
+/// Set to `1` to make a missing Vulkan device fail device tests instead of skipping them.
+const DEVICE_TESTS_ENV: &str = "BEVY_VULKAN_DEVICE_TESTS";
+
+/// Devices open at once across parallel tests. Each one reserves driver threads and
+/// memory blocks, which a laptop GPU or lavapipe runs short of quickly.
+const MAX_CONCURRENT_DEVICES: usize = 2;
+
+/// How long a test waits for a device slot before failing.
+const SLOT_TIMEOUT: Duration = Duration::from_secs(300);
+
+static DEVICE_SLOTS: SlotPool = SlotPool::new(MAX_CONCURRENT_DEVICES);
+
+/// A counting semaphore with a bounded wait.
+pub(crate) struct SlotPool {
+    capacity: usize,
+    in_use: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// One slot of a [`SlotPool`], returned when dropped.
+pub(crate) struct Slot<'pool> {
+    pool: &'pool SlotPool,
+}
+
+/// No slot came free within the timeout.
+#[derive(Debug)]
+pub(crate) struct SlotTimeout;
+
+impl SlotPool {
+    pub(crate) const fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            in_use: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Waits up to `timeout` for a free slot.
+    pub(crate) fn acquire(&self, timeout: Duration) -> Result<Slot<'_>, SlotTimeout> {
+        let in_use = self.lock();
+        let (mut in_use, wait) = self
+            .freed
+            .wait_timeout_while(in_use, timeout, |in_use| *in_use >= self.capacity)
+            .unwrap_or_else(PoisonError::into_inner);
+        if wait.timed_out() && *in_use >= self.capacity {
+            return Err(SlotTimeout);
+        }
+        *in_use += 1;
+        Ok(Slot { pool: self })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        // A test that panicked while holding the lock left the count consistent.
+        self.in_use.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.pool.lock() -= 1;
+        self.pool.freed.notify_one();
+    }
+}
+
+fn device_tests_required(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// A headless instance and device for one test.
+pub(crate) struct TestDevice {
+    pub(crate) device: Arc<DeviceShared>,
+    instance: Arc<InstanceShared>,
+    log: Arc<ValidationLog>,
+    expected_errors: u32,
+    name: &'static str,
+    _slot: Slot<'static>,
+}
+
+/// Opens a headless device for `test_name`, or prints a `SKIP:` line and returns
+/// `None` when there is no usable Vulkan device (unless [`DEVICE_TESTS_ENV`] is `1`).
+pub(crate) fn test_device(test_name: &'static str) -> Option<TestDevice> {
+    let slot = DEVICE_SLOTS
+        .acquire(SLOT_TIMEOUT)
+        .unwrap_or_else(|_| panic!("{test_name}: no device slot within {SLOT_TIMEOUT:?}"));
+    let log = Arc::new(ValidationLog::default());
+    let opened = InstanceShared::new(InstanceOptions {
+        display: None,
+        validation_log: log.clone(),
+        validation_extras: extras_from_env(),
+    })
+    .and_then(|instance| Ok((DeviceShared::new(&instance, None)?, instance)));
+    match opened {
+        Ok((device, instance)) => Some(TestDevice {
+            device,
+            instance,
+            log,
+            expected_errors: 0,
+            name: test_name,
+            _slot: slot,
+        }),
+        Err(error) => {
+            let required = std::env::var(DEVICE_TESTS_ENV).ok();
+            assert!(
+                !device_tests_required(required.as_deref()),
+                "{test_name}: no Vulkan device: {error}"
+            );
+            skip(test_name, &error);
+            None
+        }
+    }
+}
+
+/// Prints a machine-readable line saying `test_name` didn't run, and why.
+#[expect(
+    clippy::print_stdout,
+    reason = "the device-test run script reads SKIP lines from test output"
+)]
+pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
+    println!("SKIP: {test_name}: {reason}");
+}
+
+fn extras_from_env() -> ValidationExtras {
+    let value = std::env::var(VALIDATION_EXTRA_ENV).unwrap_or_default();
+    ValidationExtras::parse(&value).unwrap_or_else(|error| panic!("{error}"))
+}
+
+impl TestDevice {
+    /// Destroys the device and instance, then fails on unexpected validation errors.
+    pub(crate) fn finish(self) {
+        let Self {
+            device,
+            instance,
+            log,
+            expected_errors,
+            name,
+            _slot,
+        } = self;
+        drop(device);
+        drop(instance);
+        assert_eq!(
+            log.error_count(),
+            expected_errors,
+            "{name}: unexpected validation errors {:?}",
+            log.recent_error_ids()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hands_out_slots_up_to_capacity() {
+        let pool = SlotPool::new(2);
+        let first = pool.acquire(Duration::ZERO);
+        let second = pool.acquire(Duration::ZERO);
+        assert!(first.is_ok() && second.is_ok());
+        assert!(pool.acquire(Duration::from_millis(10)).is_err());
+    }
+
+    #[test]
+    fn a_dropped_slot_frees_capacity() {
+        let pool = SlotPool::new(1);
+        let slot = pool.acquire(Duration::ZERO).unwrap();
+        drop(slot);
+        assert!(pool.acquire(Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn device_tests_are_required_only_when_the_variable_is_1() {
+        assert!(device_tests_required(Some("1")));
+        assert!(!device_tests_required(Some("0")));
+        assert!(!device_tests_required(None));
+    }
+}

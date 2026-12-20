@@ -261,3 +261,18 @@ fn create_logical_device(
     }
     .during("vkCreateDevice")
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support::test_device;
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_a_headless_device_without_validation_errors() {
+        let Some(test) = test_device("opens_a_headless_device_without_validation_errors") else {
+            return;
+        };
+        assert!(test.device.swapchain_fn().is_err());
+        test.finish();
+    }
+}
