@@ -4,3 +4,4 @@ pub mod extension_info;
 pub mod feature_info;
 pub mod generated;
 pub mod registry;
+pub mod resolver;
