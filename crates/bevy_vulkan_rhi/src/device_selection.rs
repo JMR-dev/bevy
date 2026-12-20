@@ -9,27 +9,17 @@ pub struct DeviceCandidate {
     pub name: String,
     /// Discrete, integrated, virtual, CPU or other.
     pub device_type: vk::PhysicalDeviceType,
-    /// Highest Vulkan API version the device supports.
+    /// Highest Vulkan API version the device supports, for logs.
     pub api_version: u32,
-    /// Whether `VK_KHR_swapchain` is available.
-    pub supports_swapchain: bool,
-    /// Whether the 1.3 `dynamicRendering` feature is available.
-    pub supports_dynamic_rendering: bool,
-    /// Whether the 1.3 `synchronization2` feature is available.
-    pub supports_synchronization2: bool,
-    /// Whether the 1.2 `timelineSemaphore` feature is available.
-    pub supports_timeline_semaphore: bool,
-    /// A queue family that supports both graphics and presenting to the target surface.
-    pub graphics_present_queue_family: Option<u32>,
+    /// Whether the device passed `validate_request` for the device request.
+    pub meets_request: bool,
 }
 
-/// The device the backend should open, and the queue family to use on it.
+/// The device the backend should open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectedDevice {
     /// Index into the candidate list, which matches the loader's enumeration order.
     pub index: usize,
-    /// Queue family used for both graphics and present.
-    pub queue_family: u32,
 }
 
 /// Whether the device must be able to present to a window.
@@ -44,63 +34,41 @@ pub enum Presentation {
 /// Why no device could be selected.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DeviceSelectionError {
-    /// No candidate meets the Vulkan 1.3 baseline and can present to the surface.
-    #[error("no Vulkan device supports the 1.3 baseline and can present to this window")]
+    /// No candidate meets the device request.
+    #[error("no Vulkan device meets the device request; the log names what each lacks")]
     NoSuitableDevice,
 }
 
-/// Picks the best suitable device.
+/// Picks the best device that meets the request.
 ///
 /// `name_filter` is a lowercase substring matched against device names, mirroring
 /// `WGPU_ADAPTER_NAME`. When no suitable device matches it, the best suitable device is used.
 pub fn select_physical_device(
     candidates: &[DeviceCandidate],
     name_filter: Option<&str>,
-    presentation: Presentation,
 ) -> Result<SelectedDevice, DeviceSelectionError> {
-    let suitable: Vec<(usize, &DeviceCandidate, u32)> = candidates
+    let suitable: Vec<(usize, &DeviceCandidate)> = candidates
         .iter()
         .enumerate()
-        .filter_map(|(index, candidate)| {
-            let queue_family = suitable_queue_family(candidate, presentation)?;
-            Some((index, candidate, queue_family))
-        })
+        .filter(|(_, candidate)| candidate.meets_request)
         .collect();
 
     let named = name_filter.and_then(|filter| {
         suitable
             .iter()
-            .find(|(_, candidate, _)| candidate.name.to_lowercase().contains(filter))
+            .find(|(_, candidate)| candidate.name.to_lowercase().contains(filter))
     });
 
     let chosen = named.or_else(|| {
-        suitable.iter().max_by_key(|(index, candidate, _)| {
+        suitable.iter().max_by_key(|(index, candidate)| {
             // Earlier enumeration order wins a tie, so negate the index.
             (device_type_rank(candidate.device_type), -(*index as i64))
         })
     });
 
     chosen
-        .map(|(index, _, queue_family)| SelectedDevice {
-            index: *index,
-            queue_family: *queue_family,
-        })
+        .map(|(index, _)| SelectedDevice { index: *index })
         .ok_or(DeviceSelectionError::NoSuitableDevice)
-}
-
-/// Returns the graphics and present queue family if the device meets the baseline.
-fn suitable_queue_family(candidate: &DeviceCandidate, presentation: Presentation) -> Option<u32> {
-    let can_swapchain = presentation == Presentation::NotNeeded || candidate.supports_swapchain;
-    let meets_baseline = candidate.api_version >= vk::API_VERSION_1_3
-        && can_swapchain
-        && candidate.supports_dynamic_rendering
-        && candidate.supports_synchronization2
-        && candidate.supports_timeline_semaphore;
-    if meets_baseline {
-        candidate.graphics_present_queue_family
-    } else {
-        None
-    }
 }
 
 fn device_type_rank(device_type: vk::PhysicalDeviceType) -> u8 {
@@ -122,11 +90,7 @@ mod tests {
             name: name.to_string(),
             device_type,
             api_version: vk::API_VERSION_1_3,
-            supports_swapchain: true,
-            supports_dynamic_rendering: true,
-            supports_synchronization2: true,
-            supports_timeline_semaphore: true,
-            graphics_present_queue_family: Some(0),
+            meets_request: true,
         }
     }
 
@@ -142,65 +106,36 @@ mod tests {
 
     #[test]
     fn prefers_discrete_over_integrated() {
-        let selected =
-            select_physical_device(&optimus_pair(), None, Presentation::Required).unwrap();
+        let selected = select_physical_device(&optimus_pair(), None).unwrap();
         assert_eq!(selected.index, 1);
     }
 
     #[test]
     fn name_filter_overrides_device_type_preference() {
-        let selected =
-            select_physical_device(&optimus_pair(), Some("intel"), Presentation::Required).unwrap();
+        let selected = select_physical_device(&optimus_pair(), Some("intel")).unwrap();
         assert_eq!(selected.index, 0);
     }
 
     #[test]
     fn unmatched_name_filter_falls_back_to_best_device() {
-        let selected =
-            select_physical_device(&optimus_pair(), Some("radeon"), Presentation::Required)
-                .unwrap();
+        let selected = select_physical_device(&optimus_pair(), Some("radeon")).unwrap();
         assert_eq!(selected.index, 1);
     }
 
     #[test]
     fn name_filter_ignores_unsuitable_devices() {
         let mut devices = optimus_pair();
-        devices[0].supports_dynamic_rendering = false;
-        let selected =
-            select_physical_device(&devices, Some("intel"), Presentation::Required).unwrap();
+        devices[0].meets_request = false;
+        let selected = select_physical_device(&devices, Some("intel")).unwrap();
         assert_eq!(selected.index, 1);
     }
 
     #[test]
-    fn skips_devices_missing_a_baseline_feature() {
+    fn skips_devices_that_miss_the_request() {
         let mut devices = optimus_pair();
-        devices[1].supports_synchronization2 = false;
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
+        devices[1].meets_request = false;
+        let selected = select_physical_device(&devices, None).unwrap();
         assert_eq!(selected.index, 0);
-    }
-
-    #[test]
-    fn skips_devices_below_vulkan_1_3() {
-        let mut devices = optimus_pair();
-        devices[1].api_version = vk::API_VERSION_1_2;
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
-        assert_eq!(selected.index, 0);
-    }
-
-    #[test]
-    fn skips_devices_that_cannot_present() {
-        let mut devices = optimus_pair();
-        devices[1].graphics_present_queue_family = None;
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
-        assert_eq!(selected.index, 0);
-    }
-
-    #[test]
-    fn reports_the_chosen_queue_family() {
-        let mut devices = optimus_pair();
-        devices[1].graphics_present_queue_family = Some(2);
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
-        assert_eq!(selected.queue_family, 2);
     }
 
     #[test]
@@ -209,34 +144,18 @@ mod tests {
             capable("first", vk::PhysicalDeviceType::DISCRETE_GPU),
             capable("second", vk::PhysicalDeviceType::DISCRETE_GPU),
         ];
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
+        let selected = select_physical_device(&devices, None).unwrap();
         assert_eq!(selected.index, 0);
-    }
-
-    #[test]
-    fn presenting_skips_devices_without_swapchain_support() {
-        let mut devices = optimus_pair();
-        devices[1].supports_swapchain = false;
-        let selected = select_physical_device(&devices, None, Presentation::Required).unwrap();
-        assert_eq!(selected.index, 0);
-    }
-
-    #[test]
-    fn headless_accepts_devices_without_swapchain_support() {
-        let mut devices = optimus_pair();
-        devices[1].supports_swapchain = false;
-        let selected = select_physical_device(&devices, None, Presentation::NotNeeded).unwrap();
-        assert_eq!(selected.index, 1);
     }
 
     #[test]
     fn errors_when_nothing_is_suitable() {
         let mut devices = optimus_pair();
         for device in &mut devices {
-            device.supports_timeline_semaphore = false;
+            device.meets_request = false;
         }
         assert_eq!(
-            select_physical_device(&devices, None, Presentation::Required),
+            select_physical_device(&devices, None),
             Err(DeviceSelectionError::NoSuitableDevice)
         );
     }

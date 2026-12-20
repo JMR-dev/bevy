@@ -1,0 +1,239 @@
+//! Choosing the physical device that best meets a request, and opening it.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::ffi::c_char;
+
+use ash::vk;
+use tracing::info;
+
+use super::extension_fns::ExtensionFns;
+use super::queue::Queue;
+use super::DeviceShared;
+use crate::capabilities::query::{query_device_support, DeviceSupport};
+use crate::capabilities::raw_features::RawFeatureChain;
+use crate::device_request::{
+    validate_request, DeviceRequest, DeviceRequestError, RequestContext, ValidatedRequest,
+};
+use crate::device_selection::{select_physical_device, DeviceCandidate, Presentation};
+use crate::error::{VkResultExt, VulkanError};
+use crate::instance::{InstanceShared, INSTANCE_API_VERSION};
+use crate::queue_selection::{QueueAssignment, QueueFamily};
+
+/// Environment variable holding a lowercase substring of the device name to prefer.
+pub const ADAPTER_NAME_ENV: &str = "BEVY_VULKAN_ADAPTER_NAME";
+
+/// One physical device, what it offers, and whether it meets the request.
+struct Evaluated {
+    physical: vk::PhysicalDevice,
+    candidate: DeviceCandidate,
+    support: DeviceSupport,
+    validated: Result<ValidatedRequest, DeviceRequestError>,
+}
+
+impl DeviceShared {
+    /// Opens the best device that meets `request` and, given a `surface`, can
+    /// present to it. Devices that can't are logged with the reason.
+    pub fn new(
+        instance: &Arc<InstanceShared>,
+        request: &DeviceRequest,
+        surface: Option<vk::SurfaceKHR>,
+    ) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the instance is alive for the duration of the call.
+        let physical_devices = unsafe { instance.instance.enumerate_physical_devices() }
+            .during("vkEnumeratePhysicalDevices")?;
+        let mut evaluated = physical_devices
+            .iter()
+            .map(|&physical| evaluate(instance, physical, request, surface))
+            .collect::<Result<Vec<_>, _>>()?;
+        let candidates: Vec<DeviceCandidate> = evaluated
+            .iter()
+            .map(|device| device.candidate.clone())
+            .collect();
+        log_device_order(&candidates);
+
+        let name_filter = std::env::var(ADAPTER_NAME_ENV)
+            .ok()
+            .map(|name| name.to_lowercase());
+        let selected = select_physical_device(&candidates, name_filter.as_deref())?;
+        let chosen = evaluated.swap_remove(selected.index);
+        let validated = chosen
+            .validated
+            .expect("selection only picks devices that met the request");
+        info!(
+            "Using Vulkan device {}: {}",
+            selected.index, chosen.candidate.name
+        );
+        open(
+            instance,
+            chosen.physical,
+            chosen.candidate.name,
+            chosen.support,
+            validated,
+        )
+    }
+}
+
+fn evaluate(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    request: &DeviceRequest,
+    surface: Option<vk::SurfaceKHR>,
+) -> Result<Evaluated, VulkanError> {
+    // SAFETY: `physical` came from this instance's enumeration.
+    let properties = unsafe { instance.instance.get_physical_device_properties(physical) };
+    let name = properties.device_name_as_c_str().map_or_else(
+        |_| "<unnamed>".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let support = query_device_support(&instance.instance, physical, INSTANCE_API_VERSION)?;
+    let families = queue_families(instance, physical, surface)?;
+    let validated = validate_request(&RequestContext {
+        request,
+        support: &support,
+        families: &families,
+        instance_extensions: instance.enabled_extensions(),
+        presentation: match surface {
+            Some(_) => Presentation::Required,
+            None => Presentation::NotNeeded,
+        },
+    });
+    if let Err(error) = &validated {
+        info!("Vulkan device {name} doesn't meet the request: {error}");
+    }
+    let candidate = DeviceCandidate {
+        name,
+        device_type: properties.device_type,
+        api_version: properties.api_version,
+        meets_request: validated.is_ok(),
+    };
+    Ok(Evaluated {
+        physical,
+        candidate,
+        support,
+        validated,
+    })
+}
+
+/// Each queue family, and whether it can present to `surface` when there is one.
+fn queue_families(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    surface: Option<vk::SurfaceKHR>,
+) -> Result<Vec<QueueFamily>, VulkanError> {
+    // SAFETY: `physical` came from this instance's enumeration.
+    let properties = unsafe {
+        instance
+            .instance
+            .get_physical_device_queue_family_properties(physical)
+    };
+    let mut families = Vec::with_capacity(properties.len());
+    for (index, family) in (0_u32..).zip(&properties) {
+        let can_present = match surface {
+            // SAFETY: the surface was created from this instance and is still alive.
+            Some(surface) => unsafe {
+                instance
+                    .surface_fn
+                    .get_physical_device_surface_support(physical, index, surface)
+            }
+            .during("vkGetPhysicalDeviceSurfaceSupportKHR")?,
+            None => false,
+        };
+        families.push(QueueFamily {
+            flags: family.queue_flags,
+            count: family.queue_count,
+            can_present,
+        });
+    }
+    Ok(families)
+}
+
+fn open(
+    instance: &Arc<InstanceShared>,
+    physical_device: vk::PhysicalDevice,
+    name: String,
+    support: DeviceSupport,
+    validated: ValidatedRequest,
+) -> Result<Arc<DeviceShared>, VulkanError> {
+    let device = create_logical_device(instance, physical_device, &validated)?;
+    let queues = get_queues(&device, &validated.queues);
+    let extension_fns = ExtensionFns::load(instance, &device, &validated.extensions.enabled);
+    Ok(Arc::new(DeviceShared {
+        instance: instance.clone(),
+        physical_device,
+        device,
+        queues,
+        extension_fns,
+        enabled: validated,
+        support,
+        name,
+    }))
+}
+
+fn create_logical_device(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    validated: &ValidatedRequest,
+) -> Result<ash::Device, VulkanError> {
+    let counts = validated.queues.queue_counts();
+    let most = counts.iter().map(|&(_, count)| count).max().unwrap_or(1);
+    let priorities = alloc::vec![1.0_f32; most as usize];
+    let queue_infos: Vec<_> = counts
+        .iter()
+        .map(|&(family, count)| {
+            vk::DeviceQueueCreateInfo::default()
+                .queue_family_index(family)
+                .queue_priorities(&priorities[..count as usize])
+        })
+        .collect();
+    let extensions: Vec<*const c_char> = validated
+        .extensions
+        .enabled
+        .iter()
+        .map(|name| name.as_ptr())
+        .collect();
+    let mut chain = RawFeatureChain::new(validated.features.structs());
+    let mut features = vk::PhysicalDeviceFeatures2 {
+        features: validated.features.core(),
+        p_next: chain.head(),
+        ..Default::default()
+    };
+    let create_info = vk::DeviceCreateInfo::default()
+        .queue_create_infos(&queue_infos)
+        .enabled_extension_names(&extensions)
+        .push_next(&mut features);
+    // SAFETY: `validate_request` checked every extension, feature and queue
+    // against this device; all pointers refer to locals that outlive the call.
+    unsafe {
+        instance
+            .instance
+            .create_device(physical, &create_info, None)
+    }
+    .during("vkCreateDevice")
+}
+
+fn get_queues(device: &ash::Device, assignment: &QueueAssignment) -> Vec<Queue> {
+    assignment
+        .slots()
+        .into_iter()
+        .map(|slot| {
+            // SAFETY: the device was created with `queue_counts`, which covers
+            // every assigned slot.
+            let raw = unsafe { device.get_device_queue(slot.family, slot.index) };
+            Queue::new(slot, raw)
+        })
+        .collect()
+}
+
+fn log_device_order(candidates: &[DeviceCandidate]) {
+    for (index, candidate) in candidates.iter().enumerate() {
+        info!(
+            "Vulkan device {index}: {} ({:?}, API {}.{}.{})",
+            candidate.name,
+            candidate.device_type,
+            vk::api_version_major(candidate.api_version),
+            vk::api_version_minor(candidate.api_version),
+            vk::api_version_patch(candidate.api_version),
+        );
+    }
+}

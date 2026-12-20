@@ -121,12 +121,12 @@ impl FrameSync {
 
 impl Drop for FrameSync {
     fn drop(&mut self) {
+        if let Err(error) = self.device.wait_idle() {
+            error!("before frame sync destruction: {error}");
+        }
         let device = &self.device.device;
         // SAFETY: waiting for idle guarantees no submitted work uses these objects.
         unsafe {
-            if let Err(result) = device.device_wait_idle() {
-                error!("vkDeviceWaitIdle failed before frame sync destruction: {result}");
-            }
             for slot in &self.slots {
                 device.destroy_command_pool(slot.command_pool, None);
                 device.destroy_semaphore(slot.image_available, None);
@@ -148,7 +148,7 @@ fn create_timeline_semaphore(device: &ash::Device) -> Result<vk::Semaphore, Vulk
 fn create_slot(device: &DeviceShared) -> Result<FrameSlot, VulkanError> {
     let pool_info = vk::CommandPoolCreateInfo::default()
         .flags(vk::CommandPoolCreateFlags::TRANSIENT)
-        .queue_family_index(device.queue_family);
+        .queue_family_index(device.graphics_queue().slot().family);
     // SAFETY: plain object creation on a live device.
     let command_pool = unsafe { device.device.create_command_pool(&pool_info, None) }
         .during("vkCreateCommandPool")?;

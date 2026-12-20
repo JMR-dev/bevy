@@ -83,6 +83,14 @@ impl FeatureSet {
         self.merge_struct(T::STRUCTURE_TYPE, &enabled);
     }
 
+    /// Turns on everything `other` enables.
+    pub fn union_with(&mut self, other: &FeatureSet) {
+        merge(&mut self.core, &other.core);
+        for (s_type, bools) in other.structs() {
+            self.merge_struct(s_type, bools);
+        }
+    }
+
     /// The core features.
     pub fn core(&self) -> vk::PhysicalDeviceFeatures {
         core_from_bools(&self.core)
@@ -232,6 +240,24 @@ mod tests {
             .unwrap();
         assert_eq!(vulkan13.dynamic_rendering, vk::TRUE);
         assert_eq!(vulkan13.synchronization2, vk::TRUE);
+    }
+
+    #[test]
+    fn union_holds_what_either_set_enables() {
+        let mut first = FeatureSet::default();
+        first.enable_core(|f| f.sampler_anisotropy(true));
+        first.enable(|f: vk::PhysicalDeviceVulkan13Features| f.dynamic_rendering(true));
+        let mut second = FeatureSet::default();
+        second.enable(|f: vk::PhysicalDeviceVulkan13Features| f.synchronization2(true));
+        second.enable(|f: vk::PhysicalDeviceMeshShaderFeaturesEXT| f.mesh_shader(true));
+        first.union_with(&second);
+        assert_eq!(first.core().sampler_anisotropy, vk::TRUE);
+        let vulkan13 = first.get::<vk::PhysicalDeviceVulkan13Features>().unwrap();
+        assert_eq!(vulkan13.dynamic_rendering, vk::TRUE);
+        assert_eq!(vulkan13.synchronization2, vk::TRUE);
+        assert!(first
+            .get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>()
+            .is_some());
     }
 
     #[test]

@@ -1,0 +1,240 @@
+//! The logical device: its queues, enabled extensions and features.
+
+mod extension_fns;
+mod open;
+mod queue;
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::ffi::CStr;
+use std::sync::MutexGuard;
+
+use ash::vk;
+use tracing::error;
+
+pub use self::extension_fns::ExtensionFns;
+pub use self::open::ADAPTER_NAME_ENV;
+pub use self::queue::Queue;
+use crate::capabilities::feature_set::FeatureSet;
+use crate::capabilities::query::DeviceSupport;
+use crate::debug_names::with_c_name;
+use crate::device_request::ValidatedRequest;
+use crate::error::{VkResultExt, VulkanError};
+use crate::instance::InstanceShared;
+use crate::queue_selection::QueueRole;
+use crate::surface::WindowSurface;
+
+/// Owns the logical device and its queues.
+pub struct DeviceShared {
+    pub(crate) instance: Arc<InstanceShared>,
+    pub(crate) physical_device: vk::PhysicalDevice,
+    pub(crate) device: ash::Device,
+    /// In ascending slot order, the order to lock several in.
+    queues: Vec<Queue>,
+    pub(crate) extension_fns: ExtensionFns,
+    enabled: ValidatedRequest,
+    support: DeviceSupport,
+    /// Device name, for logs.
+    pub name: String,
+}
+
+impl DeviceShared {
+    /// The ash device, for calls this crate doesn't wrap yet.
+    pub fn raw(&self) -> &ash::Device {
+        &self.device
+    }
+
+    /// What the physical device offers: API version, extensions and features.
+    pub fn support(&self) -> &DeviceSupport {
+        &self.support
+    }
+
+    /// The device extensions that were enabled, dependencies included.
+    pub fn enabled_extensions(&self) -> &[&'static CStr] {
+        &self.enabled.extensions.enabled
+    }
+
+    /// The features that were enabled, the baseline included.
+    pub fn enabled_features(&self) -> &FeatureSet {
+        &self.enabled.features
+    }
+
+    /// The physical device this device was opened on.
+    pub fn physical_device(&self) -> vk::PhysicalDevice {
+        self.physical_device
+    }
+
+    /// The queue serving `role`, if the request asked for that role.
+    pub fn queue(&self, role: QueueRole) -> Option<&Queue> {
+        let slot = self.enabled.queues.slot(role)?;
+        self.queues.iter().find(|queue| queue.slot() == slot)
+    }
+
+    /// The graphics queue, which presents on presenting devices.
+    pub fn graphics_queue(&self) -> &Queue {
+        self.queue(QueueRole::Graphics)
+            .expect("every device request includes the graphics role")
+    }
+
+    /// Waits until the GPU is idle, holding every queue's lock as
+    /// `vkDeviceWaitIdle` requires.
+    pub fn wait_idle(&self) -> Result<(), VulkanError> {
+        let _locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
+        // SAFETY: every queue of the device is locked, as the call requires.
+        unsafe { self.device.device_wait_idle() }.during("vkDeviceWaitIdle")
+    }
+
+    /// The swapchain functions, or an error on a headless device.
+    pub(crate) fn swapchain_fn(&self) -> Result<&ash::khr::swapchain::Device, VulkanError> {
+        self.extension_fns
+            .swapchain
+            .as_ref()
+            .ok_or(VulkanError::Call {
+                call: "VK_KHR_swapchain (not enabled on a headless device)",
+                result: vk::Result::ERROR_EXTENSION_NOT_PRESENT,
+            })
+    }
+
+    /// Names `object` for debuggers and validation messages. Does nothing when the
+    /// instance doesn't enable `VK_EXT_debug_utils`.
+    ///
+    /// # Safety
+    /// `object` must be a live handle created from this device, its queues, or its
+    /// physical device.
+    pub unsafe fn set_object_name<H: vk::Handle>(
+        &self,
+        object: H,
+        name: &str,
+    ) -> Result<(), VulkanError> {
+        let Some(debug_utils) = &self.extension_fns.debug_utils else {
+            return Ok(());
+        };
+        with_c_name(name, |c_name| {
+            let info = vk::DebugUtilsObjectNameInfoEXT::default()
+                .object_handle(object)
+                .object_name(c_name);
+            // SAFETY: the caller guarantees `object` belongs to this device, and
+            // `info` points at a name that outlives the call.
+            unsafe { debug_utils.set_debug_utils_object_name(&info) }
+                .during("vkSetDebugUtilsObjectNameEXT")
+        })
+    }
+
+    /// Fails when the graphics queue can't present to `surface`, as can happen for
+    /// a second window on another display.
+    pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
+        // SAFETY: the surface and this device's physical device share one instance.
+        let supported = unsafe {
+            self.instance
+                .surface_fn
+                .get_physical_device_surface_support(
+                    self.physical_device,
+                    self.graphics_queue().slot().family,
+                    surface.surface,
+                )
+        }
+        .during("vkGetPhysicalDeviceSurfaceSupportKHR")?;
+        if supported {
+            Ok(())
+        } else {
+            Err(VulkanError::Call {
+                call: "vkGetPhysicalDeviceSurfaceSupportKHR (unsupported)",
+                result: vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
+            })
+        }
+    }
+}
+
+impl Drop for DeviceShared {
+    fn drop(&mut self) {
+        if let Err(error) = self.wait_idle() {
+            error!("before device destruction: {error}");
+        }
+        // SAFETY: every child object holds an `Arc` to this device, so none remain,
+        // and the GPU has finished with them.
+        unsafe { self.device.destroy_device(None) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ash::vk;
+
+    use crate::device_request::DeviceRequest;
+    use crate::queue_selection::QueueRole;
+    use crate::test_support::{skip, test_device, test_device_with};
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_a_headless_device_without_validation_errors() {
+        let Some(test) = test_device("opens_a_headless_device_without_validation_errors") else {
+            return;
+        };
+        assert!(test.device.swapchain_fn().is_err());
+        assert!(test.device.enabled_extensions().is_empty());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_a_queue_for_each_requested_role() {
+        let request = DeviceRequest {
+            queue_roles: vec![QueueRole::AsyncCompute, QueueRole::Transfer],
+            ..DeviceRequest::default()
+        };
+        let Some(test) = test_device_with("opens_a_queue_for_each_requested_role", &request) else {
+            return;
+        };
+        for role in [
+            QueueRole::Graphics,
+            QueueRole::AsyncCompute,
+            QueueRole::Transfer,
+        ] {
+            assert!(test.device.queue(role).is_some(), "{role:?}");
+        }
+        assert!(test.device.queue(QueueRole::VideoDecode).is_none());
+        assert!(test.device.wait_idle().is_ok());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn names_a_queue_without_validation_errors() {
+        let Some(test) = test_device("names_a_queue_without_validation_errors") else {
+            return;
+        };
+        let queue = *test.device.graphics_queue().lock();
+        let long_name = "graphics queue ".repeat(10);
+        for name in ["graphics queue", long_name.as_str()] {
+            // SAFETY: the queue belongs to this device.
+            let named = unsafe { test.device.set_object_name(queue, name) };
+            assert!(named.is_ok(), "{named:?}");
+        }
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn reports_an_expected_validation_error() {
+        const TEST: &str = "reports_an_expected_validation_error";
+        let Some(mut test) = test_device(TEST) else {
+            return;
+        };
+        if !test.validation_enabled() {
+            skip(TEST, &"the validation layer is off");
+            return test.finish();
+        }
+        let info = vk::BufferCreateInfo::default()
+            .size(0)
+            .usage(vk::BufferUsageFlags::TRANSFER_DST);
+        // SAFETY: deliberately invalid; the layer's stateless check reports the size
+        // and doesn't pass the call on to the driver.
+        let created = unsafe { test.device.raw().create_buffer(&info, None) };
+        if let Ok(buffer) = created {
+            // SAFETY: the buffer was never used.
+            unsafe { test.device.raw().destroy_buffer(buffer, None) };
+        }
+        test.expect_validation_error("VUID-VkBufferCreateInfo-size-00912");
+        test.finish();
+    }
+}

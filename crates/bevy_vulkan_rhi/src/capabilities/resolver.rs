@@ -27,7 +27,7 @@ pub struct ResolveRequest<'a> {
 }
 
 /// The outcome of [`resolve_extensions`].
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedExtensions {
     /// Extensions to enable, requested ones and their dependencies.
     pub enabled: Vec<&'static CStr>,
@@ -36,7 +36,7 @@ pub struct ResolvedExtensions {
 }
 
 /// Why a request can't be met.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
     /// The name isn't a Vulkan extension ash knows.
     #[error("{0:?} is not a known Vulkan extension")]

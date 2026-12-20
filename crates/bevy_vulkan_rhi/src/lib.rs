@@ -17,6 +17,7 @@ pub mod capabilities;
 pub mod debug_names;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod device;
+pub mod device_request;
 pub mod device_selection;
 pub mod error;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]

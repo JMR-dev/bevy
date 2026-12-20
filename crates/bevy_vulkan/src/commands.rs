@@ -67,12 +67,14 @@ pub fn submit_frame(
         .wait_semaphore_infos(&waits)
         .command_buffer_infos(&buffers)
         .signal_semaphore_infos(&signals);
+    let queue = device.graphics_queue().lock();
     // SAFETY: the command buffer was fully recorded; `image_available` will be
-    // signaled by the acquire that produced `image`; the timeline value increases.
+    // signaled by the acquire that produced `image`; the timeline value increases;
+    // the queue's lock is held.
     unsafe {
         device
             .raw()
-            .queue_submit2(device.queue(), &[submit], vk::Fence::null())
+            .queue_submit2(*queue, &[submit], vk::Fence::null())
     }
     .during("vkQueueSubmit2")
 }

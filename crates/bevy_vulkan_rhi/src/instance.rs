@@ -36,6 +36,7 @@ pub struct InstanceShared {
     pub(crate) surface_fn: ash::khr::surface::Instance,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     validation_layer: bool,
+    enabled_extensions: Vec<&'static CStr>,
     /// The messenger callback holds a raw pointer to this log, so it must outlive
     /// the messenger and the instance; `Drop` destroys both before fields drop.
     validation_log: Arc<ValidationLog>,
@@ -74,8 +75,14 @@ impl InstanceShared {
             surface_fn,
             debug,
             validation_layer: debug_setup.validation_layer,
+            enabled_extensions: extensions,
             validation_log: log,
         }))
+    }
+
+    /// The instance extensions that were enabled.
+    pub fn enabled_extensions(&self) -> &[&'static CStr] {
+        &self.enabled_extensions
     }
 
     /// Whether `VK_EXT_debug_utils` is enabled, for object names and labels.
@@ -191,29 +198,36 @@ fn contains_extension(extensions: &[vk::ExtensionProperties], name: &CStr) -> bo
 fn instance_extensions(
     display: Option<RawDisplayHandle>,
     debug_setup: &DebugSetup,
-) -> Result<Vec<*const core::ffi::c_char>, VulkanError> {
+) -> Result<Vec<&'static CStr>, VulkanError> {
     let mut extensions = Vec::new();
     if let Some(display) = display {
         let surface_extensions = ash_window::enumerate_required_extensions(display)
             .during("ash_window::enumerate_required_extensions")?;
-        extensions.extend_from_slice(surface_extensions);
+        // SAFETY: ash-window returns pointers to ash's static, NUL-terminated
+        // extension name constants.
+        extensions.extend(
+            surface_extensions
+                .iter()
+                .map(|&name| unsafe { CStr::from_ptr(name) }),
+        );
     }
     if debug_setup.debug_utils {
-        extensions.push(ash::ext::debug_utils::NAME.as_ptr());
+        extensions.push(ash::ext::debug_utils::NAME);
     }
     if debug_setup.layer_settings {
-        extensions.push(ash::ext::layer_settings::NAME.as_ptr());
+        extensions.push(ash::ext::layer_settings::NAME);
     }
     Ok(extensions)
 }
 
 fn create_instance(
     entry: &ash::Entry,
-    extensions: &[*const core::ffi::c_char],
+    extensions: &[&'static CStr],
     debug_setup: &DebugSetup,
     setting_names: &[&'static CStr],
     log: &Arc<ValidationLog>,
 ) -> Result<ash::Instance, VulkanError> {
+    let extension_names: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();
     let app_info = vk::ApplicationInfo::default()
         .application_name(c"bevy")
         .engine_name(c"bevy_vulkan")
@@ -233,7 +247,7 @@ fn create_instance(
     let mut create_info = vk::InstanceCreateInfo::default()
         .application_info(&app_info)
         .enabled_layer_names(&layers)
-        .enabled_extension_names(extensions);
+        .enabled_extension_names(&extension_names);
     if !settings.is_empty() {
         create_info = create_info.push_next(&mut layer_settings);
     }

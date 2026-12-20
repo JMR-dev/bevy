@@ -195,12 +195,10 @@ impl Swapchain {
             .wait_semaphores(&wait)
             .swapchains(&swapchains)
             .image_indices(&indices);
-        // SAFETY: the image was acquired from this swapchain and rendering into it
-        // was submitted with `render_finished` as a signal.
-        let result = unsafe {
-            self.swapchain_fn
-                .queue_present(self.device.queue, &present_info)
-        };
+        let queue = self.device.graphics_queue().lock();
+        // SAFETY: the image was acquired from this swapchain, rendering into it was
+        // submitted with `render_finished` as a signal, and the queue is locked.
+        let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
         match result {
             Ok(suboptimal) => Ok(suboptimal),
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(true),
@@ -214,14 +212,14 @@ impl Swapchain {
 
 impl Drop for Swapchain {
     fn drop(&mut self) {
+        if let Err(error) = self.device.wait_idle() {
+            error!("before swapchain destruction: {error}");
+        }
         let device = &self.device.device;
         // SAFETY: waiting for idle guarantees no submitted work or pending present
         // still uses these objects. Destruction order: views and semaphores, then
         // the swapchain; the surface outlives this through the `Arc`.
         unsafe {
-            if let Err(result) = device.device_wait_idle() {
-                error!("vkDeviceWaitIdle failed before swapchain destruction: {result}");
-            }
             for &view in &self.views {
                 device.destroy_image_view(view, None);
             }

@@ -1,0 +1,32 @@
+//! Function tables for the device extensions this crate wraps.
+
+use core::ffi::CStr;
+
+use crate::instance::InstanceShared;
+
+/// Loaded device-level functions of enabled extensions; `None` when an
+/// extension isn't enabled. Later slices add a field per wrapped extension.
+pub struct ExtensionFns {
+    /// `VK_KHR_swapchain`, enabled only on presenting devices.
+    pub(crate) swapchain: Option<ash::khr::swapchain::Device>,
+    /// `VK_EXT_debug_utils`, an instance extension with device-level functions.
+    pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
+}
+
+impl ExtensionFns {
+    /// Loads the tables for the extensions in `enabled` and the instance's.
+    pub(crate) fn load(
+        instance: &InstanceShared,
+        device: &ash::Device,
+        enabled: &[&'static CStr],
+    ) -> Self {
+        let is_enabled = |name: &CStr| enabled.contains(&name);
+        Self {
+            swapchain: is_enabled(ash::khr::swapchain::NAME)
+                .then(|| ash::khr::swapchain::Device::new(&instance.instance, device)),
+            debug_utils: instance
+                .has_debug_utils()
+                .then(|| ash::ext::debug_utils::Device::new(&instance.instance, device)),
+        }
+    }
+}

@@ -6,6 +6,7 @@ use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::device::DeviceShared;
+use crate::device_request::DeviceRequest;
 use crate::instance::{InstanceOptions, InstanceShared};
 use crate::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
 
@@ -90,6 +91,14 @@ pub(crate) struct TestDevice {
 /// Opens a headless device for `test_name`, or prints a `SKIP:` line and returns
 /// `None` when there is no usable Vulkan device (unless [`DEVICE_TESTS_ENV`] is `1`).
 pub(crate) fn test_device(test_name: &'static str) -> Option<TestDevice> {
+    test_device_with(test_name, &DeviceRequest::default())
+}
+
+/// Like [`test_device`], for a device that meets `request`.
+pub(crate) fn test_device_with(
+    test_name: &'static str,
+    request: &DeviceRequest,
+) -> Option<TestDevice> {
     let slot = DEVICE_SLOTS
         .acquire(SLOT_TIMEOUT)
         .unwrap_or_else(|_| panic!("{test_name}: no device slot within {SLOT_TIMEOUT:?}"));
@@ -99,7 +108,7 @@ pub(crate) fn test_device(test_name: &'static str) -> Option<TestDevice> {
         validation_log: log.clone(),
         validation_extras: extras_from_env(),
     })
-    .and_then(|instance| Ok((DeviceShared::new(&instance, None)?, instance)));
+    .and_then(|instance| Ok((DeviceShared::new(&instance, request, None)?, instance)));
     match opened {
         Ok((device, instance)) => Some(TestDevice {
             device,

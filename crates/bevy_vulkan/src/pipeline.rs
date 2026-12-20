@@ -51,13 +51,14 @@ impl TrianglePipeline {
 
 impl Drop for TrianglePipeline {
     fn drop(&mut self) {
+        // A replaced or torn-down pipeline may be referenced by frames still in
+        // flight, so its owner cannot promise they finished by itself.
+        if let Err(error) = self.device.wait_idle() {
+            error!("before pipeline destruction: {error}");
+        }
         // SAFETY: waiting for idle guarantees no submitted command buffer still uses
-        // the pipeline. A replaced or torn-down pipeline may be referenced by frames
-        // still in flight, so its owner cannot promise that by itself.
+        // the pipeline.
         unsafe {
-            if let Err(result) = self.device.raw().device_wait_idle() {
-                error!("vkDeviceWaitIdle failed before pipeline destruction: {result}");
-            }
             self.device.raw().destroy_pipeline(self.pipeline, None);
             self.device.raw().destroy_pipeline_layout(self.layout, None);
         }

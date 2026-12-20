@@ -12,6 +12,7 @@ use crate::pipeline::TrianglePipeline;
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
 use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::frame::FrameSync;
 use bevy_vulkan_rhi::instance::InstanceShared;
@@ -110,7 +111,8 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created = DeviceShared::new(instance, Some(surface.raw()))?;
+            let created =
+                DeviceShared::new(instance, &DeviceRequest::default(), Some(surface.raw()))?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());

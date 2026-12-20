@@ -9,6 +9,7 @@ use bevy_shader::{ShaderCacheSource, ValidateShader};
 use crate::pipeline::TrianglePipeline;
 use crate::shader::load_module;
 use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 
 const TRIANGLE_WGSL: &str = r#"
@@ -29,7 +30,7 @@ const TRIANGLE_WGSL: &str = r#"
 fn builds_a_pipeline_headless() {
     let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
     let log = instance.validation_log().clone();
-    let device = DeviceShared::new(&instance, None).expect("device");
+    let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
     let source = ShaderCacheSource::Wgsl(TRIANGLE_WGSL.to_string());
     let module = load_module(&device, source, &ValidateShader::Disabled).expect("shader module");
     let pipeline =
