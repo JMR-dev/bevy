@@ -4,7 +4,7 @@
 
 use ash::vk;
 
-use crate::capabilities::feature_info::FeatureStructInfo;
+use crate::capabilities::feature_info::{FeatureStructInfo, Provider};
 
 pub(super) const TABLE: &[FeatureStructInfo] = &[
     FeatureStructInfo::new::<vk::PhysicalDevice16BitStorageFeatures<'static>>(
@@ -15,10 +15,15 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "storagePushConstant16",
             "storageInputOutput16",
         ],
+        &[
+            Provider::Core(vk::API_VERSION_1_1),
+            Provider::Extension(ash::khr::_16bit_storage::NAME),
+        ],
     ),
     FeatureStructInfo::new::<vk::PhysicalDevice4444FormatsFeaturesEXT<'static>>(
         "VkPhysicalDevice4444FormatsFeaturesEXT",
         &["formatA4R4G4B4", "formatA4B4G4R4"],
+        &[Provider::Extension(ash::ext::_4444_formats::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDevice8BitStorageFeatures<'static>>(
         "VkPhysicalDevice8BitStorageFeatures",
@@ -27,10 +32,15 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "uniformAndStorageBuffer8BitAccess",
             "storagePushConstant8",
         ],
+        &[
+            Provider::Core(vk::API_VERSION_1_2),
+            Provider::Extension(ash::khr::_8bit_storage::NAME),
+        ],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceASTCDecodeFeaturesEXT<'static>>(
         "VkPhysicalDeviceASTCDecodeFeaturesEXT",
         &["decodeModeSharedExponent"],
+        &[Provider::Extension(ash::ext::astc_decode_mode::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceAccelerationStructureFeaturesKHR<'static>>(
         "VkPhysicalDeviceAccelerationStructureFeaturesKHR",
@@ -41,32 +51,47 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "accelerationStructureHostCommands",
             "descriptorBindingAccelerationStructureUpdateAfterBind",
         ],
+        &[Provider::Extension(ash::khr::acceleration_structure::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceAddressBindingReportFeaturesEXT<'static>>(
         "VkPhysicalDeviceAddressBindingReportFeaturesEXT",
         &["reportAddressBinding"],
+        &[Provider::Extension(
+            ash::ext::device_address_binding_report::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceAmigoProfilingFeaturesSEC<'static>>(
         "VkPhysicalDeviceAmigoProfilingFeaturesSEC",
         &["amigoProfiling"],
+        &[Provider::Extension(ash::sec::amigo_profiling::NAME)],
     ),
     FeatureStructInfo::new::<
         vk::PhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT<'static>,
     >(
         "VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT",
         &["attachmentFeedbackLoopDynamicState"],
+        &[Provider::Extension(
+            ash::ext::attachment_feedback_loop_dynamic_state::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT<'static>>(
         "VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT",
         &["attachmentFeedbackLoopLayout"],
+        &[Provider::Extension(
+            ash::ext::attachment_feedback_loop_layout::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceBlendOperationAdvancedFeaturesEXT<'static>>(
         "VkPhysicalDeviceBlendOperationAdvancedFeaturesEXT",
         &["advancedBlendCoherentOperations"],
+        &[Provider::Extension(
+            ash::ext::blend_operation_advanced::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceBorderColorSwizzleFeaturesEXT<'static>>(
         "VkPhysicalDeviceBorderColorSwizzleFeaturesEXT",
         &["borderColorSwizzle", "borderColorSwizzleFromImage"],
+        &[Provider::Extension(ash::ext::border_color_swizzle::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceBufferDeviceAddressFeatures<'static>>(
         "VkPhysicalDeviceBufferDeviceAddressFeatures",
@@ -74,6 +99,10 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "bufferDeviceAddress",
             "bufferDeviceAddressCaptureReplay",
             "bufferDeviceAddressMultiDevice",
+        ],
+        &[
+            Provider::Core(vk::API_VERSION_1_2),
+            Provider::Extension(ash::khr::buffer_device_address::NAME),
         ],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceBufferDeviceAddressFeaturesEXT<'static>>(
@@ -83,18 +112,24 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "bufferDeviceAddressCaptureReplay",
             "bufferDeviceAddressMultiDevice",
         ],
+        &[Provider::Extension(ash::ext::buffer_device_address::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceClusterCullingShaderFeaturesHUAWEI<'static>>(
         "VkPhysicalDeviceClusterCullingShaderFeaturesHUAWEI",
         &["clustercullingShader", "multiviewClusterCullingShader"],
+        &[Provider::Extension(
+            ash::huawei::cluster_culling_shader::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCoherentMemoryFeaturesAMD<'static>>(
         "VkPhysicalDeviceCoherentMemoryFeaturesAMD",
         &["deviceCoherentMemory"],
+        &[Provider::Extension(ash::amd::device_coherent_memory::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceColorWriteEnableFeaturesEXT<'static>>(
         "VkPhysicalDeviceColorWriteEnableFeaturesEXT",
         &["colorWriteEnable"],
+        &[Provider::Extension(ash::ext::color_write_enable::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV<'static>>(
         "VkPhysicalDeviceComputeShaderDerivativesFeaturesNV",
@@ -102,50 +137,66 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "computeDerivativeGroupQuads",
             "computeDerivativeGroupLinear",
         ],
+        &[Provider::Extension(
+            ash::nv::compute_shader_derivatives::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceConditionalRenderingFeaturesEXT<'static>>(
         "VkPhysicalDeviceConditionalRenderingFeaturesEXT",
         &["conditionalRendering", "inheritedConditionalRendering"],
+        &[Provider::Extension(ash::ext::conditional_rendering::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCooperativeMatrixFeaturesKHR<'static>>(
         "VkPhysicalDeviceCooperativeMatrixFeaturesKHR",
         &["cooperativeMatrix", "cooperativeMatrixRobustBufferAccess"],
+        &[Provider::Extension(ash::khr::cooperative_matrix::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCooperativeMatrixFeaturesNV<'static>>(
         "VkPhysicalDeviceCooperativeMatrixFeaturesNV",
         &["cooperativeMatrix", "cooperativeMatrixRobustBufferAccess"],
+        &[Provider::Extension(ash::nv::cooperative_matrix::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCopyMemoryIndirectFeaturesNV<'static>>(
         "VkPhysicalDeviceCopyMemoryIndirectFeaturesNV",
         &["indirectCopy"],
+        &[Provider::Extension(ash::nv::copy_memory_indirect::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCornerSampledImageFeaturesNV<'static>>(
         "VkPhysicalDeviceCornerSampledImageFeaturesNV",
         &["cornerSampledImage"],
+        &[Provider::Extension(ash::nv::corner_sampled_image::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCoverageReductionModeFeaturesNV<'static>>(
         "VkPhysicalDeviceCoverageReductionModeFeaturesNV",
         &["coverageReductionMode"],
+        &[Provider::Extension(ash::nv::coverage_reduction_mode::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCubicClampFeaturesQCOM<'static>>(
         "VkPhysicalDeviceCubicClampFeaturesQCOM",
         &["cubicRangeClamp"],
+        &[Provider::Extension(ash::qcom::filter_cubic_clamp::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCubicWeightsFeaturesQCOM<'static>>(
         "VkPhysicalDeviceCubicWeightsFeaturesQCOM",
         &["selectableCubicWeights"],
+        &[Provider::Extension(ash::qcom::filter_cubic_weights::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCudaKernelLaunchFeaturesNV<'static>>(
         "VkPhysicalDeviceCudaKernelLaunchFeaturesNV",
         &["cudaKernelLaunchFeatures"],
+        &[Provider::Extension(ash::nv::cuda_kernel_launch::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceCustomBorderColorFeaturesEXT<'static>>(
         "VkPhysicalDeviceCustomBorderColorFeaturesEXT",
         &["customBorderColors", "customBorderColorWithoutFormat"],
+        &[Provider::Extension(ash::ext::custom_border_color::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV<'static>>(
         "VkPhysicalDeviceDedicatedAllocationImageAliasingFeaturesNV",
         &["dedicatedAllocationImageAliasing"],
+        &[Provider::Extension(
+            ash::nv::dedicated_allocation_image_aliasing::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDepthBiasControlFeaturesEXT<'static>>(
         "VkPhysicalDeviceDepthBiasControlFeaturesEXT",
@@ -155,18 +206,22 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "floatRepresentation",
             "depthBiasExact",
         ],
+        &[Provider::Extension(ash::ext::depth_bias_control::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDepthClampZeroOneFeaturesEXT<'static>>(
         "VkPhysicalDeviceDepthClampZeroOneFeaturesEXT",
         &["depthClampZeroOne"],
+        &[Provider::Extension(ash::ext::depth_clamp_zero_one::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDepthClipControlFeaturesEXT<'static>>(
         "VkPhysicalDeviceDepthClipControlFeaturesEXT",
         &["depthClipControl"],
+        &[Provider::Extension(ash::ext::depth_clip_control::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDepthClipEnableFeaturesEXT<'static>>(
         "VkPhysicalDeviceDepthClipEnableFeaturesEXT",
         &["depthClipEnable"],
+        &[Provider::Extension(ash::ext::depth_clip_enable::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDescriptorBufferFeaturesEXT<'static>>(
         "VkPhysicalDeviceDescriptorBufferFeaturesEXT",
@@ -176,6 +231,7 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "descriptorBufferImageLayoutIgnored",
             "descriptorBufferPushDescriptors",
         ],
+        &[Provider::Extension(ash::ext::descriptor_buffer::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDescriptorIndexingFeatures<'static>>(
         "VkPhysicalDeviceDescriptorIndexingFeatures",
@@ -201,14 +257,24 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "descriptorBindingVariableDescriptorCount",
             "runtimeDescriptorArray",
         ],
+        &[
+            Provider::Core(vk::API_VERSION_1_2),
+            Provider::Extension(ash::ext::descriptor_indexing::NAME),
+        ],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDescriptorPoolOverallocationFeaturesNV<'static>>(
         "VkPhysicalDeviceDescriptorPoolOverallocationFeaturesNV",
         &["descriptorPoolOverallocation"],
+        &[Provider::Extension(
+            ash::nv::descriptor_pool_overallocation::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDescriptorSetHostMappingFeaturesVALVE<'static>>(
         "VkPhysicalDeviceDescriptorSetHostMappingFeaturesVALVE",
         &["descriptorSetHostMapping"],
+        &[Provider::Extension(
+            ash::valve::descriptor_set_host_mapping::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDeviceGeneratedCommandsComputeFeaturesNV<'static>>(
         "VkPhysicalDeviceDeviceGeneratedCommandsComputeFeaturesNV",
@@ -217,38 +283,60 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "deviceGeneratedComputePipelines",
             "deviceGeneratedComputeCaptureReplay",
         ],
+        &[Provider::Extension(
+            ash::nv::device_generated_commands_compute::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesNV<'static>>(
         "VkPhysicalDeviceDeviceGeneratedCommandsFeaturesNV",
         &["deviceGeneratedCommands"],
+        &[Provider::Extension(
+            ash::nv::device_generated_commands::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDeviceMemoryReportFeaturesEXT<'static>>(
         "VkPhysicalDeviceDeviceMemoryReportFeaturesEXT",
         &["deviceMemoryReport"],
+        &[Provider::Extension(ash::ext::device_memory_report::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDiagnosticsConfigFeaturesNV<'static>>(
         "VkPhysicalDeviceDiagnosticsConfigFeaturesNV",
         &["diagnosticsConfig"],
+        &[Provider::Extension(
+            ash::nv::device_diagnostics_config::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDisplacementMicromapFeaturesNV<'static>>(
         "VkPhysicalDeviceDisplacementMicromapFeaturesNV",
         &["displacementMicromap"],
+        &[Provider::Extension(ash::nv::displacement_micromap::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDynamicRenderingFeatures<'static>>(
         "VkPhysicalDeviceDynamicRenderingFeatures",
         &["dynamicRendering"],
+        &[
+            Provider::Core(vk::API_VERSION_1_3),
+            Provider::Extension(ash::khr::dynamic_rendering::NAME),
+        ],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDynamicRenderingLocalReadFeaturesKHR<'static>>(
         "VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR",
         &["dynamicRenderingLocalRead"],
+        &[Provider::Extension(
+            ash::khr::dynamic_rendering_local_read::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT<'static>>(
         "VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT",
         &["dynamicRenderingUnusedAttachments"],
+        &[Provider::Extension(
+            ash::ext::dynamic_rendering_unused_attachments::NAME,
+        )],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceExclusiveScissorFeaturesNV<'static>>(
         "VkPhysicalDeviceExclusiveScissorFeaturesNV",
         &["exclusiveScissor"],
+        &[Provider::Extension(ash::nv::scissor_exclusive::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT<'static>>(
         "VkPhysicalDeviceExtendedDynamicState2FeaturesEXT",
@@ -257,6 +345,7 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "extendedDynamicState2LogicOp",
             "extendedDynamicState2PatchControlPoints",
         ],
+        &[Provider::Extension(ash::ext::extended_dynamic_state2::NAME)],
     ),
     FeatureStructInfo::new::<vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT<'static>>(
         "VkPhysicalDeviceExtendedDynamicState3FeaturesEXT",
@@ -293,85 +382,6 @@ pub(super) const TABLE: &[FeatureStructInfo] = &[
             "extendedDynamicState3RepresentativeFragmentTestEnable",
             "extendedDynamicState3ShadingRateImageEnable",
         ],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT<'static>>(
-        "VkPhysicalDeviceExtendedDynamicStateFeaturesEXT",
-        &["extendedDynamicState"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceExtendedSparseAddressSpaceFeaturesNV<'static>>(
-        "VkPhysicalDeviceExtendedSparseAddressSpaceFeaturesNV",
-        &["extendedSparseAddressSpace"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceExternalFormatResolveFeaturesANDROID<'static>>(
-        "VkPhysicalDeviceExternalFormatResolveFeaturesANDROID",
-        &["externalFormatResolve"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceExternalMemoryRDMAFeaturesNV<'static>>(
-        "VkPhysicalDeviceExternalMemoryRDMAFeaturesNV",
-        &["externalMemoryRDMA"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceExternalMemoryScreenBufferFeaturesQNX<'static>>(
-        "VkPhysicalDeviceExternalMemoryScreenBufferFeaturesQNX",
-        &["screenBufferImport"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFaultFeaturesEXT<'static>>(
-        "VkPhysicalDeviceFaultFeaturesEXT",
-        &["deviceFault", "deviceFaultVendorBinary"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentDensityMap2FeaturesEXT<'static>>(
-        "VkPhysicalDeviceFragmentDensityMap2FeaturesEXT",
-        &["fragmentDensityMapDeferred"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentDensityMapFeaturesEXT<'static>>(
-        "VkPhysicalDeviceFragmentDensityMapFeaturesEXT",
-        &[
-            "fragmentDensityMap",
-            "fragmentDensityMapDynamic",
-            "fragmentDensityMapNonSubsampledImages",
-        ],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM<'static>>(
-        "VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM",
-        &["fragmentDensityMapOffset"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentShaderBarycentricFeaturesKHR<'static>>(
-        "VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR",
-        &["fragmentShaderBarycentric"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT<'static>>(
-        "VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT",
-        &[
-            "fragmentShaderSampleInterlock",
-            "fragmentShaderPixelInterlock",
-            "fragmentShaderShadingRateInterlock",
-        ],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentShadingRateEnumsFeaturesNV<'static>>(
-        "VkPhysicalDeviceFragmentShadingRateEnumsFeaturesNV",
-        &[
-            "fragmentShadingRateEnums",
-            "supersampleFragmentShadingRates",
-            "noInvocationFragmentShadingRates",
-        ],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFragmentShadingRateFeaturesKHR<'static>>(
-        "VkPhysicalDeviceFragmentShadingRateFeaturesKHR",
-        &[
-            "pipelineFragmentShadingRate",
-            "primitiveFragmentShadingRate",
-            "attachmentFragmentShadingRate",
-        ],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceFrameBoundaryFeaturesEXT<'static>>(
-        "VkPhysicalDeviceFrameBoundaryFeaturesEXT",
-        &["frameBoundary"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceGlobalPriorityQueryFeaturesKHR<'static>>(
-        "VkPhysicalDeviceGlobalPriorityQueryFeaturesKHR",
-        &["globalPriorityQuery"],
-    ),
-    FeatureStructInfo::new::<vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT<'static>>(
-        "VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT",
-        &["graphicsPipelineLibrary"],
+        &[Provider::Extension(ash::ext::extended_dynamic_state3::NAME)],
     ),
 ];

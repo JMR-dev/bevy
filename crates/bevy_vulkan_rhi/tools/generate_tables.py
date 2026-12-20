@@ -73,6 +73,7 @@ class Extension:
 class FeatureStruct:
     c_name: str
     members: list[str]
+    providers: list[str]
 
 
 def fetch_vk_xml(path: Path | None) -> bytes:
@@ -111,32 +112,56 @@ def read_extensions(root: ET.Element) -> list[Extension]:
     return extensions
 
 
-def vulkan_type_names(root: ET.Element) -> set[str]:
-    """Types required by a Vulkan (not Vulkan SC only) core version or extension."""
-    # Core versions name their APIs in `api`; extensions use `supported`.
-    parents = [
-        feature for feature in root.iter("feature") if "vulkan" in feature.get("api").split(",")
-    ]
-    parents += [extension for extension in root.iter("extension") if is_vulkan(extension)]
-    names = set()
-    for parent in parents:
+def type_aliases(root: ET.Element) -> dict[str, str]:
+    return {
+        element.get("name"): element.get("alias")
+        for element in root.iter("type")
+        if element.get("alias") is not None
+    }
+
+
+def type_providers(root: ET.Element) -> dict[str, list[str]]:
+    """For each type a Vulkan core version or extension requires, those providers
+    as Rust `Provider` expressions. Aliases count for the type they alias."""
+    aliases = type_aliases(root)
+    providers: dict[str, list[str]] = {}
+
+    def add(parent: ET.Element, provider: str) -> None:
         for required in parent.iter("type"):
-            names.add(required.get("name"))
-    return names
+            name = aliases.get(required.get("name"), required.get("name"))
+            if provider not in providers.setdefault(name, []):
+                providers[name].append(provider)
+
+    # Core versions name their APIs in `api`; extensions use `supported`.
+    for feature in root.iter("feature"):
+        if "vulkan" in feature.get("api").split(","):
+            add(feature, f"Provider::Core({version_constant(feature.get('name'))})")
+    for extension in root.iter("extension"):
+        if is_vulkan(extension):
+            name = extension.get("name")
+            add(extension, f"Provider::Extension({ash_module(name)}::NAME)")
+    return {name: found for name, found in providers.items() if found}
 
 
 def read_feature_structs(root: ET.Element) -> list[FeatureStruct]:
-    wanted = vulkan_type_names(root)
+    providers = type_providers(root)
     structs = []
     for element in root.iter("type"):
         name = element.get("name")
         extends = element.get("structextends", "").split(",")
         if element.get("category") != "struct" or "VkPhysicalDeviceFeatures2" not in extends:
             continue
-        if element.get("alias") is not None or name not in wanted:
+        if element.get("alias") is not None or name not in providers:
             continue
-        structs.append(FeatureStruct(name, bool32_members(element)))
+        structs.append(FeatureStruct(name, bool32_members(element), providers[name]))
     return sorted(structs, key=lambda struct: struct.c_name)
+
+
+def core_feature_members(root: ET.Element) -> list[str]:
+    for element in root.iter("type"):
+        if element.get("name") == "VkPhysicalDeviceFeatures":
+            return bool32_members(element)
+    sys.exit("vk.xml has no VkPhysicalDeviceFeatures")
 
 
 def bool32_members(struct: ET.Element) -> list[str]:
@@ -283,7 +308,7 @@ def table_file(source: str, module: str, item: str, entries: list[str]) -> str:
     """One part of a table: imports for what the entries use, then the const."""
     body = "\n".join(entries)
     imports = "use ash::vk;\n\n" if re.search(r"\bvk::", body) else ""
-    names = used_names(body, [item, "Depends", "Platform", "Replacement"])
+    names = used_names(body, [item, "Depends", "Platform", "Provider", "Replacement"])
     imports += f"use crate::capabilities::{module}::{{{', '.join(names)}}};\n\n"
     return (
         header(source)
@@ -301,7 +326,11 @@ def extension_file(entries: list[str]) -> str:
 def feature_entry(struct: FeatureStruct) -> str:
     rust_type = "vk::" + struct.c_name.removeprefix("Vk") + "<'static>"
     members = ", ".join(f'"{member}"' for member in struct.members)
-    return f'FeatureStructInfo::new::<{rust_type}>("{struct.c_name}", &[{members}]),'
+    providers = ", ".join(struct.providers)
+    return (
+        f'FeatureStructInfo::new::<{rust_type}>("{struct.c_name}", '
+        f"&[{members}], &[{providers}]),"
+    )
 
 
 def feature_file(entries: list[str]) -> str:
@@ -313,21 +342,32 @@ def feature_file(entries: list[str]) -> str:
     )
 
 
-def mod_file(extension_modules: list[str], feature_modules: list[str]) -> str:
+def mod_file(
+    extension_modules: list[str], feature_modules: list[str], core_members: list[str]
+) -> str:
     modules = sorted(extension_modules + feature_modules)
     declarations = "".join(f"mod {module};\n" for module in modules)
     extensions = ", ".join(f"{module}::TABLE" for module in extension_modules)
     features = ", ".join(f"{module}::TABLE" for module in feature_modules)
+    members = ", ".join(f'"{member}"' for member in core_members)
     return (
         header("vk.xml")
         + "//! Extension and feature-struct tables generated from the Vulkan registry.\n\n"
         + declarations
-        + "\nuse crate::capabilities::extension_info::ExtensionInfo;\n"
+        + "\nuse core::mem::size_of;\n\n"
+        + "use ash::vk;\n\n"
+        + "use crate::capabilities::extension_info::ExtensionInfo;\n"
         + "use crate::capabilities::feature_info::FeatureStructInfo;\n\n"
         + "/// Every Vulkan extension ash 0.38 knows, in parts by vendor.\n"
         + f"pub static EXTENSION_TABLES: &[&[ExtensionInfo]] = &[{extensions}];\n\n"
         + "/// Every struct ash 0.38 can chain into `VkPhysicalDeviceFeatures2`, in parts.\n"
-        + f"pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[{features}];\n"
+        + f"pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[{features}];\n\n"
+        + "/// The `VkBool32` members of `VkPhysicalDeviceFeatures`, in order.\n"
+        + f"pub const CORE_FEATURE_MEMBERS: &[&str] = &[{members}];\n\n"
+        + "const _: () = assert!(\n"
+        + "    size_of::<vk::PhysicalDeviceFeatures>()\n"
+        + "        == CORE_FEATURE_MEMBERS.len() * size_of::<vk::Bool32>()\n"
+        + ");\n"
     )
 
 
@@ -374,7 +414,8 @@ def generate(root: ET.Element) -> dict[str, str]:
     structs = read_feature_structs(root)
     feature_files = split_table("features", [feature_entry(s) for s in structs], feature_file)
     files.update(feature_files)
-    files["mod"] = rustfmt(mod_file(extension_modules, sorted(feature_files)))
+    core_members = core_feature_members(root)
+    files["mod"] = rustfmt(mod_file(extension_modules, sorted(feature_files), core_members))
     print(f"{len(extensions)} extensions, {len(structs)} feature structs", file=sys.stderr)
     return {f"{name}.rs": text for name, text in files.items()}
 

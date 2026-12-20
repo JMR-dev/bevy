@@ -2,6 +2,14 @@
 
 pub mod extension_info;
 pub mod feature_info;
+pub mod feature_set;
 pub mod generated;
+#[expect(unsafe_code, reason = "queries the driver through ash")]
+pub mod query;
+#[expect(
+    unsafe_code,
+    reason = "the VkBool32 view of feature structs and raw pNext chains"
+)]
+pub(crate) mod raw_features;
 pub mod registry;
 pub mod resolver;

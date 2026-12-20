@@ -14,6 +14,7 @@ mod ext_3;
 mod features_1;
 mod features_2;
 mod features_3;
+mod features_4;
 mod fuchsia;
 mod ggp;
 mod google;
@@ -32,6 +33,10 @@ mod qcom;
 mod qnx;
 mod sec;
 mod valve;
+
+use core::mem::size_of;
+
+use ash::vk;
 
 use crate::capabilities::extension_info::ExtensionInfo;
 use crate::capabilities::feature_info::FeatureStructInfo;
@@ -66,5 +71,72 @@ pub static EXTENSION_TABLES: &[&[ExtensionInfo]] = &[
 ];
 
 /// Every struct ash 0.38 can chain into `VkPhysicalDeviceFeatures2`, in parts.
-pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] =
-    &[features_1::TABLE, features_2::TABLE, features_3::TABLE];
+pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[
+    features_1::TABLE,
+    features_2::TABLE,
+    features_3::TABLE,
+    features_4::TABLE,
+];
+
+/// The `VkBool32` members of `VkPhysicalDeviceFeatures`, in order.
+pub const CORE_FEATURE_MEMBERS: &[&str] = &[
+    "robustBufferAccess",
+    "fullDrawIndexUint32",
+    "imageCubeArray",
+    "independentBlend",
+    "geometryShader",
+    "tessellationShader",
+    "sampleRateShading",
+    "dualSrcBlend",
+    "logicOp",
+    "multiDrawIndirect",
+    "drawIndirectFirstInstance",
+    "depthClamp",
+    "depthBiasClamp",
+    "fillModeNonSolid",
+    "depthBounds",
+    "wideLines",
+    "largePoints",
+    "alphaToOne",
+    "multiViewport",
+    "samplerAnisotropy",
+    "textureCompressionETC2",
+    "textureCompressionASTC_LDR",
+    "textureCompressionBC",
+    "occlusionQueryPrecise",
+    "pipelineStatisticsQuery",
+    "vertexPipelineStoresAndAtomics",
+    "fragmentStoresAndAtomics",
+    "shaderTessellationAndGeometryPointSize",
+    "shaderImageGatherExtended",
+    "shaderStorageImageExtendedFormats",
+    "shaderStorageImageMultisample",
+    "shaderStorageImageReadWithoutFormat",
+    "shaderStorageImageWriteWithoutFormat",
+    "shaderUniformBufferArrayDynamicIndexing",
+    "shaderSampledImageArrayDynamicIndexing",
+    "shaderStorageBufferArrayDynamicIndexing",
+    "shaderStorageImageArrayDynamicIndexing",
+    "shaderClipDistance",
+    "shaderCullDistance",
+    "shaderFloat64",
+    "shaderInt64",
+    "shaderInt16",
+    "shaderResourceResidency",
+    "shaderResourceMinLod",
+    "sparseBinding",
+    "sparseResidencyBuffer",
+    "sparseResidencyImage2D",
+    "sparseResidencyImage3D",
+    "sparseResidency2Samples",
+    "sparseResidency4Samples",
+    "sparseResidency8Samples",
+    "sparseResidency16Samples",
+    "sparseResidencyAliased",
+    "variableMultisampleRate",
+    "inheritedQueries",
+];
+
+const _: () = assert!(
+    size_of::<vk::PhysicalDeviceFeatures>() == CORE_FEATURE_MEMBERS.len() * size_of::<vk::Bool32>()
+);

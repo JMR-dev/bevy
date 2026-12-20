@@ -14,6 +14,9 @@ use crate::validation::{layer_bool_settings, ValidationExtras, ValidationLog};
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
+/// The Vulkan API version instances are created for.
+pub const INSTANCE_API_VERSION: u32 = vk::API_VERSION_1_3;
+
 /// How to create an instance.
 #[derive(Default)]
 pub struct InstanceOptions {
@@ -214,7 +217,7 @@ fn create_instance(
     let app_info = vk::ApplicationInfo::default()
         .application_name(c"bevy")
         .engine_name(c"bevy_vulkan")
-        .api_version(vk::API_VERSION_1_3);
+        .api_version(INSTANCE_API_VERSION);
     let layers = if debug_setup.validation_layer {
         vec![VALIDATION_LAYER.as_ptr()]
     } else {

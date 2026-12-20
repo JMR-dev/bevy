@@ -5,12 +5,15 @@ use alloc::sync::Arc;
 use ash::vk;
 use tracing::{error, info};
 
+use crate::capabilities::feature_set::FeatureSet;
+use crate::capabilities::query::{query_device_support, DeviceSupport};
+use crate::capabilities::raw_features::RawFeatureChain;
 use crate::debug_names::with_c_name;
 use crate::device_selection::{
     select_physical_device, DeviceCandidate, Presentation, SelectedDevice,
 };
 use crate::error::{VkResultExt, VulkanError};
-use crate::instance::InstanceShared;
+use crate::instance::{InstanceShared, INSTANCE_API_VERSION};
 use crate::surface::WindowSurface;
 
 /// Environment variable holding a lowercase substring of the device name to prefer.
@@ -27,6 +30,7 @@ pub struct DeviceShared {
     swapchain_fn: Option<ash::khr::swapchain::Device>,
     /// `None` when the instance doesn't enable `VK_EXT_debug_utils`.
     pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
+    support: DeviceSupport,
     /// Device name, for logs.
     pub name: String,
 }
@@ -40,10 +44,12 @@ impl DeviceShared {
         // SAFETY: the instance is alive for the duration of the call.
         let physical_devices = unsafe { instance.instance.enumerate_physical_devices() }
             .during("vkEnumeratePhysicalDevices")?;
-        let candidates = physical_devices
+        let (candidates, mut supports): (Vec<_>, Vec<_>) = physical_devices
             .iter()
             .map(|&physical| describe_device(instance, physical, surface))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .unzip();
         log_device_order(&candidates);
 
         let name_filter = std::env::var(ADAPTER_NAME_ENV)
@@ -56,6 +62,7 @@ impl DeviceShared {
         let selected = select_physical_device(&candidates, name_filter.as_deref(), presentation)?;
         let physical_device = physical_devices[selected.index];
         let name = candidates[selected.index].name.clone();
+        let support = supports.swap_remove(selected.index);
         info!("Using Vulkan device {selected:?}: {name}");
 
         let device = create_logical_device(instance, physical_device, selected, presentation)?;
@@ -74,6 +81,7 @@ impl DeviceShared {
             queue_family: selected.queue_family,
             swapchain_fn,
             debug_utils,
+            support,
             name,
         }))
     }
@@ -83,6 +91,11 @@ impl DeviceShared {
     /// The ash device, for calls this crate doesn't wrap yet.
     pub fn raw(&self) -> &ash::Device {
         &self.device
+    }
+
+    /// What the physical device offers: API version, extensions and features.
+    pub fn support(&self) -> &DeviceSupport {
+        &self.support
     }
 
     /// The physical device this device was opened on.
@@ -186,32 +199,17 @@ fn describe_device(
     instance: &InstanceShared,
     physical: vk::PhysicalDevice,
     surface: Option<vk::SurfaceKHR>,
-) -> Result<DeviceCandidate, VulkanError> {
+) -> Result<(DeviceCandidate, DeviceSupport), VulkanError> {
     // SAFETY: `physical` came from this instance's enumeration.
     let properties = unsafe { instance.instance.get_physical_device_properties(physical) };
-    let mut features12 = vk::PhysicalDeviceVulkan12Features::default();
-    let mut features13 = vk::PhysicalDeviceVulkan13Features::default();
-    let mut features = vk::PhysicalDeviceFeatures2::default()
-        .push_next(&mut features12)
-        .push_next(&mut features13);
-    // SAFETY: as above; the chained structs outlive the call.
-    unsafe {
-        instance
-            .instance
-            .get_physical_device_features2(physical, &mut features);
-    };
-    // SAFETY: as above.
-    let extensions = unsafe {
-        instance
-            .instance
-            .enumerate_device_extension_properties(physical)
-    }
-    .during("vkEnumerateDeviceExtensionProperties")?;
-    let supports_swapchain = extensions
-        .iter()
-        .any(|extension| extension.extension_name_as_c_str() == Ok(ash::khr::swapchain::NAME));
+    let support = query_device_support(&instance.instance, physical, INSTANCE_API_VERSION)?;
+    let supports_swapchain = support
+        .extension_names()
+        .contains(&ash::khr::swapchain::NAME);
+    let missing = baseline_features().missing_from(&support.features);
+    let has = |member: &str| !missing.iter().any(|feature| feature.member == member);
 
-    Ok(DeviceCandidate {
+    let candidate = DeviceCandidate {
         name: properties.device_name_as_c_str().map_or_else(
             |_| "<unnamed>".to_string(),
             |name| name.to_string_lossy().into_owned(),
@@ -219,11 +217,22 @@ fn describe_device(
         device_type: properties.device_type,
         api_version: properties.api_version,
         supports_swapchain,
-        supports_dynamic_rendering: features13.dynamic_rendering == vk::TRUE,
-        supports_synchronization2: features13.synchronization2 == vk::TRUE,
-        supports_timeline_semaphore: features12.timeline_semaphore == vk::TRUE,
+        supports_dynamic_rendering: has("dynamicRendering"),
+        supports_synchronization2: has("synchronization2"),
+        supports_timeline_semaphore: has("timelineSemaphore"),
         graphics_present_queue_family: graphics_present_family(instance, physical, surface)?,
-    })
+    };
+    Ok((candidate, support))
+}
+
+/// The features every device this crate opens must support.
+fn baseline_features() -> FeatureSet {
+    let mut features = FeatureSet::default();
+    features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.timeline_semaphore(true));
+    features.enable(|f: vk::PhysicalDeviceVulkan13Features| {
+        f.dynamic_rendering(true).synchronization2(true)
+    });
+    features
 }
 
 /// First queue family with graphics support that can also present to `surface`, if given.
@@ -275,15 +284,17 @@ fn create_logical_device(
         Presentation::Required => &[ash::khr::swapchain::NAME.as_ptr()],
         Presentation::NotNeeded => &[],
     };
-    let mut features12 = vk::PhysicalDeviceVulkan12Features::default().timeline_semaphore(true);
-    let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
-        .dynamic_rendering(true)
-        .synchronization2(true);
+    let features = baseline_features();
+    let mut chain = RawFeatureChain::new(features.structs());
+    let mut features2 = vk::PhysicalDeviceFeatures2 {
+        features: features.core(),
+        p_next: chain.head(),
+        ..Default::default()
+    };
     let create_info = vk::DeviceCreateInfo::default()
         .queue_create_infos(&queue_infos)
         .enabled_extension_names(extensions)
-        .push_next(&mut features12)
-        .push_next(&mut features13);
+        .push_next(&mut features2);
     // SAFETY: selection checked that the device supports every requested feature
     // and extension; all pointers refer to locals that outlive the call.
     unsafe {
