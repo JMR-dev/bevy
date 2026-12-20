@@ -1,0 +1,178 @@
+//! A piece of device memory, freed when dropped.
+
+use alloc::sync::Arc;
+use core::ffi::c_void;
+use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use ash::vk;
+use gpu_allocator::vulkan::Allocation;
+
+use super::mapping::HostMapping;
+use super::raw::{self, RawMemory};
+use super::{AllocationRequest, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+use crate::device::DeviceShared;
+use crate::error::VulkanError;
+
+/// Device memory bound to one resource. Dropping it frees the memory, so the
+/// resource must be destroyed first.
+#[derive(Debug)]
+pub struct MemoryBlock {
+    kind: Kind,
+    /// What the block was requested for. Mapping follows this rather than the
+    /// memory type, which on some devices is host visible for every usage.
+    usage: MemoryUsage,
+    /// Whether a [`HostMapping`] is alive, so at most one exists at a time.
+    mapped: AtomicBool,
+    allocator: Arc<MemoryAllocator>,
+}
+
+#[derive(Debug)]
+enum Kind {
+    /// `None` only during `drop`, which hands the allocation back.
+    Managed(Option<Allocation>, Lifetime),
+    Raw(RawMemory),
+}
+
+impl MemoryBlock {
+    pub(super) fn managed(
+        allocator: Arc<MemoryAllocator>,
+        allocation: Allocation,
+        request: &AllocationRequest<'_>,
+    ) -> Self {
+        let kind = Kind::Managed(Some(allocation), request.lifetime);
+        Self::new(allocator, kind, request.usage)
+    }
+
+    pub(super) fn raw(
+        allocator: Arc<MemoryAllocator>,
+        raw: RawMemory,
+        request: &AllocationRequest<'_>,
+    ) -> Self {
+        Self::new(allocator, Kind::Raw(raw), request.usage)
+    }
+
+    fn new(allocator: Arc<MemoryAllocator>, kind: Kind, usage: MemoryUsage) -> Self {
+        Self {
+            kind,
+            usage,
+            mapped: AtomicBool::new(false),
+            allocator,
+        }
+    }
+
+    fn allocation(&self) -> &Allocation {
+        match &self.kind {
+            Kind::Managed(Some(allocation), _) => allocation,
+            Kind::Managed(None, _) | Kind::Raw(_) => {
+                unreachable!("only managed blocks are asked, and only before drop")
+            }
+        }
+    }
+
+    /// The `VkDeviceMemory` the block lives in.
+    pub fn memory(&self) -> vk::DeviceMemory {
+        match &self.kind {
+            Kind::Managed(..) => {
+                // SAFETY: the handle is only read, and the block keeps it alive.
+                unsafe { self.allocation().memory() }
+            }
+            Kind::Raw(raw) => raw.memory,
+        }
+    }
+
+    /// Offset of the block within [`Self::memory`].
+    pub fn offset(&self) -> u64 {
+        match &self.kind {
+            Kind::Managed(..) => self.allocation().offset(),
+            Kind::Raw(_) => 0,
+        }
+    }
+
+    /// Size of the block in bytes.
+    pub fn size(&self) -> u64 {
+        match &self.kind {
+            Kind::Managed(..) => self.allocation().size(),
+            Kind::Raw(raw) => raw.size,
+        }
+    }
+
+    /// Property flags of the block's memory type.
+    pub fn properties(&self) -> vk::MemoryPropertyFlags {
+        match &self.kind {
+            Kind::Managed(..) => self.allocation().memory_properties(),
+            Kind::Raw(raw) => raw.properties,
+        }
+    }
+
+    /// Whether the block has a `VkDeviceMemory` of its own.
+    pub fn is_dedicated(&self) -> bool {
+        match &self.kind {
+            Kind::Managed(..) => self.allocation().is_dedicated(),
+            Kind::Raw(_) => true,
+        }
+    }
+
+    /// Whether the block came from the raw `vkAllocateMemory` path.
+    pub fn is_raw(&self) -> bool {
+        matches!(self.kind, Kind::Raw(_))
+    }
+
+    /// Maps the block for host access; only one mapping may exist at a time.
+    pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
+        let pointer = self
+            .mapped_pointer()
+            .filter(|_| self.usage.is_host_visible())
+            .ok_or(MemoryError::NotHostVisible)?;
+        if self.mapped.swap(true, Ordering::Acquire) {
+            return Err(MemoryError::AlreadyMapped.into());
+        }
+        Ok(HostMapping::new(self, pointer.cast()))
+    }
+
+    pub(super) fn release_mapping(&self) {
+        self.mapped.store(false, Ordering::Release);
+    }
+
+    pub(super) fn allocator(&self) -> &MemoryAllocator {
+        &self.allocator
+    }
+
+    /// The device the memory belongs to.
+    pub fn device(&self) -> &Arc<DeviceShared> {
+        &self.allocator.device
+    }
+
+    /// Size of the whole `VkDeviceMemory`, when known, for flush ranges.
+    pub(super) fn memory_size(&self) -> Option<u64> {
+        match &self.kind {
+            Kind::Managed(..) => None,
+            Kind::Raw(raw) => Some(raw.size),
+        }
+    }
+
+    fn mapped_pointer(&self) -> Option<NonNull<c_void>> {
+        match &self.kind {
+            Kind::Managed(..) => self.allocation().mapped_ptr(),
+            Kind::Raw(raw) => raw.mapped,
+        }
+    }
+}
+
+impl Drop for MemoryBlock {
+    fn drop(&mut self) {
+        match &mut self.kind {
+            Kind::Managed(allocation, lifetime) => {
+                let Some(allocation) = allocation.take() else {
+                    return;
+                };
+                if let Err(error) = self.allocator.allocator(*lifetime).free(allocation) {
+                    tracing::error!("gpu-allocator failed to free memory: {error}");
+                }
+            }
+            // SAFETY: the owning resource was destroyed before its memory, and
+            // no mapping outlives the block.
+            Kind::Raw(raw) => unsafe { raw::free(&self.allocator.device, raw) },
+        }
+    }
+}

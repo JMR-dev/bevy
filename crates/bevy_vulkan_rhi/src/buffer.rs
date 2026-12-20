@@ -1,0 +1,466 @@
+//! Buffers and the memory bound to them.
+
+#![expect(unsafe_code, reason = "creates, binds and destroys Vulkan buffers")]
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use crate::error::{VkResultExt, VulkanError};
+use crate::memory::{
+    AllocationRequest, DedicatedRequirements, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
+    MemoryError, MemoryUsage,
+};
+
+/// How to create a [`Buffer`].
+#[derive(Clone, Copy, Debug)]
+pub struct BufferDesc<'a> {
+    /// Debug name, for tools and validation messages.
+    pub name: &'a str,
+    /// Size in bytes.
+    pub size: u64,
+    /// What the buffer is used for.
+    pub usage: vk::BufferUsageFlags,
+    /// Whether and how the CPU touches the memory.
+    pub memory: MemoryUsage,
+    /// How long the buffer is expected to live.
+    pub lifetime: Lifetime,
+    /// Memory priority from 0 to 1, a hint applied to dedicated allocations
+    /// when `memoryPriority` is enabled.
+    pub priority: Option<f32>,
+}
+
+/// A buffer and its memory. The buffer is destroyed before its memory is freed.
+#[derive(Debug)]
+pub struct Buffer {
+    raw: vk::Buffer,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+    memory: MemoryBlock,
+}
+
+impl Buffer {
+    /// Creates a buffer, allocates memory for it and binds the two.
+    pub fn new(
+        allocator: &Arc<MemoryAllocator>,
+        desc: &BufferDesc<'_>,
+    ) -> Result<Arc<Self>, VulkanError> {
+        let device = allocator.device();
+        let info = vk::BufferCreateInfo::default()
+            .size(desc.size)
+            .usage(desc.usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: plain object creation on a live device.
+        let raw = unsafe { device.raw().create_buffer(&info, None) }.during("vkCreateBuffer")?;
+        match bind_memory(allocator, raw, desc) {
+            Ok(memory) => Ok(Arc::new(Self {
+                raw,
+                size: desc.size,
+                usage: desc.usage,
+                memory,
+            })),
+            Err(error) => {
+                // SAFETY: the buffer was never used; any memory was freed on the way out.
+                unsafe { device.raw().destroy_buffer(raw, None) };
+                Err(error)
+            }
+        }
+    }
+
+    /// The `VkBuffer`.
+    pub fn raw(&self) -> vk::Buffer {
+        self.raw
+    }
+
+    /// Size in bytes, as requested.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The usage flags the buffer was created with.
+    pub fn usage(&self) -> vk::BufferUsageFlags {
+        self.usage
+    }
+
+    /// The memory bound to the buffer.
+    pub fn memory(&self) -> &MemoryBlock {
+        &self.memory
+    }
+
+    /// Maps the buffer's memory for host access.
+    pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
+        self.memory.map()
+    }
+
+    /// The buffer's GPU address. Getting it is safe; what reads through it on
+    /// the GPU is not, so the calls that take addresses are `unsafe`.
+    pub fn device_address(&self) -> Result<vk::DeviceAddress, VulkanError> {
+        if !self
+            .usage
+            .contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS)
+        {
+            return Err(MemoryError::MissingUsage("SHADER_DEVICE_ADDRESS").into());
+        }
+        let info = vk::BufferDeviceAddressInfo::default().buffer(self.raw);
+        let device = self.memory.device();
+        // SAFETY: the buffer has the usage, so the bufferDeviceAddress feature
+        // was enabled for its creation to pass validation.
+        Ok(unsafe { device.raw().get_buffer_device_address(&info) })
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        let device = self.memory.device();
+        // SAFETY: the last `Arc` is gone, so nothing records or runs with the
+        // buffer; its memory is freed after this, when the field drops.
+        unsafe { device.raw().destroy_buffer(self.raw, None) };
+    }
+}
+
+fn bind_memory(
+    allocator: &Arc<MemoryAllocator>,
+    buffer: vk::Buffer,
+    desc: &BufferDesc<'_>,
+) -> Result<MemoryBlock, VulkanError> {
+    let device = allocator.device();
+    let (requirements, dedicated) = requirements(device.raw(), buffer);
+    let memory = allocator.allocate(&AllocationRequest {
+        name: desc.name,
+        requirements,
+        dedicated,
+        usage: desc.memory,
+        lifetime: desc.lifetime,
+        priority: desc.priority,
+        buffer,
+        device_address: desc
+            .usage
+            .contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS),
+    })?;
+    let bind = vk::BindBufferMemoryInfo::default()
+        .buffer(buffer)
+        .memory(memory.memory())
+        .memory_offset(memory.offset());
+    // SAFETY: the memory was allocated for this buffer's requirements.
+    unsafe { device.raw().bind_buffer_memory2(&[bind]) }.during("vkBindBufferMemory2")?;
+    // SAFETY: the buffer belongs to this device.
+    unsafe { device.set_object_name(buffer, desc.name) }?;
+    Ok(memory)
+}
+
+fn requirements(
+    device: &ash::Device,
+    buffer: vk::Buffer,
+) -> (vk::MemoryRequirements, DedicatedRequirements) {
+    let info = vk::BufferMemoryRequirementsInfo2::default().buffer(buffer);
+    let mut dedicated = vk::MemoryDedicatedRequirements::default();
+    let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+    // SAFETY: the buffer belongs to this device.
+    unsafe { device.get_buffer_memory_requirements2(&info, &mut requirements) };
+    let memory_requirements = requirements.memory_requirements;
+    let dedicated = DedicatedRequirements {
+        prefers: dedicated.prefers_dedicated_allocation == vk::TRUE,
+        requires: dedicated.requires_dedicated_allocation == vk::TRUE,
+    };
+    (memory_requirements, dedicated)
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+    use core::ffi::CStr;
+
+    use ash::vk;
+
+    use super::*;
+    use crate::device_request::DeviceRequest;
+    use crate::error::VulkanError;
+    use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+    use crate::test_support::{skip, test_device, test_device_with, TestDevice};
+
+    const CORE_USAGES: [vk::BufferUsageFlags; 9] = [
+        vk::BufferUsageFlags::TRANSFER_SRC,
+        vk::BufferUsageFlags::TRANSFER_DST,
+        vk::BufferUsageFlags::UNIFORM_TEXEL_BUFFER,
+        vk::BufferUsageFlags::STORAGE_TEXEL_BUFFER,
+        vk::BufferUsageFlags::UNIFORM_BUFFER,
+        vk::BufferUsageFlags::STORAGE_BUFFER,
+        vk::BufferUsageFlags::INDEX_BUFFER,
+        vk::BufferUsageFlags::VERTEX_BUFFER,
+        vk::BufferUsageFlags::INDIRECT_BUFFER,
+    ];
+
+    fn small_allocator(test: &TestDevice) -> Arc<MemoryAllocator> {
+        let config = AllocatorConfig {
+            device_block_size: 4 << 20,
+            host_block_size: 4 << 20,
+            transient_block_size: 4 << 20,
+            dedicated_threshold: 1 << 20,
+        };
+        MemoryAllocator::new(&test.device, config).expect("allocator")
+    }
+
+    fn desc(
+        name: &str,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+        memory: MemoryUsage,
+    ) -> BufferDesc<'_> {
+        BufferDesc {
+            name,
+            size,
+            usage,
+            memory,
+            lifetime: Lifetime::General,
+            priority: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn creates_buffers_of_every_core_usage() {
+        let Some(test) = test_device("creates_buffers_of_every_core_usage") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        for usage in CORE_USAGES {
+            for memory in [
+                MemoryUsage::DeviceLocal,
+                MemoryUsage::Upload,
+                MemoryUsage::Readback,
+            ] {
+                let buffer = Buffer::new(&allocator, &desc("usage", 256, usage, memory));
+                assert!(buffer.is_ok(), "{usage:?} {memory:?}: {buffer:?}");
+            }
+        }
+        drop(allocator);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn writes_and_reads_mapped_memory() {
+        let Some(test) = test_device("writes_and_reads_mapped_memory") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        for memory in [MemoryUsage::Upload, MemoryUsage::Readback] {
+            let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+            let buffer = Buffer::new(&allocator, &desc("mapped", 64, usage, memory)).unwrap();
+            let mut mapping = buffer.map().expect("map");
+            mapping.write(8, &[1, 2, 3, 4]).expect("write");
+            let mut out = [0_u8; 4];
+            mapping.read(8, &mut out).expect("read");
+            assert_eq!(out, [1, 2, 3, 4]);
+            mapping.flush(0, 64).expect("flush");
+            mapping.invalidate(0, 64).expect("invalidate");
+        }
+        drop(allocator);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_unsafe_host_access() {
+        let Some(test) = test_device("refuses_unsafe_host_access") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let upload =
+            Buffer::new(&allocator, &desc("upload", 16, usage, MemoryUsage::Upload)).unwrap();
+        let mut mapping = upload.map().unwrap();
+        assert!(matches!(
+            upload.map(),
+            Err(VulkanError::Memory(MemoryError::AlreadyMapped))
+        ));
+        assert!(matches!(
+            mapping.write(12, &[0; 8]),
+            Err(VulkanError::Memory(MemoryError::OutOfRange { .. }))
+        ));
+        drop(mapping);
+        assert!(upload.map().is_ok());
+
+        let local = Buffer::new(
+            &allocator,
+            &desc("local", 16, usage, MemoryUsage::DeviceLocal),
+        )
+        .unwrap();
+        assert!(matches!(
+            local.map(),
+            Err(VulkanError::Memory(MemoryError::NotHostVisible))
+        ));
+        drop((upload, local, allocator));
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn large_and_transient_buffers_get_their_own_placement() {
+        let Some(test) = test_device("large_and_transient_buffers_get_their_own_placement") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+        let large = Buffer::new(
+            &allocator,
+            &desc("large", 2 << 20, usage, MemoryUsage::DeviceLocal),
+        )
+        .unwrap();
+        assert!(large.memory().is_dedicated());
+        let small = Buffer::new(
+            &allocator,
+            &desc("small", 1024, usage, MemoryUsage::DeviceLocal),
+        )
+        .unwrap();
+        assert!(!small.memory().is_dedicated());
+        let mut staging = desc(
+            "staging",
+            1024,
+            vk::BufferUsageFlags::TRANSFER_SRC,
+            MemoryUsage::Upload,
+        );
+        staging.lifetime = Lifetime::Transient;
+        assert!(Buffer::new(&allocator, &staging).is_ok());
+        drop((large, small, allocator));
+        test.finish();
+    }
+
+    /// Whether the device offers `extension`, or `None` when there is no device.
+    fn offers(test: &'static str, extension: &CStr) -> Option<bool> {
+        let probe = test_device(test)?;
+        let offered = probe
+            .device
+            .support()
+            .extension_names()
+            .contains(&extension);
+        probe.finish();
+        Some(offered)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn maps_raw_memory_through_map_memory2() {
+        const TEST: &str = "maps_raw_memory_through_map_memory2";
+        let wanted = [ash::ext::memory_priority::NAME, ash::khr::map_memory2::NAME];
+        for extension in wanted {
+            match offers(TEST, extension) {
+                None => return,
+                Some(false) => return skip(TEST, &format!("{extension:?} is unavailable")),
+                Some(true) => {}
+            }
+        }
+        let mut request = DeviceRequest {
+            extensions: wanted.to_vec(),
+            ..DeviceRequest::default()
+        };
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceMemoryPriorityFeaturesEXT| f.memory_priority(true));
+        let Some(test) = test_device_with(TEST, &request) else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let mut wanted = desc("raw upload", (1 << 20) + 3, usage, MemoryUsage::Upload);
+        wanted.priority = Some(0.25);
+        let buffer = Buffer::new(&allocator, &wanted).unwrap();
+        assert!(buffer.memory().is_raw());
+        let mut mapping = buffer.map().unwrap();
+        let end = buffer.memory().size() - 4;
+        mapping.write(end, &[9, 8, 7, 6]).unwrap();
+        mapping.flush(end, 4).unwrap();
+        mapping.invalidate(0, end + 4).unwrap();
+        let mut out = [0_u8; 4];
+        mapping.read(end, &mut out).unwrap();
+        assert_eq!(out, [9, 8, 7, 6]);
+        drop(mapping);
+        drop((buffer, allocator));
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn gets_device_addresses_and_priorities_when_enabled() {
+        const TEST: &str = "gets_device_addresses_and_priorities_when_enabled";
+        let mut request = DeviceRequest::default();
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceVulkan12Features| f.buffer_device_address(true));
+        let Some(priority) = offers(TEST, ash::ext::memory_priority::NAME) else {
+            return;
+        };
+        if priority {
+            request.extensions.push(ash::ext::memory_priority::NAME);
+            request
+                .features
+                .enable(|f: vk::PhysicalDeviceMemoryPriorityFeaturesEXT| f.memory_priority(true));
+        } else {
+            skip(
+                TEST,
+                &"VK_EXT_memory_priority is unavailable; testing addresses only",
+            );
+        }
+        let Some(test) = test_device_with(TEST, &request) else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage =
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        let mut wanted = desc("addressed", 2 << 20, usage, MemoryUsage::DeviceLocal);
+        wanted.priority = Some(1.0);
+        let addressed = Buffer::new(&allocator, &wanted).unwrap();
+        assert_ne!(addressed.device_address().unwrap(), 0);
+        assert_eq!(addressed.memory().is_raw(), priority);
+
+        let plain = Buffer::new(
+            &allocator,
+            &desc(
+                "plain",
+                64,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryUsage::DeviceLocal,
+            ),
+        )
+        .unwrap();
+        assert!(matches!(
+            plain.device_address(),
+            Err(VulkanError::Memory(MemoryError::MissingUsage(_)))
+        ));
+        drop((addressed, plain, allocator));
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn reports_heap_budgets() {
+        const TEST: &str = "reports_heap_budgets";
+        let Some(probe) = test_device(TEST) else {
+            return;
+        };
+        let budget = probe
+            .device
+            .support()
+            .extension_names()
+            .contains(&ash::ext::memory_budget::NAME);
+        let without = small_allocator(&probe).heap_budgets();
+        assert!(!without.is_empty());
+        assert!(without
+            .iter()
+            .all(|heap| heap.size > 0 && heap.budget.is_none()));
+        probe.finish();
+        if !budget {
+            return skip(TEST, &"VK_EXT_memory_budget is unavailable");
+        }
+        let request = DeviceRequest {
+            extensions: vec![ash::ext::memory_budget::NAME],
+            ..DeviceRequest::default()
+        };
+        let Some(test) = test_device_with(TEST, &request) else {
+            return;
+        };
+        let heaps = small_allocator(&test).heap_budgets();
+        assert!(heaps.iter().all(|heap| heap.budget.is_some_and(|b| b > 0)));
+        test.finish();
+    }
+}

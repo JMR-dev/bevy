@@ -11,6 +11,8 @@ pub struct ExtensionFns {
     pub(crate) swapchain: Option<ash::khr::swapchain::Device>,
     /// `VK_EXT_debug_utils`, an instance extension with device-level functions.
     pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
+    /// `VK_KHR_map_memory2`, used to map raw allocations when enabled.
+    pub(crate) map_memory2: Option<ash::khr::map_memory2::Device>,
 }
 
 impl ExtensionFns {
@@ -27,6 +29,8 @@ impl ExtensionFns {
             debug_utils: instance
                 .has_debug_utils()
                 .then(|| ash::ext::debug_utils::Device::new(&instance.instance, device)),
+            map_memory2: is_enabled(ash::khr::map_memory2::NAME)
+                .then(|| ash::khr::map_memory2::Device::new(&instance.instance, device)),
         }
     }
 }

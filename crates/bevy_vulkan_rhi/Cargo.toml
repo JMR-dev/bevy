@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 ash = "0.38"
 ash-window = "0.13"
+gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 raw-window-handle = { version = "0.6", features = ["std"] }
 thiserror = { version = "2", default-features = false, features = ["std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }

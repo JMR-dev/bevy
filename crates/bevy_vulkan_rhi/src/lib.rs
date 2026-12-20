@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+pub mod buffer;
 pub mod capabilities;
 pub mod debug_names;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
@@ -25,6 +26,7 @@ pub mod frame;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod instance;
 pub mod instance_extensions;
+pub mod memory;
 pub mod queue_selection;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod surface;

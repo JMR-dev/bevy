@@ -4,6 +4,7 @@ use ash::vk;
 
 use crate::capabilities::resolver::ResolveError;
 use crate::device_selection::DeviceSelectionError;
+use crate::memory::MemoryError;
 
 /// A failure in the Vulkan backend.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +26,9 @@ pub enum VulkanError {
     /// The instance extensions could not be resolved.
     #[error("instance extensions: {0}")]
     InstanceExtensions(#[from] ResolveError),
+    /// A memory allocation or host access failed.
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),
