@@ -9,6 +9,7 @@ use ash::vk;
 
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
+use super::secondary::ListKind;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
@@ -24,9 +25,12 @@ const MAX_UPDATE_SIZE: usize = 65536;
 pub struct CommandRecorder<'pool> {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
-    buffers: Vec<Arc<Buffer>>,
+    pub(super) buffers: Vec<Arc<Buffer>>,
     retained: Vec<Arc<dyn Any + Send + Sync>>,
     pub(super) labels: LabelDepth,
+    pub(super) kind: ListKind,
+    /// The flags of the dynamic rendering in progress, if any.
+    pub(super) rendering: Option<vk::RenderingFlags>,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -37,7 +41,8 @@ pub struct CommandRecorder<'pool> {
 pub struct CommandList {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
-    buffers: Vec<Arc<Buffer>>,
+    pub(super) buffers: Vec<Arc<Buffer>>,
+    pub(super) kind: ListKind,
     _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
@@ -58,13 +63,15 @@ impl CommandList {
 }
 
 impl<'pool> CommandRecorder<'pool> {
-    pub(super) fn new(raw: vk::CommandBuffer, pool: &Arc<PoolShared>) -> Self {
+    pub(super) fn new(raw: vk::CommandBuffer, pool: &Arc<PoolShared>, kind: ListKind) -> Self {
         Self {
             raw,
             pool: pool.clone(),
             buffers: Vec::new(),
             retained: Vec::new(),
             labels: LabelDepth::default(),
+            kind,
+            rendering: None,
             _pool: PhantomData,
         }
     }
@@ -95,6 +102,7 @@ impl<'pool> CommandRecorder<'pool> {
             pool: self.pool,
             buffers: self.buffers,
             _retained: self.retained,
+            kind: self.kind,
         })
     }
 
@@ -271,6 +279,7 @@ impl<'pool> CommandRecorder<'pool> {
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
+        self.rendering = Some(info.flags);
     }
 
     /// Ends dynamic rendering.
@@ -280,6 +289,11 @@ impl<'pool> CommandRecorder<'pool> {
     pub unsafe fn end_rendering(&mut self) {
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };
+        self.rendering = None;
+    }
+
+    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
+        self.pool.timeline_semaphore
     }
 
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {

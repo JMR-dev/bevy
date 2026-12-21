@@ -20,6 +20,9 @@ mod labels;
 mod labels_tests;
 mod pool;
 mod recorder;
+mod secondary;
+#[cfg(test)]
+mod secondary_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;
@@ -27,6 +30,7 @@ mod timeline;
 pub use self::event::{Event, EventDependency};
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
+pub use self::secondary::SecondaryUsage;
 pub use self::timeline::{QueueTimeline, Submission};
 use ash::vk;
 
@@ -59,6 +63,12 @@ pub enum CommandError {
         /// The missing feature.
         feature: &'static str,
     },
+    /// A secondary list was submitted, or a primary list executed.
+    #[error("primary lists are submitted and secondary lists executed, not the reverse")]
+    WrongLevel,
+    /// A secondary list was executed in the wrong rendering context.
+    #[error("{0}")]
+    SecondaryContext(&'static str),
     /// The host can't read or change a device-only event.
     #[error("device-only events can't be used from the host")]
     DeviceOnlyEvent,

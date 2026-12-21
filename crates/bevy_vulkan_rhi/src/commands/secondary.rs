@@ -1,0 +1,131 @@
+//! Secondary command lists: recorded apart, executed from a primary list.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::pool::CommandPool;
+use super::recorder::{CommandList, CommandRecorder};
+use super::CommandError;
+use crate::error::VulkanError;
+
+/// Where a secondary list will be executed.
+#[derive(Clone, Copy, Debug)]
+pub enum SecondaryUsage<'a> {
+    /// Outside dynamic rendering.
+    Standalone,
+    /// Inside dynamic rendering begun with
+    /// `CONTENTS_SECONDARY_COMMAND_BUFFERS`, whose attachments have these
+    /// formats and sample count.
+    InsideRendering {
+        /// Formats of the color attachments, in order.
+        color_formats: &'a [vk::Format],
+        /// Format of the depth attachment, or `UNDEFINED`.
+        depth_format: vk::Format,
+        /// Format of the stencil attachment, or `UNDEFINED`.
+        stencil_format: vk::Format,
+        /// Samples per pixel of every attachment.
+        samples: vk::SampleCountFlags,
+    },
+}
+
+/// What a list is, so submission and execution can refuse the wrong kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ListKind {
+    /// Submitted to a queue.
+    Primary,
+    /// Executed outside rendering.
+    Standalone,
+    /// Executed inside rendering.
+    InsideRendering,
+}
+
+impl ListKind {
+    pub(super) fn level(self) -> vk::CommandBufferLevel {
+        match self {
+            Self::Primary => vk::CommandBufferLevel::PRIMARY,
+            Self::Standalone | Self::InsideRendering => vk::CommandBufferLevel::SECONDARY,
+        }
+    }
+}
+
+impl CommandPool {
+    /// Starts recording a one-time-submit secondary list for `usage`.
+    pub fn begin_secondary(
+        &mut self,
+        usage: &SecondaryUsage<'_>,
+    ) -> Result<CommandRecorder<'_>, VulkanError> {
+        let mut rendering = vk::CommandBufferInheritanceRenderingInfo::default();
+        let mut inheritance = vk::CommandBufferInheritanceInfo::default();
+        let mut flags = vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT;
+        let kind = match *usage {
+            SecondaryUsage::Standalone => ListKind::Standalone,
+            SecondaryUsage::InsideRendering {
+                color_formats,
+                depth_format,
+                stencil_format,
+                samples,
+            } => {
+                rendering = rendering
+                    .color_attachment_formats(color_formats)
+                    .depth_attachment_format(depth_format)
+                    .stencil_attachment_format(stencil_format)
+                    .rasterization_samples(samples);
+                inheritance = inheritance.push_next(&mut rendering);
+                flags |= vk::CommandBufferUsageFlags::RENDER_PASS_CONTINUE;
+                ListKind::InsideRendering
+            }
+        };
+        let info = vk::CommandBufferBeginInfo::default()
+            .flags(flags)
+            .inheritance_info(&inheritance);
+        self.begin_kind(kind, &info)
+    }
+}
+
+impl CommandRecorder<'_> {
+    /// Executes secondary `lists` in order, keeping them and their resources
+    /// alive until this list's submission finishes.
+    ///
+    /// # Safety
+    /// Lists for use inside rendering must have been recorded with the
+    /// current rendering's attachment formats and sample count, and their
+    /// commands must be synchronized with this list's.
+    pub unsafe fn execute_commands(&mut self, lists: Vec<CommandList>) -> Result<(), VulkanError> {
+        for list in &lists {
+            self.check_executable(list)?;
+        }
+        let raws: Vec<_> = lists.iter().map(CommandList::raw).collect();
+        // SAFETY: the lists are executable secondaries from this timeline,
+        // in the right rendering context; the caller vouches for the rest.
+        unsafe { self.device().cmd_execute_commands(self.raw(), &raws) };
+        for list in lists {
+            self.buffers.extend(list.buffers.iter().cloned());
+            self.retain(Arc::new(list));
+        }
+        Ok(())
+    }
+
+    fn check_executable(&self, list: &CommandList) -> Result<(), CommandError> {
+        if self.kind != ListKind::Primary || list.kind == ListKind::Primary {
+            return Err(CommandError::WrongLevel);
+        }
+        if list.timeline_semaphore() != self.timeline_semaphore() {
+            return Err(CommandError::WrongTimeline);
+        }
+        let secondary_contents = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS;
+        match (list.kind, self.rendering) {
+            (ListKind::Standalone, None) => Ok(()),
+            (ListKind::InsideRendering, Some(flags)) if flags.contains(secondary_contents) => {
+                Ok(())
+            }
+            (ListKind::Standalone, Some(_)) => Err(CommandError::SecondaryContext(
+                "a standalone list runs outside rendering",
+            )),
+            _ => Err(CommandError::SecondaryContext(
+                "this list runs inside rendering begun with CONTENTS_SECONDARY_COMMAND_BUFFERS",
+            )),
+        }
+    }
+}

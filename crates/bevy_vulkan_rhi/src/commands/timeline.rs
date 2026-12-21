@@ -12,6 +12,7 @@ use tracing::error;
 
 use super::labels::LabelDepth;
 use super::recorder::CommandList;
+use super::secondary::ListKind;
 use super::CommandError;
 use crate::device::{DeviceShared, Queue};
 use crate::error::{VkResultExt, VulkanError};
@@ -140,6 +141,9 @@ impl QueueTimeline {
             .any(|list| list.timeline_semaphore() != self.semaphore)
         {
             return Err(CommandError::WrongTimeline.into());
+        }
+        if lists.iter().any(|list| list.kind != ListKind::Primary) {
+            return Err(CommandError::WrongLevel.into());
         }
         let mut state = self.lock_state();
         let value = state.last_submitted + 1;

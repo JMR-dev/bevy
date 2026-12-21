@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::recorder::CommandRecorder;
+use super::secondary::ListKind;
 use super::{CommandError, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -37,7 +38,9 @@ impl Drop for PoolShared {
 pub struct CommandPool {
     shared: Arc<PoolShared>,
     free: Vec<vk::CommandBuffer>,
+    free_secondary: Vec<vk::CommandBuffer>,
     used: Vec<vk::CommandBuffer>,
+    used_secondary: Vec<vk::CommandBuffer>,
     timeline: Arc<QueueTimeline>,
 }
 
@@ -61,25 +64,43 @@ impl CommandPool {
         Ok(Self {
             shared,
             free: Vec::new(),
+            free_secondary: Vec::new(),
             used: Vec::new(),
+            used_secondary: Vec::new(),
             timeline: timeline.clone(),
         })
     }
 
     /// Starts recording a one-time-submit command list.
     pub fn begin(&mut self) -> Result<CommandRecorder<'_>, VulkanError> {
-        let raw = match self.free.pop() {
-            Some(raw) => raw,
-            None => self.allocate()?,
-        };
-        self.used.push(raw);
         let info = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        self.begin_kind(ListKind::Primary, &info)
+    }
+
+    /// Starts recording a list of `kind` with `info`, which must suit the
+    /// kind's level.
+    pub(super) fn begin_kind(
+        &mut self,
+        kind: ListKind,
+        info: &vk::CommandBufferBeginInfo<'_>,
+    ) -> Result<CommandRecorder<'_>, VulkanError> {
+        let level = kind.level();
+        let (free, used) = if level == vk::CommandBufferLevel::PRIMARY {
+            (&mut self.free, &mut self.used)
+        } else {
+            (&mut self.free_secondary, &mut self.used_secondary)
+        };
+        let raw = match free.pop() {
+            Some(raw) => raw,
+            None => allocate(&self.shared, level)?,
+        };
+        used.push(raw);
         // SAFETY: the buffer is in the initial state: fresh, or reset with the
         // pool; `&mut self` keeps other threads off the pool.
-        unsafe { self.shared.device.raw().begin_command_buffer(raw, &info) }
+        unsafe { self.shared.device.raw().begin_command_buffer(raw, info) }
             .during("vkBeginCommandBuffer")?;
-        Ok(CommandRecorder::new(raw, &self.shared))
+        Ok(CommandRecorder::new(raw, &self.shared, kind))
     }
 
     /// Recycles every command buffer, after releasing finished submissions.
@@ -100,17 +121,23 @@ impl CommandPool {
         }
         .during("vkResetCommandPool")?;
         self.free.append(&mut self.used);
+        self.free_secondary.append(&mut self.used_secondary);
         Ok(())
     }
+}
 
-    fn allocate(&self) -> Result<vk::CommandBuffer, VulkanError> {
-        let info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(self.shared.raw)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(1);
-        // SAFETY: the pool is alive and only this thread uses it.
-        let buffers = unsafe { self.shared.device.raw().allocate_command_buffers(&info) }
-            .during("vkAllocateCommandBuffers")?;
-        Ok(buffers[0])
-    }
+/// Allocates one command buffer of `level` from the pool, which the caller
+/// holds exclusively.
+fn allocate(
+    shared: &PoolShared,
+    level: vk::CommandBufferLevel,
+) -> Result<vk::CommandBuffer, VulkanError> {
+    let info = vk::CommandBufferAllocateInfo::default()
+        .command_pool(shared.raw)
+        .level(level)
+        .command_buffer_count(1);
+    // SAFETY: the pool is alive and only this thread uses it.
+    let buffers = unsafe { shared.device.raw().allocate_command_buffers(&info) }
+        .during("vkAllocateCommandBuffers")?;
+    Ok(buffers[0])
 }
