@@ -90,7 +90,8 @@ pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;
 pub use self::graphics_desc::{
     Blend, BlendComponent, ColorTarget, DepthBias, DepthStencil, GraphicsPipelineDesc,
-    GraphicsState, Multisample, Primitive, Rasterization, Targets, Tessellation, VertexInput,
+    GraphicsState, Multisample, Primitive, Rasterization, Subpass, Targets, Tessellation,
+    VertexInput,
 };
 pub use self::identifier::ShaderModuleIdentifier;
 pub use self::library::{LinkDesc, PipelineLibrary};

@@ -1,0 +1,242 @@
+//! Device tests for render passes: two subpasses each draw the triangle
+//! into their own attachment, then both are read back.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{Framebuffer, RenderPass, RenderPassDesc, RenderPassError, SubpassDesc};
+use crate::barrier::Access;
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
+use crate::error::VulkanError;
+use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::triangle_scene::{
+    area, pixel, submit_and_wait, viewport, TriangleScene, INSIDE, SIZE,
+};
+use crate::pipeline::{GraphicsPipelineDesc, Pipeline, Subpass};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{test_device, TestDevice};
+
+const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const LAYER_BYTES: u64 = (SIZE * SIZE * 4) as u64;
+
+/// An attachment cleared, drawn, then left ready to copy from.
+fn attachment() -> vk::AttachmentDescription2<'static> {
+    vk::AttachmentDescription2::default()
+        .format(FORMAT)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+}
+
+fn color(index: u32) -> vk::AttachmentReference2<'static> {
+    vk::AttachmentReference2::default()
+        .attachment(index)
+        .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+}
+
+/// Each subpass's color writes, ordered before copies after the pass.
+fn to_copies(subpass: u32) -> vk::SubpassDependency2<'static> {
+    vk::SubpassDependency2::default()
+        .src_subpass(subpass)
+        .dst_subpass(vk::SUBPASS_EXTERNAL)
+        .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+        .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
+        .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+}
+
+fn two_subpasses(test: &TestDevice) -> Arc<RenderPass> {
+    let attachments = [attachment(), attachment()];
+    let (first, second) = ([color(0)], [color(1)]);
+    let subpasses = [SubpassDesc::colors(&first), SubpassDesc::colors(&second)];
+    let dependencies = [to_copies(0), to_copies(1)];
+    let desc = RenderPassDesc {
+        name: "two subpasses",
+        attachments: &attachments,
+        subpasses: &subpasses,
+        dependencies: &dependencies,
+        correlated_view_masks: &[],
+    };
+    RenderPass::new(&test.device, &desc).unwrap()
+}
+
+fn target(allocator: &Arc<MemoryAllocator>) -> (Arc<Image>, Arc<ImageView>) {
+    let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
+    let desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: SIZE,
+            height: SIZE,
+            depth: 1,
+        },
+        ..ImageDesc::new("subpass target", FORMAT, usage)
+    };
+    let image = Image::new(allocator, &desc).unwrap();
+    let view = ImageView::new(
+        &image,
+        &ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D),
+    )
+    .unwrap();
+    (image, view)
+}
+
+fn readback(allocator: &Arc<MemoryAllocator>) -> Arc<Buffer> {
+    let desc = BufferDesc {
+        name: "readback",
+        size: LAYER_BYTES * 2,
+        usage: vk::BufferUsageFlags::TRANSFER_DST,
+        memory: MemoryUsage::Readback,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(allocator, &desc).unwrap()
+}
+
+/// The triangle's pipeline, made for `index` of `render_pass`.
+fn subpass_pipeline(
+    scene: &TriangleScene,
+    test: &TestDevice,
+    render_pass: &Arc<RenderPass>,
+    index: u32,
+) -> Result<Arc<Pipeline>, VulkanError> {
+    scene.with_desc(
+        test,
+        |_| {},
+        |desc| {
+            let subpass = Some(Subpass { render_pass, index });
+            Pipeline::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
+        },
+    )
+}
+
+/// Draws the triangle with each pipeline in its subpass, then copies both
+/// targets into `readback`.
+///
+/// # Safety
+///
+/// The framebuffer's images are fresh.
+unsafe fn record_passes(
+    recorder: &mut CommandRecorder<'_>,
+    (scene, framebuffer, pipelines): (&TriangleScene, &Arc<Framebuffer>, &[Arc<Pipeline>; 2]),
+    (images, readback): (&[Arc<Image>; 2], &Arc<Buffer>),
+) {
+    let clear = vk::ClearValue {
+        color: vk::ClearColorValue { float32: [0.0; 4] },
+    };
+    // SAFETY: the images are fresh, the pass's dependencies order its
+    // writes before the copies, and the barrier orders those before the
+    // host reads.
+    unsafe {
+        assert!(recorder
+            .begin_render_pass(framebuffer, area(), &[clear])
+            .is_err());
+        recorder
+            .begin_render_pass(framebuffer, area(), &[clear, clear])
+            .unwrap();
+        for (subpass, pipeline) in pipelines.iter().enumerate() {
+            if subpass > 0 {
+                recorder.next_subpass().unwrap();
+            } else {
+                assert!(recorder.end_render_pass().is_err());
+            }
+            recorder.bind_pipeline(pipeline);
+            recorder.set_viewports(0, &[viewport()]).unwrap();
+            recorder.set_scissors(0, &[area()]).unwrap();
+            recorder
+                .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
+                .unwrap();
+            recorder.draw(3, 1, 0, 0).unwrap();
+        }
+        assert!(recorder.next_subpass().is_err());
+        recorder.end_render_pass().unwrap();
+        for (layer, image) in images.iter().enumerate() {
+            let region = vk::BufferImageCopy::default()
+                .buffer_offset(LAYER_BYTES * layer as u64)
+                .image_subresource(
+                    vk::ImageSubresourceLayers::default()
+                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                        .layer_count(1),
+                )
+                .image_extent(vk::Extent3D {
+                    width: SIZE,
+                    height: SIZE,
+                    depth: 1,
+                });
+            recorder
+                .copy_image_to_buffer(
+                    image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    readback,
+                    &[region],
+                )
+                .unwrap();
+        }
+        recorder
+            .buffer_barrier(readback, &[Access::TransferWrite], &[Access::HostRead])
+            .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn each_subpass_draws_into_its_own_attachment() {
+    let Some(test) = test_device("each_subpass_draws_into_its_own_attachment") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let render_pass = two_subpasses(&test);
+    assert!(matches!(
+        subpass_pipeline(&scene, &test, &render_pass, 2),
+        Err(VulkanError::RenderPass(RenderPassError::Invalid(_)))
+    ));
+    let pipelines =
+        [0, 1].map(|index| subpass_pipeline(&scene, &test, &render_pass, index).unwrap());
+    let ((first, first_view), (second, second_view)) = (target(&allocator), target(&allocator));
+    let extent = vk::Extent2D {
+        width: SIZE,
+        height: SIZE,
+    };
+    let framebuffer = Framebuffer::new(
+        &render_pass,
+        "two targets",
+        &[&first_view, &second_view],
+        extent,
+        1,
+    )
+    .unwrap();
+    let readback = readback(&allocator);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "render pass").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let images = [first, second];
+    // SAFETY: the targets are fresh.
+    unsafe {
+        record_passes(
+            &mut recorder,
+            (&scene, &framebuffer, &pipelines),
+            (&images, &readback),
+        );
+    }
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+    let mut pixels = vec![0_u8; (LAYER_BYTES * 2) as usize];
+    readback.map().unwrap().read(0, &mut pixels).unwrap();
+    for (subpass, layer) in pixels.chunks(LAYER_BYTES as usize).enumerate() {
+        assert_eq!(
+            pixel(layer, SIZE / 2, SIZE / 2),
+            INSIDE,
+            "subpass {subpass}"
+        );
+        assert_eq!(pixel(layer, 0, 0), [0; 4], "subpass {subpass}");
+    }
+    drop((pool, timeline, framebuffer, pipelines, render_pass, images));
+    drop((first_view, second_view, readback, allocator, scene));
+    test.finish();
+}

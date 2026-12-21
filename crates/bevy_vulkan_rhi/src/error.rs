@@ -74,6 +74,9 @@ pub enum VulkanError {
     /// Device-group work was refused.
     #[error(transparent)]
     DeviceGroup(#[from] crate::device_group::DeviceGroupError),
+    /// A render pass, framebuffer or subpass step was refused.
+    #[error(transparent)]
+    RenderPass(#[from] crate::render_pass::RenderPassError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

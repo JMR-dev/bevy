@@ -8,6 +8,7 @@ use ash::vk;
 
 use super::{PipelineCache, ShaderStage, ViewportExtras};
 use crate::descriptor::PipelineLayout;
+use crate::render_pass::RenderPass;
 
 /// Vertex buffers and the attributes read from them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -257,6 +258,9 @@ pub struct GraphicsPipelineDesc<'a> {
     pub cache: Option<&'a PipelineCache>,
     /// Create flags, as for compute pipelines.
     pub flags: vk::PipelineCreateFlags2KHR,
+    /// The render pass subpass the pipeline draws in, or `None` for
+    /// dynamic rendering into the state's targets.
+    pub subpass: Option<Subpass<'a>>,
 }
 
 impl<'a> GraphicsPipelineDesc<'a> {
@@ -268,6 +272,17 @@ impl<'a> GraphicsPipelineDesc<'a> {
             state,
             cache: None,
             flags: vk::PipelineCreateFlags2KHR::empty(),
+            subpass: None,
         }
     }
+}
+
+/// A subpass of a render pass. A pipeline made for it blends one color per
+/// color attachment of the subpass, and takes the subpass's view mask.
+#[derive(Clone, Copy, Debug)]
+pub struct Subpass<'a> {
+    /// The render pass.
+    pub render_pass: &'a Arc<RenderPass>,
+    /// The subpass's index in it.
+    pub index: u32,
 }

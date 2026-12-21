@@ -43,6 +43,8 @@ pub mod memory;
 pub mod pipeline;
 pub mod query;
 pub mod queue_selection;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod render_pass;
 pub mod sampler;
 pub mod shader_object;
 pub mod staging;

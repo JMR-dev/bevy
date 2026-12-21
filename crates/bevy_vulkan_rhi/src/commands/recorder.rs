@@ -20,6 +20,7 @@ use crate::descriptor::buffer::DescriptorHeap;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 use crate::query::ActiveQueries;
+use crate::render_pass::{RenderPassError, SubpassProgress};
 
 /// Largest `vkCmdUpdateBuffer` payload the spec allows.
 const MAX_UPDATE_SIZE: usize = 65536;
@@ -36,6 +37,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) kind: ListKind,
     /// The flags of the dynamic rendering in progress, if any.
     pub(super) rendering: Option<vk::RenderingFlags>,
+    /// The subpass in progress, when rendering is a render pass.
+    pub(super) subpass: Option<SubpassProgress>,
     /// The descriptor heaps bound now, in binding order.
     pub(super) descriptor_heaps: Vec<Arc<DescriptorHeap>>,
     /// The queries begun and not yet ended.
@@ -91,6 +94,7 @@ impl<'pool> CommandRecorder<'pool> {
             labels: LabelDepth::default(),
             kind,
             rendering: None,
+            subpass: None,
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),
             rendering_count: 0,
@@ -122,6 +126,9 @@ impl<'pool> CommandRecorder<'pool> {
         self.queries.check_finished()?;
         self.conditional.check_finished()?;
         self.feedback.check_finished()?;
+        if self.subpass.is_some() {
+            return Err(RenderPassError::Invalid("the render pass hasn't ended").into());
+        }
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);

@@ -62,6 +62,7 @@ mod pool;
 mod push_descriptors;
 mod query_commands;
 mod recorder;
+mod render_pass_commands;
 mod secondary;
 #[cfg(test)]
 mod secondary_tests;

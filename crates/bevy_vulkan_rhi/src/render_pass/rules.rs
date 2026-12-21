@@ -1,0 +1,276 @@
+//! Checks for render pass descriptions, the subpass a recording is in,
+//! and the targets a subpass's pipelines must match. No Vulkan calls.
+
+use ash::vk;
+
+use super::{RenderPassDesc, SubpassDesc};
+
+/// Why a render pass, framebuffer or subpass step is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RenderPassError {
+    /// The description breaks one of Vulkan's rules.
+    #[error("invalid render pass: {0}")]
+    Invalid(&'static str),
+    /// The description needs a feature that wasn't enabled.
+    #[error("this render pass needs the {0} feature")]
+    FeatureNotEnabled(&'static str),
+    /// A count is over the device's limit.
+    #[error("{what} is {value}, over the limit of {max}")]
+    Limit {
+        /// The limit's name.
+        what: &'static str,
+        /// The value given.
+        value: u32,
+        /// The limit.
+        max: u32,
+    },
+}
+
+/// The features and limits render passes are checked against.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderPassLimits {
+    /// `maxColorAttachments`.
+    pub max_color_attachments: u32,
+    /// Whether `multiview` is enabled.
+    pub multiview: bool,
+}
+
+/// Which subpass of a render pass a recording is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubpassProgress {
+    current: u32,
+    count: u32,
+}
+
+impl SubpassProgress {
+    /// The first of `count` subpasses.
+    pub(crate) fn new(count: u32) -> Self {
+        Self { current: 0, count }
+    }
+
+    /// Moves to the next subpass, refusing past the last.
+    pub(crate) fn advance(&mut self) -> Result<(), RenderPassError> {
+        if self.current + 1 < self.count {
+            self.current += 1;
+            Ok(())
+        } else {
+            Err(RenderPassError::Invalid(
+                "the render pass has no next subpass",
+            ))
+        }
+    }
+
+    /// Checks the subpass in progress is the last, so the pass can end.
+    pub(crate) fn check_last(&self) -> Result<(), RenderPassError> {
+        if self.current + 1 == self.count {
+            Ok(())
+        } else {
+            Err(RenderPassError::Invalid(
+                "subpasses remain before the render pass can end",
+            ))
+        }
+    }
+}
+
+/// Layouts an attachment reference can't name.
+const UNUSABLE_LAYOUTS: [vk::ImageLayout; 3] = [
+    vk::ImageLayout::UNDEFINED,
+    vk::ImageLayout::PREINITIALIZED,
+    vk::ImageLayout::PRESENT_SRC_KHR,
+];
+
+/// Checks `desc` against Vulkan's rules and the device's `limits`.
+pub(crate) fn check_render_pass(
+    desc: &RenderPassDesc<'_>,
+    limits: &RenderPassLimits,
+) -> Result<(), RenderPassError> {
+    if desc.subpasses.is_empty() {
+        return Err(RenderPassError::Invalid("a render pass needs a subpass"));
+    }
+    let attachments = count(desc.attachments.len());
+    for subpass in desc.subpasses {
+        check_subpass(subpass, attachments, limits)?;
+    }
+    check_dependencies(desc.dependencies, count(desc.subpasses.len()))?;
+    check_view_masks(desc, limits)
+}
+
+/// Checks a pipeline for `subpass` of a render pass whose subpasses have
+/// `subpass_colors` color attachments each: one blend state per color,
+/// and no view mask of its own.
+pub(crate) fn check_subpass_target(
+    subpass_colors: &[u32],
+    subpass: u32,
+    blended: u32,
+    view_mask: u32,
+) -> Result<(), RenderPassError> {
+    let Some(&colors) = subpass_colors.get(subpass as usize) else {
+        return Err(RenderPassError::Invalid(
+            "the pipeline names no subpass of the render pass",
+        ));
+    };
+    if blended != colors {
+        return Err(RenderPassError::Invalid(
+            "a subpass pipeline blends exactly its subpass's color attachments",
+        ));
+    }
+    if view_mask != 0 {
+        return Err(RenderPassError::Invalid(
+            "a render pass pipeline takes its views from the subpass",
+        ));
+    }
+    Ok(())
+}
+
+fn check_subpass(
+    subpass: &SubpassDesc<'_>,
+    attachments: u32,
+    limits: &RenderPassLimits,
+) -> Result<(), RenderPassError> {
+    let colors = count(subpass.colors.len());
+    if colors > limits.max_color_attachments {
+        return Err(RenderPassError::Limit {
+            what: "maxColorAttachments",
+            value: colors,
+            max: limits.max_color_attachments,
+        });
+    }
+    if !subpass.resolves.is_empty() && subpass.resolves.len() != subpass.colors.len() {
+        return Err(RenderPassError::Invalid(
+            "resolves need one per color attachment",
+        ));
+    }
+    let references = subpass
+        .colors
+        .iter()
+        .chain(subpass.resolves)
+        .chain(subpass.inputs)
+        .chain(subpass.depth_stencil.as_ref());
+    for reference in references {
+        check_reference(reference, attachments)?;
+    }
+    // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
+    if subpass.preserve.iter().any(|&index| index >= attachments) {
+        return Err(RenderPassError::Invalid("preserved attachments must exist"));
+    }
+    Ok(())
+}
+
+fn check_reference(
+    reference: &vk::AttachmentReference2<'_>,
+    attachments: u32,
+) -> Result<(), RenderPassError> {
+    if reference.attachment == vk::ATTACHMENT_UNUSED {
+        return Ok(());
+    }
+    if reference.attachment >= attachments {
+        return Err(RenderPassError::Invalid(
+            "an attachment reference names no attachment",
+        ));
+    }
+    if UNUSABLE_LAYOUTS.contains(&reference.layout) {
+        return Err(RenderPassError::Invalid(
+            "attachment references can't be UNDEFINED, PREINITIALIZED or PRESENT_SRC",
+        ));
+    }
+    Ok(())
+}
+
+fn check_dependencies(
+    dependencies: &[vk::SubpassDependency2<'_>],
+    subpasses: u32,
+) -> Result<(), RenderPassError> {
+    let external = vk::SUBPASS_EXTERNAL;
+    let named = |subpass| subpass == external || subpass < subpasses;
+    for dependency in dependencies {
+        let (src, dst) = (dependency.src_subpass, dependency.dst_subpass);
+        if !named(src) || !named(dst) {
+            return Err(RenderPassError::Invalid("a dependency names no subpass"));
+        }
+        if src == external && dst == external {
+            return Err(RenderPassError::Invalid(
+                "a dependency can't be external at both ends",
+            ));
+        }
+        if src != external && dst != external && src > dst {
+            return Err(RenderPassError::Invalid(
+                "a dependency can't run from a later subpass to an earlier one",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_view_masks(
+    desc: &RenderPassDesc<'_>,
+    limits: &RenderPassLimits,
+) -> Result<(), RenderPassError> {
+    let viewed = desc.subpasses.iter().filter(|s| s.view_mask != 0).count();
+    match viewed {
+        0 if !desc.correlated_view_masks.is_empty() => Err(RenderPassError::Invalid(
+            "correlated view masks need multiview subpasses",
+        )),
+        0 => Ok(()),
+        some if some != desc.subpasses.len() => Err(RenderPassError::Invalid(
+            "every subpass sets a view mask, or none does",
+        )),
+        _ if !limits.multiview => Err(RenderPassError::FeatureNotEnabled("multiview")),
+        _ => Ok(()),
+    }
+}
+
+/// The device limits framebuffers are checked against.
+#[derive(Clone, Copy, Debug)]
+pub struct FramebufferLimits {
+    /// `maxFramebufferWidth`.
+    pub max_width: u32,
+    /// `maxFramebufferHeight`.
+    pub max_height: u32,
+    /// `maxFramebufferLayers`.
+    pub max_layers: u32,
+}
+
+/// Checks a framebuffer gives `views` views for a render pass with
+/// `attachments` attachments, and its size is within `limits`.
+pub(crate) fn check_framebuffer(
+    attachments: u32,
+    views: u32,
+    extent: vk::Extent2D,
+    layers: u32,
+    limits: &FramebufferLimits,
+) -> Result<(), RenderPassError> {
+    if views != attachments {
+        return Err(RenderPassError::Invalid(
+            "a framebuffer needs one view per attachment",
+        ));
+    }
+    if extent.width == 0 || extent.height == 0 || layers == 0 {
+        return Err(RenderPassError::Invalid(
+            "a framebuffer needs a size and at least one layer",
+        ));
+    }
+    let sizes = [
+        (extent.width, limits.max_width, "maxFramebufferWidth"),
+        (extent.height, limits.max_height, "maxFramebufferHeight"),
+        (layers, limits.max_layers, "maxFramebufferLayers"),
+    ];
+    match sizes.iter().find(|(value, max, _)| value > max) {
+        Some(&(value, max, what)) => Err(RenderPassError::Limit { what, value, max }),
+        None => Ok(()),
+    }
+}
+
+/// How many clear values beginning a pass with `attachments` takes: up to
+/// the last one cleared.
+pub(crate) fn clears_needed(attachments: &[vk::AttachmentDescription2<'_>]) -> u32 {
+    let clear = vk::AttachmentLoadOp::CLEAR;
+    attachments
+        .iter()
+        .rposition(|attachment| attachment.load_op == clear || attachment.stencil_load_op == clear)
+        .map_or(0, |last| count(last + 1))
+}
+
+/// A slice length as Vulkan's `u32` count, saturating far past any limit.
+pub(super) fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}

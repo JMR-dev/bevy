@@ -1,4 +1,4 @@
-//! Graphics pipelines for dynamic rendering.
+//! Graphics pipelines, for dynamic rendering or a render pass subpass.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -17,6 +17,7 @@ use super::{
     PipelineCache, Rasterization, ShaderStage,
 };
 use crate::error::VulkanError;
+use crate::render_pass::check_subpass_target;
 
 /// Arrays the create infos point into.
 struct Arrays {
@@ -148,8 +149,13 @@ pub(super) fn create_graphics(
         .depth_stencil_state(&fixed.depth_stencil)
         .color_blend_state(&fixed.color_blend)
         .dynamic_state(&fixed.dynamic)
-        .layout(desc.layout.raw())
-        .push_next(&mut rendering);
+        .layout(desc.layout.raw());
+    info = match desc.subpass {
+        Some(subpass) => info
+            .render_pass(subpass.render_pass.raw())
+            .subpass(subpass.index),
+        None => info.push_next(&mut rendering),
+    };
     if let Some(extended) = flags.extended.as_mut() {
         info = info.push_next(extended);
     }
@@ -204,6 +210,15 @@ fn check_graphics(
     let device = desc.layout.device();
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
+    if let Some(subpass) = desc.subpass {
+        let blended = u32::try_from(desc.state.targets.colors.len()).unwrap_or(u32::MAX);
+        check_subpass_target(
+            subpass.render_pass.subpass_colors(),
+            subpass.index,
+            blended,
+            desc.state.targets.view_mask,
+        )?;
+    }
     let library_flag = library.map_or(vk::PipelineCreateFlags2KHR::empty(), |_| {
         vk::PipelineCreateFlags2KHR::LIBRARY
     });
