@@ -193,17 +193,19 @@ fn scope_flags(pool: &QueryPool, precise: bool) -> Result<vk::QueryControlFlags,
         | QueryKind::PipelineStatistics(_)
         | QueryKind::MeshPrimitivesGenerated
         | QueryKind::VideoEncodeFeedback { .. }
+        | QueryKind::ResultStatusOnly { .. }
             if !precise =>
         {
             Ok(vk::QueryControlFlags::empty())
         }
         QueryKind::PipelineStatistics(_)
         | QueryKind::MeshPrimitivesGenerated
-        | QueryKind::VideoEncodeFeedback { .. } => {
+        | QueryKind::VideoEncodeFeedback { .. }
+        | QueryKind::ResultStatusOnly { .. } => {
             Err(QueryError::Invalid("only occlusion queries are precise"))
         }
         _ => Err(QueryError::Invalid(
-            "only occlusion, pipeline statistics, mesh primitive and encode feedback queries begin here; stream queries begin with begin_stream_query",
+            "only occlusion, pipeline statistics, mesh primitive and video queries begin here; stream queries begin with begin_stream_query",
         )),
     }
 }

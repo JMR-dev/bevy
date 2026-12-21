@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::capabilities::family_video;
 use super::device_tests::{
     decode_fixture, decode_format, decode_profile, empty_parameters, invalid, not_active,
     session_desc, video_device, RESET,
@@ -19,6 +20,7 @@ use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 use crate::test_fixture::Fixture;
+use crate::test_support::{skip, TestDevice};
 
 /// An intra-only decode session: no DPB slots.
 fn intra_desc(desc: VideoSessionDesc<'static>) -> VideoSessionDesc<'static> {
@@ -31,7 +33,7 @@ fn intra_desc(desc: VideoSessionDesc<'static>) -> VideoSessionDesc<'static> {
 }
 
 /// A bitstream buffer of `size` bytes for the decode profile.
-fn bitstream(fixture: &Fixture, size: u64) -> Arc<Buffer> {
+pub(super) fn bitstream(fixture: &Fixture, size: u64) -> Arc<Buffer> {
     let desc = BufferDesc {
         name: "bitstream",
         size,
@@ -44,7 +46,10 @@ fn bitstream(fixture: &Fixture, size: u64) -> Arc<Buffer> {
 }
 
 /// An output picture of `desc`'s size, readable by transfers.
-fn output(fixture: &Fixture, desc: &VideoSessionDesc<'_>) -> (Arc<Image>, Arc<ImageView>) {
+pub(super) fn output(
+    fixture: &Fixture,
+    desc: &VideoSessionDesc<'_>,
+) -> (Arc<Image>, Arc<ImageView>) {
     let profiles = [desc.profile];
     let usage = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR | vk::ImageUsageFlags::TRANSFER_SRC;
     let image_desc = ImageDesc {
@@ -60,6 +65,24 @@ fn output(fixture: &Fixture, desc: &VideoSessionDesc<'_>) -> (Arc<Image>, Arc<Im
     let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
     let view = ImageView::new(&image, &whole).unwrap();
     (image, view)
+}
+
+/// A pool of one result status query for the decode profile, or `None`
+/// after a SKIP line when the decode family reports no result status.
+pub(super) fn status_pool(
+    test_name: &str,
+    test: &TestDevice,
+    fixture: &Fixture,
+) -> Option<Arc<QueryPool>> {
+    let family = fixture.timeline.queue().slot().family;
+    if !family_video(&test.device, family).result_status {
+        skip(test_name, &"the decode family reports no result status");
+        return None;
+    }
+    let kind = QueryKind::ResultStatusOnly {
+        profile: decode_profile(),
+    };
+    Some(QueryPool::new(&test.device, "status", kind, 1).unwrap())
 }
 
 /// A bitstream size both alignments allow.
@@ -89,6 +112,11 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
     let src = bitstream(&fixture, size);
     let (_image, view) = output(&fixture, &intra);
     let occlusion = QueryPool::new(&test.device, "occlusion", QueryKind::Occlusion, 1).unwrap();
+    let status = status_pool(
+        "refuses_decodes_and_queries_the_rules_forbid",
+        &test,
+        &fixture,
+    );
     let picture = idr_decode_picture();
     let decode = VideoDecode {
         src: &src,
@@ -131,6 +159,9 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
         // reset and ended.
         unsafe {
             assert!(not_active(recorder.decode_video(&decode)));
+            if let Some(status) = &status {
+                recorder.reset_queries(status, 0, 1).unwrap();
+            }
             recorder
                 .begin_video_coding(&session, Some(&parameters), &[], None)
                 .unwrap();
@@ -140,6 +171,11 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
             }
             assert!(invalid(recorder.begin_query(&occlusion, 0, false)));
             assert!(invalid(recorder.reset_queries(&occlusion, 0, 1)));
+            if let Some(status) = &status {
+                recorder.begin_query(status, 0, false).unwrap();
+                assert!(recorder.end_video_coding().is_err(), "a query is active");
+                recorder.end_query(status, 0).unwrap();
+            }
             recorder.end_video_coding().unwrap();
             recorder
                 .begin_video_coding(&dpb_session, Some(&dpb_parameters), &[], None)
