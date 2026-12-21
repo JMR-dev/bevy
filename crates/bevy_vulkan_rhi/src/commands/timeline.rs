@@ -8,13 +8,14 @@ use core::time::Duration;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
-use tracing::error;
+use tracing::{debug, error};
 
 use super::labels::LabelDepth;
 use super::recorder::CommandList;
 use super::secondary::ListKind;
 use super::CommandError;
 use crate::device::{DeviceShared, Queue};
+use crate::diagnostics::{is_device_lost, queue_checkpoints};
 use crate::error::{VkResultExt, VulkanError};
 use crate::queue_selection::QueueRole;
 
@@ -114,6 +115,7 @@ impl QueueTimeline {
                 .get_semaphore_counter_value(self.semaphore)
         }
         .during("vkGetSemaphoreCounterValue")
+        .map_err(|error| self.noted(error))
     }
 
     /// Whether `submission`, from this timeline, has finished.
@@ -172,7 +174,8 @@ impl QueueTimeline {
                     .raw()
                     .queue_submit2(*queue, &[info], vk::Fence::null())
             }
-            .during("vkQueueSubmit2")?;
+            .during("vkQueueSubmit2")
+            .map_err(|error| self.noted(error))?;
         }
         state.last_submitted = value;
         let submission = Submission {
@@ -242,11 +245,24 @@ impl QueueTimeline {
         match unsafe { self.device.raw().wait_semaphores(&info, nanos) } {
             Ok(()) => Ok(true),
             Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(result) => Err(VulkanError::Call {
+            Err(result) => Err(self.noted(VulkanError::Call {
                 call: "vkWaitSemaphores",
                 result,
-            }),
+            })),
         }
+    }
+
+    /// Passes `error` through the device, logging this queue's checkpoints
+    /// once the device is lost.
+    fn noted(&self, error: VulkanError) -> VulkanError {
+        let error = self.device.note_error(error);
+        if is_device_lost(&error) {
+            match queue_checkpoints(self) {
+                Ok(points) => error!("{:?}: checkpoints reached: {points:?}", self.queue().slot()),
+                Err(reason) => debug!("{:?}: no checkpoints: {reason}", self.queue().slot()),
+            }
+        }
+        error
     }
 
     fn check(&self, submission: Submission) -> Result<(), VulkanError> {

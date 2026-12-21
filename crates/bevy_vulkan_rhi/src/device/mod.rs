@@ -9,6 +9,7 @@ mod workarounds;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::MutexGuard;
 
 use ash::vk;
@@ -42,6 +43,8 @@ pub struct DeviceShared {
     properties: vk::PhysicalDeviceProperties,
     /// Every queue timeline made for this device, for [`Self::maintain`].
     timelines: maintain::TimelineRegistry,
+    /// Set once a call reports `VK_ERROR_DEVICE_LOST`.
+    lost: AtomicBool,
     /// Device name, for logs.
     pub name: String,
 }
@@ -50,6 +53,25 @@ impl DeviceShared {
     /// The ash device, for calls this crate doesn't wrap yet.
     pub fn raw(&self) -> &ash::Device {
         &self.device
+    }
+
+    /// Whether a call has reported `VK_ERROR_DEVICE_LOST`.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Passes `error` through, marking the device lost if it says so. The
+    /// first loss logs the device's fault report, when it has one.
+    pub(crate) fn note_error(&self, error: VulkanError) -> VulkanError {
+        let first_loss =
+            crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel);
+        if first_loss {
+            match crate::diagnostics::fault_report(self) {
+                Ok(report) => error!("{}: device lost: {report:?}", self.name),
+                Err(reason) => error!("{}: device lost; no fault report: {reason}", self.name),
+            }
+        }
+        error
     }
 
     /// What the physical device offers: API version, extensions and features.

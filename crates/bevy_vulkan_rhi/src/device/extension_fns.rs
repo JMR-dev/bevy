@@ -30,6 +30,8 @@ pub struct ExtensionFns {
     pub(crate) buffer_marker: Option<ash::amd::buffer_marker::Device>,
     /// `VK_NV_device_diagnostic_checkpoints`, for checkpoints read after a loss.
     pub(crate) checkpoints: Option<ash::nv::device_diagnostic_checkpoints::Device>,
+    /// `VK_EXT_device_fault`, for fault reports after a loss.
+    pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
 }
 
 impl ExtensionFns {
@@ -64,6 +66,8 @@ impl ExtensionFns {
             checkpoints: is_enabled(ash::nv::device_diagnostic_checkpoints::NAME).then(|| {
                 ash::nv::device_diagnostic_checkpoints::Device::new(&instance.instance, device)
             }),
+            device_fault: is_enabled(ash::ext::device_fault::NAME)
+                .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
         }
     }
 }

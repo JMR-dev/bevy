@@ -3,6 +3,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::c_char;
+use core::sync::atomic::AtomicBool;
 
 use ash::vk;
 use tracing::info;
@@ -172,6 +173,7 @@ fn open(
         workarounds: Workarounds::for_vendor(properties.vendor_id),
         properties,
         timelines: TimelineRegistry::default(),
+        lost: AtomicBool::new(false),
         name,
     }))
 }

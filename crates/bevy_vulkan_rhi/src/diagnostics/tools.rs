@@ -40,7 +40,7 @@ impl ToolInfo {
 }
 
 /// The text before the first NUL, or the whole array if it has none.
-fn text(raw: &[c_char]) -> String {
+pub(super) fn text(raw: &[c_char]) -> String {
     let bytes: Vec<u8> = raw
         .iter()
         .take_while(|&&c| c != 0)

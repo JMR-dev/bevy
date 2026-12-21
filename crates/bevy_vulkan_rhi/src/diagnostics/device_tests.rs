@@ -5,7 +5,7 @@ use core::time::Duration;
 
 use ash::vk;
 
-use super::{active_tools, DiagnosticsError, PrivateDataSlot};
+use super::{active_tools, fault_report, queue_checkpoints, DiagnosticsError, PrivateDataSlot};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
@@ -166,5 +166,50 @@ fn markers_record_how_far_the_gpu_got() {
     );
     timeline.maintain(usize::MAX);
     drop((pool, timeline, markers, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn loss_reports_wait_for_a_loss() {
+    let name = "loss_reports_wait_for_a_loss";
+    let refused = |device: &Arc<crate::device::DeviceShared>,
+                   check: fn(&DiagnosticsError) -> bool| {
+        let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
+        for result in [
+            fault_report(device).map(drop),
+            queue_checkpoints(&timeline).map(drop),
+        ] {
+            match result {
+                Err(VulkanError::Diagnostics(error)) => assert!(check(&error), "{error}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    assert!(!test.device.is_lost());
+    refused(&test.device, |error| {
+        matches!(error, DiagnosticsError::NeedsExtension(_))
+    });
+    test.finish();
+
+    let mut request = DeviceRequest {
+        extensions: vec![
+            ash::ext::device_fault::NAME,
+            ash::nv::device_diagnostic_checkpoints::NAME,
+        ],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceFaultFeaturesEXT| f.device_fault(true));
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    refused(&test.device, |error| {
+        matches!(error, DiagnosticsError::Invalid("the device isn't lost"))
+    });
     test.finish();
 }
