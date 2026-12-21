@@ -39,3 +39,17 @@ fn a_structure_build_reads_an_attached_micromap() {
     );
     assert_eq!(masks.dst_access, vk::AccessFlags2::MICROMAP_READ_EXT);
 }
+
+#[test]
+fn deserializing_reads_what_serializing_wrote_as_transfers() {
+    let masks = memory_masks(
+        &[Access::MicromapSerialWrite],
+        &[Access::MicromapSerialRead],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(masks.src_stage, MICROMAP_BUILD);
+    assert_eq!(masks.src_access, vk::AccessFlags2::TRANSFER_WRITE);
+    assert_eq!(masks.dst_stage, MICROMAP_BUILD);
+    assert_eq!(masks.dst_access, vk::AccessFlags2::TRANSFER_READ);
+}

@@ -106,6 +106,10 @@ pub enum Access {
     /// An acceleration structure build reading a micromap attached to its
     /// triangles.
     MicromapAttached,
+    /// Deserializing a micromap from memory.
+    MicromapSerialRead,
+    /// Serializing a micromap into memory.
+    MicromapSerialWrite,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -287,6 +291,12 @@ impl Access {
                 L::GENERAL,
                 false,
             ),
+            Self::MicromapSerialRead => {
+                (S::MICROMAP_BUILD_EXT, A::TRANSFER_READ, L::GENERAL, false)
+            }
+            Self::MicromapSerialWrite => {
+                (S::MICROMAP_BUILD_EXT, A::TRANSFER_WRITE, L::GENERAL, true)
+            }
         };
         AccessInfo {
             stage,

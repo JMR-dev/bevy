@@ -57,6 +57,7 @@ mod labels;
 mod labels_tests;
 mod marker_commands;
 mod micromap_commands;
+mod micromap_serial_commands;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;

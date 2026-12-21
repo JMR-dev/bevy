@@ -336,6 +336,90 @@ fn refuses_micromaps_that_break_the_rules() {
     test.finish();
 }
 
+/// A host-readable buffer of `size` bytes past a 256-byte aligned start,
+/// and that start's offset.
+fn serial_memory(scene: &Scene, size: u64) -> (Arc<Buffer>, u64) {
+    let desc = BufferDesc {
+        name: "serialized micromap",
+        size: size + 256,
+        usage: vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        memory: MemoryUsage::Readback,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    let buffer = Buffer::new(&scene.allocator, &desc).unwrap();
+    let address = buffer.device_address().unwrap();
+    (buffer, address.next_multiple_of(256) - address)
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn serializes_and_deserializes_a_micromap() {
+    let Some(test) = micromap_device("serializes_and_deserializes_a_micromap") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let flags = Flags::PREFER_FAST_TRACE | Flags::ALLOW_COMPACTION;
+    let sizes = micromap_build_sizes(&test.device, &TRIANGLES, flags).unwrap();
+    let micromap = Micromap::new(&scene.allocator, "micromap", sizes.micromap).unwrap();
+    let pool = |name, kind| QueryPool::new(&test.device, name, kind, 1).unwrap();
+    let serial_pool = pool("serialized", QueryKind::MicromapSerializationSize);
+    let compacted_pool = pool("compacted", QueryKind::MicromapCompactedSize);
+    size_micromap(&scene, &inputs, &micromap, [&serial_pool, &compacted_pool]);
+    let serialized_size = serial_pool.results(0, 1).unwrap()[0].as_ref().unwrap()[0];
+    let (memory, start) = serial_memory(&scene, serialized_size);
+    let slice = BufferSlice {
+        buffer: &memory,
+        offset: start,
+    };
+    let unbuilt = Micromap::new(&scene.allocator, "unbuilt", micromap.size()).unwrap();
+    scene.run(|recorder| {
+        // SAFETY: the micromap was built by the last submission, the
+        // memory holds its serialized size, and the barrier orders the
+        // copy before the host reads it; the refused calls record nothing.
+        unsafe {
+            let misaligned = BufferSlice {
+                offset: start + 1,
+                ..slice
+            };
+            assert!(recorder.serialize_micromap(&micromap, misaligned).is_err());
+            assert!(recorder.serialize_micromap(&unbuilt, slice).is_err());
+            recorder.serialize_micromap(&micromap, slice).unwrap();
+            recorder
+                .memory_barrier(&[Access::MicromapSerialWrite], &[Access::HostRead])
+                .unwrap();
+        }
+    });
+    let mut version = [0_u8; 32];
+    memory.map().unwrap().read(start, &mut version).unwrap();
+    assert!(Micromap::is_compatible(&test.device, &version).unwrap());
+    let restored = Micromap::new(&scene.allocator, "restored", micromap.size()).unwrap();
+    drop(micromap);
+    scene.run(|recorder| {
+        // SAFETY: the serialization finished in the last submission.
+        unsafe { recorder.deserialize_micromap(slice, &restored) }.unwrap();
+    });
+    let counts = attached_usage_counts(&[OpacityIndex::Triangle(0)], &TRIANGLES).unwrap();
+    let attached = AttachedMicromap {
+        micromap: &restored,
+        indices: None,
+        base_triangle: 0,
+        usage_counts: &counts,
+    };
+    assert_eq!(trace_attached(&test, &scene, attached), HITS);
+    drop((
+        restored,
+        unbuilt,
+        memory,
+        serial_pool,
+        compacted_pool,
+        inputs,
+        scene,
+    ));
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn micromaps_need_the_extension() {
