@@ -23,14 +23,14 @@ fn stages() -> [ShaderStage<'static>; 2] {
     ]
 }
 
-fn targets() -> Targets<'static> {
+pub(super) fn targets() -> Targets<'static> {
     Targets {
         colors: &COLOR,
         ..Targets::default()
     }
 }
 
-fn limits() -> GraphicsLimits {
+pub(super) fn limits() -> GraphicsLimits {
     GraphicsLimits {
         features: vk::PhysicalDeviceFeatures::default(),
         multiview: false,
@@ -40,6 +40,7 @@ fn limits() -> GraphicsLimits {
         max_vertex_input_attribute_offset: 2047,
         max_vertex_input_binding_stride: 2048,
         max_viewports: 16,
+        max_tessellation_patch_size: 0,
         dynamic: Default::default(),
         viewport_extras: Default::default(),
     }

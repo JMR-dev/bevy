@@ -6,6 +6,7 @@ use alloc::collections::BTreeSet;
 use ash::vk;
 
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
+use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
@@ -28,6 +29,8 @@ pub struct GraphicsLimits {
     pub max_vertex_input_attribute_offset: u32,
     /// `maxVertexInputBindingStride`.
     pub max_vertex_input_binding_stride: u32,
+    /// `maxTessellationPatchSize`.
+    pub max_tessellation_patch_size: u32,
     /// `maxViewports`.
     pub max_viewports: u32,
     /// The optional features dynamic states need.
@@ -53,6 +56,7 @@ impl GraphicsLimits {
             max_vertex_input_attribute_offset: limits.max_vertex_input_attribute_offset,
             max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
             max_viewports: limits.max_viewports,
+            max_tessellation_patch_size: limits.max_tessellation_patch_size,
             dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
             viewport_extras: ViewportExtraLimits::of(device),
         }
@@ -86,6 +90,7 @@ pub fn check_part_state(
         state.viewport_count,
         &limits.viewport_extras,
     )?;
+    check_tessellation(state, limits, parts)?;
     check_features(state, limits)
 }
 
@@ -94,13 +99,15 @@ fn check_stages(
     parts: vk::GraphicsPipelineLibraryFlagsEXT,
 ) -> Result<(), PipelineError> {
     let allowed = vk::ShaderStageFlags::VERTEX
+        | vk::ShaderStageFlags::TESSELLATION_CONTROL
+        | vk::ShaderStageFlags::TESSELLATION_EVALUATION
         | vk::ShaderStageFlags::GEOMETRY
         | vk::ShaderStageFlags::FRAGMENT;
     let mut seen = vk::ShaderStageFlags::empty();
     for stage in state.stages {
         if stage.stage.as_raw().count_ones() != 1 || !allowed.contains(stage.stage) {
             return Err(PipelineError::Invalid(
-                "graphics stages are vertex, geometry and fragment; tessellation comes later",
+                "graphics stages are vertex, tessellation, geometry and fragment",
             ));
         }
         if seen.contains(stage.stage) {
@@ -298,7 +305,7 @@ fn under(value: u32, max: u32, what: &'static str) -> Result<(), PipelineError> 
 }
 
 /// Checks a size is within a limit.
-fn at_most(value: u32, max: u32, what: &'static str) -> Result<(), PipelineError> {
+pub(super) fn at_most(value: u32, max: u32, what: &'static str) -> Result<(), PipelineError> {
     if value <= max {
         Ok(())
     } else {

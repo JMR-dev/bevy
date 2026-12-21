@@ -20,7 +20,7 @@ use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::TestDevice;
 
-const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
+pub(crate) const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
 const FRAGMENT: &[u8] = include_bytes!("../test_shaders/triangle.frag.spv");
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 /// The target's width and height.
@@ -64,11 +64,19 @@ pub(crate) struct TriangleScene {
     pub image: Arc<Image>,
     pub view: Arc<ImageView>,
     pub layout: Arc<PipelineLayout>,
+    /// Views rendered at once with multiview; 1 for none.
+    pub views: u32,
 }
 
 impl TriangleScene {
     /// Uploads the triangle and makes a fresh target.
     pub fn new(test: &TestDevice) -> Self {
+        Self::with_views(test, 1)
+    }
+
+    /// Like [`Self::new`], with a target of `views` layers rendered
+    /// at once through multiview when there is more than one.
+    pub fn with_views(test: &TestDevice, views: u32) -> Self {
         let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
         let vertex_bytes = vertex_bytes();
         let vertices = buffer(
@@ -85,7 +93,7 @@ impl TriangleScene {
             &allocator,
             &BufferDesc {
                 name: "readback",
-                size: u64::from(SIZE * SIZE * 4),
+                size: u64::from(SIZE * SIZE * 4 * views),
                 usage: vk::BufferUsageFlags::TRANSFER_DST,
                 memory: MemoryUsage::Readback,
                 lifetime: Lifetime::General,
@@ -96,10 +104,16 @@ impl TriangleScene {
         let usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC;
         let desc = ImageDesc {
             extent: extent(),
+            array_layers: views,
             ..ImageDesc::new("target", RGBA8, usage)
         };
         let image = Image::new(&allocator, &desc).unwrap();
-        let view_desc = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+        let view_type = if views > 1 {
+            vk::ImageViewType::TYPE_2D_ARRAY
+        } else {
+            vk::ImageViewType::TYPE_2D
+        };
+        let view_desc = ImageViewDesc::whole(&image, view_type);
         let view = ImageView::new(&image, &view_desc).unwrap();
         let layout = PipelineLayout::new(&test.device, "empty", &[], &[]).unwrap();
         Self {
@@ -109,6 +123,16 @@ impl TriangleScene {
             image,
             view,
             layout,
+            views,
+        }
+    }
+
+    /// The multiview mask covering every view; 0 for a single view.
+    pub fn view_mask(&self) -> u32 {
+        if self.views > 1 {
+            (1 << self.views) - 1
+        } else {
+            0
         }
     }
 
@@ -141,6 +165,19 @@ impl TriangleScene {
         adjust: impl FnOnce(&mut GraphicsState<'_>),
         build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
     ) -> Result<T, VulkanError> {
+        self.with_stages_desc(test, vertex_spirv, &[], adjust, build)
+    }
+
+    /// Like [`Self::with_vertex_desc`], with `extra` stages between the
+    /// vertex and fragment stages.
+    pub fn with_stages_desc<T>(
+        &self,
+        test: &TestDevice,
+        vertex_spirv: &[u8],
+        extra: &[ShaderStage<'_>],
+        adjust: impl FnOnce(&mut GraphicsState<'_>),
+        build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
+    ) -> Result<T, VulkanError> {
         let vertex = ShaderModule::new(
             &test.device,
             "triangle vertex",
@@ -151,13 +188,13 @@ impl TriangleScene {
             "triangle.frag",
             &spirv_words(FRAGMENT).unwrap(),
         )?;
-        let stages = [
-            ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex),
-            ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &fragment),
-        ];
+        let mut stages = vec![ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex)];
+        stages.extend_from_slice(extra);
+        stages.push(ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &fragment));
         let colors = [ColorTarget::new(RGBA8)];
         let targets = Targets {
             colors: &colors,
+            view_mask: self.view_mask(),
             ..Targets::default()
         };
         let mut state = GraphicsState::new(&stages, targets);
@@ -186,6 +223,7 @@ impl TriangleScene {
         let info = vk::RenderingInfo::default()
             .render_area(area())
             .layer_count(1)
+            .view_mask(self.view_mask())
             .color_attachments(&attachment);
         // SAFETY: the target is fresh, so discarding its contents is safe;
         // the view is retained.
@@ -212,7 +250,7 @@ impl TriangleScene {
     pub unsafe fn end_and_copy(&self, recorder: &mut CommandRecorder<'_>) {
         let layers = vk::ImageSubresourceLayers::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
-            .layer_count(1);
+            .layer_count(self.views);
         let region = vk::BufferImageCopy::default()
             .image_subresource(layers)
             .image_extent(extent());
@@ -290,7 +328,7 @@ impl TriangleScene {
 
     /// The target's pixels, once the list that copied them has finished.
     pub fn pixels(&self) -> Vec<u8> {
-        let mut output = vec![0_u8; (SIZE * SIZE * 4) as usize];
+        let mut output = vec![0_u8; (SIZE * SIZE * 4 * self.views) as usize];
         self.readback.map().unwrap().read(0, &mut output).unwrap();
         output
     }

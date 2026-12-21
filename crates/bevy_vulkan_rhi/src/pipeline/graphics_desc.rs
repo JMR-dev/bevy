@@ -36,6 +36,26 @@ impl Default for Primitive {
     }
 }
 
+/// How patches are tessellated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tessellation {
+    /// Control points per patch, up to `maxTessellationPatchSize`.
+    pub patch_control_points: u32,
+    /// Where the tessellation domain's origin is.
+    pub domain_origin: vk::TessellationDomainOrigin,
+}
+
+impl Tessellation {
+    /// Patches of `patch_control_points`, with the domain's origin at the
+    /// upper left as Vulkan defaults.
+    pub fn new(patch_control_points: u32) -> Self {
+        Self {
+            patch_control_points,
+            domain_origin: vk::TessellationDomainOrigin::UPPER_LEFT,
+        }
+    }
+}
+
 /// A constant depth offset, and one scaled by the primitive's slope.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DepthBias {
@@ -200,6 +220,8 @@ pub struct GraphicsState<'a> {
     pub dynamic_states: &'a [vk::DynamicState],
     /// Discard rectangles, W scaling and exclusive scissors.
     pub viewport_extras: ViewportExtras<'a>,
+    /// Tessellation state, for pipelines with tessellation stages.
+    pub tessellation: Option<Tessellation>,
 }
 
 impl<'a> GraphicsState<'a> {
@@ -217,6 +239,7 @@ impl<'a> GraphicsState<'a> {
             viewport_count: 1,
             dynamic_states: &[],
             viewport_extras: ViewportExtras::default(),
+            tessellation: None,
         }
     }
 }

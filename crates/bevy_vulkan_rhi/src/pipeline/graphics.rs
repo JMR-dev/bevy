@@ -130,6 +130,13 @@ pub(super) fn create_graphics(
         .stencil_attachment_format(state.targets.stencil_format);
     let mut library_info =
         library.map(|parts| vk::GraphicsPipelineLibraryCreateInfoEXT::default().flags(parts));
+    let mut origin = vk::PipelineTessellationDomainOriginStateCreateInfo::default();
+    let tessellation = state.tessellation.map(|tessellation| {
+        origin.domain_origin = tessellation.domain_origin;
+        vk::PipelineTessellationStateCreateInfo::default()
+            .patch_control_points(tessellation.patch_control_points)
+            .push_next(&mut origin)
+    });
     let mut info = vk::GraphicsPipelineCreateInfo::default()
         .flags(flags.legacy)
         .stages(&stage_infos)
@@ -152,13 +159,30 @@ pub(super) fn create_graphics(
     if let Some(library_info) = library_info.as_mut() {
         info = info.push_next(library_info);
     }
+    if let Some(tessellation) = tessellation.as_ref() {
+        info = info.tessellation_state(tessellation);
+    }
+    let traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    make_graphics(desc, &info, traits)
+}
+
+/// Creates the pipeline `info` describes, in `desc`'s cache, and names it.
+fn make_graphics(
+    desc: &GraphicsPipelineDesc<'_>,
+    info: &vk::GraphicsPipelineCreateInfo<'_>,
+    traits: PipelineTraits,
+) -> Result<Arc<Pipeline>, VulkanError> {
+    let device = desc.layout.device();
     let cache = desc
         .cache
         .map_or(vk::PipelineCache::null(), PipelineCache::raw);
     // SAFETY: the state was checked against the device's features and
     // limits; the infos and what they point to outlive the call.
-    let result = unsafe { device.raw().create_graphics_pipelines(cache, &[info], None) };
-    let traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    let result = unsafe {
+        device
+            .raw()
+            .create_graphics_pipelines(cache, core::slice::from_ref(info), None)
+    };
     let pipeline = take_one(
         device,
         result,

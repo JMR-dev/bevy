@@ -56,6 +56,8 @@ mod library_parts;
 mod library_parts_tests;
 #[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
@@ -63,6 +65,11 @@ mod shader;
 mod stage;
 #[cfg(test)]
 mod stage_tests;
+mod tessellation;
+#[cfg(test)]
+mod tessellation_device_tests;
+#[cfg(test)]
+mod tessellation_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records transform feedback captures and draws")]
 mod transform_feedback_tests;
@@ -83,7 +90,7 @@ pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;
 pub use self::graphics_desc::{
     Blend, BlendComponent, ColorTarget, DepthBias, DepthStencil, GraphicsPipelineDesc,
-    GraphicsState, Multisample, Primitive, Rasterization, Targets, VertexInput,
+    GraphicsState, Multisample, Primitive, Rasterization, Targets, Tessellation, VertexInput,
 };
 pub use self::identifier::ShaderModuleIdentifier;
 pub use self::library::{LinkDesc, PipelineLibrary};
