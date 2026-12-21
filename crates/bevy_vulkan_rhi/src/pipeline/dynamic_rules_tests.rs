@@ -84,9 +84,47 @@ fn vertex_input_replaces_dynamic_binding_strides() {
 #[test]
 fn line_stipple_needs_a_line_rasterization_extension() {
     let none = DynamicFeatures::default();
-    assert!(matches!(
+    assert_eq!(
         check_dynamic_states(&[S::LINE_STIPPLE_KHR], &none),
-        Err(PipelineError::Invalid(_))
-    ));
+        Err(PipelineError::NeedsExtension("VK_KHR_line_rasterization"))
+    );
     assert_eq!(check_dynamic_states(&[S::LINE_STIPPLE_KHR], &all()), Ok(()));
+}
+
+#[test]
+fn vendor_states_need_their_extension_or_feature() {
+    let none = DynamicFeatures::default();
+    let extensions = [
+        (S::SAMPLE_LOCATIONS_EXT, "VK_EXT_sample_locations"),
+        (S::DISCARD_RECTANGLE_EXT, "VK_EXT_discard_rectangles"),
+        (S::DISCARD_RECTANGLE_ENABLE_EXT, "VK_EXT_discard_rectangles"),
+        (S::DISCARD_RECTANGLE_MODE_EXT, "VK_EXT_discard_rectangles"),
+        (S::VIEWPORT_W_SCALING_NV, "VK_NV_clip_space_w_scaling"),
+    ];
+    for (state, extension) in extensions {
+        assert_eq!(
+            check_dynamic_states(&[state], &none),
+            Err(PipelineError::NeedsExtension(extension))
+        );
+    }
+    let features = [
+        (S::EXCLUSIVE_SCISSOR_NV, "exclusiveScissor"),
+        (S::EXCLUSIVE_SCISSOR_ENABLE_NV, "exclusiveScissor"),
+        (
+            S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
+            "attachmentFeedbackLoopDynamicState",
+        ),
+    ];
+    for (state, feature) in features {
+        assert_eq!(
+            check_dynamic_states(&[state], &none),
+            Err(PipelineError::FeatureNotEnabled(feature))
+        );
+    }
+    for (state, _) in extensions {
+        assert_eq!(check_dynamic_states(&[state], &all()), Ok(()));
+    }
+    for (state, _) in features {
+        assert_eq!(check_dynamic_states(&[state], &all()), Ok(()));
+    }
 }

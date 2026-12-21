@@ -92,18 +92,21 @@ pub fn check_scissors(
     limits: &ViewportLimits,
 ) -> Result<(), CommandError> {
     check_slots(first, scissors.len(), limits)?;
-    let fits = |rect: &vk::Rect2D| {
-        let in_range = |offset: i32, extent: u32| {
-            offset >= 0
-                && i32::try_from(extent).is_ok_and(|extent| offset.checked_add(extent).is_some())
-        };
-        in_range(rect.offset.x, rect.extent.width) && in_range(rect.offset.y, rect.extent.height)
-    };
-    if scissors.iter().all(fits) {
+    if scissors.iter().all(rect_fits) {
         Ok(())
     } else {
         Err(CommandError::Invalid(
             "scissors have non-negative offsets that don't overflow",
         ))
     }
+}
+
+/// Whether `rect` starts at a non-negative offset and its far edge fits an
+/// `i32`, as scissor-like rectangles must.
+pub(crate) fn rect_fits(rect: &vk::Rect2D) -> bool {
+    let in_range = |offset: i32, extent: u32| {
+        offset >= 0
+            && i32::try_from(extent).is_ok_and(|extent| offset.checked_add(extent).is_some())
+    };
+    in_range(rect.offset.x, rect.extent.width) && in_range(rect.offset.y, rect.extent.height)
 }

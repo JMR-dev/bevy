@@ -2,21 +2,19 @@
 //! control: pipelines that leave that state to recording, the setters,
 //! and their refusals.
 
-use alloc::sync::Arc;
 use core::ffi::CStr;
-use core::time::Duration;
 
 use ash::vk;
 use ash::vk::DynamicState as S;
 
-use super::triangle_scene::{area, pixel, viewport, TriangleScene, SIZE};
-use super::{Pipeline, PipelineError};
+use super::triangle_scene::{pixel, submit_and_wait, TriangleScene, SIZE};
+use super::PipelineError;
 use crate::capabilities::query::DeviceSupport;
-use crate::commands::{CommandError, CommandList, CommandPool, DepthBias2, QueueTimeline};
+use crate::commands::{CommandError, CommandPool, DepthBias2, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::queue_selection::QueueRole;
-use crate::test_support::{probe_support, skip, test_device, test_device_with, TestDevice};
+use crate::test_support::{support_for, test_device, test_device_with};
 
 type Eds3Features = vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT<'static>;
 
@@ -56,26 +54,6 @@ const COVERAGE_STATES: [S; 12] = [
     S::SHADING_RATE_IMAGE_ENABLE_NV,
 ];
 
-/// What the device offers, or `None` with a skip line unless it offers
-/// every extension and feature named.
-fn support_for(
-    test_name: &'static str,
-    extensions: &[&CStr],
-    features: &[&str],
-) -> Option<DeviceSupport> {
-    let support = probe_support(test_name)?;
-    let offered = support.extension_names();
-    if let Some(missing) = extensions.iter().find(|name| !offered.contains(name)) {
-        skip(test_name, &format_args!("no {}", missing.to_string_lossy()));
-        return None;
-    }
-    if let Some(missing) = features.iter().find(|name| !support.features.is_on(name)) {
-        skip(test_name, &format_args!("no {missing}"));
-        return None;
-    }
-    Some(support)
-}
-
 /// A request for `extensions` with every EDS3 feature the device offers.
 fn eds3_request(extensions: &[&'static CStr], support: &DeviceSupport) -> DeviceRequest {
     let mut request = DeviceRequest::default();
@@ -83,40 +61,6 @@ fn eds3_request(extensions: &[&'static CStr], support: &DeviceSupport) -> Device
     let offered: Eds3Features = support.features.get().unwrap_or_default();
     request.features.enable(|_: Eds3Features| offered);
     request
-}
-
-/// Records `body` between bind and draw in the scene, then submits it.
-fn draw_with(
-    test: &TestDevice,
-    scene: &TriangleScene,
-    pipeline: &Arc<Pipeline>,
-    body: impl FnOnce(&mut crate::commands::CommandRecorder<'_>),
-) {
-    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
-    let mut pool = CommandPool::new(&timeline, "eds3").unwrap();
-    let mut recorder = pool.begin().unwrap();
-    // SAFETY: the target is fresh; `body` sets every state the pipeline
-    // reads before the draw.
-    unsafe {
-        scene.begin(&mut recorder);
-        recorder.bind_pipeline(pipeline);
-        recorder.set_viewports(0, &[viewport()]).unwrap();
-        recorder.set_scissors(0, &[area()]).unwrap();
-        recorder
-            .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
-            .unwrap();
-        body(&mut recorder);
-        recorder.draw(3, 1, 0, 0).unwrap();
-        scene.end_and_copy(&mut recorder);
-    }
-    run(&timeline, recorder.finish().unwrap());
-}
-
-fn run(timeline: &Arc<QueueTimeline>, list: CommandList) {
-    // SAFETY: no semaphores; the list orders its own work.
-    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
-    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
-    timeline.maintain(usize::MAX);
 }
 
 #[test]
@@ -180,7 +124,7 @@ fn draws_with_eds3_raster_and_blend_state() {
         exact: false,
     };
     let one = vk::SampleCountFlags::TYPE_1;
-    draw_with(&test, &scene, &pipeline, |recorder| {
+    scene.draw_with(&test, &pipeline, |recorder| {
         recorder
             .set_tessellation_domain_origin(vk::TessellationDomainOrigin::UPPER_LEFT)
             .unwrap();
@@ -260,7 +204,7 @@ fn draws_with_eds3_coverage_state() {
         z: vk::ViewportCoordinateSwizzleNV::POSITIVE_Z,
         w: vk::ViewportCoordinateSwizzleNV::POSITIVE_W,
     };
-    draw_with(&test, &scene, &pipeline, |recorder| {
+    scene.draw_with(&test, &pipeline, |recorder| {
         recorder
             .set_conservative_rasterization_mode(vk::ConservativeRasterizationModeEXT::DISABLED)
             .unwrap();
@@ -317,7 +261,7 @@ fn refuses_eds3_state_the_device_lacks() {
             )),
             None => assert!(matches!(
                 refused,
-                Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
+                Err(VulkanError::Pipeline(PipelineError::NeedsExtension(_)))
             )),
         }
     }
@@ -356,7 +300,7 @@ fn refuses_eds3_state_the_device_lacks() {
     assert!(recorder
         .set_sample_mask(vk::SampleCountFlags::TYPE_1, &[])
         .is_err());
-    run(&timeline, recorder.finish().unwrap());
+    submit_and_wait(&timeline, recorder.finish().unwrap());
     drop((pool, timeline, scene));
     test.finish();
 }

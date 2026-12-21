@@ -154,6 +154,26 @@ pub(crate) fn offers(test_name: &'static str, extension: &CStr) -> Option<bool> 
     Some(support.extension_names().contains(&extension))
 }
 
+/// What the default test device offers, or `None` with a skip line unless
+/// it offers every extension and feature named.
+pub(crate) fn support_for(
+    test_name: &'static str,
+    extensions: &[&CStr],
+    features: &[&str],
+) -> Option<DeviceSupport> {
+    let support = probe_support(test_name)?;
+    let offered = support.extension_names();
+    if let Some(missing) = extensions.iter().find(|name| !offered.contains(name)) {
+        skip(test_name, &format_args!("no {}", missing.to_string_lossy()));
+        return None;
+    }
+    if let Some(missing) = features.iter().find(|name| !support.features.is_on(name)) {
+        skip(test_name, &format_args!("no {missing}"));
+        return None;
+    }
+    Some(support)
+}
+
 /// What the default test device offers, or `None` when there is no device.
 pub(crate) fn probe_support(test_name: &'static str) -> Option<DeviceSupport> {
     let probe = test_device(test_name)?;

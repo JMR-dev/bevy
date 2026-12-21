@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{PipelineCache, ShaderStage};
+use super::{PipelineCache, ShaderStage, ViewportExtras};
 use crate::descriptor::PipelineLayout;
 
 /// Vertex buffers and the attributes read from them.
@@ -198,6 +198,8 @@ pub struct GraphicsState<'a> {
     pub viewport_count: u32,
     /// Further core states set while recording instead.
     pub dynamic_states: &'a [vk::DynamicState],
+    /// Discard rectangles, W scaling and exclusive scissors.
+    pub viewport_extras: ViewportExtras<'a>,
 }
 
 impl<'a> GraphicsState<'a> {
@@ -214,6 +216,7 @@ impl<'a> GraphicsState<'a> {
             targets,
             viewport_count: 1,
             dynamic_states: &[],
+            viewport_extras: ViewportExtras::default(),
         }
     }
 }

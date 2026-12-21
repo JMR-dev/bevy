@@ -2,17 +2,14 @@
 //! recording, the setters, and the draw-time check that every state the
 //! bound pipeline needs is set.
 
-use alloc::sync::Arc;
-use core::time::Duration;
-
 use ash::vk;
 use ash::vk::DynamicState as S;
 
 use super::triangle_scene::{
-    area, pixel, viewport, TriangleScene, ATTRIBUTES, BINDINGS, INSIDE, SIZE,
+    area, pixel, submit_and_wait, viewport, TriangleScene, ATTRIBUTES, BINDINGS, INSIDE, SIZE,
 };
 use super::{PipelineError, VertexInput};
-use crate::commands::{CommandError, CommandList, CommandPool, QueueTimeline, StencilOps};
+use crate::commands::{CommandError, CommandPool, QueueTimeline, StencilOps};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::query::{QueryKind, QueryPool};
@@ -51,14 +48,6 @@ fn unset(result: Result<(), VulkanError>) -> Option<S> {
         Err(VulkanError::Command(CommandError::DynamicStateUnset(state))) => Some(state),
         _ => None,
     }
-}
-
-/// Submits `list`, waits for it, and releases it.
-fn run(timeline: &Arc<QueueTimeline>, list: CommandList) {
-    // SAFETY: no semaphores; each list orders its own work.
-    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
-    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
-    timeline.maintain(usize::MAX);
 }
 
 #[test]
@@ -130,7 +119,7 @@ fn draws_with_state_set_while_recording() {
         recorder.end_query(&occlusion, 1).unwrap();
         scene.end_and_copy(&mut recorder);
     }
-    run(&timeline, recorder.finish().unwrap());
+    submit_and_wait(&timeline, recorder.finish().unwrap());
     let samples: Vec<u64> = occlusion
         .results(0, 2)
         .unwrap()
@@ -200,7 +189,7 @@ fn refuses_state_the_pipeline_or_device_lacks() {
         recorder.draw(3, 1, 0, 0).unwrap();
         scene.end_and_copy(&mut recorder);
     }
-    run(&timeline, recorder.finish().unwrap());
+    submit_and_wait(&timeline, recorder.finish().unwrap());
     drop((pipeline, twin, pool, timeline, scene));
     test.finish();
 }
@@ -286,7 +275,7 @@ fn draws_with_extension_state() {
         recorder.draw(3, 1, 0, 0).unwrap();
         scene.end_and_copy(&mut recorder);
     }
-    run(&timeline, recorder.finish().unwrap());
+    submit_and_wait(&timeline, recorder.finish().unwrap());
     let output = scene.pixels();
     // The pipeline's static logic op keeps nothing; the dynamic one copies.
     assert_eq!(pixel(&output, SIZE / 2, SIZE / 2), INSIDE);

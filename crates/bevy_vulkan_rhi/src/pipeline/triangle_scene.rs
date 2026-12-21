@@ -2,6 +2,7 @@
 //! and index buffers, a color target, and a buffer to read it back into.
 
 use alloc::sync::Arc;
+use core::time::Duration;
 
 use ash::vk;
 
@@ -11,11 +12,12 @@ use super::{
 };
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::CommandRecorder;
+use crate::commands::{CommandList, CommandPool, CommandRecorder, QueueTimeline};
 use crate::descriptor::PipelineLayout;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::queue_selection::QueueRole;
 use crate::test_support::TestDevice;
 
 const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
@@ -223,6 +225,34 @@ impl TriangleScene {
         }
     }
 
+    /// Draws the triangle with `pipeline` into the fresh target and reads
+    /// it back, recording `body` between the bind and the draw.
+    pub fn draw_with(
+        &self,
+        test: &TestDevice,
+        pipeline: &Arc<Pipeline>,
+        body: impl FnOnce(&mut CommandRecorder<'_>),
+    ) {
+        let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+        let mut pool = CommandPool::new(&timeline, "triangle scene").unwrap();
+        let mut recorder = pool.begin().unwrap();
+        // SAFETY: the target is fresh; `body` sets every state the
+        // pipeline reads before the draw.
+        unsafe {
+            self.begin(&mut recorder);
+            recorder.bind_pipeline(pipeline);
+            recorder.set_viewports(0, &[viewport()]).unwrap();
+            recorder.set_scissors(0, &[area()]).unwrap();
+            recorder
+                .bind_vertex_buffers(0, &[(&self.vertices, 0)])
+                .unwrap();
+            body(&mut recorder);
+            recorder.draw(3, 1, 0, 0).unwrap();
+            self.end_and_copy(&mut recorder);
+        }
+        submit_and_wait(&timeline, recorder.finish().unwrap());
+    }
+
     /// The target's pixels, once the list that copied them has finished.
     pub fn pixels(&self) -> Vec<u8> {
         let mut output = vec![0_u8; (SIZE * SIZE * 4) as usize];
@@ -283,4 +313,12 @@ fn buffer(
         priority: None,
     };
     Buffer::new(allocator, &desc).unwrap()
+}
+
+/// Submits `list`, waits for it, and releases it.
+pub(crate) fn submit_and_wait(timeline: &Arc<QueueTimeline>, list: CommandList) {
+    // SAFETY: no semaphores; the list orders its own work.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    timeline.maintain(usize::MAX);
 }

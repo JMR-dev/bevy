@@ -8,6 +8,7 @@ use ash::vk;
 use super::graphics_check::{check_state, GraphicsLimits};
 use super::object::{check_flags, take_one};
 use super::stage::RawStages;
+use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
     PipelineCache, Rasterization,
@@ -72,17 +73,11 @@ impl Pipeline {
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
             .topology(state.primitive.topology)
             .primitive_restart_enable(state.primitive.restart);
-        // Counted viewports and scissors leave their counts to recording.
-        let count = if counted_viewports(state) {
-            0
-        } else {
-            state.viewport_count
-        };
-        let viewport = vk::PipelineViewportStateCreateInfo {
-            viewport_count: count,
-            scissor_count: count,
-            ..Default::default()
-        };
+        let mut extras = ViewportExtraInfos::new(&state.viewport_extras);
+        let viewport = viewport_state(
+            state,
+            (extras.w_scaling.as_mut(), extras.exclusive.as_mut()),
+        );
         let rasterization = rasterization(&state.rasterization);
         let multisample = multisample(
             &state.multisample,
@@ -116,6 +111,9 @@ impl Pipeline {
         if let Some(extended) = flags.extended.as_mut() {
             info = info.push_next(extended);
         }
+        if let Some(discard) = extras.discard.as_mut() {
+            info = info.push_next(discard);
+        }
         let cache = desc
             .cache
             .map_or(vk::PipelineCache::null(), PipelineCache::raw);
@@ -136,6 +134,34 @@ impl Pipeline {
         unsafe { device.set_object_name(pipeline.raw(), desc.name) }?;
         Ok(pipeline)
     }
+}
+
+/// The viewport state, with W scaling and exclusive scissors chained.
+/// Counted viewports and scissors leave their counts to recording.
+fn viewport_state<'a>(
+    state: &GraphicsState<'_>,
+    (w_scaling, exclusive): (
+        Option<&'a mut vk::PipelineViewportWScalingStateCreateInfoNV<'_>>,
+        Option<&'a mut vk::PipelineViewportExclusiveScissorStateCreateInfoNV<'_>>,
+    ),
+) -> vk::PipelineViewportStateCreateInfo<'a> {
+    let count = if counted_viewports(state) {
+        0
+    } else {
+        state.viewport_count
+    };
+    let mut viewport = vk::PipelineViewportStateCreateInfo {
+        viewport_count: count,
+        scissor_count: count,
+        ..Default::default()
+    };
+    if let Some(w_scaling) = w_scaling {
+        viewport = viewport.push_next(w_scaling);
+    }
+    if let Some(exclusive) = exclusive {
+        viewport = viewport.push_next(exclusive);
+    }
+    viewport
 }
 
 fn rasterization(state: &Rasterization) -> vk::PipelineRasterizationStateCreateInfo<'static> {

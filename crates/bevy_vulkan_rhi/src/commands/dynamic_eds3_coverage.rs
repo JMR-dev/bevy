@@ -7,6 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::dynamic_vendor::slot_range;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::extension_properties;
@@ -75,16 +76,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_extension(ash::nv::viewport_swizzle::NAME)?;
         let max = self.device_shared().limits().max_viewports;
-        let end = first.saturating_add(u32::try_from(swizzles.len()).unwrap_or(u32::MAX));
-        if swizzles.is_empty() || end > max {
-            let what = "maxViewports";
-            return Err(CommandError::OverLimit {
-                what,
-                value: end,
-                max,
-            }
-            .into());
-        }
+        slot_range(first, swizzles.len(), "maxViewports", max)?;
         let eds3 = self.eds3("extendedDynamicState3ViewportSwizzle")?;
         // SAFETY: the extensions and feature are on; the range was checked.
         unsafe { eds3.cmd_set_viewport_swizzle_nv(self.raw(), first, swizzles) };

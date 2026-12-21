@@ -1,0 +1,75 @@
+//! Unit tests for the checks the vendor dynamic state and local read
+//! setters make before recording.
+
+use ash::vk;
+
+use super::dynamic_locations::{check_indices, check_sample_locations, SampleLocations};
+use super::dynamic_vendor::slot_range;
+use super::CommandError;
+
+const CENTER: vk::SampleLocationEXT = vk::SampleLocationEXT { x: 0.5, y: 0.5 };
+
+fn grid(width: u32, height: u32) -> vk::Extent2D {
+    vk::Extent2D { width, height }
+}
+
+#[test]
+fn slots_are_counted_from_first_up_to_the_maximum() {
+    assert!(matches!(slot_range(1, 2, "max", 3), Ok(2)));
+    for (first, len) in [(0, 0), (2, 2), (u32::MAX, 1)] {
+        assert!(matches!(
+            slot_range(first, len, "max", 3),
+            Err(CommandError::OverLimit { what: "max", .. })
+        ));
+    }
+}
+
+#[test]
+fn sample_locations_fill_a_grid_that_divides_the_largest() {
+    let four = [CENTER; 4];
+    let locations = SampleLocations {
+        per_pixel: vk::SampleCountFlags::TYPE_1,
+        grid: grid(2, 2),
+        locations: &four,
+    };
+    assert!(check_sample_locations(&locations, grid(4, 4)).is_ok());
+    assert!(matches!(
+        check_sample_locations(&locations, grid(3, 3)),
+        Err(CommandError::Invalid(_))
+    ));
+    let short = SampleLocations {
+        locations: &four[..3],
+        ..locations
+    };
+    assert!(matches!(
+        check_sample_locations(&short, grid(4, 4)),
+        Err(CommandError::Invalid(_))
+    ));
+    let empty_grid = SampleLocations {
+        grid: grid(0, 2),
+        ..locations
+    };
+    assert!(check_sample_locations(&empty_grid, grid(4, 4)).is_err());
+    let two_counts = SampleLocations {
+        per_pixel: vk::SampleCountFlags::TYPE_1 | vk::SampleCountFlags::TYPE_2,
+        ..locations
+    };
+    assert!(matches!(
+        check_sample_locations(&two_counts, grid(4, 4)),
+        Err(CommandError::SampleCount(_))
+    ));
+}
+
+#[test]
+fn attachment_indices_are_unique_and_below_the_maximum() {
+    let unused = vk::ATTACHMENT_UNUSED;
+    assert!(check_indices(&[0, unused, 2, unused], 4, "max").is_ok());
+    assert!(matches!(
+        check_indices(&[1, 1], 4, "max"),
+        Err(CommandError::Invalid(_))
+    ));
+    assert!(matches!(
+        check_indices(&[4], 4, "max"),
+        Err(CommandError::OverLimit { .. })
+    ));
+}

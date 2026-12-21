@@ -25,8 +25,12 @@ const LINE_RASTERIZATION: &[&CStr] = &[
     ash::ext::line_rasterization::NAME,
 ];
 
+const SAMPLE_LOCATIONS: &[&CStr] = &[ash::ext::sample_locations::NAME];
+const DISCARD_RECTANGLES: &[&CStr] = &[ash::ext::discard_rectangles::NAME];
+const W_SCALING: &[&CStr] = &[ash::nv::clip_space_w_scaling::NAME];
+
 /// Every dynamic state the recorder can set, with what it needs.
-const RULES: [(S, Need); 60] = [
+const RULES: [(S, Need); 68] = [
     (S::VIEWPORT, Need::Core),
     (S::SCISSOR, Need::Core),
     (S::LINE_WIDTH, Need::Core),
@@ -65,6 +69,29 @@ const RULES: [(S, Need); 60] = [
     ),
     (S::COLOR_WRITE_ENABLE_EXT, Need::Feature("colorWriteEnable")),
     (S::LINE_STIPPLE_KHR, Need::Extension(LINE_RASTERIZATION)),
+    (S::SAMPLE_LOCATIONS_EXT, Need::Extension(SAMPLE_LOCATIONS)),
+    (
+        S::DISCARD_RECTANGLE_EXT,
+        Need::Extension(DISCARD_RECTANGLES),
+    ),
+    (
+        S::DISCARD_RECTANGLE_ENABLE_EXT,
+        Need::Extension(DISCARD_RECTANGLES),
+    ),
+    (
+        S::DISCARD_RECTANGLE_MODE_EXT,
+        Need::Extension(DISCARD_RECTANGLES),
+    ),
+    (S::VIEWPORT_W_SCALING_NV, Need::Extension(W_SCALING)),
+    (S::EXCLUSIVE_SCISSOR_NV, Need::Feature("exclusiveScissor")),
+    (
+        S::EXCLUSIVE_SCISSOR_ENABLE_NV,
+        Need::Feature("exclusiveScissor"),
+    ),
+    (
+        S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
+        Need::Feature("attachmentFeedbackLoopDynamicState"),
+    ),
     (
         S::TESSELLATION_DOMAIN_ORIGIN_EXT,
         Need::Feature("extendedDynamicState3TessellationDomainOrigin"),
@@ -239,8 +266,11 @@ impl DynamicFeatures {
             Need::Feature(name) if self.features.contains(&name) => Ok(()),
             Need::Feature(name) => Err(PipelineError::FeatureNotEnabled(name)),
             Need::Extension(names) if names.iter().any(|n| self.extensions.contains(n)) => Ok(()),
-            Need::Extension(_) => Err(PipelineError::Invalid(
-                "that dynamic state needs an extension the device doesn't have on",
+            Need::Extension(names) => Err(PipelineError::NeedsExtension(
+                names
+                    .first()
+                    .and_then(|name| name.to_str().ok())
+                    .unwrap_or("an extension"),
             )),
         }
     }

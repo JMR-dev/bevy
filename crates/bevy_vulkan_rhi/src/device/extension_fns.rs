@@ -43,6 +43,19 @@ pub struct ExtensionFns {
     pub(crate) line_stipple: Option<LineStippleFns>,
     /// `VK_EXT_depth_bias_control`.
     pub(crate) depth_bias_control: Option<ash::ext::depth_bias_control::Device>,
+    /// `VK_EXT_sample_locations`.
+    pub(crate) sample_locations: Option<ash::ext::sample_locations::Device>,
+    /// `VK_EXT_discard_rectangles`.
+    pub(crate) discard_rectangles: Option<ash::ext::discard_rectangles::Device>,
+    /// `VK_NV_clip_space_w_scaling`.
+    pub(crate) clip_space_w_scaling: Option<ash::nv::clip_space_w_scaling::Device>,
+    /// `VK_NV_scissor_exclusive`.
+    pub(crate) scissor_exclusive: Option<ash::nv::scissor_exclusive::Device>,
+    /// `VK_EXT_attachment_feedback_loop_dynamic_state`.
+    pub(crate) attachment_feedback_loop_dynamic_state:
+        Option<ash::ext::attachment_feedback_loop_dynamic_state::Device>,
+    /// `VK_KHR_dynamic_rendering_local_read`.
+    pub(crate) dynamic_rendering_local_read: Option<ash::khr::dynamic_rendering_local_read::Device>,
     /// `VK_EXT_device_fault`, for fault reports after a loss.
     pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
 }
@@ -94,6 +107,27 @@ impl ExtensionFns {
             line_stipple: LineStippleFns::load(instance, device, enabled),
             depth_bias_control: is_enabled(ash::ext::depth_bias_control::NAME)
                 .then(|| ash::ext::depth_bias_control::Device::new(&instance.instance, device)),
+            sample_locations: is_enabled(ash::ext::sample_locations::NAME)
+                .then(|| ash::ext::sample_locations::Device::new(&instance.instance, device)),
+            discard_rectangles: is_enabled(ash::ext::discard_rectangles::NAME)
+                .then(|| ash::ext::discard_rectangles::Device::new(&instance.instance, device)),
+            clip_space_w_scaling: is_enabled(ash::nv::clip_space_w_scaling::NAME)
+                .then(|| ash::nv::clip_space_w_scaling::Device::new(&instance.instance, device)),
+            scissor_exclusive: is_enabled(ash::nv::scissor_exclusive::NAME)
+                .then(|| ash::nv::scissor_exclusive::Device::new(&instance.instance, device)),
+            attachment_feedback_loop_dynamic_state: is_enabled(
+                ash::ext::attachment_feedback_loop_dynamic_state::NAME,
+            )
+            .then(|| {
+                ash::ext::attachment_feedback_loop_dynamic_state::Device::new(
+                    &instance.instance,
+                    device,
+                )
+            }),
+            dynamic_rendering_local_read: is_enabled(ash::khr::dynamic_rendering_local_read::NAME)
+                .then(|| {
+                    ash::khr::dynamic_rendering_local_read::Device::new(&instance.instance, device)
+                }),
             device_fault: is_enabled(ash::ext::device_fault::NAME)
                 .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
         }

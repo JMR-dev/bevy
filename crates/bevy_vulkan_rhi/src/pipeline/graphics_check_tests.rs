@@ -41,6 +41,7 @@ fn limits() -> GraphicsLimits {
         max_vertex_input_binding_stride: 2048,
         max_viewports: 16,
         dynamic: Default::default(),
+        viewport_extras: Default::default(),
     }
 }
 

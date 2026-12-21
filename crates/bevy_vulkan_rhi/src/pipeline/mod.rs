@@ -21,6 +21,8 @@ mod dynamic_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records draws with dynamic state")]
 mod dynamic_state_tests;
+#[cfg(test)]
+mod dynamic_vendor_tests;
 pub mod envelope;
 #[cfg(test)]
 mod envelope_tests;
@@ -43,6 +45,9 @@ mod stage_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records rendering and readback copies")]
 mod triangle_scene;
+mod viewport_extras;
+#[cfg(test)]
+mod viewport_extras_tests;
 
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
@@ -58,6 +63,7 @@ pub use self::shader::ShaderModule;
 pub use self::stage::{
     check_spirv, spirv_words, split_flags, ShaderCode, ShaderStage, Specialization,
 };
+pub use self::viewport_extras::{ViewportExtraLimits, ViewportExtras};
 
 /// Why a shader module or pipeline couldn't be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

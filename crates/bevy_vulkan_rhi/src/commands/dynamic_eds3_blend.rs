@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::dynamic_vendor::slot_range;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::extension_properties;
@@ -118,16 +119,7 @@ impl CommandRecorder<'_> {
     /// Checks `count` attachments from `first` fit `maxColorAttachments`.
     fn check_attachments(&self, first: u32, count: usize) -> Result<(), CommandError> {
         let max = self.device_shared().limits().max_color_attachments;
-        let count = u32::try_from(count).unwrap_or(u32::MAX);
-        let end = first.saturating_add(count);
-        if count == 0 || end > max {
-            return Err(CommandError::OverLimit {
-                what: "maxColorAttachments",
-                value: end,
-                max,
-            });
-        }
-        Ok(())
+        slot_range(first, count, "maxColorAttachments", max).map(|_| ())
     }
 }
 

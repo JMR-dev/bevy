@@ -6,6 +6,7 @@ use alloc::collections::BTreeSet;
 use ash::vk;
 
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
+use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
@@ -31,6 +32,9 @@ pub struct GraphicsLimits {
     pub max_viewports: u32,
     /// The optional features dynamic states need.
     pub dynamic: DynamicFeatures,
+    /// What the device allows of discard rectangles, W scaling and
+    /// exclusive scissors.
+    pub viewport_extras: ViewportExtraLimits,
 }
 
 impl GraphicsLimits {
@@ -50,6 +54,7 @@ impl GraphicsLimits {
             max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
             max_viewports: limits.max_viewports,
             dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
+            viewport_extras: ViewportExtraLimits::of(device),
         }
     }
 }
@@ -64,6 +69,11 @@ pub fn check_state(
     check_multisample(state)?;
     check_targets(state, limits)?;
     check_dynamic_states(state.dynamic_states, &limits.dynamic)?;
+    check_viewport_extras(
+        &state.viewport_extras,
+        state.viewport_count,
+        &limits.viewport_extras,
+    )?;
     check_features(state, limits)
 }
 

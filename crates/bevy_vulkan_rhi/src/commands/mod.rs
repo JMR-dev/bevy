@@ -18,9 +18,13 @@ mod dynamic_eds3_coverage;
 #[cfg(test)]
 mod dynamic_eds3_tests;
 mod dynamic_ext;
+mod dynamic_locations;
 mod dynamic_tracker;
 #[cfg(test)]
 mod dynamic_tracker_tests;
+mod dynamic_vendor;
+#[cfg(test)]
+mod dynamic_vendor_tests;
 mod event;
 #[cfg(test)]
 mod event_tests;
@@ -58,6 +62,7 @@ mod viewport_tests;
 pub use self::dynamic_1_3::StencilOps;
 pub use self::dynamic_bias_stipple::DepthBias2;
 pub(crate) use self::dynamic_bias_stipple::LineStippleFns;
+pub use self::dynamic_locations::{InputAttachmentIndices, SampleLocations};
 pub use self::event::{Event, EventDependency};
 pub use self::index::{rendering_area_granularity, IndexType};
 pub use self::ownership::QueueTransfer;
@@ -65,6 +70,7 @@ pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::secondary::SecondaryUsage;
 pub use self::timeline::{QueueTimeline, Submission};
+pub(crate) use self::viewport::rect_fits;
 use ash::vk;
 
 use crate::barrier::BarrierError;
