@@ -1,0 +1,367 @@
+//! Descriptor set layout descriptions, checked against enabled features
+//! without Vulkan calls so they can be unit tested.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::DescriptorError;
+use crate::sampler::Sampler;
+
+#[cfg(test)]
+mod tests;
+
+/// One binding of a set layout.
+#[derive(Clone, Debug)]
+pub struct BindingDesc {
+    /// The binding number.
+    pub binding: u32,
+    /// What the binding holds.
+    pub kind: vk::DescriptorType,
+    /// Array length; bytes for an inline uniform block; the upper bound for
+    /// a variable-count binding.
+    pub count: u32,
+    /// Shader stages that read it.
+    pub stages: vk::ShaderStageFlags,
+    /// Descriptor indexing flags.
+    pub flags: vk::DescriptorBindingFlags,
+    immutable_samplers: Vec<vk::Sampler>,
+    _retained_samplers: Vec<Arc<Sampler>>,
+}
+
+impl BindingDesc {
+    /// A binding with no flags and no immutable samplers.
+    pub fn new(
+        binding: u32,
+        kind: vk::DescriptorType,
+        count: u32,
+        stages: vk::ShaderStageFlags,
+    ) -> Self {
+        Self {
+            binding,
+            kind,
+            count,
+            stages,
+            flags: vk::DescriptorBindingFlags::empty(),
+            immutable_samplers: Vec::new(),
+            _retained_samplers: Vec::new(),
+        }
+    }
+
+    /// The binding with descriptor indexing `flags`.
+    #[must_use]
+    pub fn with_flags(self, flags: vk::DescriptorBindingFlags) -> Self {
+        Self { flags, ..self }
+    }
+
+    /// The binding with immutable `samplers`, one per array element. YCbCr
+    /// samplers must be bound this way.
+    #[must_use]
+    pub fn with_immutable_samplers(self, samplers: &[Arc<Sampler>]) -> Self {
+        Self {
+            immutable_samplers: samplers.iter().map(|sampler| sampler.raw()).collect(),
+            _retained_samplers: samplers.to_vec(),
+            ..self
+        }
+    }
+
+    pub(super) fn immutable_samplers(&self) -> &[vk::Sampler] {
+        &self.immutable_samplers
+    }
+
+    fn has(&self, flag: vk::DescriptorBindingFlags) -> bool {
+        self.flags.contains(flag)
+    }
+
+    fn is_dynamic(&self) -> bool {
+        matches!(
+            self.kind,
+            vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC | vk::DescriptorType::STORAGE_BUFFER_DYNAMIC
+        )
+    }
+}
+
+/// A descriptor set layout.
+#[derive(Clone, Debug, Default)]
+pub struct SetLayoutDesc {
+    /// The bindings, in any order.
+    pub bindings: Vec<BindingDesc>,
+    /// Whether sets of this layout are pushed with `VK_KHR_push_descriptor`
+    /// instead of allocated.
+    pub push: bool,
+}
+
+/// The enabled features and limits set layouts depend on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DescriptorFeatures {
+    /// `descriptorBindingPartiallyBound`.
+    pub partially_bound: bool,
+    /// `descriptorBindingVariableDescriptorCount`.
+    pub variable_count: bool,
+    /// `descriptorBindingUpdateUnusedWhilePending`.
+    pub update_unused_while_pending: bool,
+    /// Descriptor types whose `descriptorBinding*UpdateAfterBind` is on.
+    pub update_after_bind: Vec<vk::DescriptorType>,
+    /// `inlineUniformBlock`.
+    pub inline_uniform_block: bool,
+    /// `maxInlineUniformBlockSize`.
+    pub max_inline_uniform_block_size: u32,
+    /// `maxPushDescriptors`, or 0 without `VK_KHR_push_descriptor`.
+    pub max_push_descriptors: u32,
+}
+
+/// Descriptor counts a pool needs per set of a layout.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PoolSizes {
+    /// Descriptors per type, in binding order; bytes for inline blocks.
+    pub counts: Vec<(vk::DescriptorType, u32)>,
+    /// Inline uniform block bindings.
+    pub inline_blocks: u32,
+}
+
+/// A set layout description compared by value, with immutable samplers by
+/// handle.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SetLayoutKey {
+    bindings: Vec<(
+        u32,
+        vk::DescriptorType,
+        u32,
+        vk::ShaderStageFlags,
+        vk::DescriptorBindingFlags,
+        Vec<vk::Sampler>,
+    )>,
+    push: bool,
+}
+
+impl SetLayoutDesc {
+    /// The bindings sorted by binding number.
+    pub fn sorted(&self) -> Vec<&BindingDesc> {
+        let mut sorted: Vec<_> = self.bindings.iter().collect();
+        sorted.sort_by_key(|binding| binding.binding);
+        sorted
+    }
+
+    /// The layout's create flags, implied by its bindings.
+    pub fn create_flags(&self) -> vk::DescriptorSetLayoutCreateFlags {
+        let mut flags = vk::DescriptorSetLayoutCreateFlags::empty();
+        if self.push {
+            flags |= vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR;
+        }
+        if self.updates_after_bind() {
+            flags |= vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL;
+        }
+        flags
+    }
+
+    /// Whether any binding updates after bind, so sets need such a pool.
+    pub fn updates_after_bind(&self) -> bool {
+        self.bindings
+            .iter()
+            .any(|b| b.has(vk::DescriptorBindingFlags::UPDATE_AFTER_BIND))
+    }
+
+    /// The variable-count binding, if any.
+    pub fn variable_binding(&self) -> Option<&BindingDesc> {
+        self.bindings
+            .iter()
+            .find(|b| b.has(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT))
+    }
+
+    /// Descriptors one set needs, with `variable_count` in place of the
+    /// variable-count binding's upper bound.
+    pub fn pool_sizes(&self, variable_count: Option<u32>) -> PoolSizes {
+        let mut counts: Vec<(vk::DescriptorType, u32)> = Vec::new();
+        let mut inline_blocks = 0;
+        for binding in self.sorted() {
+            let count = match variable_count {
+                Some(count)
+                    if binding.has(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT) =>
+                {
+                    count
+                }
+                _ => binding.count,
+            };
+            if binding.kind == vk::DescriptorType::INLINE_UNIFORM_BLOCK {
+                inline_blocks += 1;
+            }
+            match counts.iter_mut().find(|(kind, _)| *kind == binding.kind) {
+                Some((_, total)) => *total = total.saturating_add(count),
+                None => counts.push((binding.kind, count)),
+            }
+        }
+        PoolSizes {
+            counts,
+            inline_blocks,
+        }
+    }
+
+    /// The description as a cache key.
+    pub fn key(&self) -> SetLayoutKey {
+        let bindings = self
+            .sorted()
+            .into_iter()
+            .map(|b| {
+                (
+                    b.binding,
+                    b.kind,
+                    b.count,
+                    b.stages,
+                    b.flags,
+                    b.immutable_samplers.clone(),
+                )
+            })
+            .collect();
+        SetLayoutKey {
+            bindings,
+            push: self.push,
+        }
+    }
+}
+
+/// Checks `desc` against Vulkan's layout rules and the enabled `features`.
+pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), DescriptorError> {
+    let sorted = desc.sorted();
+    if let Some(pair) = sorted
+        .windows(2)
+        .find(|pair| pair[0].binding == pair[1].binding)
+    {
+        return Err(DescriptorError::DuplicateBinding(pair[0].binding));
+    }
+    for binding in &sorted {
+        check_binding(binding, features)?;
+    }
+    if let Some(variable) = desc.variable_binding() {
+        let last = sorted.last().map(|b| b.binding);
+        if last != Some(variable.binding) {
+            return Err(DescriptorError::Invalid(
+                "only the highest binding can have a variable count",
+            ));
+        }
+    }
+    if desc.push {
+        check_push(desc, features)?;
+    }
+    Ok(())
+}
+
+fn check_binding(
+    binding: &BindingDesc,
+    features: &DescriptorFeatures,
+) -> Result<(), DescriptorError> {
+    check_flags(binding, features)?;
+    if !binding.immutable_samplers.is_empty() {
+        let takes_samplers = matches!(
+            binding.kind,
+            vk::DescriptorType::SAMPLER | vk::DescriptorType::COMBINED_IMAGE_SAMPLER
+        );
+        if !takes_samplers {
+            return Err(DescriptorError::Invalid(
+                "only sampler bindings take immutable samplers",
+            ));
+        }
+        if binding.immutable_samplers.len() != binding.count as usize {
+            return Err(DescriptorError::Invalid(
+                "immutable samplers need one per array element",
+            ));
+        }
+    }
+    if binding.kind == vk::DescriptorType::INLINE_UNIFORM_BLOCK {
+        check_inline_block(binding, features)?;
+    }
+    Ok(())
+}
+
+fn check_flags(
+    binding: &BindingDesc,
+    features: &DescriptorFeatures,
+) -> Result<(), DescriptorError> {
+    let required = [
+        (
+            vk::DescriptorBindingFlags::PARTIALLY_BOUND,
+            features.partially_bound,
+            "descriptorBindingPartiallyBound",
+        ),
+        (
+            vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+            features.variable_count,
+            "descriptorBindingVariableDescriptorCount",
+        ),
+        (
+            vk::DescriptorBindingFlags::UPDATE_UNUSED_WHILE_PENDING,
+            features.update_unused_while_pending,
+            "descriptorBindingUpdateUnusedWhilePending",
+        ),
+    ];
+    if let Some((_, _, name)) = required
+        .iter()
+        .find(|(flag, enabled, _)| binding.has(*flag) && !enabled)
+    {
+        return Err(DescriptorError::FeatureNotEnabled(name));
+    }
+    let variable_or_after_bind = vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT
+        | vk::DescriptorBindingFlags::UPDATE_AFTER_BIND;
+    if binding.is_dynamic() && binding.flags.intersects(variable_or_after_bind) {
+        return Err(DescriptorError::Invalid(
+            "dynamic buffers can't update after bind or vary in count",
+        ));
+    }
+    let after_bind = binding.has(vk::DescriptorBindingFlags::UPDATE_AFTER_BIND);
+    if after_bind && !features.update_after_bind.contains(&binding.kind) {
+        return Err(DescriptorError::FeatureNotEnabled(
+            "descriptorBinding*UpdateAfterBind for this descriptor type",
+        ));
+    }
+    Ok(())
+}
+
+fn check_inline_block(
+    binding: &BindingDesc,
+    features: &DescriptorFeatures,
+) -> Result<(), DescriptorError> {
+    if !features.inline_uniform_block {
+        return Err(DescriptorError::FeatureNotEnabled("inlineUniformBlock"));
+    }
+    if !binding.count.is_multiple_of(4) {
+        return Err(DescriptorError::Invalid(
+            "inline uniform block sizes are multiples of 4",
+        ));
+    }
+    if binding.count > features.max_inline_uniform_block_size {
+        return Err(DescriptorError::Limit {
+            what: "maxInlineUniformBlockSize",
+            value: binding.count,
+            max: features.max_inline_uniform_block_size,
+        });
+    }
+    Ok(())
+}
+
+fn check_push(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), DescriptorError> {
+    if features.max_push_descriptors == 0 {
+        return Err(DescriptorError::FeatureNotEnabled("VK_KHR_push_descriptor"));
+    }
+    if desc.bindings.iter().any(BindingDesc::is_dynamic) {
+        return Err(DescriptorError::Invalid(
+            "push descriptor layouts can't hold dynamic buffers",
+        ));
+    }
+    if desc.updates_after_bind() || desc.variable_binding().is_some() {
+        return Err(DescriptorError::Invalid(
+            "push descriptor layouts can't update after bind or vary in count",
+        ));
+    }
+    let total = desc
+        .bindings
+        .iter()
+        .fold(0_u32, |total, b| total.saturating_add(b.count));
+    if total > features.max_push_descriptors {
+        return Err(DescriptorError::Limit {
+            what: "maxPushDescriptors",
+            value: total,
+            max: features.max_push_descriptors,
+        });
+    }
+    Ok(())
+}

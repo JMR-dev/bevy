@@ -1,0 +1,268 @@
+//! Unit tests for set layout descriptions.
+
+use ash::vk;
+
+use super::*;
+
+const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
+
+fn binding(binding: u32, kind: vk::DescriptorType, count: u32) -> BindingDesc {
+    BindingDesc::new(binding, kind, count, COMPUTE)
+}
+
+fn bindless_features() -> DescriptorFeatures {
+    DescriptorFeatures {
+        partially_bound: true,
+        variable_count: true,
+        update_unused_while_pending: true,
+        update_after_bind: vec![
+            vk::DescriptorType::SAMPLED_IMAGE,
+            vk::DescriptorType::STORAGE_BUFFER,
+        ],
+        inline_uniform_block: true,
+        max_inline_uniform_block_size: 256,
+        max_push_descriptors: 32,
+    }
+}
+
+fn layout(bindings: Vec<BindingDesc>) -> SetLayoutDesc {
+    SetLayoutDesc {
+        bindings,
+        push: false,
+    }
+}
+
+#[test]
+fn plain_layouts_need_no_features() {
+    let desc = layout(vec![
+        binding(1, vk::DescriptorType::STORAGE_BUFFER, 1),
+        binding(0, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, 1),
+    ]);
+    assert_eq!(check(&desc, &DescriptorFeatures::default()), Ok(()));
+    assert_eq!(
+        desc.create_flags(),
+        vk::DescriptorSetLayoutCreateFlags::empty()
+    );
+}
+
+#[test]
+fn binding_numbers_are_unique() {
+    let desc = layout(vec![
+        binding(3, vk::DescriptorType::SAMPLER, 1),
+        binding(3, vk::DescriptorType::STORAGE_IMAGE, 1),
+    ]);
+    assert_eq!(
+        check(&desc, &DescriptorFeatures::default()),
+        Err(DescriptorError::DuplicateBinding(3))
+    );
+}
+
+#[test]
+fn binding_flags_need_their_features() {
+    let partial = BindingDesc {
+        flags: vk::DescriptorBindingFlags::PARTIALLY_BOUND,
+        ..binding(0, vk::DescriptorType::SAMPLED_IMAGE, 8)
+    };
+    let none = DescriptorFeatures::default();
+    assert_eq!(
+        check(&layout(vec![partial]), &none),
+        Err(DescriptorError::FeatureNotEnabled(
+            "descriptorBindingPartiallyBound"
+        ))
+    );
+    let after_bind = BindingDesc {
+        flags: vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
+        ..binding(0, vk::DescriptorType::UNIFORM_BUFFER, 1)
+    };
+    assert_eq!(
+        check(&layout(vec![after_bind]), &bindless_features()),
+        Err(DescriptorError::FeatureNotEnabled(
+            "descriptorBinding*UpdateAfterBind for this descriptor type"
+        ))
+    );
+}
+
+#[test]
+fn bindless_layouts_update_after_bind() {
+    let images = BindingDesc {
+        flags: vk::DescriptorBindingFlags::UPDATE_AFTER_BIND
+            | vk::DescriptorBindingFlags::PARTIALLY_BOUND
+            | vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+        ..binding(1, vk::DescriptorType::SAMPLED_IMAGE, 1024)
+    };
+    let buffers = BindingDesc {
+        flags: vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
+        ..binding(0, vk::DescriptorType::STORAGE_BUFFER, 4)
+    };
+    let desc = layout(vec![images, buffers]);
+    assert_eq!(check(&desc, &bindless_features()), Ok(()));
+    assert_eq!(
+        desc.create_flags(),
+        vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL
+    );
+    assert_eq!(desc.variable_binding().map(|b| b.binding), Some(1));
+}
+
+#[test]
+fn only_the_last_binding_has_a_variable_count() {
+    let variable = BindingDesc {
+        flags: vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+        ..binding(0, vk::DescriptorType::SAMPLED_IMAGE, 64)
+    };
+    let desc = layout(vec![variable, binding(1, vk::DescriptorType::SAMPLER, 1)]);
+    assert!(matches!(
+        check(&desc, &bindless_features()),
+        Err(DescriptorError::Invalid(_))
+    ));
+}
+
+#[test]
+fn dynamic_buffers_cannot_update_after_bind_or_be_pushed() {
+    let dynamic = BindingDesc {
+        flags: vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
+        ..binding(0, vk::DescriptorType::STORAGE_BUFFER_DYNAMIC, 1)
+    };
+    let mut features = bindless_features();
+    features
+        .update_after_bind
+        .push(vk::DescriptorType::STORAGE_BUFFER_DYNAMIC);
+    assert!(matches!(
+        check(&layout(vec![dynamic]), &features),
+        Err(DescriptorError::Invalid(_))
+    ));
+    let pushed = SetLayoutDesc {
+        bindings: vec![binding(0, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, 1)],
+        push: true,
+    };
+    assert!(matches!(
+        check(&pushed, &features),
+        Err(DescriptorError::Invalid(_))
+    ));
+}
+
+#[test]
+fn push_layouts_fit_the_push_limit() {
+    let pushed = SetLayoutDesc {
+        bindings: vec![binding(0, vk::DescriptorType::STORAGE_BUFFER, 40)],
+        push: true,
+    };
+    assert_eq!(
+        check(&pushed, &DescriptorFeatures::default()),
+        Err(DescriptorError::FeatureNotEnabled("VK_KHR_push_descriptor"))
+    );
+    assert_eq!(
+        check(&pushed, &bindless_features()),
+        Err(DescriptorError::Limit {
+            what: "maxPushDescriptors",
+            value: 40,
+            max: 32
+        })
+    );
+    let fits = SetLayoutDesc {
+        bindings: vec![binding(0, vk::DescriptorType::STORAGE_BUFFER, 4)],
+        push: true,
+    };
+    assert_eq!(check(&fits, &bindless_features()), Ok(()));
+    assert_eq!(
+        fits.create_flags(),
+        vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR
+    );
+}
+
+#[test]
+fn inline_uniform_blocks_count_bytes() {
+    let block = binding(0, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 64);
+    assert_eq!(
+        check(&layout(vec![block.clone()]), &DescriptorFeatures::default()),
+        Err(DescriptorError::FeatureNotEnabled("inlineUniformBlock"))
+    );
+    assert_eq!(check(&layout(vec![block]), &bindless_features()), Ok(()));
+    let odd = binding(0, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 6);
+    assert!(matches!(
+        check(&layout(vec![odd]), &bindless_features()),
+        Err(DescriptorError::Invalid(_))
+    ));
+    let large = binding(0, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 512);
+    assert_eq!(
+        check(&layout(vec![large]), &bindless_features()),
+        Err(DescriptorError::Limit {
+            what: "maxInlineUniformBlockSize",
+            value: 512,
+            max: 256
+        })
+    );
+}
+
+#[test]
+fn immutable_samplers_match_their_binding() {
+    let wrong_type = BindingDesc {
+        immutable_samplers: vec![vk::Sampler::null()],
+        ..binding(0, vk::DescriptorType::SAMPLED_IMAGE, 1)
+    };
+    assert!(matches!(
+        check(&layout(vec![wrong_type]), &DescriptorFeatures::default()),
+        Err(DescriptorError::Invalid(_))
+    ));
+    let wrong_count = BindingDesc {
+        immutable_samplers: vec![vk::Sampler::null()],
+        ..binding(0, vk::DescriptorType::SAMPLER, 2)
+    };
+    assert!(matches!(
+        check(&layout(vec![wrong_count]), &DescriptorFeatures::default()),
+        Err(DescriptorError::Invalid(_))
+    ));
+}
+
+#[test]
+fn pool_sizes_merge_types_and_count_inline_blocks() {
+    let desc = layout(vec![
+        binding(0, vk::DescriptorType::STORAGE_BUFFER, 2),
+        binding(1, vk::DescriptorType::SAMPLED_IMAGE, 3),
+        binding(2, vk::DescriptorType::STORAGE_BUFFER, 1),
+        binding(3, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 32),
+    ]);
+    let sizes = desc.pool_sizes(None);
+    assert_eq!(sizes.inline_blocks, 1);
+    assert_eq!(
+        sizes.counts,
+        vec![
+            (vk::DescriptorType::STORAGE_BUFFER, 3),
+            (vk::DescriptorType::SAMPLED_IMAGE, 3),
+            (vk::DescriptorType::INLINE_UNIFORM_BLOCK, 32),
+        ]
+    );
+}
+
+#[test]
+fn variable_counts_replace_the_upper_bound_in_pool_sizes() {
+    let images = BindingDesc {
+        flags: vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+        ..binding(1, vk::DescriptorType::SAMPLED_IMAGE, 1024)
+    };
+    let desc = layout(vec![binding(0, vk::DescriptorType::SAMPLER, 1), images]);
+    assert_eq!(
+        desc.pool_sizes(Some(10)).counts,
+        vec![
+            (vk::DescriptorType::SAMPLER, 1),
+            (vk::DescriptorType::SAMPLED_IMAGE, 10)
+        ]
+    );
+}
+
+#[test]
+fn equal_layouts_share_a_key_whatever_the_binding_order() {
+    let a = layout(vec![
+        binding(0, vk::DescriptorType::SAMPLER, 1),
+        binding(1, vk::DescriptorType::STORAGE_IMAGE, 1),
+    ]);
+    let b = layout(vec![
+        binding(1, vk::DescriptorType::STORAGE_IMAGE, 1),
+        binding(0, vk::DescriptorType::SAMPLER, 1),
+    ]);
+    assert_eq!(a.key(), b.key());
+    let c = layout(vec![
+        binding(0, vk::DescriptorType::SAMPLER, 1),
+        binding(1, vk::DescriptorType::STORAGE_IMAGE, 2),
+    ]);
+    assert_ne!(a.key(), c.key());
+}

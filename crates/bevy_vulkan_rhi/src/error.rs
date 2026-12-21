@@ -4,6 +4,7 @@ use ash::vk;
 
 use crate::capabilities::resolver::ResolveError;
 use crate::commands::CommandError;
+use crate::descriptor::DescriptorError;
 use crate::device_selection::DeviceSelectionError;
 use crate::image::ImageError;
 use crate::memory::MemoryError;
@@ -36,6 +37,9 @@ pub enum VulkanError {
     /// An image or view can't be created.
     #[error(transparent)]
     Image(#[from] ImageError),
+    /// A descriptor layout, pool or set operation failed.
+    #[error(transparent)]
+    Descriptor(#[from] DescriptorError),
     /// A sampler or YCbCr conversion can't be created.
     #[error(transparent)]
     Sampler(#[from] SamplerError),
