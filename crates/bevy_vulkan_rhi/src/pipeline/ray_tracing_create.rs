@@ -1,0 +1,178 @@
+//! Making a ray tracing pipeline or library: checking its description,
+//! then building the create info, with libraries, an interface and
+//! replayed handles when given.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+use ash::vk::PipelineCreateFlags2KHR as F;
+
+use super::object::{check_flags, take_one, PipelineTraits};
+use super::ray_tracing_library::require_pipeline_library;
+use super::stage::{RawStages, StageSupport};
+use super::{Pipeline, PipelineCache, PipelineError, RayTracingPipelineDesc};
+use crate::device::DeviceShared;
+use crate::error::VulkanError;
+use crate::ray_tracing::{
+    check_groups, check_linking, check_recursion, check_replay_handles, functions,
+    ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking, RayTracingError,
+};
+
+type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
+
+/// Makes the pipeline `desc` describes, as a library when
+/// `building_library`.
+pub(super) fn create_ray_tracing(
+    desc: &RayTracingPipelineDesc<'_>,
+    building_library: bool,
+) -> Result<Arc<Pipeline>, VulkanError> {
+    let device = desc.layout.device();
+    let fns = functions(device)?;
+    let group_count = check_desc(device, desc, building_library)?;
+    let library_flag = if building_library {
+        F::LIBRARY
+    } else {
+        F::empty()
+    };
+    let mut flags = check_flags(device, desc.layout, desc.flags | library_flag)?;
+    let mut raw_stages = RawStages::new(desc.stages, &StageSupport::of(device, flags.all))?;
+    let stage_infos = raw_stages.infos();
+    let groups = raw_groups(desc, ray_tracing_limits(device)?.replay_handle_size);
+    let dynamic_states = if desc.dynamic_stack_size {
+        vec![vk::DynamicState::RAY_TRACING_PIPELINE_STACK_SIZE_KHR]
+    } else {
+        Vec::new()
+    };
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+    let libraries: Vec<_> = desc.libraries.iter().map(|l| l.pipeline().raw()).collect();
+    let library_info = vk::PipelineLibraryCreateInfoKHR::default().libraries(&libraries);
+    let interface = desc.interface.map(raw_interface);
+    let mut info = vk::RayTracingPipelineCreateInfoKHR::default()
+        .flags(flags.legacy)
+        .stages(&stage_infos)
+        .groups(&groups)
+        .max_pipeline_ray_recursion_depth(desc.max_recursion_depth)
+        .layout(desc.layout.raw());
+    if desc.dynamic_stack_size {
+        info = info.dynamic_state(&dynamic);
+    }
+    if !libraries.is_empty() {
+        info = info.library_info(&library_info);
+    }
+    if let Some(interface) = interface.as_ref() {
+        info = info.library_interface(interface);
+    }
+    if let Some(extended) = flags.extended.as_mut() {
+        info = info.push_next(extended);
+    }
+    let result = call_create(fns, desc, info);
+    let mut traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);
+    traits.linked = desc
+        .libraries
+        .iter()
+        .map(|l| l.pipeline().clone())
+        .collect();
+    let call = "vkCreateRayTracingPipelinesKHR";
+    let pipeline = take_one(device, result, call, traits, desc.layout)?;
+    // SAFETY: the pipeline was just made on this device.
+    unsafe { device.set_object_name(pipeline.raw(), desc.name) }?;
+    Ok(pipeline)
+}
+
+/// Runs the creation call, joining any deferred work before returning.
+fn call_create(
+    fns: &ash::khr::ray_tracing_pipeline::Device,
+    desc: &RayTracingPipelineDesc<'_>,
+    info: vk::RayTracingPipelineCreateInfoKHR<'_>,
+) -> CreateResult {
+    let cache = desc
+        .cache
+        .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+    let operation = desc
+        .deferred
+        .map_or(vk::DeferredOperationKHR::null(), |deferred| {
+            deferred.operation.raw()
+        });
+    // SAFETY: the info and everything it points to outlive the call and
+    // any deferred work, which `complete` finishes before returning; the
+    // description was checked, and the layout, modules and libraries
+    // belong to this device.
+    let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &[info], None) };
+    match desc.deferred {
+        Some(deferred) => deferred.operation.complete(result, deferred.threads),
+        None => result,
+    }
+}
+
+/// Checks `desc` and returns the pipeline's groups, its libraries'
+/// included.
+fn check_desc(
+    device: &DeviceShared,
+    desc: &RayTracingPipelineDesc<'_>,
+    building_library: bool,
+) -> Result<u32, VulkanError> {
+    let limits = ray_tracing_limits(device)?;
+    if building_library || !desc.libraries.is_empty() {
+        require_pipeline_library(device)?;
+    }
+    if desc
+        .libraries
+        .iter()
+        .any(|library| !Arc::ptr_eq(library.pipeline().layout(), desc.layout))
+    {
+        return Err(PipelineError::Invalid("libraries share the linking pipeline's layout").into());
+    }
+    let stages: Vec<_> = desc.stages.iter().map(|stage| stage.stage).collect();
+    let raygen_elsewhere =
+        building_library || desc.libraries.iter().any(|library| library.has_raygen());
+    check_groups(&stages, desc.groups, raygen_elsewhere)?;
+    check_recursion(desc.max_recursion_depth, limits.max_recursion_depth)?;
+    let linked: Vec<LinkedLibrary> = desc.libraries.iter().map(|l| l.linked()).collect();
+    let own_groups = u32::try_from(desc.groups.len())
+        .map_err(|_| RayTracingError::Invalid("too many groups"))?;
+    let linking = Linking {
+        own_groups,
+        building_library,
+        max_recursion_depth: desc.max_recursion_depth,
+        interface: desc.interface,
+        libraries: &linked,
+    };
+    let group_count = check_linking(&linking, limits.max_hit_attribute_size)?;
+    if let Some(handles) = desc.replay_handles {
+        if !desc
+            .flags
+            .contains(F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY)
+        {
+            return Err(
+                RayTracingError::Invalid("replaying handles needs the capture flag").into(),
+            );
+        }
+        check_replay_handles(handles.len(), desc.groups.len(), limits.replay_handle_size)?;
+    }
+    Ok(group_count)
+}
+
+/// The groups' create infos, each pointing at its replayed handle if any.
+fn raw_groups(
+    desc: &RayTracingPipelineDesc<'_>,
+    replay_handle_size: u32,
+) -> Vec<vk::RayTracingShaderGroupCreateInfoKHR<'static>> {
+    let groups = desc.groups.iter().map(|group| group.raw());
+    match desc.replay_handles {
+        // `check_desc` made sure there's one nonzero-sized handle a group.
+        Some(handles) => groups
+            .zip(handles.chunks_exact(replay_handle_size as usize))
+            .map(|(raw, handle)| raw.shader_group_capture_replay_handle(handle.as_ptr().cast()))
+            .collect(),
+        None => groups.collect(),
+    }
+}
+
+fn raw_interface(
+    interface: LibraryInterface,
+) -> vk::RayTracingPipelineInterfaceCreateInfoKHR<'static> {
+    vk::RayTracingPipelineInterfaceCreateInfoKHR::default()
+        .max_pipeline_ray_payload_size(interface.max_payload_size)
+        .max_pipeline_ray_hit_attribute_size(interface.max_hit_attribute_size)
+}

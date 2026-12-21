@@ -60,11 +60,11 @@ mod library_tests;
 mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
-#[expect(
-    unsafe_code,
-    reason = "creates ray tracing pipelines and reads their group handles"
-)]
+#[expect(unsafe_code, reason = "reads ray tracing pipelines' group handles")]
 mod ray_tracing;
+#[expect(unsafe_code, reason = "creates ray tracing pipelines and libraries")]
+mod ray_tracing_create;
+mod ray_tracing_library;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
 mod shader;
 mod stage;
@@ -103,6 +103,7 @@ pub use self::library::{LinkDesc, PipelineLibrary};
 pub use self::library_parts::ALL_PARTS;
 pub use self::object::Pipeline;
 pub use self::ray_tracing::{Deferral, RayTracingPipelineDesc};
+pub use self::ray_tracing_library::RayTracingLibrary;
 pub use self::shader::ShaderModule;
 pub use self::stage::{
     check_spirv, spirv_words, split_flags, ShaderCode, ShaderStage, Specialization,

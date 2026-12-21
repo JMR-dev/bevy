@@ -1,0 +1,206 @@
+//! Device tests for ray tracing libraries and capture replay: a library's
+//! groups linked into a pipeline that traces, handles replayed into a new
+//! pipeline, and the links and replays the checks refuse.
+
+use ash::vk;
+
+use super::test_pipeline::{
+    bindings, desc, modules, ray_tracing_request, stages, table, trace_scene, EXPECTED,
+};
+use super::{LibraryInterface, RayTracingError, ShaderGroup};
+use crate::accel::test_scene::Scene;
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::pipeline::{Pipeline, PipelineError, RayTracingLibrary, RayTracingPipelineDesc};
+use crate::test_support::{support_for, test_device_with};
+
+/// A `uint` payload and a triangle's two barycentrics.
+const INTERFACE: LibraryInterface = LibraryInterface {
+    max_payload_size: 4,
+    max_hit_attribute_size: 8,
+};
+/// The library's groups: the miss and closest hit stages.
+const LIBRARY_GROUPS: [ShaderGroup; 2] = [
+    ShaderGroup::General(0),
+    ShaderGroup::Triangles {
+        closest_hit: Some(1),
+        any_hit: None,
+    },
+];
+const CAPTURE: vk::PipelineCreateFlags2KHR =
+    vk::PipelineCreateFlags2KHR::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY;
+
+fn library_request() -> DeviceRequest {
+    let mut request = ray_tracing_request();
+    request.extensions.push(ash::khr::pipeline_library::NAME);
+    request
+}
+
+fn capture_request() -> DeviceRequest {
+    let mut request = ray_tracing_request();
+    request
+        .features
+        .enable::<vk::PhysicalDeviceRayTracingPipelineFeaturesKHR>(|f| {
+            f.ray_tracing_pipeline_shader_group_handle_capture_replay(true)
+        });
+    request
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn links_a_library_into_a_pipeline_that_traces() {
+    let name = "links_a_library_into_a_pipeline_that_traces";
+    let Some(test) = test_device_with(name, &library_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let base = desc(&bindings.layout, &stages);
+    let library_desc = RayTracingPipelineDesc {
+        stages: &stages[1..],
+        groups: &LIBRARY_GROUPS,
+        dynamic_stack_size: false,
+        ..base
+    };
+    let library = RayTracingLibrary::new(&library_desc, INTERFACE).unwrap();
+    assert_eq!(library.pipeline().group_count(), 2);
+    assert!(!library.has_raygen());
+    let libraries = [library];
+    let pipeline = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        stages: &stages[..1],
+        groups: &[ShaderGroup::General(0)],
+        libraries: &libraries,
+        interface: Some(INTERFACE),
+        ..base
+    })
+    .unwrap();
+    assert_eq!((pipeline.group_count(), pipeline.linked().len()), (3, 1));
+    let table = table(&scene, &pipeline);
+    let hits = trace_scene(&scene, &bindings, &pipeline, |recorder| {
+        // SAFETY: the structures are built, and `trace_scene` binds and
+        // orders what the trace needs.
+        unsafe { recorder.trace_rays(&table, [4, 1, 1]) }.unwrap();
+    });
+    assert_eq!(hits, EXPECTED);
+    drop((table, pipeline, libraries, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_links_that_break_the_rules() {
+    let name = "refuses_links_that_break_the_rules";
+    let Some(test) = test_device_with(name, &library_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let other = bindings(&test, &scene, &top);
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let base = desc(&bindings.layout, &stages);
+    let library_desc = RayTracingPipelineDesc {
+        stages: &stages[1..],
+        groups: &LIBRARY_GROUPS,
+        dynamic_stack_size: false,
+        ..base
+    };
+    let libraries = [RayTracingLibrary::new(&library_desc, INTERFACE).unwrap()];
+    let linked = RayTracingPipelineDesc {
+        stages: &stages[..1],
+        groups: &[ShaderGroup::General(0)],
+        libraries: &libraries,
+        interface: Some(INTERFACE),
+        ..base
+    };
+    let refused = |desc: &RayTracingPipelineDesc<'_>| {
+        matches!(
+            Pipeline::ray_tracing(desc),
+            Err(VulkanError::RayTracing(RayTracingError::Invalid(_))
+                | VulkanError::Pipeline(PipelineError::Invalid(_)))
+        )
+    };
+    assert!(refused(&RayTracingPipelineDesc {
+        interface: None,
+        ..linked
+    }));
+    assert!(refused(&RayTracingPipelineDesc {
+        max_recursion_depth: 2,
+        ..linked
+    }));
+    assert!(refused(&RayTracingPipelineDesc {
+        layout: &other.layout,
+        ..linked
+    }));
+    assert!(refused(&RayTracingPipelineDesc {
+        replay_handles: Some(&[0; 96]),
+        ..linked
+    }));
+    drop((libraries, other, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn libraries_need_the_pipeline_library_extension() {
+    let name = "libraries_need_the_pipeline_library_extension";
+    let Some(test) = test_device_with(name, &ray_tracing_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    assert!(matches!(
+        RayTracingLibrary::new(&desc(&bindings.layout, &stages), INTERFACE),
+        Err(VulkanError::Pipeline(PipelineError::NeedsExtension(
+            "VK_KHR_pipeline_library"
+        )))
+    ));
+    drop((bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn replays_captured_group_handles() {
+    let name = "replays_captured_group_handles";
+    let feature = "rayTracingPipelineShaderGroupHandleCaptureReplay";
+    if support_for(name, &[], &[feature]).is_none() {
+        return;
+    }
+    let Some(test) = test_device_with(name, &capture_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let captured_desc = RayTracingPipelineDesc {
+        flags: CAPTURE,
+        ..desc(&bindings.layout, &stages)
+    };
+    let captured = Pipeline::ray_tracing(&captured_desc).unwrap();
+    let replay = captured.capture_replay_handles(0, 3).unwrap();
+    let handles = captured.group_handles(0, 3).unwrap();
+    drop(captured);
+    let replayed = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        replay_handles: Some(&replay),
+        ..captured_desc
+    })
+    .unwrap();
+    assert_eq!(replayed.group_handles(0, 3).unwrap(), handles);
+    let plain = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    assert!(matches!(
+        plain.capture_replay_handles(0, 3),
+        Err(VulkanError::RayTracing(RayTracingError::Invalid(_)))
+    ));
+    drop((plain, replayed, bindings, top, bottom, scene));
+    test.finish();
+}

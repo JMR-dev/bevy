@@ -123,11 +123,6 @@ pub fn check_groups(
     groups: &[ShaderGroup],
     library: bool,
 ) -> Result<(), RayTracingError> {
-    if groups.is_empty() {
-        return Err(RayTracingError::Invalid(
-            "a ray tracing pipeline has groups",
-        ));
-    }
     if stages
         .iter()
         .any(|stage| !RAY_TRACING_STAGES.contains(*stage))

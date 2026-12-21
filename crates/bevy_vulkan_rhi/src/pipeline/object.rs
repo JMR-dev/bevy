@@ -22,6 +22,8 @@ pub struct Pipeline {
     flags: vk::PipelineCreateFlags2KHR,
     /// The libraries it was linked from, kept alive with it.
     libraries: Vec<Arc<PipelineLibrary>>,
+    /// The ray tracing libraries it links, kept alive with it.
+    linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
     layout: Arc<PipelineLayout>,
@@ -54,6 +56,12 @@ impl Pipeline {
         &self.libraries
     }
 
+    /// The ray tracing libraries' pipelines it links; empty unless it
+    /// linked some.
+    pub fn linked(&self) -> &[Arc<Pipeline>] {
+        &self.linked
+    }
+
     /// The layout it was made with.
     pub fn layout(&self) -> &Arc<PipelineLayout> {
         &self.layout
@@ -84,6 +92,7 @@ pub(super) struct PipelineTraits {
     pub dynamic_states: Vec<vk::DynamicState>,
     pub flags: vk::PipelineCreateFlags2KHR,
     pub libraries: Vec<Arc<PipelineLibrary>>,
+    pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
 }
 
@@ -95,6 +104,7 @@ impl PipelineTraits {
             dynamic_states: Vec::new(),
             flags,
             libraries: Vec::new(),
+            linked: Vec::new(),
             group_count: 0,
         }
     }
@@ -110,6 +120,7 @@ impl PipelineTraits {
             dynamic_states,
             flags,
             libraries: Vec::new(),
+            linked: Vec::new(),
             group_count,
         }
     }
@@ -125,6 +136,7 @@ impl PipelineTraits {
             dynamic_states,
             flags,
             libraries: Vec::new(),
+            linked: Vec::new(),
             group_count: 0,
         }
     }
@@ -225,6 +237,7 @@ pub(super) fn take_one(
         dynamic_states,
         flags,
         libraries,
+        linked,
         group_count,
     } = traits;
     Ok(Arc::new(Pipeline {
@@ -233,6 +246,7 @@ pub(super) fn take_one(
         dynamic_states,
         flags,
         libraries,
+        linked,
         group_count,
         layout: layout.clone(),
         device: device.clone(),

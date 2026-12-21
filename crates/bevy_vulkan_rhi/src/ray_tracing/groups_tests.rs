@@ -96,11 +96,6 @@ fn only_ray_tracing_stages_are_allowed() {
 }
 
 #[test]
-fn a_pipeline_has_groups() {
-    assert!(invalid(check_groups(&STAGES, &[], false)));
-}
-
-#[test]
 fn recursion_stays_within_the_limit() {
     assert_eq!(check_recursion(1, 31), Ok(()));
     assert!(matches!(

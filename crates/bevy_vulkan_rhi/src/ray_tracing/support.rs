@@ -12,6 +12,10 @@ pub struct RayTracingLimits {
     pub sbt: SbtLimits,
     /// The deepest a pipeline may recurse.
     pub max_recursion_depth: u32,
+    /// The largest hit attributes, in bytes.
+    pub max_hit_attribute_size: u32,
+    /// Bytes of a group handle captured for replay.
+    pub replay_handle_size: u32,
     /// The most rays one trace may launch.
     pub max_dispatch_invocations: u32,
 }
@@ -32,6 +36,8 @@ pub fn ray_tracing_limits(device: &DeviceShared) -> Result<RayTracingLimits, Ray
         },
         max_recursion_depth: properties.max_ray_recursion_depth,
         max_dispatch_invocations: properties.max_ray_dispatch_invocation_count,
+        max_hit_attribute_size: properties.max_ray_hit_attribute_size,
+        replay_handle_size: properties.shader_group_handle_capture_replay_size,
     })
 }
 

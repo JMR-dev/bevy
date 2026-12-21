@@ -89,6 +89,9 @@ pub(crate) fn desc<'a>(
         cache: None,
         flags: vk::PipelineCreateFlags2KHR::empty(),
         deferred: None,
+        libraries: &[],
+        interface: None,
+        replay_handles: None,
     }
 }
 

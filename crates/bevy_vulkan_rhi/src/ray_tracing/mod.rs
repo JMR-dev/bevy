@@ -17,6 +17,12 @@ mod groups_tests;
 mod indirect;
 #[cfg(test)]
 mod indirect_tests;
+mod library;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records traces through linked pipelines")]
+mod library_device_tests;
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records ray queries")]
 mod position_fetch_tests;
@@ -33,6 +39,9 @@ pub use self::error::RayTracingError;
 pub use self::extent::{check_extent, TraceLimits};
 pub use self::groups::{check_groups, check_recursion, ShaderGroup};
 pub use self::indirect::{indirect2_arguments, INDIRECT2_SIZE};
+pub use self::library::{
+    check_linking, check_replay_handles, LibraryInterface, LinkedLibrary, Linking,
+};
 pub use self::sbt::{SbtGroups, SbtLayout, SbtLimits, SbtRegion, SbtRegionKind};
 pub(crate) use self::support::functions;
 pub use self::support::{ray_tracing_limits, RayTracingLimits};

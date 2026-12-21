@@ -1,0 +1,107 @@
+//! Checks for ray tracing pipeline libraries, linking and replayed group
+//! handles. Pure: no Vulkan calls.
+
+use super::RayTracingError;
+
+/// The most a library's or linked pipeline's shaders pass between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryInterface {
+    /// Bytes of the largest ray payload.
+    pub max_payload_size: u32,
+    /// Bytes of the largest hit attributes.
+    pub max_hit_attribute_size: u32,
+}
+
+/// What linking needs to know of one library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkedLibrary {
+    /// Its shader groups.
+    pub group_count: u32,
+    /// The recursion depth it was made with.
+    pub max_recursion_depth: u32,
+    /// The interface it was made with.
+    pub interface: LibraryInterface,
+}
+
+/// A pipeline being made, as linking sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct Linking<'a> {
+    /// The groups it declares itself.
+    pub own_groups: u32,
+    /// Whether it's made as a library.
+    pub building_library: bool,
+    /// Its recursion depth.
+    pub max_recursion_depth: u32,
+    /// Its interface, if any.
+    pub interface: Option<LibraryInterface>,
+    /// The libraries it links.
+    pub libraries: &'a [LinkedLibrary],
+}
+
+/// Checks `linking`, and returns the pipeline's groups in all: its own,
+/// then each library's in order.
+pub fn check_linking(
+    linking: &Linking<'_>,
+    max_hit_attribute_size: u32,
+) -> Result<u32, RayTracingError> {
+    check_interface(linking, max_hit_attribute_size)?;
+    let mismatched = linking.libraries.iter().any(|library| {
+        library.max_recursion_depth != linking.max_recursion_depth
+            || Some(library.interface) != linking.interface
+    });
+    if mismatched {
+        return Err(RayTracingError::Invalid(
+            "libraries share the linking pipeline's recursion depth and interface",
+        ));
+    }
+    let total = linking
+        .libraries
+        .iter()
+        .try_fold(linking.own_groups, |total, library| {
+            total.checked_add(library.group_count)
+        });
+    match total {
+        Some(total) if total > 0 => Ok(total),
+        _ => Err(RayTracingError::Invalid(
+            "a ray tracing pipeline has groups",
+        )),
+    }
+}
+
+/// Checks a library or linking pipeline has an interface, within the
+/// device's hit attribute limit.
+fn check_interface(
+    linking: &Linking<'_>,
+    max_hit_attribute_size: u32,
+) -> Result<(), RayTracingError> {
+    let uses_libraries = linking.building_library || !linking.libraries.is_empty();
+    match linking.interface {
+        None if uses_libraries => Err(RayTracingError::Invalid(
+            "libraries and the pipelines linking them need an interface",
+        )),
+        Some(interface) if interface.max_hit_attribute_size > max_hit_attribute_size => {
+            Err(RayTracingError::Limit {
+                what: "the interface's hit attributes",
+                value: u64::from(interface.max_hit_attribute_size),
+                max: u64::from(max_hit_attribute_size),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Checks `len` bytes hold one replayed handle of `handle_size` bytes for
+/// each of `groups` groups.
+pub fn check_replay_handles(
+    len: usize,
+    groups: usize,
+    handle_size: u32,
+) -> Result<(), RayTracingError> {
+    let needed = groups.checked_mul(handle_size as usize);
+    match needed {
+        Some(needed) if handle_size > 0 && needed == len => Ok(()),
+        _ => Err(RayTracingError::Invalid(
+            "replayed handles are one per group, of the device's size",
+        )),
+    }
+}
