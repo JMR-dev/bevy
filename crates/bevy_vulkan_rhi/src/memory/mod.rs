@@ -30,6 +30,7 @@ pub use self::placement::{
     atom_range, choose_placement, find_memory_type, DedicatedRequirements, MemoryUsage, Placement,
     PlacementInput,
 };
+pub(crate) use self::raw::{RawExternal, RawOptions};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
@@ -194,6 +195,28 @@ impl MemoryAllocator {
         )
     }
 
+    /// Allocates memory of its own for `request`'s resource, exporting or
+    /// importing an external handle as `external` says. A priority is
+    /// chained only when the device enabled memory priorities. Retries once
+    /// after releasing finished work, as [`Self::allocate`] does.
+    pub(crate) fn allocate_external(
+        self: &Arc<Self>,
+        request: &AllocationRequest<'_>,
+        external: RawExternal,
+    ) -> Result<MemoryBlock, VulkanError> {
+        let options = RawOptions {
+            priority: request.priority.filter(|_| self.priority_enabled),
+            external,
+        };
+        retry::retry_after_release(
+            || {
+                let raw = raw::allocate(self, request, &options)?;
+                Ok(MemoryBlock::raw(self.clone(), raw, request))
+            },
+            || self.device.maintain(usize::MAX),
+        )
+    }
+
     /// One allocation attempt. The allocator lock lasts one statement, so
     /// releasing memory after a failure can take it again.
     fn allocate_once(
@@ -210,7 +233,11 @@ impl MemoryAllocator {
         });
         let scheme = match placement {
             Placement::RawDedicated { priority } => {
-                let raw = raw::allocate(self, request, priority)?;
+                let options = RawOptions {
+                    priority,
+                    external: RawExternal::None,
+                };
+                let raw = raw::allocate(self, request, &options)?;
                 return Ok(MemoryBlock::raw(self.clone(), raw, request));
             }
             Placement::Dedicated => match request.target {

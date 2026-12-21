@@ -1,0 +1,225 @@
+//! Device tests for sharing semaphores and fences through file
+//! descriptors: opaque fds carry the whole object, sync fds one signal.
+
+use core::time::Duration;
+
+use ash::vk;
+
+use super::{ExternalError, ExternalFd, ExternalFence, ExternalSemaphore};
+use crate::commands::QueueTimeline;
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::queue_selection::QueueRole;
+use crate::test_support::{skip, test_device_offering, TestDevice};
+
+const OPAQUE_SEMAPHORE: vk::ExternalSemaphoreHandleTypeFlags =
+    vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD;
+const SYNC_SEMAPHORE: vk::ExternalSemaphoreHandleTypeFlags =
+    vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD;
+
+fn sync_device(test_name: &'static str) -> Option<TestDevice> {
+    let mut request = DeviceRequest::default();
+    request.extensions.extend([
+        ash::khr::external_semaphore_fd::NAME,
+        ash::khr::external_fence_fd::NAME,
+    ]);
+    test_device_offering(test_name, &request)
+}
+
+fn signal_info(semaphore: vk::Semaphore) -> vk::SemaphoreSubmitInfo<'static> {
+    vk::SemaphoreSubmitInfo::default()
+        .semaphore(semaphore)
+        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+}
+
+/// The created object, or `None` with a skip line when the driver doesn't
+/// share it through this handle type.
+fn unless_unsupported<T>(test_name: &str, made: Result<T, VulkanError>) -> Option<T> {
+    match made {
+        Err(VulkanError::External(ExternalError::Unsupported("handle type"))) => {
+            skip(
+                test_name,
+                &"the driver doesn't share it through this handle type",
+            );
+            None
+        }
+        made => Some(made.unwrap()),
+    }
+}
+
+/// Signals `fence` from an empty submission on `timeline`'s queue.
+fn signal_from_queue(test: &TestDevice, timeline: &QueueTimeline, fence: vk::Fence) {
+    let queue = timeline.queue().lock();
+    // SAFETY: an empty submission that only signals an unsignaled fence.
+    unsafe { test.device.raw().queue_submit2(*queue, &[], fence) }.unwrap();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn shares_a_timeline_semaphore_through_an_opaque_fd() {
+    let test_name = "shares_a_timeline_semaphore_through_an_opaque_fd";
+    let Some(test) = sync_device(test_name) else {
+        return;
+    };
+    let made = ExternalSemaphore::new(&test.device, OPAQUE_SEMAPHORE, Some(0));
+    let Some(exported) = unless_unsupported(test_name, made) else {
+        test.finish();
+        return;
+    };
+    let imported = ExternalSemaphore::new(
+        &test.device,
+        vk::ExternalSemaphoreHandleTypeFlags::empty(),
+        Some(0),
+    )
+    .unwrap();
+    let fd = exported.export_fd(OPAQUE_SEMAPHORE).unwrap();
+    imported.import_fd(OPAQUE_SEMAPHORE, fd, false).unwrap();
+    let signal = vk::SemaphoreSignalInfo::default()
+        .semaphore(exported.raw())
+        .value(7);
+    // SAFETY: a host signal past the current value of a timeline semaphore.
+    unsafe { test.device.raw().signal_semaphore(&signal) }.unwrap();
+    // SAFETY: the semaphore is a live timeline semaphore.
+    let value = unsafe {
+        test.device
+            .raw()
+            .get_semaphore_counter_value(imported.raw())
+    };
+    assert_eq!(value.unwrap(), 7);
+    drop((exported, imported));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn moves_a_semaphore_signal_through_a_sync_fd() {
+    let Some(test) = sync_device("moves_a_semaphore_signal_through_a_sync_fd") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let exported = ExternalSemaphore::new(&test.device, SYNC_SEMAPHORE, None).unwrap();
+    let imported = ExternalSemaphore::new(
+        &test.device,
+        vk::ExternalSemaphoreHandleTypeFlags::empty(),
+        None,
+    )
+    .unwrap();
+    // SAFETY: the binary semaphore is unsignaled and nothing else waits on it.
+    unsafe { timeline.submit(Vec::new(), &[], &[signal_info(exported.raw())]) }.unwrap();
+    let fd = exported.export_fd(SYNC_SEMAPHORE).unwrap();
+    imported.import_fd(SYNC_SEMAPHORE, fd, true).unwrap();
+    // SAFETY: the imported payload carries the signal submitted above.
+    let waited = unsafe { timeline.submit(Vec::new(), &[signal_info(imported.raw())], &[]) };
+    assert!(timeline
+        .wait(waited.unwrap(), Duration::from_secs(10))
+        .unwrap());
+    timeline.maintain(usize::MAX);
+    drop((exported, imported, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn shares_fences_through_opaque_and_sync_fds() {
+    let test_name = "shares_fences_through_opaque_and_sync_fds";
+    let Some(test) = sync_device(test_name) else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let none = vk::ExternalFenceHandleTypeFlags::empty();
+    for handle in [
+        vk::ExternalFenceHandleTypeFlags::OPAQUE_FD,
+        vk::ExternalFenceHandleTypeFlags::SYNC_FD,
+    ] {
+        let made = ExternalFence::new(&test.device, handle, false);
+        let Some(exported) = unless_unsupported(test_name, made) else {
+            continue;
+        };
+        let imported = ExternalFence::new(&test.device, none, false).unwrap();
+        if handle == vk::ExternalFenceHandleTypeFlags::OPAQUE_FD {
+            // An opaque fd shares the fence, so a later signal shows through.
+            let fd = exported.export_fd(handle).unwrap();
+            imported.import_fd(handle, fd, false).unwrap();
+            signal_from_queue(&test, &timeline, exported.raw());
+        } else {
+            // A sync fd copies one signal, so it needs a pending one first.
+            signal_from_queue(&test, &timeline, exported.raw());
+            let fd = exported.export_fd(handle).unwrap();
+            imported.import_fd(handle, fd, true).unwrap();
+        }
+        let ten_seconds = 10_000_000_000;
+        // SAFETY: the fence belongs to this device.
+        unsafe {
+            test.device
+                .raw()
+                .wait_for_fences(&[imported.raw()], true, ten_seconds)
+        }
+        .unwrap_or_else(|error| panic!("{handle:?}: {error}"));
+        drop((exported, imported));
+    }
+    drop(timeline);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_unsupported_sharing() {
+    let Some(test) = sync_device("refuses_unsupported_sharing") else {
+        return;
+    };
+    let fence = ExternalFence::new(
+        &test.device,
+        vk::ExternalFenceHandleTypeFlags::SYNC_FD,
+        true,
+    )
+    .unwrap();
+    let refused = fence.export_fd(vk::ExternalFenceHandleTypeFlags::OPAQUE_FD);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::External(ExternalError::Unsupported(
+                "a handle type the object was made to export"
+            )))
+        ),
+        "{refused:?}"
+    );
+    let refused = fence.import_fd(
+        vk::ExternalFenceHandleTypeFlags::SYNC_FD,
+        ExternalFd::Signaled,
+        false,
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::External(ExternalError::Unsupported(
+                "a permanent sync fd import"
+            )))
+        ),
+        "{refused:?}"
+    );
+    let refused = ExternalSemaphore::new(
+        &test.device,
+        vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD | SYNC_SEMAPHORE,
+        Some(0),
+    );
+    assert!(
+        refused.is_err(),
+        "a timeline semaphore can't export sync fds"
+    );
+    let refused = fence.import_fd(
+        vk::ExternalFenceHandleTypeFlags::OPAQUE_FD,
+        ExternalFd::Signaled,
+        false,
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::External(ExternalError::Unsupported(
+                "a signaled payload for an opaque fd"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(fence);
+    test.finish();
+}

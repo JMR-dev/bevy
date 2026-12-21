@@ -1,5 +1,6 @@
 //! `vkAllocateMemory` for allocations gpu-allocator can't make: those with
-//! structures it doesn't chain, such as a memory priority.
+//! structures it doesn't chain, such as a memory priority or an external
+//! handle to export or import.
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
@@ -11,13 +12,48 @@ use super::{AllocationRequest, MemoryAllocator, MemoryError, MemoryTarget};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
-/// One `VkDeviceMemory` of its own, mapped for its lifetime when host visible.
+/// One `VkDeviceMemory` of its own, mapped for its lifetime when host visible
+/// and not imported from host memory.
 #[derive(Debug)]
 pub(super) struct RawMemory {
     pub memory: vk::DeviceMemory,
     pub size: u64,
+    pub type_index: u32,
     pub properties: vk::MemoryPropertyFlags,
+    pub exportable: vk::ExternalMemoryHandleTypeFlags,
     pub mapped: Option<NonNull<c_void>>,
+}
+
+/// What to chain to a raw allocation besides the dedicated resource.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RawOptions {
+    pub(crate) priority: Option<f32>,
+    pub(crate) external: RawExternal,
+}
+
+/// An external handle a raw allocation exports or imports.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum RawExternal {
+    #[default]
+    None,
+    /// Memory that can be exported as these handle types.
+    Export(vk::ExternalMemoryHandleTypeFlags),
+    /// Memory imported from `fd`, which the allocation owns on success.
+    /// `type_bits` limits the memory types; `size` overrides the
+    /// requirement, as an opaque fd needs its exporter's size.
+    ImportFd {
+        handle_type: vk::ExternalMemoryHandleTypeFlags,
+        fd: i32,
+        type_bits: u32,
+        size: Option<u64>,
+    },
+    /// Memory imported from the `size` bytes of a host allocation at
+    /// `pointer`, which must outlive it.
+    ImportHost {
+        pointer: NonNull<c_void>,
+        type_bits: u32,
+        size: u64,
+    },
 }
 
 // SAFETY: the mapped pointer is only dereferenced through `HostMapping`,
@@ -26,51 +62,40 @@ unsafe impl Send for RawMemory {}
 // SAFETY: as above; shared references never touch the pointer.
 unsafe impl Sync for RawMemory {}
 
-/// Allocates dedicated memory for `request.buffer`, with `priority` chained.
+/// Allocates memory for `request`'s resource alone, with `options` chained.
 pub(super) fn allocate(
     allocator: &MemoryAllocator,
     request: &AllocationRequest<'_>,
-    priority: Option<f32>,
+    options: &RawOptions,
 ) -> Result<RawMemory, VulkanError> {
-    let required = request.usage.required_flags();
-    let type_index = find_memory_type(
-        request.requirements.memory_type_bits,
-        required,
-        request.usage.preferred_flags(),
-        &allocator.memory_types,
-    )
-    .ok_or(MemoryError::NoMemoryType(required))?;
-    let mut dedicated = match request.target {
-        MemoryTarget::Buffer(buffer) => vk::MemoryDedicatedAllocateInfo::default().buffer(buffer),
-        MemoryTarget::Image(image) => vk::MemoryDedicatedAllocateInfo::default().image(image),
+    let (type_bits, size) = match options.external {
+        RawExternal::ImportFd {
+            type_bits, size, ..
+        } => (type_bits, size),
+        RawExternal::ImportHost {
+            type_bits, size, ..
+        } => (type_bits, Some(size)),
+        RawExternal::None | RawExternal::Export(_) => (u32::MAX, None),
     };
-    let mut priority_info =
-        vk::MemoryPriorityAllocateInfoEXT::default().priority(priority.unwrap_or(0.5));
-    let mut flags =
-        vk::MemoryAllocateFlagsInfo::default().flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
-    let mut info = vk::MemoryAllocateInfo::default()
-        .allocation_size(request.requirements.size)
-        .memory_type_index(type_index)
-        .push_next(&mut dedicated);
-    if priority.is_some() {
-        info = info.push_next(&mut priority_info);
-    }
-    if request.device_address {
-        info = info.push_next(&mut flags);
-    }
-    let device = &allocator.device;
-    // SAFETY: the type index is in range for this device, and the chained
-    // structures' features and extensions were checked by the caller.
-    let memory =
-        unsafe { device.device.allocate_memory(&info, None) }.during("vkAllocateMemory")?;
+    let type_index = choose_type(allocator, request, type_bits)?;
+    let size = size.unwrap_or(request.requirements.size);
+    let memory = allocate_chained(allocator, request, options, type_index, size)?;
     let properties = allocator.memory_types[type_index as usize];
+    let exportable = match options.external {
+        RawExternal::Export(types) => types,
+        _ => vk::ExternalMemoryHandleTypeFlags::empty(),
+    };
     let mut raw = RawMemory {
         memory,
-        size: request.requirements.size,
+        size,
+        type_index,
         properties,
+        exportable,
         mapped: None,
     };
-    if properties.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) {
+    let host_import = matches!(options.external, RawExternal::ImportHost { .. });
+    let device = &allocator.device;
+    if properties.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) && !host_import {
         match map(device, &raw) {
             Ok(pointer) => raw.mapped = Some(pointer),
             Err(error) => {
@@ -81,6 +106,76 @@ pub(super) fn allocate(
         }
     }
     Ok(raw)
+}
+
+/// The memory type for `request` among `type_bits`, which an import limits.
+fn choose_type(
+    allocator: &MemoryAllocator,
+    request: &AllocationRequest<'_>,
+    type_bits: u32,
+) -> Result<u32, MemoryError> {
+    let required = request.usage.required_flags();
+    find_memory_type(
+        request.requirements.memory_type_bits & type_bits,
+        required,
+        request.usage.preferred_flags(),
+        &allocator.memory_types,
+    )
+    .ok_or(MemoryError::NoMemoryType(required))
+}
+
+/// `vkAllocateMemory` with the dedicated resource, priority, address flag
+/// and external handle `options` and `request` ask for chained.
+fn allocate_chained(
+    allocator: &MemoryAllocator,
+    request: &AllocationRequest<'_>,
+    options: &RawOptions,
+    type_index: u32,
+    size: u64,
+) -> Result<vk::DeviceMemory, VulkanError> {
+    let mut dedicated = match request.target {
+        MemoryTarget::Buffer(buffer) => vk::MemoryDedicatedAllocateInfo::default().buffer(buffer),
+        MemoryTarget::Image(image) => vk::MemoryDedicatedAllocateInfo::default().image(image),
+    };
+    let mut priority =
+        vk::MemoryPriorityAllocateInfoEXT::default().priority(options.priority.unwrap_or(0.5));
+    let mut flags =
+        vk::MemoryAllocateFlagsInfo::default().flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
+    let mut export = vk::ExportMemoryAllocateInfo::default();
+    let mut import_fd = vk::ImportMemoryFdInfoKHR::default();
+    let mut import_host = vk::ImportMemoryHostPointerInfoEXT::default();
+    let mut info = vk::MemoryAllocateInfo::default()
+        .allocation_size(size)
+        .memory_type_index(type_index);
+    match options.external {
+        RawExternal::None => info = info.push_next(&mut dedicated),
+        RawExternal::Export(types) => {
+            export = export.handle_types(types);
+            info = info.push_next(&mut dedicated).push_next(&mut export);
+        }
+        RawExternal::ImportFd {
+            handle_type, fd, ..
+        } => {
+            import_fd = import_fd.handle_type(handle_type).fd(fd);
+            info = info.push_next(&mut dedicated).push_next(&mut import_fd);
+        }
+        // Host memory is imported whole, not dedicated to one resource.
+        RawExternal::ImportHost { pointer, .. } => {
+            import_host = import_host
+                .handle_type(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT)
+                .host_pointer(pointer.as_ptr());
+            info = info.push_next(&mut import_host);
+        }
+    }
+    if options.priority.is_some() {
+        info = info.push_next(&mut priority);
+    }
+    if request.device_address {
+        info = info.push_next(&mut flags);
+    }
+    // SAFETY: the type index is in range for this device, and the chained
+    // structures' features, extensions and handles were checked by the caller.
+    unsafe { allocator.device.device.allocate_memory(&info, None) }.during("vkAllocateMemory")
 }
 
 /// Maps the whole allocation, through `vkMapMemory2KHR` when it is enabled.

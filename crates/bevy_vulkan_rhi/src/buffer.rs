@@ -58,14 +58,32 @@ impl Buffer {
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
+        let none = vk::ExternalMemoryHandleTypeFlags::empty();
+        Self::create(allocator, desc, none, |request| allocator.allocate(request))
+    }
+
+    /// Creates a buffer whose memory may use the `external` handle types,
+    /// allocates its memory with `allocate` and binds the two.
+    pub(crate) fn create(
+        allocator: &Arc<MemoryAllocator>,
+        desc: &BufferDesc<'_>,
+        external: vk::ExternalMemoryHandleTypeFlags,
+        allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
+    ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
-        let info = vk::BufferCreateInfo::default()
+        let mut external_info =
+            vk::ExternalMemoryBufferCreateInfo::default().handle_types(external);
+        let mut info = vk::BufferCreateInfo::default()
             .size(desc.size)
             .usage(desc.usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        // SAFETY: plain object creation on a live device.
+        if !external.is_empty() {
+            info = info.push_next(&mut external_info);
+        }
+        // SAFETY: the caller checked the external handle types are supported
+        // for this usage.
         let raw = unsafe { device.raw().create_buffer(&info, None) }.during("vkCreateBuffer")?;
-        match bind_memory(allocator, raw, desc) {
+        match bind_memory(allocator, raw, desc, allocate) {
             Ok(memory) => Ok(Arc::new(Self {
                 raw,
                 size: desc.size,
@@ -176,10 +194,11 @@ fn bind_memory(
     allocator: &Arc<MemoryAllocator>,
     buffer: vk::Buffer,
     desc: &BufferDesc<'_>,
+    allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
 ) -> Result<MemoryBlock, VulkanError> {
     let device = allocator.device();
     let (requirements, dedicated) = requirements(device.raw(), buffer);
-    let memory = allocator.allocate(&AllocationRequest {
+    let memory = allocate(&AllocationRequest {
         name: desc.name,
         requirements,
         dedicated,

@@ -68,6 +68,9 @@ pub enum VulkanError {
     /// A display operation was refused.
     #[error(transparent)]
     Display(#[from] crate::display::DisplayError),
+    /// An external handle operation was refused.
+    #[error(transparent)]
+    External(#[from] crate::external::ExternalError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

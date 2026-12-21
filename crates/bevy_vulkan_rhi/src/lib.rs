@@ -30,6 +30,8 @@ pub mod diagnostics;
 pub mod display;
 pub mod error;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod external;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod frame;
 pub mod image;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]

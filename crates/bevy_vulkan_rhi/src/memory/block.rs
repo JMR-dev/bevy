@@ -118,6 +118,17 @@ impl MemoryBlock {
         matches!(self.kind, Kind::Raw(_))
     }
 
+    /// The handle types the memory can be exported as, its allocation size
+    /// and its memory type index; `None` unless it was made exportable.
+    pub(crate) fn export_info(&self) -> Option<(vk::ExternalMemoryHandleTypeFlags, u64, u32)> {
+        match &self.kind {
+            Kind::Raw(raw) if !raw.exportable.is_empty() => {
+                Some((raw.exportable, raw.size, raw.type_index))
+            }
+            Kind::Raw(_) | Kind::Managed(..) => None,
+        }
+    }
+
     /// Maps the block for host access; only one mapping may exist at a time.
     pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
         let pointer = self

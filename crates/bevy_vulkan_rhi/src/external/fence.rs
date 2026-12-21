@@ -1,0 +1,148 @@
+//! Fences shared through file descriptors (`VK_KHR_external_fence_fd`).
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::fd::{each_bit, ExternalFd};
+use super::rules::{
+    check_exportable, check_one, check_payload_import, check_support, Direction, ExternalError,
+    ExternalSupport, Payload,
+};
+use crate::device::DeviceShared;
+use crate::error::{VkResultExt, VulkanError};
+
+/// A fence that can export or import its payload.
+///
+/// Work submitted with it must finish before it drops.
+pub struct ExternalFence {
+    device: Arc<DeviceShared>,
+    fence: vk::Fence,
+    exportable: vk::ExternalFenceHandleTypeFlags,
+}
+
+impl ExternalFence {
+    /// A fence that can export the handle types in `exportable` (none for
+    /// one that only imports), starting `signaled` or not.
+    pub fn new(
+        device: &Arc<DeviceShared>,
+        exportable: vk::ExternalFenceHandleTypeFlags,
+        signaled: bool,
+    ) -> Result<Self, VulkanError> {
+        for handle in each_bit(exportable.as_raw()) {
+            check_support(&support(device, handle), handle, Direction::Export)?;
+        }
+        let flags = if signaled {
+            vk::FenceCreateFlags::SIGNALED
+        } else {
+            vk::FenceCreateFlags::empty()
+        };
+        let mut export = vk::ExportFenceCreateInfo::default().handle_types(exportable);
+        let mut info = vk::FenceCreateInfo::default().flags(flags);
+        if !exportable.is_empty() {
+            info = info.push_next(&mut export);
+        }
+        // SAFETY: each exported handle type was checked above.
+        let fence = unsafe { device.raw().create_fence(&info, None) }.during("vkCreateFence")?;
+        Ok(Self {
+            device: device.clone(),
+            fence,
+            exportable,
+        })
+    }
+
+    /// The fence handle, to signal from a submission.
+    pub fn raw(&self) -> vk::Fence {
+        self.fence
+    }
+
+    /// Whether the fence is signaled.
+    pub fn is_signaled(&self) -> Result<bool, VulkanError> {
+        // SAFETY: the fence belongs to this device and lives until drop.
+        unsafe { self.device.raw().get_fence_status(self.fence) }.during("vkGetFenceStatus")
+    }
+
+    /// Exports the payload as `handle`. A sync fd copies a pending or
+    /// completed signal, so it needs one first.
+    pub fn export_fd(
+        &self,
+        handle: vk::ExternalFenceHandleTypeFlags,
+    ) -> Result<ExternalFd, VulkanError> {
+        check_exportable(self.exportable.as_raw(), handle.as_raw())?;
+        let info = vk::FenceGetFdInfoKHR::default()
+            .fence(self.fence)
+            .handle_type(handle);
+        // SAFETY: the fence was made to export `handle`.
+        let raw = unsafe { self.fns()?.get_fence_fd(&info) }.during("vkGetFenceFdKHR")?;
+        // SAFETY: the export just made this descriptor, or -1, for us alone.
+        Ok(unsafe { ExternalFd::from_exported(raw) })
+    }
+
+    /// Replaces the payload with `fd`'s, until the next reset when
+    /// `temporary`. Sync fds can only be imported temporarily.
+    pub fn import_fd(
+        &self,
+        handle: vk::ExternalFenceHandleTypeFlags,
+        fd: ExternalFd,
+        temporary: bool,
+    ) -> Result<(), VulkanError> {
+        let payload = if handle == vk::ExternalFenceHandleTypeFlags::SYNC_FD {
+            Payload::SyncFd
+        } else {
+            Payload::Opaque
+        };
+        check_payload_import(payload, temporary, fd.is_signaled())?;
+        check_one(handle.as_raw())?;
+        let support = support(&self.device, handle.as_raw());
+        check_support(&support, handle.as_raw(), Direction::Import)?;
+        let flags = if temporary {
+            vk::FenceImportFlags::TEMPORARY
+        } else {
+            vk::FenceImportFlags::empty()
+        };
+        let info = vk::ImportFenceFdInfoKHR::default()
+            .fence(self.fence)
+            .flags(flags)
+            .handle_type(handle)
+            .fd(fd.raw());
+        // SAFETY: the checks above match the handle type and payload to the
+        // fence; on success the import owns the descriptor.
+        unsafe { self.fns()?.import_fence_fd(&info) }.during("vkImportFenceFdKHR")?;
+        fd.hand_over();
+        Ok(())
+    }
+
+    fn fns(&self) -> Result<&ash::khr::external_fence_fd::Device, ExternalError> {
+        self.device
+            .extension_fns
+            .external_fence_fd
+            .as_ref()
+            .ok_or(ExternalError::NeedsExtension("VK_KHR_external_fence_fd"))
+    }
+}
+
+impl Drop for ExternalFence {
+    fn drop(&mut self) {
+        // SAFETY: work signaling the fence finished, as its owner must ensure.
+        unsafe { self.device.raw().destroy_fence(self.fence, None) };
+    }
+}
+
+/// What the device supports for fences and `handle`.
+fn support(device: &DeviceShared, handle: u32) -> ExternalSupport {
+    let info = vk::PhysicalDeviceExternalFenceInfo::default()
+        .handle_type(vk::ExternalFenceHandleTypeFlags::from_raw(handle));
+    let mut properties = vk::ExternalFenceProperties::default();
+    // SAFETY: the physical device belongs to this instance.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_external_fence_properties(
+                device.physical_device,
+                &info,
+                &mut properties,
+            );
+    }
+    ExternalSupport::from_fence(&properties)
+}
