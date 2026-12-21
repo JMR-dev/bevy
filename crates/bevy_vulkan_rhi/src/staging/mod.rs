@@ -1,0 +1,170 @@
+//! A bounded staging ring for uploads, and recording copies out of it.
+
+#![expect(
+    unsafe_code,
+    reason = "records copies, whose ordering the caller vouches for"
+)]
+
+mod commands;
+mod ring;
+#[cfg(test)]
+mod tests;
+
+use alloc::sync::Arc;
+use core::time::Duration;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use ash::vk;
+
+use self::ring::Ring;
+pub use self::ring::RingError;
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::QueueTimeline;
+use crate::error::VulkanError;
+use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
+
+/// Why staging space couldn't be had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum StagingError {
+    /// The request can never fit, or the ring is full.
+    #[error(transparent)]
+    Ring(#[from] RingError),
+    /// The ring is full and nothing submitted on its timeline holds the
+    /// space: slices are still held, or recorded in lists not yet submitted.
+    #[error("the staging ring is full and none of it is in flight")]
+    NothingInFlight,
+    /// The GPU didn't finish enough work in time to free the space.
+    #[error("no staging space freed within {0:?}")]
+    Timeout(Duration),
+}
+
+/// Marks a range of the ring as in use while any clone of it is alive.
+#[derive(Debug)]
+pub struct StagingSegment(());
+
+/// Bytes written to the staging ring. Recording a copy from it retains the
+/// segment, so the space is reused only after that submission finishes.
+#[derive(Clone, Debug)]
+pub struct StagingSlice {
+    buffer: Arc<Buffer>,
+    offset: u64,
+    size: u64,
+    segment: Arc<StagingSegment>,
+}
+
+impl StagingSlice {
+    /// The ring's buffer.
+    pub fn buffer(&self) -> &Arc<Buffer> {
+        &self.buffer
+    }
+
+    /// Where the bytes start in the buffer.
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// How many bytes were written.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The token that keeps the space in use.
+    pub fn segment(&self) -> &Arc<StagingSegment> {
+        &self.segment
+    }
+}
+
+/// A host-visible buffer handed out in order, for copies submitted on one
+/// timeline. When full it waits for that timeline's submissions, up to a
+/// timeout.
+#[derive(Debug)]
+pub struct StagingRing {
+    buffer: Arc<Buffer>,
+    ring: Mutex<Ring<Arc<StagingSegment>>>,
+    timeline: Arc<QueueTimeline>,
+}
+
+impl StagingRing {
+    /// A ring of `size` bytes for copies submitted on `timeline`.
+    pub fn new(
+        allocator: &Arc<MemoryAllocator>,
+        timeline: &Arc<QueueTimeline>,
+        size: u64,
+    ) -> Result<Self, VulkanError> {
+        let buffer = Buffer::new(
+            allocator,
+            &BufferDesc {
+                name: "staging ring",
+                size,
+                usage: vk::BufferUsageFlags::TRANSFER_SRC,
+                memory: MemoryUsage::Upload,
+                lifetime: Lifetime::General,
+                priority: None,
+            },
+        )?;
+        Ok(Self {
+            buffer,
+            ring: Mutex::new(Ring::new(size)),
+            timeline: timeline.clone(),
+        })
+    }
+
+    /// Copies `data` into the ring at a multiple of `align`, waiting up to
+    /// `timeout` for the GPU to free space when the ring is full.
+    pub fn write(
+        &self,
+        data: &[u8],
+        align: u64,
+        timeout: Duration,
+    ) -> Result<StagingSlice, VulkanError> {
+        let size = data.len() as u64;
+        let deadline = Instant::now() + timeout;
+        let segment = Arc::new(StagingSegment(()));
+        let mut ring = self.lock_ring();
+        let offset = loop {
+            ring.reclaim(|segment| Arc::strong_count(segment) == 1);
+            match ring.allocate(size, align, segment.clone()) {
+                Ok(offset) => break offset,
+                Err(RingError::Full) => {}
+                Err(error) => return Err(StagingError::from(error).into()),
+            }
+            // Each pass releases at least one submission, of which there are
+            // finitely many, and the deadline bounds the waiting.
+            self.wait_for_oldest(deadline, timeout)?;
+        };
+        let mut mapping = self.buffer.memory().map()?;
+        mapping.write(offset, data)?;
+        mapping.flush(offset, size)?;
+        Ok(StagingSlice {
+            buffer: self.buffer.clone(),
+            offset,
+            size,
+            segment,
+        })
+    }
+
+    /// Bytes not yet reclaimed, alignment and wrap padding included.
+    pub fn in_use(&self) -> u64 {
+        self.lock_ring().in_use()
+    }
+
+    fn wait_for_oldest(&self, deadline: Instant, timeout: Duration) -> Result<(), VulkanError> {
+        let oldest = self
+            .timeline
+            .oldest_pending()
+            .ok_or(StagingError::NothingInFlight)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !self.timeline.wait(oldest, remaining)? {
+            return Err(StagingError::Timeout(timeout).into());
+        }
+        self.timeline.maintain(usize::MAX);
+        Ok(())
+    }
+
+    fn lock_ring(&self) -> MutexGuard<'_, Ring<Arc<StagingSegment>>> {
+        // The ring changes only by whole allocations and reclaims, so a
+        // poisoned lock still holds consistent state.
+        self.ring.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

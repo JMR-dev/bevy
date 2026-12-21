@@ -8,6 +8,7 @@ use crate::device_selection::DeviceSelectionError;
 use crate::image::ImageError;
 use crate::memory::MemoryError;
 use crate::sampler::SamplerError;
+use crate::staging::StagingError;
 
 /// A failure in the Vulkan backend.
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +39,9 @@ pub enum VulkanError {
     /// A sampler or YCbCr conversion can't be created.
     #[error(transparent)]
     Sampler(#[from] SamplerError),
+    /// Staging space couldn't be had.
+    #[error(transparent)]
+    Staging(#[from] StagingError),
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),

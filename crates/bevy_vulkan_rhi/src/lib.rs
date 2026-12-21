@@ -32,6 +32,7 @@ pub mod instance_extensions;
 pub mod memory;
 pub mod queue_selection;
 pub mod sampler;
+pub mod staging;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod surface;
 pub mod surface_config;

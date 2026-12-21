@@ -6,6 +6,8 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+#[cfg(test)]
+pub(crate) mod gate;
 mod image_commands;
 mod pool;
 mod recorder;

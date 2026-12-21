@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use ash::vk;
 
+use super::gate::Gate;
 use super::{CommandError, CommandPool, QueueTimeline};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
@@ -47,46 +48,6 @@ fn buffer(fixture: &Fixture, name: &str, size: u64, memory: MemoryUsage) -> Arc<
 }
 
 /// A timeline semaphore the host signals, to hold a submission back.
-struct Gate {
-    device: Arc<crate::device::DeviceShared>,
-    semaphore: vk::Semaphore,
-}
-
-impl Gate {
-    fn new(test: &TestDevice) -> Self {
-        let mut kind =
-            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
-        // SAFETY: plain object creation on a live device.
-        let semaphore = unsafe { test.device.raw().create_semaphore(&info, None) }.unwrap();
-        Self {
-            device: test.device.clone(),
-            semaphore,
-        }
-    }
-
-    fn wait_info(&self) -> vk::SemaphoreSubmitInfo<'static> {
-        vk::SemaphoreSubmitInfo::default()
-            .semaphore(self.semaphore)
-            .value(1)
-            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
-    }
-
-    fn open(&self) {
-        let info = vk::SemaphoreSignalInfo::default()
-            .semaphore(self.semaphore)
-            .value(1);
-        // SAFETY: the semaphore is a timeline at 0, and 1 is greater.
-        unsafe { self.device.raw().signal_semaphore(&info) }.unwrap();
-    }
-}
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        // SAFETY: tests open the gate and wait for the work behind it first.
-        unsafe { self.device.raw().destroy_semaphore(self.semaphore, None) };
-    }
-}
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]

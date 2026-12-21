@@ -188,6 +188,16 @@ impl QueueTimeline {
         self.wait_value(submission.value, timeout)
     }
 
+    /// The oldest submission not yet released by [`Self::maintain`].
+    pub fn oldest_pending(&self) -> Option<Submission> {
+        let state = self.lock_state();
+        let value = state.pending.front()?.value;
+        Some(Submission {
+            semaphore: self.semaphore,
+            value,
+        })
+    }
+
     /// Releases the command lists and resources of finished submissions, at
     /// most `budget` of them. Returns how many were released.
     pub fn maintain(&self, budget: usize) -> usize {
