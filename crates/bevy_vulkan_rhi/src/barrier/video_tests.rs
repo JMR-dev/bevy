@@ -31,6 +31,21 @@ fn dpb_pictures_are_read_and_written_in_their_layouts() {
 }
 
 #[test]
+fn decoding_reads_its_bitstream_and_writes_its_output() {
+    let output = Access::VideoDecodeDst.info();
+    assert_eq!(output.stage, vk::PipelineStageFlags2::VIDEO_DECODE_KHR);
+    assert_eq!(output.access, vk::AccessFlags2::VIDEO_DECODE_WRITE_KHR);
+    assert_eq!(output.layout, vk::ImageLayout::VIDEO_DECODE_DST_KHR);
+    assert!(output.writes);
+    let masks = memory_masks(&[Access::HostWrite], &[Access::VideoDecodeBitstream])
+        .unwrap()
+        .unwrap();
+    assert_eq!(masks.dst_stage, vk::PipelineStageFlags2::VIDEO_DECODE_KHR);
+    assert_eq!(masks.dst_access, vk::AccessFlags2::VIDEO_DECODE_READ_KHR);
+    assert!(!Access::VideoDecodeBitstream.info().writes);
+}
+
+#[test]
 fn encoding_reads_its_source_and_writes_its_bitstream() {
     let source = Access::VideoEncodeSrc.info();
     assert_eq!(source.stage, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);

@@ -48,7 +48,10 @@ impl QueryPool {
             .pipeline_statistics(kind.statistics());
         if let QueryKind::VideoEncodeFeedback { flags, .. } = kind {
             feedback = feedback.encode_feedback_flags(flags);
-            info = info.push_next(&mut feedback).push_next(&mut infos[0]);
+            info = info.push_next(&mut feedback);
+        }
+        if let Some(profile) = infos.first_mut() {
+            info = info.push_next(profile);
         }
         // SAFETY: the kind was checked against the enabled features.
         let raw =
@@ -170,10 +173,7 @@ impl Drop for QueryPool {
 /// The profile a video query pool is for, as a one-entry list; empty
 /// for other kinds.
 fn video_profile(kind: QueryKind) -> Vec<VideoProfile> {
-    match kind {
-        QueryKind::VideoEncodeFeedback { profile, .. } => vec![profile],
-        _ => Vec::new(),
-    }
+    kind.video_profile().into_iter().collect()
 }
 
 /// The enabled features query pools depend on.
@@ -203,6 +203,9 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         video_encode: device
             .enabled_extensions()
             .contains(&ash::khr::video_encode_queue::NAME),
+        video_queue: device
+            .enabled_extensions()
+            .contains(&ash::khr::video_queue::NAME),
     }
 }
 

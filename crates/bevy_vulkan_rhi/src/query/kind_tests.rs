@@ -187,6 +187,36 @@ fn feedback(flags: vk::VideoEncodeFeedbackFlagsKHR) -> QueryKind {
 }
 
 #[test]
+fn result_status_queries_report_only_a_status() {
+    let profile = VideoProfile::new(VideoCodec::DecodeH264 {
+        profile_idc: vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
+        picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE,
+    });
+    let kind = QueryKind::ResultStatusOnly { profile };
+    assert_eq!(kind.raw(), vk::QueryType::RESULT_STATUS_ONLY_KHR);
+    assert_eq!(kind.values(), 0);
+    assert!(kind.reports_status());
+    assert_eq!(kind.video_profile(), Some(profile));
+    let encode = feedback(vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN);
+    assert!(encode.video_profile().is_some());
+    assert_eq!(QueryKind::Occlusion.video_profile(), None);
+    let video = QueryFeatures {
+        video_queue: true,
+        ..QueryFeatures::default()
+    };
+    assert_eq!(check_kind(kind, &video), Ok(()));
+    assert_eq!(
+        check_kind(kind, &QueryFeatures::default()),
+        Err(QueryError::FeatureNotEnabled("VK_KHR_video_queue"))
+    );
+    let failed = (-1_i64).cast_unsigned();
+    assert_eq!(
+        decode_status(&[1, 0, failed], 0),
+        [Some(vec![1]), None, Some(vec![failed])]
+    );
+}
+
+#[test]
 fn encode_feedback_reports_its_flags_and_a_status() {
     use vk::VideoEncodeFeedbackFlagsKHR as F;
     let kind = feedback(F::BITSTREAM_BUFFER_OFFSET | F::BITSTREAM_BYTES_WRITTEN);

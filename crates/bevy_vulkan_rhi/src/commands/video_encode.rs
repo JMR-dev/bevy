@@ -9,9 +9,7 @@ use ash::vk;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
-use crate::query::QueryKind;
 use crate::video::capabilities::encode_fns;
-use crate::video::rules::{check_bitstream, Bitstream};
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
 /// The raw layers of `rate_control`, which [`raw_rate_control`] points
@@ -91,11 +89,7 @@ impl CommandRecorder<'_> {
         let mut h264 = vk::VideoEncodeH264PictureInfoKHR::default()
             .nalu_slice_entries(&entries)
             .std_picture_info(picture);
-        let src = vk::VideoPictureResourceInfoKHR::default()
-            .coded_offset(encode.src.coded_offset)
-            .coded_extent(encode.src.coded_extent)
-            .base_array_layer(encode.src.base_array_layer)
-            .image_view_binding(encode.src.view.raw());
+        let src = encode.src.raw();
         let info = vk::VideoEncodeInfoKHR::default()
             .dst_buffer(encode.dst.raw())
             .dst_buffer_offset(encode.dst_offset)
@@ -108,27 +102,6 @@ impl CommandRecorder<'_> {
         self.retain(encode.dst.clone());
         self.retain(encode.src.view.clone());
         Ok(())
-    }
-
-    /// Checks a query of `kind` may begin: encode feedback queries only
-    /// in a scope coding their profile, with no other query active, and
-    /// other queries only outside video coding.
-    pub(super) fn check_video_query(&self, kind: QueryKind) -> Result<(), VulkanError> {
-        match (kind, &self.video_session) {
-            (QueryKind::VideoEncodeFeedback { profile, .. }, Some(session))
-                if session.profile() == profile =>
-            {
-                Ok(self.queries.check_finished()?)
-            }
-            (QueryKind::VideoEncodeFeedback { .. }, _) => Err(CommandError::Invalid(
-                "encode feedback queries begin in a scope coding their profile",
-            )
-            .into()),
-            (_, Some(_)) => {
-                Err(CommandError::Invalid("only video queries begin in video coding scopes").into())
-            }
-            (_, None) => Ok(()),
-        }
     }
 }
 
@@ -147,22 +120,7 @@ fn check_encode(session: &VideoSession, encode: &VideoEncode<'_>) -> Result<(), 
         vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR,
         "VIDEO_ENCODE_DST_KHR",
     )?;
-    let caps = session.capabilities();
-    check_bitstream(&Bitstream {
-        offset: encode.dst_offset,
-        range: encode.dst_range,
-        buffer_size: encode.dst.size(),
-        offset_alignment: caps.min_bitstream_buffer_offset_alignment,
-        size_alignment: caps.min_bitstream_buffer_size_alignment,
-    })?;
-    let (min, max) = session.coded_extents();
-    let extent = encode.src.coded_extent;
-    let fits = (min.width..=max.width).contains(&extent.width)
-        && (min.height..=max.height).contains(&extent.height);
-    if !fits {
-        return Err(
-            CommandError::Invalid("source pictures are within the session's extents").into(),
-        );
-    }
+    session.check_bitstream(encode.dst, encode.dst_offset, encode.dst_range)?;
+    session.check_coded_extent(encode.src.coded_extent)?;
     Ok(())
 }

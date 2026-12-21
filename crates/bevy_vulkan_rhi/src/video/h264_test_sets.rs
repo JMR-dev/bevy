@@ -2,7 +2,7 @@
 //! tests: one 4:2:0, 8-bit, progressive IDR picture of a given size.
 
 use ash::vk::native::{
-    StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader,
+    StdVideoDecodeH264PictureInfo, StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader,
     StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 as CHROMA_420,
     StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1 as LEVEL_4_1,
     StdVideoH264PictureParameterSet,
@@ -64,4 +64,14 @@ pub(crate) fn intra_slice() -> StdVideoEncodeH264SliceHeader {
     let mut header: StdVideoEncodeH264SliceHeader = unsafe { zeroed() };
     header.slice_type = SLICE_I;
     header
+}
+
+/// The decode parameters of the picture [`idr_picture`] encodes: an IDR,
+/// intra picture with frame number, IDR id and order count 0.
+pub(crate) fn idr_decode_picture() -> StdVideoDecodeH264PictureInfo {
+    // SAFETY: a std-video struct.
+    let mut picture: StdVideoDecodeH264PictureInfo = unsafe { zeroed() };
+    picture.flags.set_IdrPicFlag(1);
+    picture.flags.set_is_intra(1);
+    picture
 }

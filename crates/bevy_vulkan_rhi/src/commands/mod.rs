@@ -101,6 +101,7 @@ mod tests;
 mod timeline;
 mod transform_feedback;
 mod video_coding;
+mod video_decode;
 mod video_encode;
 mod viewport;
 #[cfg(test)]

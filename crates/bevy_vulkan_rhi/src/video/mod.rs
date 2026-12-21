@@ -6,6 +6,10 @@ mod bitstream;
 #[expect(unsafe_code, reason = "queries video capabilities and formats")]
 pub(crate) mod capabilities;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records decodes in device tests")]
+mod decode_device_tests;
+mod decode_types;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records video coding scopes in device tests")]
 mod device_tests;
 #[cfg(test)]
@@ -30,6 +34,7 @@ mod session;
 use alloc::sync::Arc;
 
 pub use self::capabilities::{video_capabilities, video_formats};
+pub use self::decode_types::{VideoDecode, VideoDecodeCodec};
 pub use self::encode_types::{
     H264Slice, VideoCodingControl, VideoEncode, VideoEncodeCodec, VideoEncodeLimits,
     VideoRateControl, VideoRateLayer,
@@ -187,6 +192,17 @@ pub struct VideoPicture<'a> {
     pub coded_extent: vk::Extent2D,
     /// The layer of the view the picture is in.
     pub base_array_layer: u32,
+}
+
+impl VideoPicture<'_> {
+    /// The picture as Vulkan takes it.
+    pub(crate) fn raw(&self) -> vk::VideoPictureResourceInfoKHR<'static> {
+        vk::VideoPictureResourceInfoKHR::default()
+            .coded_offset(self.coded_offset)
+            .coded_extent(self.coded_extent)
+            .base_array_layer(self.base_array_layer)
+            .image_view_binding(self.view.raw())
+    }
 }
 
 /// A DPB slot a coding scope uses: an active slot with its picture, or a

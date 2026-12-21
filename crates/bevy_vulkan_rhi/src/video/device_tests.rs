@@ -29,13 +29,13 @@ const EXTENSIONS: [&core::ffi::CStr; 5] = [
     ash::khr::video_encode_h264::NAME,
 ];
 
-const RESET: VideoCodingControl<'static> = VideoCodingControl {
+pub(super) const RESET: VideoCodingControl<'static> = VideoCodingControl {
     reset: true,
     rate_control: None,
     quality_level: None,
 };
 
-fn video_device(test_name: &'static str) -> Option<TestDevice> {
+pub(super) fn video_device(test_name: &'static str) -> Option<TestDevice> {
     support_for(test_name, &EXTENSIONS, &[])?;
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoDecode],
@@ -45,14 +45,14 @@ fn video_device(test_name: &'static str) -> Option<TestDevice> {
     test_device_with(test_name, &request)
 }
 
-fn decode_profile() -> VideoProfile {
+pub(super) fn decode_profile() -> VideoProfile {
     VideoProfile::new(VideoCodec::DecodeH264 {
         profile_idc: HIGH,
         picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE,
     })
 }
 
-fn decode_fixture(test: &TestDevice) -> Fixture {
+pub(super) fn decode_fixture(test: &TestDevice) -> Fixture {
     Fixture {
         allocator: MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap(),
         timeline: QueueTimeline::new(&test.device, QueueRole::VideoDecode).unwrap(),
@@ -68,13 +68,16 @@ fn std_name(caps: &VideoCapabilities) -> &str {
 }
 
 /// The first format the device takes for `usage` with the decode profile.
-fn decode_format(test: &TestDevice, usage: vk::ImageUsageFlags) -> vk::Format {
+pub(super) fn decode_format(test: &TestDevice, usage: vk::ImageUsageFlags) -> vk::Format {
     let formats = video_formats(&test.device, &[decode_profile()], usage).unwrap();
     formats.first().expect("a format for the usage").format
 }
 
 /// A one-slot decode session at the smallest extent of at least 64 a side.
-fn session_desc(test: &TestDevice, caps: &VideoCapabilities) -> VideoSessionDesc<'static> {
+pub(super) fn session_desc(
+    test: &TestDevice,
+    caps: &VideoCapabilities,
+) -> VideoSessionDesc<'static> {
     let side = |min: u32, granularity: u32| min.max(64).next_multiple_of(granularity);
     let extent = vk::Extent2D {
         width: side(
@@ -99,7 +102,7 @@ fn session_desc(test: &TestDevice, caps: &VideoCapabilities) -> VideoSessionDesc
     }
 }
 
-fn empty_parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionParameters> {
+pub(super) fn empty_parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionParameters> {
     let sets = VideoParameterSets::H264 {
         max_sps: 1,
         max_pps: 1,
@@ -212,11 +215,11 @@ fn begins_resets_and_ends_a_decode_scope() {
     test.finish();
 }
 
-fn invalid<T>(result: Result<T, VulkanError>) -> bool {
+pub(super) fn invalid<T>(result: Result<T, VulkanError>) -> bool {
     matches!(result, Err(VulkanError::Command(CommandError::Invalid(_))))
 }
 
-fn not_active<T>(result: Result<T, VulkanError>) -> bool {
+pub(super) fn not_active<T>(result: Result<T, VulkanError>) -> bool {
     matches!(
         result,
         Err(VulkanError::Command(CommandError::NotActive(_)))

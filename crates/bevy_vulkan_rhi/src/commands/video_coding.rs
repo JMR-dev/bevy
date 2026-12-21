@@ -10,7 +10,8 @@ use ash::vk;
 use super::video_encode::{encode_session, raw_layers, raw_rate_control};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
-use crate::video::capabilities::video_fns;
+use crate::query::QueryKind;
+use crate::video::capabilities::{family_video, video_fns};
 use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::rules::{check_slots, SlotUse};
 use crate::video::{
@@ -44,15 +45,7 @@ impl CommandRecorder<'_> {
         }
         let pictures: Vec<_> = slots
             .iter()
-            .map(|slot| {
-                slot.picture.map(|picture| {
-                    vk::VideoPictureResourceInfoKHR::default()
-                        .coded_offset(picture.coded_offset)
-                        .coded_extent(picture.coded_extent)
-                        .base_array_layer(picture.base_array_layer)
-                        .image_view_binding(picture.view.raw())
-                })
-            })
+            .map(|slot| slot.picture.map(|picture| picture.raw()))
             .collect();
         let raw_slots: Vec<_> = slots
             .iter()
@@ -201,4 +194,31 @@ fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlag
         flags |= F::ENCODE_QUALITY_LEVEL;
     }
     flags
+}
+
+impl CommandRecorder<'_> {
+    /// Checks a query of `kind` may begin: video queries only in a scope
+    /// coding their profile, with no other query active, result status
+    /// queries only on families that report it, and other queries only
+    /// outside video coding.
+    pub(super) fn check_video_query(&self, kind: QueryKind) -> Result<(), VulkanError> {
+        if matches!(kind, QueryKind::ResultStatusOnly { .. })
+            && !family_video(self.device_shared(), self.family()).result_status
+        {
+            return Err(CommandError::Invalid("the queue family reports result status").into());
+        }
+        match (kind.video_profile(), &self.video_session) {
+            (Some(profile), Some(session)) if session.profile() == profile => {
+                Ok(self.queries.check_finished()?)
+            }
+            (Some(_), _) => Err(CommandError::Invalid(
+                "video queries begin in a scope coding their profile",
+            )
+            .into()),
+            (None, Some(_)) => {
+                Err(CommandError::Invalid("only video queries begin in video coding scopes").into())
+            }
+            (None, None) => Ok(()),
+        }
+    }
 }

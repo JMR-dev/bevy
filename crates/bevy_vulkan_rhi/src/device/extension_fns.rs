@@ -124,6 +124,8 @@ pub struct ExtensionFns {
     pub(crate) video_queue: Option<ash::khr::video_queue::Device>,
     /// `VK_KHR_video_encode_queue`, whose calls ash offers only raw.
     pub(crate) video_encode_queue: Option<ash::khr::video_encode_queue::Device>,
+    /// `VK_KHR_video_decode_queue`, whose call ash offers only raw.
+    pub(crate) video_decode_queue: Option<ash::khr::video_decode_queue::Device>,
     /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
     pub(crate) fragment_shading_rate: Option<ash::khr::fragment_shading_rate::Device>,
     /// `VK_NV_shading_rate_image`, whose commands ash offers only raw.
@@ -280,6 +282,8 @@ impl ExtensionFns {
                 .then(|| ash::khr::video_queue::Device::new(&instance.instance, device)),
             video_encode_queue: is_enabled(ash::khr::video_encode_queue::NAME)
                 .then(|| ash::khr::video_encode_queue::Device::new(&instance.instance, device)),
+            video_decode_queue: is_enabled(ash::khr::video_decode_queue::NAME)
+                .then(|| ash::khr::video_decode_queue::Device::new(&instance.instance, device)),
             fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)
                 .then(|| ash::khr::fragment_shading_rate::Device::new(&instance.instance, device)),
             shading_rate_image: is_enabled(ash::nv::shading_rate_image::NAME)

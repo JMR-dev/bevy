@@ -26,6 +26,18 @@ pub(crate) fn video_fns(
         .ok_or(CommandError::NeedsExtension("VK_KHR_video_queue"))
 }
 
+/// `VK_KHR_video_decode_queue`'s call, or an error naming it.
+pub(crate) fn decode_fns(
+    device: &DeviceShared,
+) -> Result<&ash::khr::video_decode_queue::DeviceFn, CommandError> {
+    device
+        .extension_fns
+        .video_decode_queue
+        .as_ref()
+        .map(ash::khr::video_decode_queue::Device::fp)
+        .ok_or(CommandError::NeedsExtension("VK_KHR_video_decode_queue"))
+}
+
 /// `VK_KHR_video_encode_queue`'s calls, or an error naming it.
 pub(crate) fn encode_fns(
     device: &DeviceShared,
@@ -207,29 +219,43 @@ pub fn video_formats(
         .collect())
 }
 
-/// The codec operations queues of `family` perform; empty for a family
-/// the device doesn't have.
-pub(crate) fn video_operations(
-    device: &DeviceShared,
-    family: u32,
-) -> vk::VideoCodecOperationFlagsKHR {
+/// What a queue family offers video coding.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FamilyVideo {
+    /// The codec operations its queues perform.
+    pub operations: vk::VideoCodecOperationFlagsKHR,
+    /// Whether its queues support result status queries.
+    pub result_status: bool,
+}
+
+/// What queues of `family` offer video coding; nothing for a family the
+/// device doesn't have.
+pub(crate) fn family_video(device: &DeviceShared, family: u32) -> FamilyVideo {
     let instance = &device.instance.instance;
     let physical = device.physical_device();
     // SAFETY: the physical device belongs to this instance.
     let count = unsafe { instance.get_physical_device_queue_family_properties2_len(physical) };
     let mut video = alloc::vec![vk::QueueFamilyVideoPropertiesKHR::default(); count];
+    let mut status = alloc::vec![vk::QueueFamilyQueryResultStatusPropertiesKHR::default(); count];
     let mut families: Vec<_> = video
         .iter_mut()
-        .map(|properties| vk::QueueFamilyProperties2::default().push_next(properties))
+        .zip(status.iter_mut())
+        .map(|(video, status)| {
+            vk::QueueFamilyProperties2::default()
+                .push_next(video)
+                .push_next(status)
+        })
         .collect();
-    // SAFETY: each entry chains only its own video properties, and the
-    // device supports the video queue extension that defines them.
+    // SAFETY: each entry chains only its own properties, and the device
+    // supports the video queue extension that defines them.
     unsafe { instance.get_physical_device_queue_family_properties2(physical, &mut families) };
     drop(families);
     let index = usize::try_from(family).unwrap_or(usize::MAX);
-    video
-        .get(index)
-        .map_or(vk::VideoCodecOperationFlagsKHR::empty(), |properties| {
-            properties.video_codec_operations
-        })
+    match (video.get(index), status.get(index)) {
+        (Some(video), Some(status)) => FamilyVideo {
+            operations: video.video_codec_operations,
+            result_status: status.query_result_status_support == vk::TRUE,
+        },
+        _ => FamilyVideo::default(),
+    }
 }

@@ -4,8 +4,8 @@ use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
 use super::rules::{
-    check_bitstream, check_profile, check_session, check_slots, check_video_buffer,
-    session_memory_usage, Bitstream, SlotUse,
+    check_bitstream, check_coded_extent, check_profile, check_session, check_slice_offsets,
+    check_slots, check_video_buffer, session_memory_usage, Bitstream, SlotUse,
 };
 use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
@@ -238,5 +238,22 @@ fn bitstreams_are_aligned_ranges_of_their_buffer() {
         range(0, 0),
     ] {
         assert!(invalid(check_bitstream(&bad)), "{bad:?}");
+    }
+}
+
+#[test]
+fn slices_start_inside_the_bitstream_range() {
+    assert!(check_slice_offsets(&[0, 100, 900], 1024).is_ok());
+    assert!(invalid(check_slice_offsets(&[], 1024)));
+    assert!(invalid(check_slice_offsets(&[0, 1024], 1024)));
+}
+
+#[test]
+fn coded_extents_are_within_the_session_range() {
+    let (min, max) = (extent(48, 16), extent(4096, 4096));
+    assert!(check_coded_extent(extent(48, 16), min, max).is_ok());
+    assert!(check_coded_extent(extent(4096, 4096), min, max).is_ok());
+    for bad in [extent(32, 256), extent(256, 8), extent(8192, 256)] {
+        assert!(invalid(check_coded_extent(bad, min, max)), "{bad:?}");
     }
 }

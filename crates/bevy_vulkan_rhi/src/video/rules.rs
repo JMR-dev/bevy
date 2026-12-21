@@ -192,3 +192,30 @@ pub(crate) fn check_bitstream(bitstream: &Bitstream) -> Result<(), CommandError>
     }
     Ok(())
 }
+
+/// Checks a picture has slices, each starting inside the `range` bytes of
+/// its bitstream.
+pub(crate) fn check_slice_offsets(offsets: &[u32], range: u64) -> Result<(), CommandError> {
+    if offsets.is_empty() || offsets.iter().any(|&offset| u64::from(offset) >= range) {
+        return Err(CommandError::Invalid(
+            "a picture has slices, each starting inside its bitstream range",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a picture's coded extent is between a session's `min` and `max`.
+pub(crate) fn check_coded_extent(
+    extent: vk::Extent2D,
+    min: vk::Extent2D,
+    max: vk::Extent2D,
+) -> Result<(), CommandError> {
+    let fits = (min.width..=max.width).contains(&extent.width)
+        && (min.height..=max.height).contains(&extent.height);
+    if !fits {
+        return Err(CommandError::Invalid(
+            "pictures are within the session's coded extents",
+        ));
+    }
+    Ok(())
+}

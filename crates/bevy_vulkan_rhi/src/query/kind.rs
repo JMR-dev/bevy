@@ -40,6 +40,11 @@ pub enum QueryKind {
         /// The values each query reports.
         flags: vk::VideoEncodeFeedbackFlagsKHR,
     },
+    /// Only whether a video coding operation succeeded: its status.
+    ResultStatusOnly {
+        /// The profile the queries are for.
+        profile: VideoProfile,
+    },
 }
 
 /// The enabled features query kinds depend on.
@@ -61,6 +66,8 @@ pub struct QueryFeatures {
     pub mesh_queries: bool,
     /// `VK_KHR_video_encode_queue` is enabled.
     pub video_encode: bool,
+    /// `VK_KHR_video_queue` is enabled.
+    pub video_queue: bool,
 }
 
 /// The pipeline statistics core Vulkan defines.
@@ -97,6 +104,7 @@ impl QueryKind {
             Self::MicromapSerializationSize => T::MICROMAP_SERIALIZATION_SIZE_EXT,
             Self::MeshPrimitivesGenerated => T::MESH_PRIMITIVES_GENERATED_EXT,
             Self::VideoEncodeFeedback { .. } => T::VIDEO_ENCODE_FEEDBACK_KHR,
+            Self::ResultStatusOnly { .. } => T::RESULT_STATUS_ONLY_KHR,
         }
     }
 
@@ -106,6 +114,7 @@ impl QueryKind {
             Self::PipelineStatistics(flags) => flags.as_raw().count_ones() as usize,
             Self::VideoEncodeFeedback { flags, .. } => flags.as_raw().count_ones() as usize,
             Self::TransformFeedbackStream => 2,
+            Self::ResultStatusOnly { .. } => 0,
             _ => 1,
         }
     }
@@ -113,7 +122,17 @@ impl QueryKind {
     /// Whether results end in a status, read with `WITH_STATUS`, in
     /// place of an availability value.
     pub fn reports_status(self) -> bool {
-        matches!(self, Self::VideoEncodeFeedback { .. })
+        self.video_profile().is_some()
+    }
+
+    /// The profile a video query is for; `None` for other kinds.
+    pub fn video_profile(self) -> Option<VideoProfile> {
+        match self {
+            Self::VideoEncodeFeedback { profile, .. } | Self::ResultStatusOnly { profile } => {
+                Some(profile)
+            }
+            _ => None,
+        }
     }
 
     /// The pipeline statistics flags, empty for other kinds.
@@ -138,6 +157,7 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
         }
         QueryKind::MeshPrimitivesGenerated => require(features.mesh_queries, "meshShaderQueries"),
         QueryKind::VideoEncodeFeedback { flags, .. } => check_feedback(flags, features),
+        QueryKind::ResultStatusOnly { .. } => require(features.video_queue, "VK_KHR_video_queue"),
         _ => require(features.acceleration_structure, "accelerationStructure"),
     }
 }

@@ -6,10 +6,13 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::capabilities::{video_capabilities, video_fns, video_formats, video_operations};
+use super::capabilities::{family_video, video_capabilities, video_fns, video_formats};
 use super::profile::{codec_infos, profile_infos};
-use super::rules::{check_session, session_memory_usage};
+use super::rules::{
+    check_bitstream, check_coded_extent, check_session, session_memory_usage, Bitstream,
+};
 use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
+use crate::buffer::Buffer;
 use crate::commands::{CommandError, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -106,6 +109,28 @@ impl VideoSession {
         &self.capabilities
     }
 
+    /// Checks `range` bytes of `buffer` from `offset` make a bitstream the
+    /// profile's alignments allow.
+    pub(crate) fn check_bitstream(
+        &self,
+        buffer: &Buffer,
+        offset: u64,
+        range: u64,
+    ) -> Result<(), CommandError> {
+        check_bitstream(&Bitstream {
+            offset,
+            range,
+            buffer_size: buffer.size(),
+            offset_alignment: self.capabilities.min_bitstream_buffer_offset_alignment,
+            size_alignment: self.capabilities.min_bitstream_buffer_size_alignment,
+        })
+    }
+
+    /// Checks a picture's coded extent is one the session codes.
+    pub(crate) fn check_coded_extent(&self, extent: vk::Extent2D) -> Result<(), CommandError> {
+        check_coded_extent(extent, self.min_coded_extent, self.max_coded_extent)
+    }
+
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
     }
@@ -134,7 +159,10 @@ fn check_family(
     family: u32,
     profile: &VideoProfile,
 ) -> Result<(), CommandError> {
-    if video_operations(device, family).contains(profile.codec.operation()) {
+    if family_video(device, family)
+        .operations
+        .contains(profile.codec.operation())
+    {
         Ok(())
     } else {
         Err(CommandError::Invalid(
