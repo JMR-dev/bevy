@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::object::{check_flags, take_one};
+use super::object::{check_flags, take_one, PipelineTraits};
 use super::stage::{RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, ShaderStage};
 use crate::descriptor::PipelineLayout;
@@ -77,7 +77,7 @@ impl Pipeline {
             device,
             result,
             "vkCreateComputePipelines",
-            (vk::PipelineBindPoint::COMPUTE, Vec::new(), flags.all),
+            PipelineTraits::compute(flags.all),
             desc.layout,
         )?;
         // SAFETY: the pipeline was just made on this device.

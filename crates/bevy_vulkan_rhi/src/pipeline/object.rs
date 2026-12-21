@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::stage::split_flags;
-use super::PipelineError;
+use super::{PipelineError, PipelineLibrary};
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -20,6 +20,8 @@ pub struct Pipeline {
     /// compute pipelines.
     dynamic_states: Vec<vk::DynamicState>,
     flags: vk::PipelineCreateFlags2KHR,
+    /// The libraries it was linked from, kept alive with it.
+    libraries: Vec<Arc<PipelineLibrary>>,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -45,6 +47,11 @@ impl Pipeline {
         self.flags
     }
 
+    /// The libraries it was linked from; empty unless it was linked.
+    pub fn libraries(&self) -> &[Arc<PipelineLibrary>] {
+        &self.libraries
+    }
+
     /// The layout it was made with.
     pub fn layout(&self) -> &Arc<PipelineLayout> {
         &self.layout
@@ -56,6 +63,40 @@ impl Drop for Pipeline {
         // SAFETY: the last `Arc` is gone, and command lists retain the
         // pipelines they bind until the GPU is done with them.
         unsafe { self.device.raw().destroy_pipeline(self.raw, None) };
+    }
+}
+
+/// What a new pipeline is, beyond its handle and layout.
+pub(super) struct PipelineTraits {
+    pub bind_point: vk::PipelineBindPoint,
+    pub dynamic_states: Vec<vk::DynamicState>,
+    pub flags: vk::PipelineCreateFlags2KHR,
+    pub libraries: Vec<Arc<PipelineLibrary>>,
+}
+
+impl PipelineTraits {
+    /// A compute pipeline made with `flags`.
+    pub fn compute(flags: vk::PipelineCreateFlags2KHR) -> Self {
+        Self {
+            bind_point: vk::PipelineBindPoint::COMPUTE,
+            dynamic_states: Vec::new(),
+            flags,
+            libraries: Vec::new(),
+        }
+    }
+
+    /// A graphics pipeline or library made with `flags`, leaving
+    /// `dynamic_states` to recording.
+    pub fn graphics(
+        dynamic_states: Vec<vk::DynamicState>,
+        flags: vk::PipelineCreateFlags2KHR,
+    ) -> Self {
+        Self {
+            bind_point: vk::PipelineBindPoint::GRAPHICS,
+            dynamic_states,
+            flags,
+            libraries: Vec::new(),
+        }
     }
 }
 
@@ -122,11 +163,7 @@ pub(super) fn take_one(
     device: &Arc<DeviceShared>,
     result: Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
     call: &'static str,
-    (bind_point, dynamic_states, flags): (
-        vk::PipelineBindPoint,
-        Vec<vk::DynamicState>,
-        vk::PipelineCreateFlags2KHR,
-    ),
+    traits: PipelineTraits,
     layout: &Arc<PipelineLayout>,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let raw = match result {
@@ -145,11 +182,18 @@ pub(super) fn take_one(
     let raw = raw
         .filter(|p| *p != vk::Pipeline::null())
         .ok_or(PipelineError::Invalid("the driver returned no pipeline"))?;
+    let PipelineTraits {
+        bind_point,
+        dynamic_states,
+        flags,
+        libraries,
+    } = traits;
     Ok(Arc::new(Pipeline {
         raw,
         bind_point,
         dynamic_states,
         flags,
+        libraries,
         layout: layout.clone(),
         device: device.clone(),
     }))

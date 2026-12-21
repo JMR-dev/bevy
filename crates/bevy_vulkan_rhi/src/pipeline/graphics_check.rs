@@ -59,12 +59,24 @@ impl GraphicsLimits {
     }
 }
 
-/// Checks `state` against Vulkan's rules and `limits`.
+/// Checks `state` for a complete pipeline.
+#[cfg(test)]
 pub fn check_state(
     state: &GraphicsState<'_>,
     limits: &GraphicsLimits,
 ) -> Result<(), PipelineError> {
-    check_stages(state)?;
+    check_part_state(state, limits, super::library_parts::ALL_PARTS)
+}
+
+/// Checks `state` against Vulkan's rules and `limits`, for a pipeline
+/// holding library `parts`: only parts with pre-rasterization shaders need
+/// a vertex stage.
+pub fn check_part_state(
+    state: &GraphicsState<'_>,
+    limits: &GraphicsLimits,
+    parts: vk::GraphicsPipelineLibraryFlagsEXT,
+) -> Result<(), PipelineError> {
+    check_stages(state, parts)?;
     check_vertex_input(&state.vertex_input, limits)?;
     check_multisample(state)?;
     check_targets(state, limits)?;
@@ -77,7 +89,10 @@ pub fn check_state(
     check_features(state, limits)
 }
 
-fn check_stages(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
+fn check_stages(
+    state: &GraphicsState<'_>,
+    parts: vk::GraphicsPipelineLibraryFlagsEXT,
+) -> Result<(), PipelineError> {
     let allowed = vk::ShaderStageFlags::VERTEX
         | vk::ShaderStageFlags::GEOMETRY
         | vk::ShaderStageFlags::FRAGMENT;
@@ -93,7 +108,9 @@ fn check_stages(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
         }
         seen |= stage.stage;
     }
-    if !seen.contains(vk::ShaderStageFlags::VERTEX) {
+    let pre_rasterization =
+        parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::PRE_RASTERIZATION_SHADERS);
+    if pre_rasterization && !seen.contains(vk::ShaderStageFlags::VERTEX) {
         return Err(PipelineError::Invalid(
             "a graphics pipeline needs a vertex stage",
         ));

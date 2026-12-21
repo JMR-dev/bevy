@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::graphics_check::{check_state, GraphicsLimits};
+use super::graphics_check::{check_part_state, check_state, GraphicsLimits};
 use super::{
     Blend, BlendComponent, ColorTarget, DepthBias, GraphicsState, PipelineError, ShaderStage,
     Targets,
@@ -315,5 +315,22 @@ fn attachment_formats_match_their_aspects() {
             what: "maxColorAttachments",
             ..
         }
+    ));
+}
+
+#[test]
+fn libraries_without_pre_rasterization_need_no_vertex_stage() {
+    use vk::GraphicsPipelineLibraryFlagsEXT as P;
+    let fragment = [ShaderStage::inline(FRAGMENT, &[])];
+    let state = GraphicsState::new(&fragment, targets());
+    let parts = P::FRAGMENT_SHADER | P::FRAGMENT_OUTPUT_INTERFACE;
+    assert_eq!(check_part_state(&state, &limits(), parts), Ok(()));
+    assert!(matches!(
+        check_part_state(&state, &limits(), P::PRE_RASTERIZATION_SHADERS),
+        Err(PipelineError::Invalid(_))
+    ));
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Invalid(_)
     ));
 }

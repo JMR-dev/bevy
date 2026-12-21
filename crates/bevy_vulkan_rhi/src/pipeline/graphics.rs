@@ -5,13 +5,16 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::graphics_check::{check_state, GraphicsLimits};
-use super::object::{check_flags, take_one};
+use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+
+use super::graphics_check::{check_part_state, GraphicsLimits};
+use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
+use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
 use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
-    PipelineCache, Rasterization,
+    PipelineCache, Rasterization, ShaderStage,
 };
 use crate::error::VulkanError;
 
@@ -25,7 +28,7 @@ struct Arrays {
 }
 
 impl Arrays {
-    fn new(state: &GraphicsState<'_>) -> Self {
+    fn new(state: &GraphicsState<'_>, parts: Parts) -> Self {
         // Fixed-count viewports and scissors are always dynamic, unless the
         // state makes their counts dynamic too.
         let mut dynamic_states = if counted_viewports(state) {
@@ -48,10 +51,46 @@ impl Arrays {
                 .map(|target| target.format)
                 .collect(),
             blends: state.targets.colors.iter().map(blend_attachment).collect(),
-            dynamic_states,
+            dynamic_states: keep_dynamic_states(&dynamic_states, parts),
             // Truncation splits the mask into its two 32-bit words.
             sample_mask: [mask as u32, (mask >> 32) as u32],
             sample_mask_words: samples.div_ceil(32).max(1) as usize,
+        }
+    }
+}
+
+/// The create infos that chain nothing, built from the state and arrays.
+struct FixedStates<'a> {
+    vertex_input: vk::PipelineVertexInputStateCreateInfo<'a>,
+    input_assembly: vk::PipelineInputAssemblyStateCreateInfo<'a>,
+    rasterization: vk::PipelineRasterizationStateCreateInfo<'a>,
+    multisample: vk::PipelineMultisampleStateCreateInfo<'a>,
+    depth_stencil: vk::PipelineDepthStencilStateCreateInfo<'a>,
+    color_blend: vk::PipelineColorBlendStateCreateInfo<'a>,
+    dynamic: vk::PipelineDynamicStateCreateInfo<'a>,
+}
+
+impl<'a> FixedStates<'a> {
+    fn new(state: &'a GraphicsState<'a>, arrays: &'a Arrays) -> Self {
+        Self {
+            vertex_input: vk::PipelineVertexInputStateCreateInfo::default()
+                .vertex_binding_descriptions(state.vertex_input.bindings)
+                .vertex_attribute_descriptions(state.vertex_input.attributes),
+            input_assembly: vk::PipelineInputAssemblyStateCreateInfo::default()
+                .topology(state.primitive.topology)
+                .primitive_restart_enable(state.primitive.restart),
+            rasterization: rasterization(&state.rasterization),
+            multisample: multisample(
+                &state.multisample,
+                &arrays.sample_mask[..arrays.sample_mask_words],
+            ),
+            depth_stencil: depth_stencil(&state.depth_stencil),
+            color_blend: vk::PipelineColorBlendStateCreateInfo::default()
+                .logic_op_enable(state.targets.logic_op.is_some())
+                .logic_op(state.targets.logic_op.unwrap_or(vk::LogicOp::COPY))
+                .attachments(&arrays.blends),
+            dynamic: vk::PipelineDynamicStateCreateInfo::default()
+                .dynamic_states(&arrays.dynamic_states),
         }
     }
 }
@@ -60,81 +99,100 @@ impl Pipeline {
     /// A graphics pipeline for dynamic rendering into `desc`'s targets.
     /// The state is checked against the device's features and limits first.
     pub fn graphics(desc: &GraphicsPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        let device = desc.layout.device();
-        let state = &desc.state;
-        check_state(state, &GraphicsLimits::of(device))?;
-        let mut flags = check_flags(device, desc.layout, desc.flags)?;
-        let mut raw_stages = RawStages::new(state.stages, &StageSupport::of(device, flags.all))?;
-        let stage_infos = raw_stages.infos();
-        let arrays = Arrays::new(state);
-        let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(state.vertex_input.bindings)
-            .vertex_attribute_descriptions(state.vertex_input.attributes);
-        let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(state.primitive.topology)
-            .primitive_restart_enable(state.primitive.restart);
-        let mut extras = ViewportExtraInfos::new(&state.viewport_extras);
-        let viewport = viewport_state(
-            state,
-            (extras.w_scaling.as_mut(), extras.exclusive.as_mut()),
-        );
-        let rasterization = rasterization(&state.rasterization);
-        let multisample = multisample(
-            &state.multisample,
-            &arrays.sample_mask[..arrays.sample_mask_words],
-        );
-        let depth_stencil = depth_stencil(&state.depth_stencil);
-        let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-            .logic_op_enable(state.targets.logic_op.is_some())
-            .logic_op(state.targets.logic_op.unwrap_or(vk::LogicOp::COPY))
-            .attachments(&arrays.blends);
-        let dynamic =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&arrays.dynamic_states);
-        let mut rendering = vk::PipelineRenderingCreateInfo::default()
-            .view_mask(state.targets.view_mask)
-            .color_attachment_formats(&arrays.color_formats)
-            .depth_attachment_format(state.targets.depth_format)
-            .stencil_attachment_format(state.targets.stencil_format);
-        let mut info = vk::GraphicsPipelineCreateInfo::default()
-            .flags(flags.legacy)
-            .stages(&stage_infos)
-            .vertex_input_state(&vertex_input)
-            .input_assembly_state(&input_assembly)
-            .viewport_state(&viewport)
-            .rasterization_state(&rasterization)
-            .multisample_state(&multisample)
-            .depth_stencil_state(&depth_stencil)
-            .color_blend_state(&color_blend)
-            .dynamic_state(&dynamic)
-            .layout(desc.layout.raw())
-            .push_next(&mut rendering);
-        if let Some(extended) = flags.extended.as_mut() {
-            info = info.push_next(extended);
-        }
-        if let Some(discard) = extras.discard.as_mut() {
-            info = info.push_next(discard);
-        }
-        let cache = desc
-            .cache
-            .map_or(vk::PipelineCache::null(), PipelineCache::raw);
-        // SAFETY: the state was checked against the device's features and
-        // limits; the infos and what they point to outlive the call.
-        let result = unsafe { device.raw().create_graphics_pipelines(cache, &[info], None) };
-        let pipeline = take_one(
-            device,
-            result,
-            "vkCreateGraphicsPipelines",
-            (
-                vk::PipelineBindPoint::GRAPHICS,
-                arrays.dynamic_states.clone(),
-                flags.all,
-            ),
-            desc.layout,
-        )?;
-        // SAFETY: the pipeline was just made on this device.
-        unsafe { device.set_object_name(pipeline.raw(), desc.name) }?;
-        Ok(pipeline)
+        create_graphics(desc, None)
     }
+}
+
+/// A graphics pipeline, or with `library` a pipeline library holding those
+/// parts of `desc`: only their stages and dynamic states are passed on.
+pub(super) fn create_graphics(
+    desc: &GraphicsPipelineDesc<'_>,
+    library: Option<Parts>,
+) -> Result<Arc<Pipeline>, VulkanError> {
+    let device = desc.layout.device();
+    let state = &desc.state;
+    let parts = library.unwrap_or(ALL_PARTS);
+    let mut flags = check_graphics(desc, library)?;
+    let stages = stages_in(state.stages, parts);
+    let mut raw_stages = RawStages::new(&stages, &StageSupport::of(device, flags.all))?;
+    let stage_infos = raw_stages.infos();
+    let arrays = Arrays::new(state, parts);
+    let fixed = FixedStates::new(state, &arrays);
+    let mut extras = ViewportExtraInfos::new(&state.viewport_extras);
+    let viewport = viewport_state(
+        state,
+        (extras.w_scaling.as_mut(), extras.exclusive.as_mut()),
+    );
+    let mut rendering = vk::PipelineRenderingCreateInfo::default()
+        .view_mask(state.targets.view_mask)
+        .color_attachment_formats(&arrays.color_formats)
+        .depth_attachment_format(state.targets.depth_format)
+        .stencil_attachment_format(state.targets.stencil_format);
+    let mut library_info =
+        library.map(|parts| vk::GraphicsPipelineLibraryCreateInfoEXT::default().flags(parts));
+    let mut info = vk::GraphicsPipelineCreateInfo::default()
+        .flags(flags.legacy)
+        .stages(&stage_infos)
+        .vertex_input_state(&fixed.vertex_input)
+        .input_assembly_state(&fixed.input_assembly)
+        .viewport_state(&viewport)
+        .rasterization_state(&fixed.rasterization)
+        .multisample_state(&fixed.multisample)
+        .depth_stencil_state(&fixed.depth_stencil)
+        .color_blend_state(&fixed.color_blend)
+        .dynamic_state(&fixed.dynamic)
+        .layout(desc.layout.raw())
+        .push_next(&mut rendering);
+    if let Some(extended) = flags.extended.as_mut() {
+        info = info.push_next(extended);
+    }
+    if let Some(discard) = extras.discard.as_mut() {
+        info = info.push_next(discard);
+    }
+    if let Some(library_info) = library_info.as_mut() {
+        info = info.push_next(library_info);
+    }
+    let cache = desc
+        .cache
+        .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+    // SAFETY: the state was checked against the device's features and
+    // limits; the infos and what they point to outlive the call.
+    let result = unsafe { device.raw().create_graphics_pipelines(cache, &[info], None) };
+    let traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    let pipeline = take_one(
+        device,
+        result,
+        "vkCreateGraphicsPipelines",
+        traits,
+        desc.layout,
+    )?;
+    // SAFETY: the pipeline was just made on this device.
+    unsafe { device.set_object_name(pipeline.raw(), desc.name) }?;
+    Ok(pipeline)
+}
+
+/// Checks `desc` for a pipeline or `library`, and its flags with the
+/// library flag added for a library.
+fn check_graphics(
+    desc: &GraphicsPipelineDesc<'_>,
+    library: Option<Parts>,
+) -> Result<CheckedFlags, VulkanError> {
+    let device = desc.layout.device();
+    let parts = library.unwrap_or(ALL_PARTS);
+    check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
+    let library_flag = library.map_or(vk::PipelineCreateFlags2KHR::empty(), |_| {
+        vk::PipelineCreateFlags2KHR::LIBRARY
+    });
+    Ok(check_flags(device, desc.layout, desc.flags | library_flag)?)
+}
+
+/// The stages that belong to `parts`.
+fn stages_in<'a>(stages: &[ShaderStage<'a>], parts: Parts) -> Vec<ShaderStage<'a>> {
+    stages
+        .iter()
+        .copied()
+        .filter(|stage| parts.intersects(stage_parts(stage.stage)))
+        .collect()
 }
 
 /// The viewport state, with W scaling and exclusive scissors chained.

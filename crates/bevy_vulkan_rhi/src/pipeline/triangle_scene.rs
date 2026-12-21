@@ -122,6 +122,17 @@ impl TriangleScene {
         test: &TestDevice,
         adjust: impl FnOnce(&mut GraphicsState<'_>),
     ) -> Result<Arc<Pipeline>, VulkanError> {
+        self.with_desc(test, adjust, Pipeline::graphics)
+    }
+
+    /// What `build` makes from the triangle's pipeline description, with
+    /// `adjust` applied to its default state.
+    pub fn with_desc<T>(
+        &self,
+        test: &TestDevice,
+        adjust: impl FnOnce(&mut GraphicsState<'_>),
+        build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
+    ) -> Result<T, VulkanError> {
         let vertex =
             ShaderModule::new(&test.device, "triangle.vert", &spirv_words(VERTEX).unwrap())?;
         let fragment = ShaderModule::new(
@@ -142,7 +153,7 @@ impl TriangleScene {
         state.vertex_input.bindings = &BINDINGS;
         state.vertex_input.attributes = &ATTRIBUTES;
         adjust(&mut state);
-        Pipeline::graphics(&GraphicsPipelineDesc::new("triangle", &self.layout, state))
+        build(&GraphicsPipelineDesc::new("triangle", &self.layout, state))
     }
 
     /// Moves the fresh target into a layout for drawing and begins

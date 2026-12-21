@@ -43,6 +43,13 @@ mod identifier;
 mod introspection_device_tests;
 #[cfg(test)]
 mod introspection_tests;
+#[expect(unsafe_code, reason = "links graphics pipeline libraries")]
+mod library;
+mod library_parts;
+#[cfg(test)]
+mod library_parts_tests;
+#[cfg(test)]
+mod library_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
@@ -70,6 +77,8 @@ pub use self::graphics_desc::{
     GraphicsState, Multisample, Primitive, Rasterization, Targets, VertexInput,
 };
 pub use self::identifier::ShaderModuleIdentifier;
+pub use self::library::{LinkDesc, PipelineLibrary};
+pub use self::library_parts::ALL_PARTS;
 pub use self::object::Pipeline;
 pub use self::shader::ShaderModule;
 pub use self::stage::{
