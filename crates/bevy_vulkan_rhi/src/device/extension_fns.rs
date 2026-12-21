@@ -15,6 +15,8 @@ pub struct ExtensionFns {
     pub(crate) map_memory2: Option<ash::khr::map_memory2::Device>,
     /// `VK_EXT_host_image_copy`, for copies between host memory and images.
     pub(crate) host_image_copy: Option<ash::ext::host_image_copy::Device>,
+    /// `VK_KHR_maintenance5`, for sized index buffers and area granularity.
+    pub(crate) maintenance5: Option<ash::khr::maintenance5::Device>,
 }
 
 impl ExtensionFns {
@@ -35,6 +37,8 @@ impl ExtensionFns {
                 .then(|| ash::khr::map_memory2::Device::new(&instance.instance, device)),
             host_image_copy: is_enabled(ash::ext::host_image_copy::NAME)
                 .then(|| ash::ext::host_image_copy::Device::new(&instance.instance, device)),
+            maintenance5: is_enabled(ash::khr::maintenance5::NAME)
+                .then(|| ash::khr::maintenance5::Device::new(&instance.instance, device)),
         }
     }
 }

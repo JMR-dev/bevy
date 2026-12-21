@@ -1,0 +1,138 @@
+//! Device tests for index buffer binding and rendering-area granularity.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{rendering_area_granularity, CommandError, CommandPool, IndexType, QueueTimeline};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{test_device, test_device_offering, TestDevice};
+
+fn indices(test: &TestDevice, usage: vk::BufferUsageFlags) -> (Arc<MemoryAllocator>, Arc<Buffer>) {
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let desc = BufferDesc {
+        name: "indices",
+        size: 256,
+        usage,
+        memory: MemoryUsage::DeviceLocal,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    let buffer = Buffer::new(&allocator, &desc).unwrap();
+    (allocator, buffer)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn binds_index_buffers_with_sizes_through_maintenance5() {
+    const TEST: &str = "binds_index_buffers_with_sizes_through_maintenance5";
+    let mut request = DeviceRequest {
+        extensions: vec![ash::khr::maintenance5::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMaintenance5FeaturesKHR| f.maintenance5(true));
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let (allocator, buffer) = indices(&test, vk::BufferUsageFlags::INDEX_BUFFER);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "indices").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    recorder
+        .bind_index_buffer(&buffer, 64, Some(128), IndexType::U32)
+        .unwrap();
+    recorder
+        .bind_index_buffer(&buffer, 2, None, IndexType::U16)
+        .unwrap();
+    let past_end = recorder.bind_index_buffer(&buffer, 128, Some(256), IndexType::U32);
+    assert!(matches!(
+        past_end,
+        Err(VulkanError::Command(CommandError::OutOfRange { .. }))
+    ));
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores; the list only binds state.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline
+        .wait(submission, core::time::Duration::from_secs(10))
+        .unwrap());
+
+    let formats = [vk::Format::R8G8B8A8_UNORM];
+    let info = vk::RenderingAreaInfoKHR::default().color_attachment_formats(&formats);
+    let granularity = rendering_area_granularity(&test.device, &info).unwrap();
+    assert!(
+        granularity.width >= 1 && granularity.height >= 1,
+        "{granularity:?}"
+    );
+    timeline.maintain(usize::MAX);
+    drop((buffer, pool, timeline, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn checks_index_buffer_bindings() {
+    let Some(test) = test_device("checks_index_buffer_bindings") else {
+        return;
+    };
+    let (allocator, buffer) = indices(&test, vk::BufferUsageFlags::INDEX_BUFFER);
+    let (_, vertex_only) = indices(&test, vk::BufferUsageFlags::VERTEX_BUFFER);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "checks").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let cases = [
+        (
+            recorder.bind_index_buffer(&buffer, 0, Some(64), IndexType::U32),
+            "a size needs maintenance5",
+        ),
+        (
+            recorder.bind_index_buffer(&buffer, 2, None, IndexType::U32),
+            "offset not a multiple of 4",
+        ),
+        (
+            recorder.bind_index_buffer(&vertex_only, 0, None, IndexType::U16),
+            "missing INDEX_BUFFER",
+        ),
+    ];
+    assert!(
+        matches!(
+            cases[0].0,
+            Err(VulkanError::Command(CommandError::NeedsExtension(
+                "VK_KHR_maintenance5"
+            )))
+        ),
+        "{}",
+        cases[0].1
+    );
+    assert!(
+        matches!(
+            cases[1].0,
+            Err(VulkanError::Command(CommandError::Misaligned(_)))
+        ),
+        "{}",
+        cases[1].1
+    );
+    assert!(
+        matches!(
+            cases[2].0,
+            Err(VulkanError::Command(CommandError::MissingUsage(
+                "INDEX_BUFFER"
+            )))
+        ),
+        "{}",
+        cases[2].1
+    );
+    recorder
+        .bind_index_buffer(&buffer, 4, None, IndexType::U32)
+        .unwrap();
+    let info = vk::RenderingAreaInfoKHR::default();
+    assert_eq!(rendering_area_granularity(&test.device, &info), None);
+    drop(recorder.finish().unwrap());
+    drop((buffer, vertex_only, pool, timeline, allocator));
+    test.finish();
+}

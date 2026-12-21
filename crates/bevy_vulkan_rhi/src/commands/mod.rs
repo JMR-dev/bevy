@@ -15,6 +15,9 @@ mod image_commands;
 mod image_transfer;
 #[cfg(test)]
 mod image_transfer_tests;
+mod index;
+#[cfg(test)]
+mod index_tests;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
@@ -31,6 +34,7 @@ mod tests;
 mod timeline;
 
 pub use self::event::{Event, EventDependency};
+pub use self::index::{rendering_area_granularity, IndexType};
 pub use self::ownership::QueueTransfer;
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
@@ -67,6 +71,9 @@ pub enum CommandError {
         /// The missing feature.
         feature: &'static str,
     },
+    /// The call needs a device extension, and its feature, that isn't enabled.
+    #[error("this needs {0} enabled")]
+    NeedsExtension(&'static str),
     /// A release or acquire was recorded on the wrong queue family.
     #[error("releases record on the source family and acquires on the destination")]
     WrongQueueFamily,

@@ -329,7 +329,7 @@ pub(super) fn require_usage(
     }
 }
 
-fn check_range(buffer: &Buffer, offset: u64, size: u64) -> Result<(), VulkanError> {
+pub(super) fn check_range(buffer: &Buffer, offset: u64, size: u64) -> Result<(), VulkanError> {
     let buffer_size = buffer.size();
     if offset
         .checked_add(size)
