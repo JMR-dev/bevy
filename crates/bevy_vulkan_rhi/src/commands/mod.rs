@@ -6,6 +6,9 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod event;
+#[cfg(test)]
+mod event_tests;
 #[cfg(test)]
 pub(crate) mod gate;
 mod image_commands;
@@ -21,6 +24,7 @@ mod recorder;
 mod tests;
 mod timeline;
 
+pub use self::event::{Event, EventDependency};
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::timeline::{QueueTimeline, Submission};
@@ -55,6 +59,9 @@ pub enum CommandError {
         /// The missing feature.
         feature: &'static str,
     },
+    /// The host can't read or change a device-only event.
+    #[error("device-only events can't be used from the host")]
+    DeviceOnlyEvent,
     /// A label was ended with none open.
     #[error("no debug label is open")]
     NoOpenLabel,

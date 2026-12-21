@@ -1,0 +1,96 @@
+//! Device tests for events.
+
+use alloc::sync::Arc;
+use core::time::Duration;
+
+use ash::vk;
+
+use super::{CommandError, CommandPool, Event, EventDependency, QueueTimeline};
+use crate::barrier::Access;
+use crate::buffer::{Buffer, BufferDesc};
+use crate::error::VulkanError;
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::queue_selection::QueueRole;
+use crate::test_support::test_device;
+
+fn buffer(allocator: &Arc<MemoryAllocator>, name: &str, memory: MemoryUsage) -> Arc<Buffer> {
+    let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
+    let desc = BufferDesc {
+        name,
+        size: 64,
+        usage,
+        memory,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(allocator, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn orders_work_split_by_an_event() {
+    let Some(test) = test_device("orders_work_split_by_an_event") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let source = buffer(&allocator, "source", MemoryUsage::DeviceLocal);
+    let readback = buffer(&allocator, "readback", MemoryUsage::Readback);
+    let event = Event::new(&test.device, "split", false).unwrap();
+    let dependency =
+        EventDependency::memory(&[Access::TransferWrite], &[Access::TransferRead]).unwrap();
+    let mut pool = CommandPool::new(&timeline, "events").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the event orders the fill before the copy; the final barrier
+    // orders the copy before the host read.
+    unsafe {
+        recorder.fill_buffer(&source, 0, 64, 0x0403_0201).unwrap();
+        recorder.set_event(&event, &dependency);
+        recorder.wait_event(&event, &dependency);
+        let copy = vk::BufferCopy {
+            src_offset: 0,
+            dst_offset: 0,
+            size: 64,
+        };
+        recorder.copy_buffer(&source, &readback, &[copy]).unwrap();
+    }
+    recorder
+        .buffer_barrier(&readback, &[Access::TransferWrite], &[Access::HostRead])
+        .unwrap();
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    assert!(event.is_set().unwrap());
+    event.reset().unwrap();
+    assert!(!event.is_set().unwrap());
+    event.set().unwrap();
+    assert!(event.is_set().unwrap());
+    let mut bytes = [0_u8; 64];
+    readback.map().unwrap().read(0, &mut bytes).unwrap();
+    assert!(
+        bytes.chunks(4).all(|word| word == [1, 2, 3, 4]),
+        "{bytes:?}"
+    );
+    timeline.maintain(usize::MAX);
+    drop((event, source, readback, pool, timeline, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn device_only_events_refuse_host_access() {
+    let Some(test) = test_device("device_only_events_refuse_host_access") else {
+        return;
+    };
+    let event = Event::new(&test.device, "device only", true).unwrap();
+    for result in [event.is_set().map(|_| ()), event.set(), event.reset()] {
+        assert!(matches!(
+            result,
+            Err(VulkanError::Command(CommandError::DeviceOnlyEvent))
+        ));
+    }
+    assert!(EventDependency::memory(&[Access::TransferWrite, Access::TransferRead], &[]).is_err());
+    drop(event);
+    test.finish();
+}
