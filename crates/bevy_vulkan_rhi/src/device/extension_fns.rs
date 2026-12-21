@@ -111,6 +111,9 @@ pub struct ExtensionFns {
     pub(crate) binary_import: Option<ash::nvx::binary_import::Device>,
     /// `VK_NV_device_generated_commands`, whose calls ash offers only raw.
     pub(crate) device_generated_commands: Option<ash::nv::device_generated_commands::Device>,
+    /// `VK_NV_device_generated_commands_compute`.
+    pub(crate) device_generated_commands_compute:
+        Option<ash::nv::device_generated_commands_compute::Device>,
     /// `VK_NV_memory_decompression`.
     pub(crate) memory_decompression: Option<ash::nv::memory_decompression::Device>,
     /// `VK_NV_copy_memory_indirect`.
@@ -255,6 +258,12 @@ impl ExtensionFns {
             device_generated_commands: is_enabled(ash::nv::device_generated_commands::NAME).then(
                 || ash::nv::device_generated_commands::Device::new(&instance.instance, device),
             ),
+            device_generated_commands_compute: is_enabled(
+                ash::nv::device_generated_commands_compute::NAME,
+            )
+            .then(|| {
+                ash::nv::device_generated_commands_compute::Device::new(&instance.instance, device)
+            }),
             memory_decompression: is_enabled(ash::nv::memory_decompression::NAME)
                 .then(|| ash::nv::memory_decompression::Device::new(&instance.instance, device)),
             copy_memory_indirect: is_enabled(ash::nv::copy_memory_indirect::NAME)

@@ -137,6 +137,15 @@ fn check_pipeline(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> 
     let wrong_bind_point = commands
         .pipeline
         .is_some_and(|pipeline| pipeline.bind_point() != layout.bind_point());
+    let missing_metadata = commands.pipeline.is_some_and(|pipeline| {
+        pipeline.bind_point() == vk::PipelineBindPoint::COMPUTE
+            && pipeline.indirect_metadata().is_none()
+    });
+    if missing_metadata {
+        return Err(CommandError::Invalid(
+            "generated dispatches need a pipeline made with metadata",
+        ));
+    }
     if wrong_bind_point {
         return Err(CommandError::Invalid(
             "the pipeline's bind point is the layout's",

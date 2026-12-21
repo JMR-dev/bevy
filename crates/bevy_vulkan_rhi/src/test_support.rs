@@ -208,6 +208,16 @@ pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
     println!("SKIP: {test_name}: {reason}");
 }
 
+/// Prints a skip line and returns `true` when GPU-assisted validation is
+/// on, for tests whose work the layer can't instrument; `reason` says why.
+pub(crate) fn skip_under_gpu_assisted(test_name: &str, reason: &str) -> bool {
+    let on = extras_from_env().gpu_assisted;
+    if on {
+        skip(test_name, &format_args!("GPU-assisted validation {reason}"));
+    }
+    on
+}
+
 fn extras_from_env() -> ValidationExtras {
     let value = std::env::var(VALIDATION_EXTRA_ENV).unwrap_or_default();
     ValidationExtras::parse(&value).unwrap_or_else(|error| panic!("{error}"))

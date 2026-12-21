@@ -83,6 +83,7 @@ mod ownership;
 #[cfg(test)]
 mod ownership_tests;
 mod pipeline_commands;
+mod pipeline_metadata;
 mod pool;
 mod push_descriptors;
 mod query_commands;

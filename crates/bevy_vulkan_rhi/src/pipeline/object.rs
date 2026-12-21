@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::stage::split_flags;
 use super::{PipelineError, PipelineLibrary};
+use crate::buffer::Buffer;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -28,6 +29,9 @@ pub struct Pipeline {
     group_count: u32,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
+    /// The buffer generated compute commands bind it through, if it
+    /// was made for them; kept alive with it.
+    indirect_metadata: Option<Arc<Buffer>>,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -80,6 +84,12 @@ impl Pipeline {
         self.stages
     }
 
+    /// The buffer generated compute commands bind it through; `None`
+    /// unless it was made for them.
+    pub fn indirect_metadata(&self) -> Option<&Arc<Buffer>> {
+        self.indirect_metadata.as_ref()
+    }
+
     /// The device it belongs to.
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
@@ -103,6 +113,7 @@ pub(super) struct PipelineTraits {
     pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
     pub stages: vk::ShaderStageFlags,
+    pub indirect_metadata: Option<Arc<Buffer>>,
 }
 
 impl PipelineTraits {
@@ -116,6 +127,7 @@ impl PipelineTraits {
             linked: Vec::new(),
             group_count: 0,
             stages: vk::ShaderStageFlags::empty(),
+            indirect_metadata: None,
         }
     }
 
@@ -133,6 +145,7 @@ impl PipelineTraits {
             linked: Vec::new(),
             group_count,
             stages: vk::ShaderStageFlags::empty(),
+            indirect_metadata: None,
         }
     }
 
@@ -150,6 +163,15 @@ impl PipelineTraits {
             linked: Vec::new(),
             group_count: 0,
             stages: vk::ShaderStageFlags::empty(),
+            indirect_metadata: None,
+        }
+    }
+
+    /// The same, keeping `metadata` alive with the pipeline.
+    pub fn with_metadata(self, metadata: Option<Arc<Buffer>>) -> Self {
+        Self {
+            indirect_metadata: metadata,
+            ..self
         }
     }
 }
@@ -257,6 +279,7 @@ pub(super) fn take_one(
         linked,
         group_count,
         stages,
+        indirect_metadata,
     } = traits;
     Ok(Arc::new(Pipeline {
         raw,
@@ -267,6 +290,7 @@ pub(super) fn take_one(
         linked,
         group_count,
         stages,
+        indirect_metadata,
         layout: layout.clone(),
         device: device.clone(),
     }))

@@ -9,6 +9,11 @@ mod cache;
 mod cache_tests;
 #[expect(unsafe_code, reason = "creates compute pipelines")]
 mod compute;
+#[expect(
+    unsafe_code,
+    reason = "queries pipeline metadata for generated commands"
+)]
+mod compute_indirect;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records dispatches")]
 pub(crate) mod compute_tests;
@@ -97,6 +102,7 @@ mod viewport_extras_tests;
 
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
+pub(crate) use self::compute_indirect::compute_fns;
 pub use self::envelope::{CacheIdentity, EnvelopeError};
 pub use self::executable::{
     ExecutableStatistic, InternalRepresentation, PipelineExecutable, StatisticValue,
