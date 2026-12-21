@@ -1,11 +1,21 @@
 //! Device tests for diagnostics.
 
+use alloc::sync::Arc;
+use core::time::Duration;
+
 use ash::vk;
 
 use super::{active_tools, DiagnosticsError, PrivateDataSlot};
+use crate::barrier::Access;
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandPool, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::test_support::{test_device, test_device_with};
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{test_device, test_device_offering, test_device_with};
+
+const TOP: vk::PipelineStageFlags = vk::PipelineStageFlags::TOP_OF_PIPE;
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
@@ -58,5 +68,103 @@ fn private_data_follows_the_handle() {
         assert_eq!((first.get(device), second.get(device)), (41, 7));
     }
     drop((first, second));
+    test.finish();
+}
+
+fn marker_buffer(allocator: &Arc<MemoryAllocator>) -> Arc<Buffer> {
+    let desc = BufferDesc {
+        name: "markers",
+        size: 16,
+        usage: vk::BufferUsageFlags::TRANSFER_DST,
+        memory: MemoryUsage::Readback,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(allocator, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn markers_need_their_extensions() {
+    let Some(test) = test_device("markers_need_their_extensions") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let markers = marker_buffer(&allocator);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "markers").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let needs = |result| {
+        matches!(
+            result,
+            Err(VulkanError::Diagnostics(DiagnosticsError::NeedsExtension(
+                _
+            )))
+        )
+    };
+    assert!(needs(recorder.set_checkpoint(1)));
+    // SAFETY: refused before recording.
+    assert!(needs(unsafe {
+        recorder.write_buffer_marker(TOP, (&markers, 0), 1)
+    }));
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline, markers, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn markers_record_how_far_the_gpu_got() {
+    let request = DeviceRequest {
+        extensions: vec![
+            ash::amd::buffer_marker::NAME,
+            ash::nv::device_diagnostic_checkpoints::NAME,
+        ],
+        ..DeviceRequest::default()
+    };
+    let Some(test) = test_device_offering("markers_record_how_far_the_gpu_got", &request) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let markers = marker_buffer(&allocator);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "markers").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    recorder.set_checkpoint(1).unwrap();
+    let bottom = vk::PipelineStageFlags::BOTTOM_OF_PIPE;
+    // SAFETY: the barrier below orders the marker writes before the host
+    // reads them. Refused calls record nothing.
+    unsafe {
+        assert!(recorder
+            .write_buffer_marker(TOP | bottom, (&markers, 0), 1)
+            .is_err());
+        assert!(recorder.write_buffer_marker(TOP, (&markers, 2), 1).is_err());
+        assert!(recorder
+            .write_buffer_marker(TOP, (&markers, 16), 1)
+            .is_err());
+        recorder
+            .write_buffer_marker(TOP, (&markers, 0), 0xC0FFEE)
+            .unwrap();
+        recorder
+            .write_buffer_marker(bottom, (&markers, 12), 7)
+            .unwrap();
+    }
+    recorder
+        .buffer_barrier(&markers, &[Access::TransferWrite], &[Access::HostRead])
+        .unwrap();
+    recorder.set_checkpoint(2).unwrap();
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    let mut bytes = [0_u8; 16];
+    markers.map().unwrap().read(0, &mut bytes).unwrap();
+    let words = bytes.as_chunks::<4>().0;
+    assert_eq!(
+        (u32::from_ne_bytes(words[0]), u32::from_ne_bytes(words[3])),
+        (0xC0FFEE, 7)
+    );
+    timeline.maintain(usize::MAX);
+    drop((pool, timeline, markers, allocator));
     test.finish();
 }

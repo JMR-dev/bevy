@@ -24,6 +24,7 @@ mod index_tests;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
+mod marker_commands;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;

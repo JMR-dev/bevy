@@ -26,6 +26,10 @@ pub struct ExtensionFns {
     pub(crate) descriptor_buffer: Option<ash::ext::descriptor_buffer::Device>,
     /// `VK_KHR_calibrated_timestamps` or its EXT original.
     pub(crate) calibration: Option<CalibrationFns>,
+    /// `VK_AMD_buffer_marker`, for markers written as commands finish.
+    pub(crate) buffer_marker: Option<ash::amd::buffer_marker::Device>,
+    /// `VK_NV_device_diagnostic_checkpoints`, for checkpoints read after a loss.
+    pub(crate) checkpoints: Option<ash::nv::device_diagnostic_checkpoints::Device>,
 }
 
 impl ExtensionFns {
@@ -55,6 +59,11 @@ impl ExtensionFns {
             descriptor_buffer: is_enabled(ash::ext::descriptor_buffer::NAME)
                 .then(|| ash::ext::descriptor_buffer::Device::new(&instance.instance, device)),
             calibration: CalibrationFns::load(instance, device, enabled),
+            buffer_marker: is_enabled(ash::amd::buffer_marker::NAME)
+                .then(|| ash::amd::buffer_marker::Device::new(&instance.instance, device)),
+            checkpoints: is_enabled(ash::nv::device_diagnostic_checkpoints::NAME).then(|| {
+                ash::nv::device_diagnostic_checkpoints::Device::new(&instance.instance, device)
+            }),
         }
     }
 }
