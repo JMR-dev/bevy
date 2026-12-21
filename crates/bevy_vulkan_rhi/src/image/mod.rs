@@ -26,11 +26,13 @@ pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
 pub use self::view::{ImageView, ImageViewDesc};
+use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
     AllocationRequest, DedicatedRequirements, Lifetime, MemoryAllocator, MemoryBlock, MemoryTarget,
     MemoryUsage,
 };
+use crate::sparse::{Backing, SparseMemory};
 
 /// How to create an [`Image`]. Images are optimally tiled and device local.
 #[derive(Clone, Copy, Debug)]
@@ -115,8 +117,8 @@ pub enum ImageError {
     Planes(#[from] PlaneError),
 }
 
-/// An optimally tiled image and its memory. The image is destroyed before its
-/// memory is freed.
+/// An image and its memory: one block, or sparse blocks. The image is
+/// destroyed before its memory is freed.
 #[derive(Debug)]
 pub struct Image {
     raw: vk::Image,
@@ -128,7 +130,7 @@ pub struct Image {
     samples: vk::SampleCountFlags,
     usage: vk::ImageUsageFlags,
     tiling: vk::ImageTiling,
-    memory: MemoryBlock,
+    memory: Backing,
 }
 
 /// How an image's texels are laid out in memory.
@@ -143,6 +145,16 @@ pub(crate) enum Tiling<'a> {
         modifier: u64,
         planes: &'a [vk::SubresourceLayout],
     },
+}
+
+impl Tiling<'_> {
+    /// The Vulkan tiling.
+    fn raw(self) -> vk::ImageTiling {
+        match self {
+            Self::Optimal => vk::ImageTiling::OPTIMAL,
+            Self::Modifiers(_) | Self::Explicit { .. } => vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
+        }
+    }
 }
 
 impl Image {
@@ -170,6 +182,47 @@ impl Image {
         allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
+        let raw = Self::create_raw(device, desc, tiling, external)?;
+        let tiling = tiling.raw();
+        match bind_memory(allocator, raw, desc, allocate) {
+            Ok(memory) => Ok(Self::from_parts(raw, desc, tiling, Backing::Bound(memory))),
+            Err(error) => {
+                // SAFETY: the image was never used; any memory was freed.
+                unsafe { device.raw().destroy_image(raw, None) };
+                Err(error)
+            }
+        }
+    }
+
+    /// Wraps an image made by [`Self::create_raw`] from `desc`, and its
+    /// memory.
+    pub(crate) fn from_parts(
+        raw: vk::Image,
+        desc: &ImageDesc<'_>,
+        tiling: vk::ImageTiling,
+        memory: Backing,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            raw,
+            tiling,
+            image_type: desc.image_type,
+            format: desc.format,
+            extent: desc.extent,
+            mip_levels: desc.mip_levels,
+            array_layers: desc.array_layers,
+            samples: desc.samples,
+            usage: desc.usage,
+            memory,
+        })
+    }
+    /// Makes an image from `desc` with `tiling` and no memory bound yet,
+    /// whose memory may use the `external` handle types.
+    pub(crate) fn create_raw(
+        device: &DeviceShared,
+        desc: &ImageDesc<'_>,
+        tiling: Tiling<'_>,
+        external: vk::ExternalMemoryHandleTypeFlags,
+    ) -> Result<vk::Image, VulkanError> {
         let mut format_list =
             vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
         let mut external_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(external);
@@ -210,26 +263,7 @@ impl Image {
         }
         // SAFETY: the caller checked the description, tiling and handle
         // types against the device.
-        let raw = unsafe { device.raw().create_image(&info, None) }.during("vkCreateImage")?;
-        match bind_memory(allocator, raw, desc, allocate) {
-            Ok(memory) => Ok(Arc::new(Self {
-                raw,
-                tiling: info.tiling,
-                image_type: desc.image_type,
-                format: desc.format,
-                extent: desc.extent,
-                mip_levels: desc.mip_levels,
-                array_layers: desc.array_layers,
-                samples: desc.samples,
-                usage: desc.usage,
-                memory,
-            })),
-            Err(error) => {
-                // SAFETY: the image was never used; any memory was freed.
-                unsafe { device.raw().destroy_image(raw, None) };
-                Err(error)
-            }
-        }
+        unsafe { device.raw().create_image(&info, None) }.during("vkCreateImage")
     }
 
     /// How the texels are laid out: optimally or by a DRM format modifier.
@@ -277,9 +311,24 @@ impl Image {
         self.usage
     }
 
-    /// The memory bound to the image.
-    pub fn memory(&self) -> &MemoryBlock {
-        &self.memory
+    /// The memory bound to the image, or `None` for a sparse image.
+    pub fn memory(&self) -> Option<&MemoryBlock> {
+        self.memory.block()
+    }
+
+    /// The bound memory, refusing a sparse image.
+    pub(crate) fn bound_memory(&self) -> Result<&MemoryBlock, VulkanError> {
+        self.memory.bound()
+    }
+
+    /// A sparse image's blocks, or `None` for an image bound whole.
+    pub fn sparse(&self) -> Option<&SparseMemory> {
+        self.memory.sparse()
+    }
+
+    /// The device the image belongs to.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        self.memory.device()
     }
 }
 
@@ -287,7 +336,7 @@ impl Drop for Image {
     fn drop(&mut self) {
         // SAFETY: the last `Arc` is gone, so no view or list uses the image;
         // its memory is freed after this, when the field drops.
-        unsafe { self.memory.device().raw().destroy_image(self.raw, None) };
+        unsafe { self.device().raw().destroy_image(self.raw, None) };
     }
 }
 
@@ -301,7 +350,10 @@ pub fn full_range(image: &Image) -> vk::ImageSubresourceRange {
         .layer_count(image.array_layers)
 }
 
-fn check_support(allocator: &MemoryAllocator, desc: &ImageDesc<'_>) -> Result<(), VulkanError> {
+pub(crate) fn check_support(
+    allocator: &MemoryAllocator,
+    desc: &ImageDesc<'_>,
+) -> Result<(), VulkanError> {
     let info = vk::PhysicalDeviceImageFormatInfo2::default()
         .format(desc.format)
         .ty(desc.image_type)

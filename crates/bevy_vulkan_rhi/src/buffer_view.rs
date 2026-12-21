@@ -29,7 +29,7 @@ impl BufferView {
         offset: u64,
         range: u64,
     ) -> Result<Arc<Self>, VulkanError> {
-        let device = buffer.memory().device();
+        let device = buffer.device();
         check(buffer, format, offset, range)?;
         let info = vk::BufferViewCreateInfo::default()
             .buffer(buffer.raw())
@@ -77,7 +77,6 @@ impl Drop for BufferView {
         // SAFETY: the last `Arc` is gone, so no set or list uses it.
         unsafe {
             self.buffer
-                .memory()
                 .device()
                 .raw()
                 .destroy_buffer_view(self.raw, None);
@@ -91,7 +90,7 @@ fn check(
     offset: u64,
     range: u64,
 ) -> Result<(), DescriptorError> {
-    let device = buffer.memory().device();
+    let device = buffer.device();
     let texel =
         vk::BufferUsageFlags::UNIFORM_TEXEL_BUFFER | vk::BufferUsageFlags::STORAGE_TEXEL_BUFFER;
     if !buffer.usage().intersects(texel) {

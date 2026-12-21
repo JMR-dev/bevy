@@ -77,6 +77,9 @@ pub enum VulkanError {
     /// A render pass, framebuffer or subpass step was refused.
     #[error(transparent)]
     RenderPass(#[from] crate::render_pass::RenderPassError),
+    /// A sparse resource or bind was refused.
+    #[error(transparent)]
+    Sparse(#[from] crate::sparse::SparseError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

@@ -33,7 +33,7 @@ impl Image {
     pub fn export_dma_buf(&self) -> Result<ExportedImage, VulkanError> {
         let modifier = self.drm_format_modifier()?;
         let planes = self.plane_layouts()?;
-        let fd = export_memory_fd(self.memory(), DMA_BUF)?;
+        let fd = export_memory_fd(self.bound_memory()?, DMA_BUF)?;
         Ok(ExportedImage {
             fd,
             modifier,

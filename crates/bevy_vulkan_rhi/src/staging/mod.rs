@@ -133,7 +133,7 @@ impl StagingRing {
             // finitely many, and the deadline bounds the waiting.
             self.wait_for_oldest(deadline, timeout)?;
         };
-        let mut mapping = self.buffer.memory().map()?;
+        let mut mapping = self.buffer.bound_memory()?.map()?;
         mapping.write(offset, data)?;
         mapping.flush(offset, size)?;
         Ok(StagingSlice {

@@ -61,8 +61,8 @@ impl Buffer {
         &self,
         handle_type: vk::ExternalMemoryHandleTypeFlags,
     ) -> Result<ExportedMemory, VulkanError> {
-        let fd = export_memory_fd(self.memory(), handle_type)?;
-        let (_, size, memory_type_index) = self.memory().export_info().unwrap_or_default();
+        let fd = export_memory_fd(self.bound_memory()?, handle_type)?;
+        let (_, size, memory_type_index) = self.bound_memory()?.export_info().unwrap_or_default();
         Ok(ExportedMemory {
             fd,
             handle_type,

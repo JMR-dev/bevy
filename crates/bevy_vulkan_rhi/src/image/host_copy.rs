@@ -161,7 +161,7 @@ impl Image {
     /// The extension's functions, once the device has them and the image
     /// allows host transfers.
     fn host_copy_fns(&self) -> Result<&ash::ext::host_image_copy::Device, ImageError> {
-        let device = self.memory.device();
+        let device = self.device();
         let feature = device
             .enabled_features()
             .get::<vk::PhysicalDeviceHostImageCopyFeaturesEXT>()

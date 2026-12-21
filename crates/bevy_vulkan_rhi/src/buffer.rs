@@ -9,11 +9,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use ash::vk;
 
 use crate::commands::{QueueTimeline, Submission};
+use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
     AllocationRequest, DedicatedRequirements, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
     MemoryError, MemoryTarget, MemoryUsage,
 };
+use crate::sparse::{Backing, SparseMemory};
 
 /// One submission that uses a buffer.
 #[derive(Debug)]
@@ -40,13 +42,14 @@ pub struct BufferDesc<'a> {
     pub priority: Option<f32>,
 }
 
-/// A buffer and its memory. The buffer is destroyed before its memory is freed.
+/// A buffer and its memory: one block, or sparse pages. The buffer is
+/// destroyed before its memory is freed.
 #[derive(Debug)]
 pub struct Buffer {
     raw: vk::Buffer,
     size: u64,
     usage: vk::BufferUsageFlags,
-    memory: MemoryBlock,
+    memory: Backing,
     /// Submissions that use the buffer, possibly unfinished; host access waits
     /// for all of them.
     gpu_uses: Mutex<Vec<GpuUse>>,
@@ -71,32 +74,35 @@ impl Buffer {
         allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
-        let mut external_info =
-            vk::ExternalMemoryBufferCreateInfo::default().handle_types(external);
-        let mut info = vk::BufferCreateInfo::default()
-            .size(desc.size)
-            .usage(desc.usage)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        if !external.is_empty() {
-            info = info.push_next(&mut external_info);
-        }
-        // SAFETY: the caller checked the external handle types are supported
-        // for this usage.
-        let raw = unsafe { device.raw().create_buffer(&info, None) }.during("vkCreateBuffer")?;
+        let flags = vk::BufferCreateFlags::empty();
+        let raw = create_raw(device, desc.size, desc.usage, flags, external)?;
         match bind_memory(allocator, raw, desc, allocate) {
-            Ok(memory) => Ok(Arc::new(Self {
+            Ok(memory) => Ok(Self::from_parts(
                 raw,
-                size: desc.size,
-                usage: desc.usage,
-                memory,
-                gpu_uses: Mutex::new(Vec::new()),
-            })),
+                (desc.size, desc.usage),
+                Backing::Bound(memory),
+            )),
             Err(error) => {
                 // SAFETY: the buffer was never used; any memory was freed on the way out.
                 unsafe { device.raw().destroy_buffer(raw, None) };
                 Err(error)
             }
         }
+    }
+
+    /// Wraps a buffer made by [`create_raw`] and its `memory`.
+    pub(crate) fn from_parts(
+        raw: vk::Buffer,
+        (size, usage): (u64, vk::BufferUsageFlags),
+        memory: Backing,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            raw,
+            size,
+            usage,
+            memory,
+            gpu_uses: Mutex::new(Vec::new()),
+        })
     }
 
     /// The `VkBuffer`.
@@ -114,9 +120,24 @@ impl Buffer {
         self.usage
     }
 
-    /// The memory bound to the buffer.
-    pub fn memory(&self) -> &MemoryBlock {
-        &self.memory
+    /// The memory bound to the buffer, or `None` for a sparse buffer.
+    pub fn memory(&self) -> Option<&MemoryBlock> {
+        self.memory.block()
+    }
+
+    /// The bound memory, refusing a sparse buffer.
+    pub(crate) fn bound_memory(&self) -> Result<&MemoryBlock, VulkanError> {
+        self.memory.bound()
+    }
+
+    /// A sparse buffer's pages, or `None` for a buffer bound whole.
+    pub fn sparse(&self) -> Option<&SparseMemory> {
+        self.memory.sparse()
+    }
+
+    /// The device the buffer belongs to.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        self.memory.device()
     }
 
     /// Maps the buffer's memory for host access.
@@ -124,7 +145,7 @@ impl Buffer {
         if self.in_use_by_gpu()? {
             return Err(MemoryError::InUseByGpu.into());
         }
-        self.memory.map()
+        self.memory.bound()?.map()
     }
 
     /// Records that `submission` on `timeline` uses the buffer.
@@ -174,7 +195,7 @@ impl Buffer {
             return Err(MemoryError::MissingUsage("SHADER_DEVICE_ADDRESS").into());
         }
         let info = vk::BufferDeviceAddressInfo::default().buffer(self.raw);
-        let device = self.memory.device();
+        let device = self.device();
         // SAFETY: the buffer has the usage, so the bufferDeviceAddress feature
         // was enabled for its creation to pass validation.
         Ok(unsafe { device.raw().get_buffer_device_address(&info) })
@@ -183,11 +204,34 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        let device = self.memory.device();
+        let device = self.device();
         // SAFETY: the last `Arc` is gone, so nothing records or runs with the
         // buffer; its memory is freed after this, when the field drops.
         unsafe { device.raw().destroy_buffer(self.raw, None) };
     }
+}
+
+/// Makes a buffer with no memory bound yet, whose memory may use the
+/// `external` handle types.
+pub(crate) fn create_raw(
+    device: &DeviceShared,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+    flags: vk::BufferCreateFlags,
+    external: vk::ExternalMemoryHandleTypeFlags,
+) -> Result<vk::Buffer, VulkanError> {
+    let mut external_info = vk::ExternalMemoryBufferCreateInfo::default().handle_types(external);
+    let mut info = vk::BufferCreateInfo::default()
+        .flags(flags)
+        .size(size)
+        .usage(usage)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    if !external.is_empty() {
+        info = info.push_next(&mut external_info);
+    }
+    // SAFETY: the caller checked the external handle types and sparse
+    // flags are supported for this usage.
+    unsafe { device.raw().create_buffer(&info, None) }.during("vkCreateBuffer")
 }
 
 fn bind_memory(
@@ -381,13 +425,13 @@ mod tests {
             &desc("large", 2 << 20, usage, MemoryUsage::DeviceLocal),
         )
         .unwrap();
-        assert!(large.memory().is_dedicated());
+        assert!(large.memory().unwrap().is_dedicated());
         let small = Buffer::new(
             &allocator,
             &desc("small", 1024, usage, MemoryUsage::DeviceLocal),
         )
         .unwrap();
-        assert!(!small.memory().is_dedicated());
+        assert!(!small.memory().unwrap().is_dedicated());
         let mut staging = desc(
             "staging",
             1024,
@@ -419,9 +463,9 @@ mod tests {
         let mut wanted = desc("raw upload", (1 << 20) + 3, usage, MemoryUsage::Upload);
         wanted.priority = Some(0.25);
         let buffer = Buffer::new(&allocator, &wanted).unwrap();
-        assert!(buffer.memory().is_raw());
+        assert!(buffer.memory().unwrap().is_raw());
         let mut mapping = buffer.map().unwrap();
-        let end = buffer.memory().size() - 4;
+        let end = buffer.memory().unwrap().size() - 4;
         mapping.write(end, &[9, 8, 7, 6]).unwrap();
         mapping.flush(end, 4).unwrap();
         mapping.invalidate(0, end + 4).unwrap();
@@ -465,7 +509,7 @@ mod tests {
         wanted.priority = Some(1.0);
         let addressed = Buffer::new(&allocator, &wanted).unwrap();
         assert_ne!(addressed.device_address().unwrap(), 0);
-        assert_eq!(addressed.memory().is_raw(), priority);
+        assert_eq!(addressed.memory().unwrap().is_raw(), priority);
 
         let plain = Buffer::new(
             &allocator,

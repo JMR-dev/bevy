@@ -1,0 +1,286 @@
+//! Binding memory to sparse resources on a queue: each bind is checked,
+//! the memory it binds is kept by its resource, and the queue's timeline
+//! keeps the resources until the bind finishes.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+
+use ash::vk;
+
+use super::rules::{blocks_in, check_block, check_memory, check_range, mip_extent};
+use super::{BlockBind, PageMemory, RangeBind, SparseBinds, SparseError, SparseMemory};
+use crate::commands::{QueueTimeline, Submission};
+use crate::device::DeviceShared;
+use crate::error::{VkResultExt, VulkanError};
+use crate::image::Image;
+
+/// The raw binds, in the order the bind info names their resources.
+#[derive(Default)]
+struct Built {
+    buffers: Vec<(vk::Buffer, Vec<vk::SparseMemoryBind>)>,
+    opaque: Vec<(vk::Image, Vec<vk::SparseMemoryBind>)>,
+    images: Vec<(vk::Image, Vec<vk::SparseImageMemoryBind>)>,
+    retained: Vec<Arc<dyn Any + Send + Sync>>,
+}
+
+impl QueueTimeline {
+    /// Binds or unbinds memory for sparse resources, signaling the returned
+    /// submission and `signals` when done.
+    ///
+    /// # Safety
+    ///
+    /// - Binds aren't ordered against other work on the queue: `waits` must
+    ///   cover earlier work on the ranges bound, and later work using them
+    ///   must wait for the returned submission.
+    /// - Each block must come from [`SparseMemory::allocate`] on a resource
+    ///   with the same memory requirements as the one it binds to.
+    /// - A resource made without residency must be bound whole before use.
+    /// - The semaphores must be valid, and binary ones signaled or pending.
+    pub unsafe fn bind_sparse(
+        &self,
+        binds: &SparseBinds<'_>,
+        waits: &[vk::SemaphoreSubmitInfo<'_>],
+        signals: &[vk::SemaphoreSubmitInfo<'_>],
+    ) -> Result<Submission, VulkanError> {
+        if !can_bind_sparse(self.device(), self.queue().slot().family) {
+            return Err(SparseError::Invalid("the queue can't bind sparse memory").into());
+        }
+        let built = build(binds)?;
+        let Built {
+            buffers,
+            opaque,
+            images,
+            retained,
+        } = built;
+        let buffer_infos: Vec<_> = buffers
+            .iter()
+            .map(|(raw, binds)| {
+                vk::SparseBufferMemoryBindInfo::default()
+                    .buffer(*raw)
+                    .binds(binds)
+            })
+            .collect();
+        let opaque_infos: Vec<_> = opaque
+            .iter()
+            .map(|(raw, binds)| {
+                vk::SparseImageOpaqueMemoryBindInfo::default()
+                    .image(*raw)
+                    .binds(binds)
+            })
+            .collect();
+        let image_infos: Vec<_> = images
+            .iter()
+            .map(|(raw, binds)| {
+                vk::SparseImageMemoryBindInfo::default()
+                    .image(*raw)
+                    .binds(binds)
+            })
+            .collect();
+        let infos = (&buffer_infos[..], &opaque_infos[..], &image_infos[..]);
+        self.submit_operation(retained, |queue, submission| {
+            // SAFETY: the binds were checked against their resources, and
+            // the caller vouches for ordering, memory and semaphores.
+            unsafe { queue_bind(self, queue, infos, (waits, signals, submission)) }
+        })
+    }
+}
+
+/// Issues `vkQueueBindSparse`, signaling `submission` on the timeline
+/// besides the caller's `signals`.
+///
+/// # Safety
+///
+/// As for [`QueueTimeline::bind_sparse`], with `queue` locked.
+unsafe fn queue_bind(
+    timeline: &QueueTimeline,
+    queue: vk::Queue,
+    (buffers, opaque, images): (
+        &[vk::SparseBufferMemoryBindInfo<'_>],
+        &[vk::SparseImageOpaqueMemoryBindInfo<'_>],
+        &[vk::SparseImageMemoryBindInfo<'_>],
+    ),
+    (waits, signals, submission): (
+        &[vk::SemaphoreSubmitInfo<'_>],
+        &[vk::SemaphoreSubmitInfo<'_>],
+        Submission,
+    ),
+) -> Result<(), VulkanError> {
+    let wait_semaphores: Vec<_> = waits.iter().map(|wait| wait.semaphore).collect();
+    let wait_values: Vec<_> = waits.iter().map(|wait| wait.value).collect();
+    let mut signal_semaphores: Vec<_> = signals.iter().map(|signal| signal.semaphore).collect();
+    let mut signal_values: Vec<_> = signals.iter().map(|signal| signal.value).collect();
+    signal_semaphores.push(timeline.semaphore());
+    signal_values.push(submission.value());
+    let mut values = vk::TimelineSemaphoreSubmitInfo::default()
+        .wait_semaphore_values(&wait_values)
+        .signal_semaphore_values(&signal_values);
+    let info = vk::BindSparseInfo::default()
+        .wait_semaphores(&wait_semaphores)
+        .buffer_binds(buffers)
+        .image_opaque_binds(opaque)
+        .image_binds(images)
+        .signal_semaphores(&signal_semaphores)
+        .push_next(&mut values);
+    // SAFETY: the caller holds the queue's lock and vouches for the rest.
+    unsafe {
+        timeline
+            .device()
+            .raw()
+            .queue_bind_sparse(queue, &[info], vk::Fence::null())
+    }
+    .during("vkQueueBindSparse")
+}
+
+/// Whether queues of `family` can bind sparse memory.
+fn can_bind_sparse(device: &DeviceShared, family: u32) -> bool {
+    // SAFETY: the physical device belongs to this instance.
+    let families = unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_queue_family_properties(device.physical_device())
+    };
+    families.get(family as usize).is_some_and(|properties| {
+        properties
+            .queue_flags
+            .contains(vk::QueueFlags::SPARSE_BINDING)
+    })
+}
+
+/// Checks every bind and turns it into Vulkan's form; each resource keeps
+/// the memory bound to it, and the result retains the resources.
+fn build(binds: &SparseBinds<'_>) -> Result<Built, VulkanError> {
+    let mut built = Built::default();
+    for &(buffer, ranges) in binds.buffers {
+        let sparse = buffer
+            .sparse()
+            .ok_or(SparseError::Invalid("the buffer isn't sparse"))?;
+        if ranges.iter().any(|range| range.metadata) {
+            return Err(SparseError::Invalid("a buffer has no metadata").into());
+        }
+        let raw = ranges_to_raw(sparse, ranges)?;
+        built.buffers.push((buffer.raw(), raw));
+        built.retained.push(buffer.clone());
+    }
+    for &(image, ranges) in binds.opaque {
+        let sparse = image_sparse(image)?;
+        built
+            .opaque
+            .push((image.raw(), ranges_to_raw(sparse, ranges)?));
+        built.retained.push(image.clone());
+    }
+    for &(image, blocks) in binds.images {
+        let raw = blocks
+            .iter()
+            .map(|block| block_to_raw(image, block))
+            .collect::<Result<Vec<_>, _>>()?;
+        built.images.push((image.raw(), raw));
+        built.retained.push(image.clone());
+    }
+    Ok(built)
+}
+
+fn image_sparse(image: &Image) -> Result<&SparseMemory, SparseError> {
+    image
+        .sparse()
+        .ok_or(SparseError::Invalid("the image isn't sparse"))
+}
+
+/// Checks byte-range binds and keeps their memory.
+fn ranges_to_raw(
+    sparse: &SparseMemory,
+    ranges: &[RangeBind<'_>],
+) -> Result<Vec<vk::SparseMemoryBind>, SparseError> {
+    let page = sparse.page_size();
+    ranges
+        .iter()
+        .map(|range| {
+            check_range(sparse.size(), page, range.offset, range.size)?;
+            let (memory, memory_offset) = page_memory(sparse, range.memory, range.size)?;
+            let flags = if range.metadata {
+                vk::SparseMemoryBindFlags::METADATA
+            } else {
+                vk::SparseMemoryBindFlags::empty()
+            };
+            Ok(vk::SparseMemoryBind {
+                resource_offset: range.offset,
+                size: range.size,
+                memory,
+                memory_offset,
+                flags,
+            })
+        })
+        .collect()
+}
+
+/// Checks a block bind of `image` and keeps its memory.
+fn block_to_raw(
+    image: &Image,
+    block: &BlockBind<'_>,
+) -> Result<vk::SparseImageMemoryBind, SparseError> {
+    let sparse = image_sparse(image)?;
+    let granularity = block_granularity(image, sparse, block.subresource)?;
+    let mip = mip_extent(image.extent(), block.subresource.mip_level);
+    check_block(granularity, mip, block.offset, block.extent)?;
+    let size = blocks_in(block.extent, granularity).saturating_mul(sparse.page_size());
+    let (memory, memory_offset) = page_memory(sparse, block.memory, size)?;
+    Ok(vk::SparseImageMemoryBind {
+        subresource: block.subresource,
+        offset: block.offset,
+        extent: block.extent,
+        memory,
+        memory_offset,
+        flags: vk::SparseMemoryBindFlags::empty(),
+    })
+}
+
+/// The block shape of `subresource`, which must be in the image and
+/// outside its aspect's mip tail.
+fn block_granularity(
+    image: &Image,
+    sparse: &SparseMemory,
+    subresource: vk::ImageSubresource,
+) -> Result<vk::Extent3D, SparseError> {
+    let aspect = sparse
+        .image_requirements()
+        .iter()
+        .find(|requirements| {
+            requirements
+                .format_properties
+                .aspect_mask
+                .contains(subresource.aspect_mask)
+        })
+        .ok_or(SparseError::Invalid(
+            "the image binds no blocks for that aspect",
+        ))?;
+    if subresource.mip_level >= image.mip_levels()
+        || subresource.array_layer >= image.array_layers()
+    {
+        return Err(SparseError::Invalid(
+            "a block bind's subresource isn't in the image",
+        ));
+    }
+    if subresource.mip_level >= aspect.image_mip_tail_first_lod {
+        return Err(SparseError::Invalid(
+            "the mip tail binds opaquely, not by block",
+        ));
+    }
+    Ok(aspect.format_properties.image_granularity)
+}
+
+/// The raw memory and offset `size` bytes of `memory` bind, or none to
+/// unbind; the resource keeps the block.
+fn page_memory(
+    sparse: &SparseMemory,
+    memory: Option<PageMemory<'_>>,
+    size: u64,
+) -> Result<(vk::DeviceMemory, u64), SparseError> {
+    let Some(memory) = memory else {
+        return Ok((vk::DeviceMemory::null(), 0));
+    };
+    let block = memory.block;
+    check_memory(block.size(), sparse.page_size(), memory.offset, size)?;
+    sparse.keep(block);
+    Ok((block.memory(), block.offset() + memory.offset))
+}

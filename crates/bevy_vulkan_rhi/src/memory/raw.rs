@@ -133,10 +133,7 @@ fn allocate_chained(
     type_index: u32,
     size: u64,
 ) -> Result<vk::DeviceMemory, VulkanError> {
-    let mut dedicated = match request.target {
-        MemoryTarget::Buffer(buffer) => vk::MemoryDedicatedAllocateInfo::default().buffer(buffer),
-        MemoryTarget::Image(image) => vk::MemoryDedicatedAllocateInfo::default().image(image),
-    };
+    let mut dedicated = dedicated_to(request.target, options.external);
     let mut priority =
         vk::MemoryPriorityAllocateInfoEXT::default().priority(options.priority.unwrap_or(0.5));
     let mut flags =
@@ -147,19 +144,21 @@ fn allocate_chained(
     let mut info = vk::MemoryAllocateInfo::default()
         .allocation_size(size)
         .memory_type_index(type_index);
+    if let Some(dedicated) = dedicated.as_mut() {
+        info = info.push_next(dedicated);
+    }
     match options.external {
-        RawExternal::None => info = info.push_next(&mut dedicated),
+        RawExternal::None => {}
         RawExternal::Export(types) => {
             export = export.handle_types(types);
-            info = info.push_next(&mut dedicated).push_next(&mut export);
+            info = info.push_next(&mut export);
         }
         RawExternal::ImportFd {
             handle_type, fd, ..
         } => {
             import_fd = import_fd.handle_type(handle_type).fd(fd);
-            info = info.push_next(&mut dedicated).push_next(&mut import_fd);
+            info = info.push_next(&mut import_fd);
         }
-        // Host memory is imported whole, not dedicated to one resource.
         RawExternal::ImportHost { pointer, .. } => {
             import_host = import_host
                 .handle_type(vk::ExternalMemoryHandleTypeFlags::HOST_ALLOCATION_EXT)
@@ -176,6 +175,21 @@ fn allocate_chained(
     // SAFETY: the type index is in range for this device, and the chained
     // structures' features, extensions and handles were checked by the caller.
     unsafe { allocator.device.device.allocate_memory(&info, None) }.during("vkAllocateMemory")
+}
+
+/// The resource the memory is dedicated to, if any. Host memory is
+/// imported whole, and sparse pages back many places, so neither is
+/// dedicated to one resource.
+fn dedicated_to(
+    target: MemoryTarget,
+    external: RawExternal,
+) -> Option<vk::MemoryDedicatedAllocateInfo<'static>> {
+    let info = vk::MemoryDedicatedAllocateInfo::default();
+    match (target, external) {
+        (_, RawExternal::ImportHost { .. }) | (MemoryTarget::Sparse { .. }, _) => None,
+        (MemoryTarget::Buffer(buffer), _) => Some(info.buffer(buffer)),
+        (MemoryTarget::Image(image), _) => Some(info.image(image)),
+    }
 }
 
 /// Maps the whole allocation, through `vkMapMemory2KHR` when it is enabled.

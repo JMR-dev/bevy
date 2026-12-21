@@ -57,7 +57,7 @@ pub struct ImageView {
 impl ImageView {
     /// Creates a view of `image`.
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        let device = image.memory().device();
+        let device = image.device();
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()
             .image(image.raw())
@@ -129,7 +129,7 @@ impl ImageView {
 
 impl Drop for ImageView {
     fn drop(&mut self) {
-        let device = self.image.memory().device();
+        let device = self.image.device();
         // SAFETY: the last `Arc` is gone, so no list or descriptor uses the
         // view; the image outlives it through the field.
         unsafe { device.raw().destroy_image_view(self.raw, None) };

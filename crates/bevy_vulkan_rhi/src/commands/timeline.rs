@@ -4,6 +4,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::time::Duration;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -57,6 +58,8 @@ struct State {
 struct Pending {
     value: u64,
     _lists: Vec<CommandList>,
+    /// What a queue operation other than a submission keeps alive.
+    _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
 impl QueueTimeline {
@@ -188,6 +191,34 @@ impl QueueTimeline {
         state.pending.push_back(Pending {
             value,
             _lists: lists,
+            _retained: Vec::new(),
+        });
+        Ok(submission)
+    }
+
+    /// Runs a queue operation other than a submission, such as a sparse
+    /// bind. `operation` gets the locked queue and the submission it must
+    /// signal; on success the timeline keeps `retained` until that
+    /// submission finishes.
+    pub(crate) fn submit_operation(
+        &self,
+        retained: Vec<Arc<dyn Any + Send + Sync>>,
+        operation: impl FnOnce(vk::Queue, Submission) -> Result<(), VulkanError>,
+    ) -> Result<Submission, VulkanError> {
+        let mut state = self.lock_state();
+        let submission = Submission {
+            semaphore: self.semaphore,
+            value: state.last_submitted + 1,
+        };
+        {
+            let queue = self.queue().lock();
+            operation(*queue, submission).map_err(|error| self.noted(error))?;
+        }
+        state.last_submitted = submission.value;
+        state.pending.push_back(Pending {
+            value: submission.value,
+            _lists: Vec::new(),
+            _retained: retained,
         });
         Ok(submission)
     }

@@ -47,6 +47,8 @@ pub mod queue_selection;
 pub mod render_pass;
 pub mod sampler;
 pub mod shader_object;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod sparse;
 pub mod staging;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod surface;

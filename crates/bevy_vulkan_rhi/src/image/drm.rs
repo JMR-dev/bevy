@@ -113,7 +113,7 @@ impl Image {
         if self.tiling != DRM_TILING {
             return Err(ImageError::NotModifierTiled.into());
         }
-        let fns = modifier_fns(self.memory().device())?;
+        let fns = modifier_fns(self.device())?;
         let mut properties = vk::ImageDrmFormatModifierPropertiesEXT::default();
         // SAFETY: the image is alive and tiled by a DRM format modifier.
         unsafe { fns.get_image_drm_format_modifier_properties(self.raw, &mut properties) }
@@ -125,7 +125,7 @@ impl Image {
     /// pitched, as an importer of its memory must repeat.
     pub fn plane_layouts(&self) -> Result<Vec<vk::SubresourceLayout>, VulkanError> {
         let modifier = self.drm_format_modifier()?;
-        let device = self.memory().device();
+        let device = self.device();
         let plane_count = offered(device, self.format, modifier)?.plane_count;
         (0..plane_count)
             .map(|plane| {

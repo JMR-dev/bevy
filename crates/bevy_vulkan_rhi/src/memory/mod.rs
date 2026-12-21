@@ -109,6 +109,20 @@ pub(crate) enum MemoryTarget {
     Buffer(vk::Buffer),
     /// An optimally tiled image.
     Image(vk::Image),
+    /// Pages for sparse resources, never dedicated to one of them; linear
+    /// when the pages are for buffers.
+    Sparse { linear: bool },
+}
+
+impl MemoryTarget {
+    /// Whether the memory holds linear data: buffers, or pages for them.
+    fn is_linear(self) -> bool {
+        match self {
+            Self::Buffer(_) => true,
+            Self::Image(_) => false,
+            Self::Sparse { linear } => linear,
+        }
+    }
 }
 
 /// What to allocate memory for.
@@ -243,6 +257,7 @@ impl MemoryAllocator {
             Placement::Dedicated => match request.target {
                 MemoryTarget::Buffer(buffer) => AllocationScheme::DedicatedBuffer(buffer),
                 MemoryTarget::Image(image) => AllocationScheme::DedicatedImage(image),
+                MemoryTarget::Sparse { .. } => AllocationScheme::GpuAllocatorManaged,
             },
             Placement::Suballocated => AllocationScheme::GpuAllocatorManaged,
         };
@@ -252,7 +267,7 @@ impl MemoryAllocator {
                 name: request.name,
                 requirements: request.requirements,
                 location: request.usage.location(),
-                linear: matches!(request.target, MemoryTarget::Buffer(_)),
+                linear: request.target.is_linear(),
                 allocation_scheme: scheme,
             })
             .map_err(MemoryError::from)?;
