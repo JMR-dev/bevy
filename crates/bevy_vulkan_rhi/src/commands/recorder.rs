@@ -11,7 +11,7 @@ use super::pool::PoolShared;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
-use crate::device::fill_ranges;
+use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 
 /// Largest `vkCmdUpdateBuffer` payload the spec allows.
@@ -101,7 +101,7 @@ impl<'pool> CommandRecorder<'pool> {
             return Ok(());
         };
         let barrier = [vk::MemoryBarrier2::default()
-            .src_stage_mask(masks.src_stage)
+            .src_stage_mask(self.source_stage(masks.src_stage))
             .src_access_mask(masks.src_access)
             .dst_stage_mask(masks.dst_stage)
             .dst_access_mask(masks.dst_access)];
@@ -122,7 +122,7 @@ impl<'pool> CommandRecorder<'pool> {
             return Ok(());
         };
         let barrier = [vk::BufferMemoryBarrier2::default()
-            .src_stage_mask(masks.src_stage)
+            .src_stage_mask(self.source_stage(masks.src_stage))
             .src_access_mask(masks.src_access)
             .dst_stage_mask(masks.dst_stage)
             .dst_access_mask(masks.dst_access)
@@ -154,7 +154,7 @@ impl<'pool> CommandRecorder<'pool> {
             return Ok(());
         };
         let barrier = [vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(masks.masks.src_stage)
+            .src_stage_mask(self.source_stage(masks.masks.src_stage))
             .src_access_mask(masks.masks.src_access)
             .dst_stage_mask(masks.masks.dst_stage)
             .dst_access_mask(masks.masks.dst_access)
@@ -281,6 +281,10 @@ impl<'pool> CommandRecorder<'pool> {
 
     pub(super) fn device(&self) -> &ash::Device {
         self.pool.device.raw()
+    }
+
+    fn source_stage(&self, stage: vk::PipelineStageFlags2) -> vk::PipelineStageFlags2 {
+        barrier_source_stage(self.pool.device.workarounds(), stage)
     }
 }
 

@@ -17,7 +17,7 @@ use tracing::error;
 pub use self::extension_fns::ExtensionFns;
 pub use self::open::ADAPTER_NAME_ENV;
 pub use self::queue::Queue;
-pub use self::workarounds::{fill_ranges, Workarounds};
+pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
 use crate::debug_names::with_c_name;
