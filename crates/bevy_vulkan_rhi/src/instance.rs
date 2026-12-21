@@ -36,6 +36,10 @@ pub struct InstanceShared {
     pub(crate) entry: ash::Entry,
     pub(crate) instance: ash::Instance,
     pub(crate) surface_fn: ash::khr::surface::Instance,
+    /// `VK_KHR_get_surface_capabilities2`, when enabled.
+    pub(crate) surface_capabilities2: Option<ash::khr::get_surface_capabilities2::Instance>,
+    /// `VK_EXT_headless_surface`, when enabled.
+    pub(crate) headless_surface: Option<ash::ext::headless_surface::Instance>,
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     validation_layer: bool,
     enabled_extensions: Vec<&'static CStr>,
@@ -70,10 +74,17 @@ impl InstanceShared {
         } else {
             None
         };
+        let enabled = |name: &CStr| extensions.contains(&name);
+        let surface_capabilities2 = enabled(ash::khr::get_surface_capabilities2::NAME)
+            .then(|| ash::khr::get_surface_capabilities2::Instance::new(&entry, &instance));
+        let headless_surface = enabled(ash::ext::headless_surface::NAME)
+            .then(|| ash::ext::headless_surface::Instance::new(&entry, &instance));
         Ok(Arc::new(Self {
             entry,
             instance,
             surface_fn,
+            surface_capabilities2,
+            headless_surface,
             debug,
             validation_layer: debug_setup.validation_layer,
             enabled_extensions: extensions,

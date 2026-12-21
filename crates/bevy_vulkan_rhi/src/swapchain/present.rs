@@ -1,0 +1,170 @@
+//! Acquiring and presenting swapchain images, releasing images without
+//! presenting them, and HDR metadata.
+
+use ash::vk;
+
+use super::{Acquire, AcquiredImage, Swapchain, SwapchainError, ACQUIRE_TIMEOUT_NS};
+use crate::error::{VkResultExt, VulkanError};
+
+impl Swapchain {
+    /// Acquires the next image, signaling `image_available` when it is
+    /// ready for rendering. With present fences, it also waits until the
+    /// image's last present no longer uses its render-finished semaphore.
+    pub fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
+        // SAFETY: the swapchain is live, and `image_available` is unsignaled with no
+        // pending operations (the caller waited for the frame that last used it).
+        let result = unsafe {
+            self.swapchain_fn.acquire_next_image(
+                self.handle,
+                ACQUIRE_TIMEOUT_NS,
+                image_available,
+                vk::Fence::null(),
+            )
+        };
+        let (index, suboptimal) = match result {
+            Ok(acquired) => acquired,
+            Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => return Ok(Acquire::NotReady),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(Acquire::OutOfDate),
+            Err(result) => {
+                return Err(VulkanError::Call {
+                    call: "vkAcquireNextImageKHR",
+                    result,
+                })
+            }
+        };
+        self.acquired().acquire(index)?;
+        self.wait_for_last_present(index)?;
+        Ok(Acquire::Ready {
+            image: self.image(index),
+            suboptimal,
+        })
+    }
+
+    fn image(&self, index: u32) -> AcquiredImage {
+        let slot = index as usize;
+        AcquiredImage {
+            index,
+            image: self.images[slot],
+            view: self.views[slot],
+            render_finished: self.render_finished[slot],
+        }
+    }
+
+    /// Presents `image`. Returns `true` when the swapchain should be rebuilt.
+    pub fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
+        self.present_with(image, None)
+    }
+
+    /// Presents `image`, switching to `mode` from this present on when one
+    /// is given; it must be one of the description's switchable modes.
+    /// Returns `true` when the swapchain should be rebuilt.
+    pub fn present_with(
+        &self,
+        image: &AcquiredImage,
+        mode: Option<vk::PresentModeKHR>,
+    ) -> Result<bool, VulkanError> {
+        if mode.is_some_and(|mode| !self.switchable_modes.contains(&mode)) {
+            return Err(SwapchainError::Invalid(
+                "a present switches only to one of the swapchain's switchable modes",
+            )
+            .into());
+        }
+        self.acquired().present(image.index)?;
+        let fence = self.reset_present_fence(image.index)?;
+        let wait = [image.render_finished];
+        let swapchains = [self.handle];
+        let indices = [image.index];
+        let fences = [fence];
+        let modes = [mode.unwrap_or_default()];
+        let mut fence_info = vk::SwapchainPresentFenceInfoEXT::default().fences(&fences);
+        let mut mode_info = vk::SwapchainPresentModeInfoEXT::default().present_modes(&modes);
+        let mut present_info = vk::PresentInfoKHR::default()
+            .wait_semaphores(&wait)
+            .swapchains(&swapchains)
+            .image_indices(&indices);
+        if fence != vk::Fence::null() {
+            present_info = present_info.push_next(&mut fence_info);
+        }
+        if mode.is_some() {
+            present_info = present_info.push_next(&mut mode_info);
+        }
+        let queue = self.device.graphics_queue().lock();
+        // SAFETY: the image was acquired from this swapchain and not yet given
+        // back, rendering into it was submitted with `render_finished` as a
+        // signal, the fence is unsignaled, and the queue is locked.
+        let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
+        match result {
+            Ok(suboptimal) => Ok(suboptimal),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(true),
+            Err(result) => Err(VulkanError::Call {
+                call: "vkQueuePresentKHR",
+                result,
+            }),
+        }
+    }
+
+    /// Gives acquired images back without presenting them, as before a
+    /// rebuild. Needs `swapchainMaintenance1`.
+    ///
+    /// # Safety
+    ///
+    /// No pending work uses the images, and each one's acquire semaphore
+    /// has been waited on.
+    pub unsafe fn release_images(&self, indices: &[u32]) -> Result<(), VulkanError> {
+        let release = self
+            .device
+            .extension_fns
+            .swapchain_maintenance1
+            .as_ref()
+            .filter(|_| !self.present_fences.is_empty())
+            .ok_or(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"))?;
+        self.acquired().release(indices)?;
+        let info = vk::ReleaseSwapchainImagesInfoEXT::default()
+            .swapchain(self.handle)
+            .image_indices(indices);
+        // SAFETY: every image is acquired and not presented, and the caller
+        // vouches no work uses them.
+        unsafe { release.release_swapchain_images(&info) }.during("vkReleaseSwapchainImagesEXT")
+    }
+
+    /// Tells the display how the images' HDR content was mastered. Needs
+    /// `VK_EXT_hdr_metadata`.
+    pub fn set_hdr_metadata(&self, metadata: &vk::HdrMetadataEXT<'_>) -> Result<(), VulkanError> {
+        let hdr = self
+            .device
+            .extension_fns
+            .hdr_metadata
+            .as_ref()
+            .ok_or(SwapchainError::NeedsExtension("VK_EXT_hdr_metadata"))?;
+        // SAFETY: the swapchain is live and the extension enabled.
+        unsafe { hdr.set_hdr_metadata(&[self.handle], core::slice::from_ref(metadata)) };
+        Ok(())
+    }
+
+    /// With present fences, waits until image `index`'s last present no
+    /// longer uses its semaphore, bounded.
+    fn wait_for_last_present(&self, index: u32) -> Result<(), VulkanError> {
+        let Some(&fence) = self.present_fences.get(index as usize) else {
+            return Ok(());
+        };
+        // SAFETY: the fence belongs to this device.
+        unsafe {
+            self.device
+                .device
+                .wait_for_fences(&[fence], true, ACQUIRE_TIMEOUT_NS)
+        }
+        .during("vkWaitForFences (present fence)")
+    }
+
+    /// The fence the present of image `index` signals, reset, or null
+    /// without present fences.
+    fn reset_present_fence(&self, index: u32) -> Result<vk::Fence, VulkanError> {
+        let Some(&fence) = self.present_fences.get(index as usize) else {
+            return Ok(vk::Fence::null());
+        };
+        // SAFETY: acquiring the image waited for the fence, so no present
+        // still signals it.
+        unsafe { self.device.device.reset_fences(&[fence]) }.during("vkResetFences")?;
+        Ok(fence)
+    }
+}

@@ -62,6 +62,9 @@ pub enum VulkanError {
     /// A query operation was refused.
     #[error(transparent)]
     Query(#[from] crate::query::QueryError),
+    /// A swapchain description or image operation was refused.
+    #[error(transparent)]
+    Swapchain(#[from] crate::swapchain::SwapchainError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

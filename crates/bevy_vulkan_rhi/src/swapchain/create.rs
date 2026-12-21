@@ -1,0 +1,215 @@
+//! Making a swapchain from a description the surface supports.
+
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
+use std::sync::Mutex;
+
+use ash::vk;
+use tracing::info;
+
+use super::rules::{check_desc, choose_image_count_for, AcquiredImages, SurfaceOffer};
+use super::{Swapchain, SwapchainDesc, SwapchainError};
+use crate::device::DeviceShared;
+use crate::error::{VkResultExt, VulkanError};
+use crate::surface::{SurfaceSupport, WindowSurface};
+use crate::surface_config::{
+    choose_extent, choose_image_count, choose_present_mode, choose_surface_format,
+};
+
+/// The choices made for a swapchain, checked against the surface.
+struct Chosen {
+    format: vk::SurfaceFormatKHR,
+    mode: vk::PresentModeKHR,
+    extent: vk::Extent2D,
+    image_count: u32,
+    pre_transform: vk::SurfaceTransformFlagsKHR,
+}
+
+impl Swapchain {
+    /// Builds a swapchain from `desc` for the window's current size, or
+    /// returns `None` when it has no area.
+    pub fn with_desc(
+        device: &Arc<DeviceShared>,
+        surface: &Arc<WindowSurface>,
+        window_size: (u32, u32),
+        desc: &SwapchainDesc<'_>,
+        old: Option<&Swapchain>,
+    ) -> Result<Option<Self>, VulkanError> {
+        let support = surface.support(device.physical_device)?;
+        let Some(chosen) = choose(device, surface, &support, window_size, desc)? else {
+            return Ok(None);
+        };
+        info!(
+            "Swapchain {}x{} {:?} {:?} (offered: {:?})",
+            chosen.extent.width,
+            chosen.extent.height,
+            chosen.format.format,
+            chosen.mode,
+            support.present_modes
+        );
+        let swapchain_fn = device.swapchain_fn()?.clone();
+        let old = old.map_or(vk::SwapchainKHR::null(), |old| old.handle);
+        let handle = create_raw(&swapchain_fn, surface, desc, &chosen, old)?;
+        let mut swapchain = Self {
+            device: device.clone(),
+            swapchain_fn,
+            _surface: surface.clone(),
+            handle,
+            images: Vec::new(),
+            views: Vec::new(),
+            render_finished: Vec::new(),
+            present_fences: Vec::new(),
+            acquired: Mutex::new(AcquiredImages::new(0)),
+            switchable_modes: desc.switchable_modes.to_vec(),
+            format: chosen.format,
+            extent: chosen.extent,
+            present_mode: chosen.mode,
+        };
+        // On failure, `swapchain`'s Drop releases whatever was created so far.
+        swapchain.create_per_image_objects(maintenance1(device))?;
+        Ok(Some(swapchain))
+    }
+
+    fn create_per_image_objects(&mut self, present_fences: bool) -> Result<(), VulkanError> {
+        let device = &self.device.device;
+        // SAFETY: `self.handle` is a live swapchain created on this device.
+        self.images = unsafe { self.swapchain_fn.get_swapchain_images(self.handle) }
+            .during("vkGetSwapchainImagesKHR")?;
+        self.acquired = Mutex::new(AcquiredImages::new(self.images.len() as u32));
+        for &image in &self.images {
+            let view_info = vk::ImageViewCreateInfo::default()
+                .image(image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(self.format.format)
+                .subresource_range(super::color_subresource_range());
+            // SAFETY: `image` belongs to this swapchain, which outlives the view.
+            let view = unsafe { device.create_image_view(&view_info, None) }
+                .during("vkCreateImageView")?;
+            self.views.push(view);
+            // SAFETY: plain object creation on a live device.
+            let semaphore =
+                unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                    .during("vkCreateSemaphore")?;
+            self.render_finished.push(semaphore);
+            if present_fences {
+                // Signaled, since no present has used the image yet.
+                let info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
+                // SAFETY: plain object creation on a live device.
+                let fence = unsafe { device.create_fence(&info, None) }.during("vkCreateFence")?;
+                self.present_fences.push(fence);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn maintenance1(device: &DeviceShared) -> bool {
+    device.enabled_features().is_on("swapchainMaintenance1")
+}
+
+/// Chooses the format, mode, extent and image count, and checks them and
+/// `desc` against the surface; `None` when the window has no area.
+fn choose(
+    device: &DeviceShared,
+    surface: &WindowSurface,
+    support: &SurfaceSupport,
+    window_size: (u32, u32),
+    desc: &SwapchainDesc<'_>,
+) -> Result<Option<Chosen>, VulkanError> {
+    let caps = &support.capabilities;
+    let Some(extent) = choose_extent(caps, window_size.0, window_size.1) else {
+        return Ok(None);
+    };
+    let format = desc
+        .format
+        .or_else(|| choose_surface_format(&support.formats))
+        .ok_or(SwapchainError::Unsupported("format and color space"))?;
+    let mode = choose_present_mode(&support.present_modes, desc.present_mode);
+    let (compatible_modes, scaling) = if desc.needs_maintenance1() {
+        let mode_support = surface.mode_support(device.physical_device, mode)?;
+        (mode_support.compatible_modes, mode_support.scaling)
+    } else {
+        (vec![mode], vk::PresentScalingFlagsEXT::empty())
+    };
+    let offer = SurfaceOffer {
+        formats: &support.formats,
+        usage: caps.supported_usage_flags,
+        composite_alpha: caps.supported_composite_alpha,
+        compatible_modes: &compatible_modes,
+        scaling,
+        maintenance1: maintenance1(device),
+    };
+    check_desc(desc, format, mode, &offer)?;
+    let image_count = image_count(device, surface, caps, desc.switchable_modes)?;
+    Ok(Some(Chosen {
+        format,
+        mode,
+        extent,
+        image_count,
+        pre_transform: caps.current_transform,
+    }))
+}
+
+/// Enough images for every mode a present may switch to.
+fn image_count(
+    device: &DeviceShared,
+    surface: &WindowSurface,
+    caps: &vk::SurfaceCapabilitiesKHR,
+    switchable: &[vk::PresentModeKHR],
+) -> Result<u32, VulkanError> {
+    if switchable.is_empty() {
+        return Ok(choose_image_count(caps));
+    }
+    let per_mode = switchable
+        .iter()
+        .map(|&mode| {
+            Ok(surface
+                .mode_support(device.physical_device, mode)?
+                .capabilities)
+        })
+        .collect::<Result<Vec<_>, VulkanError>>()?;
+    Ok(choose_image_count_for(&per_mode))
+}
+
+fn create_raw(
+    swapchain_fn: &ash::khr::swapchain::Device,
+    surface: &WindowSurface,
+    desc: &SwapchainDesc<'_>,
+    chosen: &Chosen,
+    old: vk::SwapchainKHR,
+) -> Result<vk::SwapchainKHR, VulkanError> {
+    let mut modes =
+        vk::SwapchainPresentModesCreateInfoEXT::default().present_modes(desc.switchable_modes);
+    let mut scaling =
+        vk::SwapchainPresentScalingCreateInfoEXT::default().scaling_behavior(desc.scaling);
+    let flags = if desc.deferred_allocation {
+        vk::SwapchainCreateFlagsKHR::DEFERRED_MEMORY_ALLOCATION_EXT
+    } else {
+        vk::SwapchainCreateFlagsKHR::empty()
+    };
+    let mut info = vk::SwapchainCreateInfoKHR::default()
+        .flags(flags)
+        .surface(surface.raw())
+        .min_image_count(chosen.image_count)
+        .image_format(chosen.format.format)
+        .image_color_space(chosen.format.color_space)
+        .image_extent(chosen.extent)
+        .image_array_layers(1)
+        .image_usage(desc.usage)
+        .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .pre_transform(chosen.pre_transform)
+        .composite_alpha(desc.composite_alpha)
+        .present_mode(chosen.mode)
+        .clipped(true)
+        .old_swapchain(old);
+    if !desc.switchable_modes.is_empty() {
+        info = info.push_next(&mut modes);
+    }
+    if !desc.scaling.is_empty() {
+        info = info.push_next(&mut scaling);
+    }
+    // SAFETY: the surface and device are alive, and every parameter was
+    // checked against the surface's reported support.
+    unsafe { swapchain_fn.create_swapchain(&info, None) }.during("vkCreateSwapchainKHR")
+}

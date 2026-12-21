@@ -1,0 +1,170 @@
+//! Swapchain creation, image acquisition and presentation.
+
+mod create;
+#[cfg(test)]
+mod device_tests;
+mod present;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use ash::vk;
+use tracing::error;
+
+use self::rules::AcquiredImages;
+pub use self::rules::{SwapchainDesc, SwapchainError};
+use crate::device::DeviceShared;
+use crate::error::VulkanError;
+use crate::surface::WindowSurface;
+
+/// How long to wait for a swapchain image, or for an image's last present
+/// to let go of its semaphore, before giving up on the frame.
+///
+/// Bounded so a hidden Wayland window, which may never release an image under
+/// FIFO, cannot hang the main thread.
+const ACQUIRE_TIMEOUT_NS: u64 = 100_000_000;
+
+/// A swapchain, its image views, and one render-finished semaphore per image.
+pub struct Swapchain {
+    device: Arc<DeviceShared>,
+    swapchain_fn: ash::khr::swapchain::Device,
+    /// Keeps the surface alive until this swapchain is destroyed.
+    _surface: Arc<WindowSurface>,
+    handle: vk::SwapchainKHR,
+    images: Vec<vk::Image>,
+    views: Vec<vk::ImageView>,
+    /// Indexed by image, not by frame: an image's semaphore is free again once the
+    /// image is re-acquired, which a per-frame semaphore cannot guarantee.
+    render_finished: Vec<vk::Semaphore>,
+    /// With `swapchainMaintenance1`, one fence per image, signaled once the
+    /// image's last present no longer uses its semaphore; empty otherwise.
+    present_fences: Vec<vk::Fence>,
+    /// Which images the caller holds.
+    acquired: Mutex<AcquiredImages>,
+    /// Modes a present may switch to; empty when it may not switch.
+    switchable_modes: Vec<vk::PresentModeKHR>,
+    /// Format and color space of the images.
+    pub format: vk::SurfaceFormatKHR,
+    /// Size of the images.
+    pub extent: vk::Extent2D,
+    /// The present mode it was made with.
+    pub present_mode: vk::PresentModeKHR,
+}
+
+/// An acquired image, ready to render into.
+#[derive(Clone, Copy)]
+pub struct AcquiredImage {
+    /// Index into the swapchain's images.
+    pub index: u32,
+    /// The image itself.
+    pub image: vk::Image,
+    /// A color attachment view of the image.
+    pub view: vk::ImageView,
+    /// Signal this when rendering is done; presentation waits on it.
+    pub render_finished: vk::Semaphore,
+}
+
+/// Result of trying to acquire an image.
+pub enum Acquire {
+    /// An image is ready. `suboptimal` asks for a rebuild after this frame.
+    Ready {
+        /// The image to render into.
+        image: AcquiredImage,
+        /// Whether the swapchain no longer matches the surface exactly.
+        suboptimal: bool,
+    },
+    /// No image within the timeout; skip this frame.
+    NotReady,
+    /// The swapchain must be rebuilt before rendering.
+    OutOfDate,
+}
+
+impl Swapchain {
+    /// Builds a swapchain for the window's current size, or returns `None` when it has no area.
+    pub fn new(
+        device: &Arc<DeviceShared>,
+        surface: &Arc<WindowSurface>,
+        window_size: (u32, u32),
+        requested_present_mode: Option<vk::PresentModeKHR>,
+        old: Option<&Swapchain>,
+    ) -> Result<Option<Self>, VulkanError> {
+        let desc = SwapchainDesc {
+            present_mode: requested_present_mode,
+            ..SwapchainDesc::default()
+        };
+        Self::with_desc(device, surface, window_size, &desc, old)
+    }
+
+    /// The images, in index order.
+    pub fn images(&self) -> &[vk::Image] {
+        &self.images
+    }
+
+    /// The swapchain handle.
+    pub fn raw(&self) -> vk::SwapchainKHR {
+        self.handle
+    }
+
+    fn acquired(&self) -> MutexGuard<'_, AcquiredImages> {
+        // The tracker is updated in single steps, so a panic elsewhere
+        // can't leave it half changed.
+        self.acquired.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for every present to let go of its semaphore, bounded.
+    fn wait_for_presents(&self) -> Result<(), VulkanError> {
+        if self.present_fences.is_empty() {
+            return Ok(());
+        }
+        // SAFETY: the fences belong to this device.
+        let result = unsafe {
+            self.device
+                .device
+                .wait_for_fences(&self.present_fences, true, 1_000_000_000)
+        };
+        result.map_err(|result| VulkanError::Call {
+            call: "vkWaitForFences (present fences)",
+            result,
+        })
+    }
+}
+
+impl Drop for Swapchain {
+    fn drop(&mut self) {
+        if let Err(error) = self.device.wait_idle() {
+            error!("before swapchain destruction: {error}");
+        }
+        if let Err(error) = self.wait_for_presents() {
+            error!("before swapchain destruction: {error}");
+        }
+        let device = &self.device.device;
+        // SAFETY: waiting for idle guarantees no submitted work still uses
+        // these objects, and the present fences that no present still waits
+        // on a semaphore. Destruction order: views, semaphores and fences,
+        // then the swapchain; the surface outlives this through the `Arc`.
+        unsafe {
+            for &view in &self.views {
+                device.destroy_image_view(view, None);
+            }
+            for &semaphore in &self.render_finished {
+                device.destroy_semaphore(semaphore, None);
+            }
+            for &fence in &self.present_fences {
+                device.destroy_fence(fence, None);
+            }
+            self.swapchain_fn.destroy_swapchain(self.handle, None);
+        }
+    }
+}
+
+/// The single color mip and layer of a swapchain image.
+pub fn color_subresource_range() -> vk::ImageSubresourceRange {
+    vk::ImageSubresourceRange::default()
+        .aspect_mask(vk::ImageAspectFlags::COLOR)
+        .level_count(1)
+        .layer_count(1)
+}

@@ -1,0 +1,296 @@
+//! Device tests for swapchains on headless surfaces: presenting, switching
+//! present modes, present fences, releasing images, HDR metadata, and
+//! refusals. Only drivers with `VK_EXT_headless_surface` run them.
+
+use alloc::sync::Arc;
+use core::time::Duration;
+
+use ash::vk;
+
+use super::{Acquire, AcquiredImage, Swapchain, SwapchainDesc, SwapchainError};
+use crate::commands::{CommandPool, QueueTimeline};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::queue_selection::QueueRole;
+use crate::surface::WindowSurface;
+use crate::test_support::{skip, support_for, test_device_with, TestDevice};
+
+const SIZE: (u32, u32) = (64, 64);
+
+/// A device that presents, with `extra` extensions, and its headless
+/// surface; `None` with a skip line when either is unavailable.
+fn presenting(
+    test_name: &'static str,
+    extra: &[&'static core::ffi::CStr],
+    maintenance1: bool,
+) -> Option<(TestDevice, Arc<WindowSurface>)> {
+    let mut extensions = vec![ash::khr::swapchain::NAME];
+    extensions.extend_from_slice(extra);
+    let features: &[&str] = if maintenance1 {
+        &["swapchainMaintenance1"]
+    } else {
+        &[]
+    };
+    support_for(test_name, &extensions, features)?;
+    let mut request = DeviceRequest::default();
+    request.extensions.extend(extensions);
+    if maintenance1 {
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT| {
+                f.swapchain_maintenance1(true)
+            });
+    }
+    let test = test_device_with(test_name, &request)?;
+    // The loader offers headless surfaces when any driver does, so the
+    // device's own driver may still refuse them.
+    let surface = WindowSurface::headless(&test.device.instance).and_then(|surface| {
+        test.device.ensure_can_present_to(&surface)?;
+        Ok(surface)
+    });
+    match surface {
+        Ok(surface) => Some((test, Arc::new(surface))),
+        Err(error) => {
+            skip(test_name, &error);
+            test.finish();
+            None
+        }
+    }
+}
+
+/// Swapchain images cleared, then moved to the present layout.
+const CLEARED: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
+);
+
+/// Acquires an image, clears it, and returns it ready to present; `None`
+/// when no image came within the timeout.
+fn draw_frame(
+    test: &TestDevice,
+    timeline: &Arc<QueueTimeline>,
+    swapchain: &Swapchain,
+) -> Option<AcquiredImage> {
+    let available = semaphore(test);
+    let image = match swapchain.acquire(available).unwrap() {
+        Acquire::Ready { image, .. } => image,
+        Acquire::NotReady | Acquire::OutOfDate => {
+            destroy_semaphore(test, available);
+            return None;
+        }
+    };
+    let mut pool = CommandPool::new(timeline, "frame").unwrap();
+    let recorder = pool.begin().unwrap();
+    // SAFETY: the list is recording, and the image is acquired; the
+    // submission waits for it to be available.
+    unsafe { clear_for_present(test.device.raw(), recorder.raw(), image.image) };
+    let list = recorder.finish().unwrap();
+    let wait = [vk::SemaphoreSubmitInfo::default()
+        .semaphore(available)
+        .stage_mask(vk::PipelineStageFlags2::CLEAR)];
+    let signal = [vk::SemaphoreSubmitInfo::default()
+        .semaphore(image.render_finished)
+        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)];
+    // SAFETY: the acquire signals `available`, and the image's last
+    // present no longer waits on `render_finished`.
+    let submission = unsafe { timeline.submit(vec![list], &wait, &signal) }.unwrap();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    timeline.maintain(usize::MAX);
+    destroy_semaphore(test, available);
+    Some(image)
+}
+
+/// Records a clear of `image` and its move to the present layout.
+///
+/// # Safety
+///
+/// `command_buffer` is recording, and `image` is an acquired swapchain
+/// image made with [`CLEARED`] usage.
+unsafe fn clear_for_present(
+    device: &ash::Device,
+    command_buffer: vk::CommandBuffer,
+    image: vk::Image,
+) {
+    let range = super::color_subresource_range();
+    let to_clear = vk::ImageMemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
+        .dst_stage_mask(vk::PipelineStageFlags2::CLEAR)
+        .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+        .old_layout(vk::ImageLayout::UNDEFINED)
+        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .image(image)
+        .subresource_range(range);
+    let to_present = vk::ImageMemoryBarrier2::default()
+        .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
+        .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+        .image(image)
+        .subresource_range(range);
+    let color = vk::ClearColorValue {
+        float32: [0.0, 1.0, 0.0, 1.0],
+    };
+    // SAFETY: upheld by the caller; synchronization2 is enabled.
+    unsafe {
+        let barriers = [to_clear];
+        device.cmd_pipeline_barrier2(
+            command_buffer,
+            &vk::DependencyInfo::default().image_memory_barriers(&barriers),
+        );
+        let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+        device.cmd_clear_color_image(command_buffer, image, layout, &color, &[range]);
+        let barriers = [to_present];
+        device.cmd_pipeline_barrier2(
+            command_buffer,
+            &vk::DependencyInfo::default().image_memory_barriers(&barriers),
+        );
+    }
+}
+
+fn semaphore(test: &TestDevice) -> vk::Semaphore {
+    // SAFETY: plain object creation on a live device.
+    unsafe {
+        test.device
+            .raw()
+            .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+    }
+    .unwrap()
+}
+
+fn destroy_semaphore(test: &TestDevice, semaphore: vk::Semaphore) {
+    // SAFETY: the caller waited for every submission that used it.
+    unsafe { test.device.raw().destroy_semaphore(semaphore, None) };
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn presents_to_a_headless_surface() {
+    let Some((test, surface)) = presenting("presents_to_a_headless_surface", &[], false) else {
+        return;
+    };
+    let desc = SwapchainDesc {
+        usage: CLEARED,
+        ..SwapchainDesc::default()
+    };
+    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+        .unwrap()
+        .unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    for _ in 0..3 {
+        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
+        swapchain.present(&image).unwrap();
+    }
+    assert!(matches!(
+        swapchain.present_with(
+            &draw_frame(&test, &timeline, &swapchain).unwrap(),
+            Some(vk::PresentModeKHR::FIFO)
+        ),
+        Err(VulkanError::Swapchain(SwapchainError::Invalid(_)))
+    ));
+    drop(swapchain);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn switches_modes_and_releases_images_with_maintenance1() {
+    let extra = [
+        ash::ext::swapchain_maintenance1::NAME,
+        ash::ext::hdr_metadata::NAME,
+    ];
+    let Some((test, surface)) = presenting(
+        "switches_modes_and_releases_images_with_maintenance1",
+        &extra,
+        true,
+    ) else {
+        return;
+    };
+    let fifo = vk::PresentModeKHR::FIFO;
+    let support = surface
+        .mode_support(test.device.physical_device, fifo)
+        .unwrap();
+    assert!(support.compatible_modes.contains(&fifo));
+    let desc = SwapchainDesc {
+        usage: CLEARED,
+        switchable_modes: &support.compatible_modes,
+        deferred_allocation: true,
+        ..SwapchainDesc::default()
+    };
+    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+        .unwrap()
+        .unwrap();
+    swapchain
+        .set_hdr_metadata(&vk::HdrMetadataEXT::default())
+        .unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    // Each switchable mode in turn, twice round, so fences are reused.
+    for &mode in support
+        .compatible_modes
+        .iter()
+        .cycle()
+        .take(2 * support.compatible_modes.len())
+    {
+        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
+        swapchain.present_with(&image, Some(mode)).unwrap();
+    }
+    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    // SAFETY: the frame's submission waited on the acquire and finished.
+    unsafe { swapchain.release_images(&[held.index]) }.unwrap();
+    assert!(matches!(
+        swapchain.present(&held),
+        Err(VulkanError::Swapchain(SwapchainError::NotAcquired(_)))
+    ));
+    drop(swapchain);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_what_the_surface_or_device_lacks() {
+    let Some((test, surface)) = presenting("refuses_what_the_surface_or_device_lacks", &[], false)
+    else {
+        return;
+    };
+    let fifo = [vk::PresentModeKHR::FIFO];
+    let refused = |desc: &SwapchainDesc<'_>| match Swapchain::with_desc(
+        &test.device,
+        &surface,
+        SIZE,
+        desc,
+        None,
+    ) {
+        Err(VulkanError::Swapchain(error)) => error,
+        Err(other) => panic!("expected a swapchain refusal, got {other}"),
+        Ok(_) => panic!("expected a swapchain refusal"),
+    };
+    let switchable = SwapchainDesc {
+        switchable_modes: &fifo,
+        ..SwapchainDesc::default()
+    };
+    assert!(matches!(
+        refused(&switchable),
+        SwapchainError::FeatureNotEnabled("swapchainMaintenance1")
+    ));
+    let shading_rate = SwapchainDesc {
+        usage: vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
+        ..SwapchainDesc::default()
+    };
+    assert!(matches!(
+        refused(&shading_rate),
+        SwapchainError::Unsupported("image usage")
+    ));
+    let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        swapchain.set_hdr_metadata(&vk::HdrMetadataEXT::default()),
+        Err(VulkanError::Swapchain(SwapchainError::NeedsExtension(_)))
+    ));
+    // SAFETY: refused before any call; no image is acquired.
+    let released = unsafe { swapchain.release_images(&[0]) };
+    assert!(matches!(
+        released,
+        Err(VulkanError::Swapchain(SwapchainError::FeatureNotEnabled(_)))
+    ));
+    drop(swapchain);
+    test.finish();
+}

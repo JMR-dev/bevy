@@ -1,0 +1,169 @@
+//! Unit tests for checking a swapchain description against what the
+//! surface supports, and for tracking acquired images.
+
+use ash::vk;
+
+use super::rules::{
+    check_desc, choose_image_count_for, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
+};
+
+const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
+    format: vk::Format::B8G8R8A8_SRGB,
+    color_space: vk::ColorSpaceKHR::SRGB_NONLINEAR,
+};
+const HDR10: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
+    format: vk::Format::A2B10G10R10_UNORM_PACK32,
+    color_space: vk::ColorSpaceKHR::HDR10_ST2084_EXT,
+};
+
+fn offer() -> SurfaceOffer<'static> {
+    SurfaceOffer {
+        formats: &[SRGB],
+        usage: vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST,
+        composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
+        compatible_modes: &[vk::PresentModeKHR::FIFO, vk::PresentModeKHR::MAILBOX],
+        scaling: vk::PresentScalingFlagsEXT::ONE_TO_ONE,
+        maintenance1: true,
+    }
+}
+
+#[test]
+fn a_plain_description_fits_the_surface() {
+    let desc = SwapchainDesc::default();
+    assert!(check_desc(&desc, SRGB, vk::PresentModeKHR::FIFO, &offer()).is_ok());
+}
+
+#[test]
+fn unsupported_choices_are_named() {
+    let fifo = vk::PresentModeKHR::FIFO;
+    let cases = [
+        (
+            SwapchainDesc {
+                usage: vk::ImageUsageFlags::STORAGE,
+                ..SwapchainDesc::default()
+            },
+            SRGB,
+            "image usage",
+        ),
+        (SwapchainDesc::default(), HDR10, "format and color space"),
+        (
+            SwapchainDesc {
+                composite_alpha: vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+                ..SwapchainDesc::default()
+            },
+            SRGB,
+            "composite alpha",
+        ),
+        (
+            SwapchainDesc {
+                switchable_modes: &[vk::PresentModeKHR::FIFO, vk::PresentModeKHR::IMMEDIATE],
+                ..SwapchainDesc::default()
+            },
+            SRGB,
+            "switchable present modes",
+        ),
+        (
+            SwapchainDesc {
+                scaling: vk::PresentScalingFlagsEXT::STRETCH,
+                ..SwapchainDesc::default()
+            },
+            SRGB,
+            "present scaling",
+        ),
+    ];
+    for (desc, format, what) in cases {
+        assert!(
+            matches!(
+                check_desc(&desc, format, fifo, &offer()),
+                Err(SwapchainError::Unsupported(named)) if named == what
+            ),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn switchable_modes_include_the_chosen_one() {
+    let desc = SwapchainDesc {
+        switchable_modes: &[vk::PresentModeKHR::MAILBOX],
+        ..SwapchainDesc::default()
+    };
+    assert!(matches!(
+        check_desc(&desc, SRGB, vk::PresentModeKHR::FIFO, &offer()),
+        Err(SwapchainError::Invalid(_))
+    ));
+    let both = SwapchainDesc {
+        switchable_modes: &[vk::PresentModeKHR::FIFO, vk::PresentModeKHR::MAILBOX],
+        ..SwapchainDesc::default()
+    };
+    assert!(check_desc(&both, SRGB, vk::PresentModeKHR::FIFO, &offer()).is_ok());
+}
+
+#[test]
+fn maintenance1_choices_need_the_feature() {
+    let without = SurfaceOffer {
+        maintenance1: false,
+        ..offer()
+    };
+    let descs = [
+        SwapchainDesc {
+            switchable_modes: &[vk::PresentModeKHR::FIFO],
+            ..SwapchainDesc::default()
+        },
+        SwapchainDesc {
+            scaling: vk::PresentScalingFlagsEXT::ONE_TO_ONE,
+            ..SwapchainDesc::default()
+        },
+        SwapchainDesc {
+            deferred_allocation: true,
+            ..SwapchainDesc::default()
+        },
+    ];
+    for desc in descs {
+        assert!(matches!(
+            check_desc(&desc, SRGB, vk::PresentModeKHR::FIFO, &without),
+            Err(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"))
+        ));
+    }
+}
+
+#[test]
+fn image_counts_cover_every_switchable_mode() {
+    let caps = |min, max| vk::SurfaceCapabilitiesKHR {
+        min_image_count: min,
+        max_image_count: max,
+        ..Default::default()
+    };
+    assert_eq!(choose_image_count_for(&[caps(2, 0)]), 3);
+    assert_eq!(choose_image_count_for(&[caps(2, 8), caps(4, 8)]), 5);
+    assert_eq!(choose_image_count_for(&[caps(3, 3)]), 3);
+    assert_eq!(choose_image_count_for(&[caps(2, 4), caps(3, 0)]), 4);
+}
+
+#[test]
+fn images_are_presented_or_released_only_while_acquired() {
+    let mut images = AcquiredImages::new(3);
+    assert!(matches!(
+        images.present(1),
+        Err(SwapchainError::NotAcquired(1))
+    ));
+    images.acquire(1).unwrap();
+    images.acquire(2).unwrap();
+    assert!(matches!(images.acquire(1), Err(SwapchainError::Invalid(_))));
+    assert!(matches!(images.acquire(3), Err(SwapchainError::Invalid(_))));
+    images.present(1).unwrap();
+    assert!(matches!(
+        images.release(&[1, 2]),
+        Err(SwapchainError::NotAcquired(1))
+    ));
+    // A refused release changes nothing.
+    images.release(&[2]).unwrap();
+    assert!(matches!(
+        images.release(&[2]),
+        Err(SwapchainError::NotAcquired(2))
+    ));
+    assert!(matches!(
+        images.release(&[]),
+        Err(SwapchainError::Invalid(_))
+    ));
+}

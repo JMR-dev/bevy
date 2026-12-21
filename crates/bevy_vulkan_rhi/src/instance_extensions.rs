@@ -11,14 +11,16 @@ use crate::capabilities::resolver::{
 };
 use crate::instance::INSTANCE_API_VERSION;
 
-/// Enabled when offered on an instance that will present to windows: richer
-/// surface queries, and HDR and wide-gamut color spaces.
-const PRESENTATION_EXTRAS: [&CStr; 2] = [
+/// Enabled when offered on any instance: richer surface queries, HDR and
+/// wide-gamut color spaces, and per-present-mode surface queries.
+const PRESENTATION_EXTRAS: [&CStr; 3] = [
     ash::khr::get_surface_capabilities2::NAME,
     ash::ext::swapchain_colorspace::NAME,
+    ash::ext::surface_maintenance1::NAME,
 ];
 
-/// Enabled when offered on a headless instance, for swapchains without a window.
+/// Also enabled when offered on a headless instance, for swapchains
+/// without a window.
 const HEADLESS_EXTRAS: [&CStr; 1] = [ash::ext::headless_surface::NAME];
 
 /// What decides the instance extensions.
@@ -49,12 +51,13 @@ pub fn choose_instance_extensions(
     if input.layer_settings {
         wanted.push(ash::ext::layer_settings::NAME);
     }
-    let extras: &[&CStr] = if input.surface.is_empty() {
+    let headless: &[&CStr] = if input.surface.is_empty() {
         &HEADLESS_EXTRAS
     } else {
-        &PRESENTATION_EXTRAS
+        &[]
     };
-    wanted.extend(extras.iter().filter(|name| input.available.contains(name)));
+    let extras = PRESENTATION_EXTRAS.iter().chain(headless);
+    wanted.extend(extras.filter(|name| input.available.contains(name)));
     resolve_extensions(&ResolveRequest {
         kind: ExtensionKind::Instance,
         requested: &wanted,
@@ -90,6 +93,7 @@ mod tests {
             ash::khr::get_surface_capabilities2::NAME,
             ash::ext::swapchain_colorspace::NAME,
             ash::ext::headless_surface::NAME,
+            ash::ext::surface_maintenance1::NAME,
             ash::ext::debug_utils::NAME,
             ash::ext::layer_settings::NAME,
         ]
@@ -119,12 +123,13 @@ mod tests {
                 ash::khr::wayland_surface::NAME,
                 ash::khr::get_surface_capabilities2::NAME,
                 ash::ext::swapchain_colorspace::NAME,
+                ash::ext::surface_maintenance1::NAME,
             ])
         );
     }
 
     #[test]
-    fn headless_gets_the_headless_surface_when_offered() {
+    fn headless_gets_the_headless_surface_and_presentation_extras_when_offered() {
         let available = everything();
         let input = InstanceExtensionInput {
             available: &available,
@@ -134,7 +139,10 @@ mod tests {
             choose(&input),
             sorted(vec![
                 ash::khr::surface::NAME,
-                ash::ext::headless_surface::NAME
+                ash::ext::headless_surface::NAME,
+                ash::khr::get_surface_capabilities2::NAME,
+                ash::ext::swapchain_colorspace::NAME,
+                ash::ext::surface_maintenance1::NAME,
             ])
         );
     }

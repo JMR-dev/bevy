@@ -61,11 +61,20 @@ impl WindowSurface {
             )
         }
         .during("vkCreate*SurfaceKHR")?;
-        Ok(Self {
+        Ok(Self::from_raw(instance, surface, owner))
+    }
+
+    /// Takes ownership of `surface`, made from `instance`.
+    pub(crate) fn from_raw(
+        instance: &Arc<InstanceShared>,
+        surface: vk::SurfaceKHR,
+        owner: WindowOwner,
+    ) -> Self {
+        Self {
             instance: instance.clone(),
             surface,
             _window: owner,
-        })
+        }
     }
 
     /// The surface handle.

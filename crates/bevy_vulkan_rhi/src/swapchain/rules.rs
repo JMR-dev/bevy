@@ -1,0 +1,218 @@
+//! Checks a swapchain description against what the surface supports, and
+//! tracks which images are acquired. No Vulkan calls.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use ash::vk;
+use thiserror::Error;
+
+/// A refused swapchain description or image operation.
+#[derive(Debug, Error)]
+pub enum SwapchainError {
+    /// The surface doesn't support a choice.
+    #[error("the surface doesn't support this {0}")]
+    Unsupported(&'static str),
+    /// The choice needs a device feature that isn't enabled.
+    #[error("this needs {0} enabled")]
+    FeatureNotEnabled(&'static str),
+    /// The call needs an instance or device extension that isn't enabled.
+    #[error("this needs {0}")]
+    NeedsExtension(&'static str),
+    /// Image `0` isn't acquired, so it can't be presented or released.
+    #[error("swapchain image {0} isn't acquired")]
+    NotAcquired(u32),
+    /// The call breaks a Vulkan rule.
+    #[error("{0}")]
+    Invalid(&'static str),
+}
+
+/// What to make a swapchain with, beyond its surface and size.
+#[derive(Clone, Copy, Debug)]
+pub struct SwapchainDesc<'a> {
+    /// The format and color space, or `None` for an sRGB one the surface
+    /// offers.
+    pub format: Option<vk::SurfaceFormatKHR>,
+    /// The present mode to prefer; FIFO when it isn't offered or is `None`.
+    pub present_mode: Option<vk::PresentModeKHR>,
+    /// Modes a present may switch to without a rebuild, including the one
+    /// chosen; empty for none. Needs `swapchainMaintenance1`.
+    pub switchable_modes: &'a [vk::PresentModeKHR],
+    /// How the images are used.
+    pub usage: vk::ImageUsageFlags,
+    /// How the images' alpha blends with other windows; exactly one bit.
+    pub composite_alpha: vk::CompositeAlphaFlagsKHR,
+    /// How the images scale when their size differs from the surface's, or
+    /// empty for the platform's choice. Needs `swapchainMaintenance1`.
+    pub scaling: vk::PresentScalingFlagsEXT,
+    /// Allocate each image's memory when it is first acquired. Needs
+    /// `swapchainMaintenance1`.
+    pub deferred_allocation: bool,
+}
+
+impl Default for SwapchainDesc<'_> {
+    /// An sRGB color target, opaque, under FIFO.
+    fn default() -> Self {
+        Self {
+            format: None,
+            present_mode: None,
+            switchable_modes: &[],
+            usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+            composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
+            scaling: vk::PresentScalingFlagsEXT::empty(),
+            deferred_allocation: false,
+        }
+    }
+}
+
+/// What the surface and device offer a swapchain.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceOffer<'a> {
+    /// Format and color space pairs.
+    pub formats: &'a [vk::SurfaceFormatKHR],
+    /// Image usages.
+    pub usage: vk::ImageUsageFlags,
+    /// Composite alpha modes.
+    pub composite_alpha: vk::CompositeAlphaFlagsKHR,
+    /// Modes a present may switch to from the chosen one.
+    pub compatible_modes: &'a [vk::PresentModeKHR],
+    /// Scaling behaviors under the chosen mode.
+    pub scaling: vk::PresentScalingFlagsEXT,
+    /// Whether `swapchainMaintenance1` is enabled.
+    pub maintenance1: bool,
+}
+
+impl SwapchainDesc<'_> {
+    /// Whether the description uses anything `swapchainMaintenance1` adds.
+    pub fn needs_maintenance1(&self) -> bool {
+        !self.switchable_modes.is_empty() || !self.scaling.is_empty() || self.deferred_allocation
+    }
+}
+
+/// Checks `desc`, with `format` and `mode` chosen, against `offer`.
+pub fn check_desc(
+    desc: &SwapchainDesc<'_>,
+    format: vk::SurfaceFormatKHR,
+    mode: vk::PresentModeKHR,
+    offer: &SurfaceOffer<'_>,
+) -> Result<(), SwapchainError> {
+    if desc.needs_maintenance1() && !offer.maintenance1 {
+        return Err(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"));
+    }
+    if !offer.usage.contains(desc.usage) {
+        return Err(SwapchainError::Unsupported("image usage"));
+    }
+    if !offer.formats.contains(&format) {
+        return Err(SwapchainError::Unsupported("format and color space"));
+    }
+    if desc.composite_alpha.as_raw().count_ones() != 1
+        || !offer.composite_alpha.contains(desc.composite_alpha)
+    {
+        return Err(SwapchainError::Unsupported("composite alpha"));
+    }
+    check_switchable(desc.switchable_modes, mode, offer.compatible_modes)?;
+    if desc.scaling.as_raw().count_ones() > 1 || !offer.scaling.contains(desc.scaling) {
+        return Err(SwapchainError::Unsupported("present scaling"));
+    }
+    Ok(())
+}
+
+fn check_switchable(
+    switchable: &[vk::PresentModeKHR],
+    mode: vk::PresentModeKHR,
+    compatible: &[vk::PresentModeKHR],
+) -> Result<(), SwapchainError> {
+    if switchable.is_empty() {
+        return Ok(());
+    }
+    if !switchable.contains(&mode) {
+        return Err(SwapchainError::Invalid(
+            "switchable present modes include the chosen one",
+        ));
+    }
+    if switchable.iter().any(|mode| !compatible.contains(mode)) {
+        return Err(SwapchainError::Unsupported("switchable present modes"));
+    }
+    Ok(())
+}
+
+/// One more image than the most any mode needs, within every mode's
+/// limit, so presenting never waits on the driver for a free image.
+pub fn choose_image_count_for(capabilities: &[vk::SurfaceCapabilitiesKHR]) -> u32 {
+    let needed = capabilities
+        .iter()
+        .map(|caps| caps.min_image_count)
+        .max()
+        .unwrap_or(1);
+    let limit = capabilities
+        .iter()
+        .map(|caps| caps.max_image_count)
+        .filter(|&max| max != 0)
+        .min();
+    let desired = needed.saturating_add(1);
+    limit.map_or(desired, |limit| desired.min(limit).max(needed))
+}
+
+/// Which of a swapchain's images are acquired.
+#[derive(Debug)]
+pub struct AcquiredImages {
+    acquired: Vec<bool>,
+}
+
+impl AcquiredImages {
+    /// A swapchain of `count` images, none acquired.
+    pub fn new(count: u32) -> Self {
+        Self {
+            acquired: vec![false; count as usize],
+        }
+    }
+
+    /// Records that the driver handed out image `index`.
+    pub fn acquire(&mut self, index: u32) -> Result<(), SwapchainError> {
+        let slot = self
+            .acquired
+            .get_mut(index as usize)
+            .ok_or(SwapchainError::Invalid(
+                "the driver acquired an image past the end",
+            ))?;
+        if *slot {
+            return Err(SwapchainError::Invalid(
+                "the driver acquired an image that was already acquired",
+            ));
+        }
+        *slot = true;
+        Ok(())
+    }
+
+    /// Checks image `index` may be presented, and records it given back.
+    pub fn present(&mut self, index: u32) -> Result<(), SwapchainError> {
+        self.check_acquired(index)?;
+        self.acquired[index as usize] = false;
+        Ok(())
+    }
+
+    /// Checks every image in `indices` may be released, then records them
+    /// all given back; a refusal changes nothing.
+    pub fn release(&mut self, indices: &[u32]) -> Result<(), SwapchainError> {
+        if indices.is_empty() {
+            return Err(SwapchainError::Invalid(
+                "a release names at least one image",
+            ));
+        }
+        for &index in indices {
+            self.check_acquired(index)?;
+        }
+        for &index in indices {
+            self.acquired[index as usize] = false;
+        }
+        Ok(())
+    }
+
+    fn check_acquired(&self, index: u32) -> Result<(), SwapchainError> {
+        if self.acquired.get(index as usize) == Some(&true) {
+            Ok(())
+        } else {
+            Err(SwapchainError::NotAcquired(index))
+        }
+    }
+}

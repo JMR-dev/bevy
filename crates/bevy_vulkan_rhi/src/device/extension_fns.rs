@@ -71,6 +71,10 @@ pub struct ExtensionFns {
     pub(crate) conditional_rendering: Option<ash::ext::conditional_rendering::Device>,
     /// `VK_EXT_transform_feedback`; ash 0.38 has only its raw functions.
     pub(crate) transform_feedback: Option<ash::ext::transform_feedback::Device>,
+    /// `VK_EXT_swapchain_maintenance1`.
+    pub(crate) swapchain_maintenance1: Option<ash::ext::swapchain_maintenance1::Device>,
+    /// `VK_EXT_hdr_metadata`.
+    pub(crate) hdr_metadata: Option<ash::ext::hdr_metadata::Device>,
 }
 
 impl ExtensionFns {
@@ -160,6 +164,10 @@ impl ExtensionFns {
                 .then(|| ash::ext::conditional_rendering::Device::new(&instance.instance, device)),
             transform_feedback: is_enabled(ash::ext::transform_feedback::NAME)
                 .then(|| ash::ext::transform_feedback::Device::new(&instance.instance, device)),
+            swapchain_maintenance1: is_enabled(ash::ext::swapchain_maintenance1::NAME)
+                .then(|| ash::ext::swapchain_maintenance1::Device::new(&instance.instance, device)),
+            hdr_metadata: is_enabled(ash::ext::hdr_metadata::NAME)
+                .then(|| ash::ext::hdr_metadata::Device::new(&instance.instance, device)),
         }
     }
 }
