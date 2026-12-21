@@ -28,7 +28,8 @@ impl CommandRecorder<'_> {
         let fns = self.push_fns()?;
         let set_layout = push_set_layout(layout, set)?;
         let mut prepared = prepare_writes(set_layout.desc(), 0, writes, layout.buffer_limits())?;
-        let raw = prepared.raw(vk::DescriptorSet::null());
+        let mut chained = Vec::new();
+        let raw = prepared.raw(vk::DescriptorSet::null(), &mut chained);
         // SAFETY: the writes were checked against the push set's layout; the
         // caller vouches for image layouts. What they name is retained below.
         unsafe { fns.cmd_push_descriptor_set(self.raw(), bind_point, layout.raw(), set, &raw) };

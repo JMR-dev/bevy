@@ -1,0 +1,189 @@
+//! Turning geometries into Vulkan's form, and asking how large a build's
+//! structure and scratch memory must be.
+
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::object::functions;
+use super::rules::{check_address, check_index_type};
+use super::{AccelError, Geometry, Level, Triangles};
+use crate::device::DeviceShared;
+use crate::error::VulkanError;
+
+/// What a build needs: the structure's size and its scratch memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildSizes {
+    /// Bytes the structure needs.
+    pub structure: u64,
+    /// Scratch bytes a fresh build needs.
+    pub build_scratch: u64,
+    /// Scratch bytes an update needs.
+    pub update_scratch: u64,
+}
+
+/// What a build of `geometries` into a `level` structure with `flags`
+/// needs.
+pub fn build_sizes(
+    device: &DeviceShared,
+    level: Level,
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+    geometries: &[Geometry<'_>],
+) -> Result<BuildSizes, VulkanError> {
+    let fns = functions(device)?;
+    let (raw, ranges) = raw_geometries(geometries)?;
+    let info = build_info(level, flags, &raw);
+    let counts: Vec<u32> = ranges.iter().map(|range| range.primitive_count).collect();
+    let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
+    // SAFETY: the geometries were checked and the counts match them.
+    unsafe {
+        fns.get_acceleration_structure_build_sizes(
+            vk::AccelerationStructureBuildTypeKHR::DEVICE,
+            &info,
+            &counts,
+            &mut sizes,
+        );
+    }
+    Ok(BuildSizes {
+        structure: sizes.acceleration_structure_size,
+        build_scratch: sizes.build_scratch_size,
+        update_scratch: sizes.update_scratch_size,
+    })
+}
+
+/// A build's info, without its mode, structures or scratch.
+pub(crate) fn build_info<'a>(
+    level: Level,
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+    geometries: &'a [vk::AccelerationStructureGeometryKHR<'a>],
+) -> vk::AccelerationStructureBuildGeometryInfoKHR<'a> {
+    let ty = match level {
+        Level::Top => vk::AccelerationStructureTypeKHR::TOP_LEVEL,
+        Level::Bottom => vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL,
+    };
+    vk::AccelerationStructureBuildGeometryInfoKHR::default()
+        .ty(ty)
+        .flags(flags)
+        .geometries(geometries)
+}
+
+type RawGeometries = (
+    Vec<vk::AccelerationStructureGeometryKHR<'static>>,
+    Vec<vk::AccelerationStructureBuildRangeInfoKHR>,
+);
+
+/// Each geometry in Vulkan's form, with its primitive count, after
+/// checking its inputs' usage and alignment.
+pub(crate) fn raw_geometries(geometries: &[Geometry<'_>]) -> Result<RawGeometries, VulkanError> {
+    let mut raw = Vec::with_capacity(geometries.len());
+    let mut ranges = Vec::with_capacity(geometries.len());
+    for geometry in geometries {
+        for input in geometry.inputs() {
+            let usage = vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR;
+            if !input.buffer.usage().contains(usage) {
+                return Err(AccelError::Invalid(
+                    "build inputs need ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY usage",
+                )
+                .into());
+            }
+        }
+        let (data, ty, flags, count) = raw_data(geometry)?;
+        raw.push(
+            vk::AccelerationStructureGeometryKHR::default()
+                .geometry_type(ty)
+                .geometry(data)
+                .flags(flags),
+        );
+        ranges.push(vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(count));
+    }
+    Ok((raw, ranges))
+}
+
+type RawData = (
+    vk::AccelerationStructureGeometryDataKHR<'static>,
+    vk::GeometryTypeKHR,
+    vk::GeometryFlagsKHR,
+    u32,
+);
+
+fn raw_data(geometry: &Geometry<'_>) -> Result<RawData, VulkanError> {
+    let address = |address| vk::DeviceOrHostAddressConstKHR {
+        device_address: address,
+    };
+    Ok(match *geometry {
+        Geometry::Triangles(triangles) => {
+            let (flags, count) = (triangles.flags, triangles.count);
+            let triangles = raw_triangles(&triangles)?;
+            let data = vk::AccelerationStructureGeometryDataKHR { triangles };
+            (data, vk::GeometryTypeKHR::TRIANGLES, flags, count)
+        }
+        Geometry::Aabbs {
+            boxes,
+            stride,
+            count,
+            flags,
+        } => {
+            let start = boxes.address()?;
+            check_address("box address", start, 8)?;
+            let aabbs = vk::AccelerationStructureGeometryAabbsDataKHR::default()
+                .data(address(start))
+                .stride(stride);
+            let data = vk::AccelerationStructureGeometryDataKHR { aabbs };
+            (data, vk::GeometryTypeKHR::AABBS, flags, count)
+        }
+        Geometry::Instances {
+            instances,
+            count,
+            flags,
+        } => {
+            let start = instances.address()?;
+            check_address("instance address", start, 16)?;
+            let instances =
+                vk::AccelerationStructureGeometryInstancesDataKHR::default().data(address(start));
+            let data = vk::AccelerationStructureGeometryDataKHR { instances };
+            (data, vk::GeometryTypeKHR::INSTANCES, flags, count)
+        }
+    })
+}
+
+fn raw_triangles(
+    triangles: &Triangles<'_>,
+) -> Result<vk::AccelerationStructureGeometryTrianglesDataKHR<'static>, VulkanError> {
+    let Triangles {
+        vertices,
+        format,
+        stride,
+        max_vertex,
+        indices,
+        transform,
+        ..
+    } = *triangles;
+    let address = |address| vk::DeviceOrHostAddressConstKHR {
+        device_address: address,
+    };
+    let mut triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
+        .vertex_format(format)
+        .vertex_data(address(vertices.address()?))
+        .vertex_stride(stride)
+        .max_vertex(max_vertex)
+        .index_type(vk::IndexType::NONE_KHR);
+    if let Some(indices) = indices {
+        check_index_type(indices.index_type)?;
+        let start = indices.slice.address()?;
+        let size = if indices.index_type == vk::IndexType::UINT16 {
+            2
+        } else {
+            4
+        };
+        check_address("index address", start, size)?;
+        triangles = triangles
+            .index_type(indices.index_type)
+            .index_data(address(start));
+    }
+    if let Some(transform) = transform {
+        let start = transform.address()?;
+        check_address("transform address", start, 16)?;
+        triangles = triangles.transform_data(address(start));
+    }
+    Ok(triangles)
+}

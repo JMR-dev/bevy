@@ -10,6 +10,7 @@ use ash::vk;
 
 use super::write_check::{check_buffer, check_image, check_target, BufferLimits, WriteKind};
 use super::{DescriptorError, SetLayoutDesc};
+use crate::accel::{AccelerationStructure, Level};
 use crate::buffer::Buffer;
 use crate::buffer_view::BufferView;
 use crate::image::ImageView;
@@ -96,6 +97,15 @@ pub enum DescriptorWrite<'a> {
         /// The bytes.
         bytes: &'a [u8],
     },
+    /// Top-level acceleration structures.
+    AccelerationStructures {
+        /// The binding written.
+        binding: u32,
+        /// The first array element written.
+        first_element: u32,
+        /// One per element.
+        structures: &'a [&'a Arc<AccelerationStructure>],
+    },
 }
 
 impl DescriptorWrite<'_> {
@@ -127,6 +137,16 @@ impl DescriptorWrite<'_> {
                 offset,
                 bytes,
             } => (binding, offset, bytes.len(), WriteKind::Inline),
+            Self::AccelerationStructures {
+                binding,
+                first_element,
+                structures,
+            } => (
+                binding,
+                first_element,
+                structures.len(),
+                WriteKind::AccelerationStructures,
+            ),
         }
     }
 }
@@ -148,6 +168,7 @@ enum Source {
     Images(Range<usize>),
     Texels(Range<usize>),
     Inline(u32),
+    Structures(Range<usize>),
 }
 
 struct Plan {
@@ -163,6 +184,7 @@ pub(crate) struct PreparedWrites<'a> {
     images: Vec<vk::DescriptorImageInfo>,
     texels: Vec<vk::BufferView>,
     inline: Vec<vk::WriteDescriptorSetInlineUniformBlock<'a>>,
+    structures: Vec<vk::AccelerationStructureKHR>,
     plans: Vec<Plan>,
     pub held: Vec<Held>,
 }
@@ -179,6 +201,7 @@ pub(crate) fn prepare<'a>(
         images: Vec::new(),
         texels: Vec::new(),
         inline: Vec::new(),
+        structures: Vec::new(),
         plans: Vec::new(),
         held: Vec::new(),
     };
@@ -233,7 +256,32 @@ impl<'a> PreparedWrites<'a> {
                     u32::try_from(bytes.len()).unwrap_or(u32::MAX),
                 ))
             }
+            DescriptorWrite::AccelerationStructures {
+                first_element,
+                structures,
+                ..
+            } => self.gather_structures(target, first_element, structures),
         }
+    }
+
+    fn gather_structures(
+        &mut self,
+        target: &super::BindingDesc,
+        first: u32,
+        structures: &[&Arc<AccelerationStructure>],
+    ) -> Result<Source, DescriptorError> {
+        let start = self.structures.len();
+        for (element, structure) in (first..).zip(structures) {
+            if structure.level() != Level::Top {
+                return Err(DescriptorError::Invalid(
+                    "shaders read top-level acceleration structures only",
+                ));
+            }
+            self.structures.push(structure.raw());
+            let held = self.hold(target.binding, element, vec![(*structure).clone()]);
+            self.held.push(held);
+        }
+        Ok(Source::Structures(start..self.structures.len()))
     }
 
     fn gather_buffers(
@@ -357,16 +405,33 @@ impl<'a> PreparedWrites<'a> {
         }
     }
 
-    /// The Vulkan writes into `set`; null for push descriptors.
-    pub fn raw(&mut self, set: vk::DescriptorSet) -> Vec<vk::WriteDescriptorSet<'_>> {
+    /// The Vulkan writes into `set`; null for push descriptors. The
+    /// acceleration structure writes they chain go in `chained`.
+    pub fn raw<'s>(
+        &'s mut self,
+        set: vk::DescriptorSet,
+        chained: &'s mut Vec<vk::WriteDescriptorSetAccelerationStructureKHR<'s>>,
+    ) -> Vec<vk::WriteDescriptorSet<'s>> {
         let Self {
             buffers,
             images,
             texels,
             inline,
+            structures,
             plans,
             ..
         } = self;
+        let structures: &'s [vk::AccelerationStructureKHR] = structures;
+        chained.extend(plans.iter().filter_map(|plan| {
+            match &plan.source {
+                Source::Structures(range) => Some(
+                    vk::WriteDescriptorSetAccelerationStructureKHR::default()
+                        .acceleration_structures(&structures[range.clone()]),
+                ),
+                _ => None,
+            }
+        }));
+        let mut chained = chained.iter_mut();
         let mut inline = inline.iter_mut();
         let mut writes = Vec::with_capacity(plans.len());
         for plan in plans.iter() {
@@ -382,6 +447,12 @@ impl<'a> PreparedWrites<'a> {
                 Source::Inline(bytes) => match inline.next() {
                     Some(block) => write.push_next(block).descriptor_count(*bytes),
                     None => unreachable!("one inline block is gathered per inline write"),
+                },
+                Source::Structures(range) => match chained.next() {
+                    Some(structures) => write
+                        .push_next(structures)
+                        .descriptor_count(u32::try_from(range.len()).unwrap_or(u32::MAX)),
+                    None => unreachable!("one chained write is made per structures write"),
                 },
             };
             writes.push(write);

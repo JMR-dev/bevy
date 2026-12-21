@@ -1,0 +1,23 @@
+//! Acceleration structures: bottom levels of triangles or boxes, top levels
+//! of their instances, built, updated, compacted and copied on the device.
+
+mod desc;
+#[cfg(test)]
+mod device_tests;
+mod geometry;
+mod object;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
+mod test_scene;
+
+pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
+pub(crate) use self::geometry::{build_info, raw_geometries};
+pub use self::geometry::{build_sizes, BuildSizes};
+pub use self::object::AccelerationStructure;
+pub(crate) use self::object::{accel_limits, functions};
+pub(crate) use self::rules::{check_compaction, check_scratch, check_shapes, check_update};
+pub use self::rules::{
+    instance, instance_bytes, AccelError, AccelLimits, BuiltState, Level, Shape,
+};

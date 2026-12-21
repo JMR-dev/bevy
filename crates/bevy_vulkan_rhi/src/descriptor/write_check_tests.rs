@@ -161,6 +161,6 @@ fn write_kinds_follow_descriptor_types() {
     );
     assert_eq!(
         WriteKind::of(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR),
-        None
+        Some(WriteKind::AccelerationStructures)
     );
 }

@@ -22,6 +22,8 @@ pub enum WriteKind {
     TexelBuffers,
     /// Bytes of an inline uniform block.
     Inline,
+    /// Top-level acceleration structures.
+    AccelerationStructures,
 }
 
 impl WriteKind {
@@ -41,6 +43,7 @@ impl WriteKind {
             T::SAMPLER => Some(Self::Samplers),
             T::UNIFORM_TEXEL_BUFFER | T::STORAGE_TEXEL_BUFFER => Some(Self::TexelBuffers),
             T::INLINE_UNIFORM_BLOCK => Some(Self::Inline),
+            T::ACCELERATION_STRUCTURE_KHR => Some(Self::AccelerationStructures),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ impl WriteKind {
             Self::Images | Self::Samplers => size_of::<vk::DescriptorImageInfo>(),
             Self::TexelBuffers => size_of::<vk::BufferView>(),
             Self::Inline => 1,
+            Self::AccelerationStructures => size_of::<vk::AccelerationStructureKHR>(),
         }
     }
 }

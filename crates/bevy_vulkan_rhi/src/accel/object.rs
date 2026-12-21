@@ -1,0 +1,196 @@
+//! An acceleration structure in a buffer of its own. A top level keeps the
+//! bottom levels its builds named, and every structure remembers how it
+//! was last built, for updates and compaction.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use ash::vk;
+
+use super::{AccelError, AccelLimits, BuiltState, Level};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::device::{extension_properties, DeviceShared};
+use crate::error::{VkResultExt, VulkanError};
+use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
+
+/// A top- or bottom-level acceleration structure.
+#[derive(Debug)]
+pub struct AccelerationStructure {
+    raw: vk::AccelerationStructureKHR,
+    level: Level,
+    size: u64,
+    address: vk::DeviceAddress,
+    state: Mutex<State>,
+    /// Last, so the structure is destroyed before its storage.
+    buffer: Arc<Buffer>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    built: Option<BuiltState>,
+    /// Every bottom level a build of this top level named, kept until it
+    /// is destroyed, since a later build can't tell when the GPU stops
+    /// tracing through an earlier one.
+    bottom_levels: Vec<Arc<AccelerationStructure>>,
+}
+
+impl AccelerationStructure {
+    /// A `level` structure of `size` bytes, from
+    /// [`build_sizes`](super::build_sizes) or a compacted size query.
+    pub fn new(
+        allocator: &Arc<MemoryAllocator>,
+        name: &str,
+        level: Level,
+        size: u64,
+    ) -> Result<Arc<Self>, VulkanError> {
+        let device = allocator.device();
+        let fns = functions(device)?;
+        let buffer = Buffer::new(
+            allocator,
+            &BufferDesc {
+                name,
+                size,
+                usage: vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR
+                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+                memory: MemoryUsage::DeviceLocal,
+                lifetime: Lifetime::General,
+                priority: None,
+            },
+        )?;
+        let info = vk::AccelerationStructureCreateInfoKHR::default()
+            .buffer(buffer.raw())
+            .size(size)
+            .ty(match level {
+                Level::Top => vk::AccelerationStructureTypeKHR::TOP_LEVEL,
+                Level::Bottom => vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL,
+            });
+        // SAFETY: the buffer is new, has storage usage and holds `size`
+        // bytes from offset 0.
+        let raw = unsafe { fns.create_acceleration_structure(&info, None) }
+            .during("vkCreateAccelerationStructureKHR")?;
+        let address_info =
+            vk::AccelerationStructureDeviceAddressInfoKHR::default().acceleration_structure(raw);
+        // SAFETY: the structure was just made on this device.
+        let address = unsafe { fns.get_acceleration_structure_device_address(&address_info) };
+        let structure = Arc::new(Self {
+            raw,
+            level,
+            size,
+            address,
+            state: Mutex::new(State::default()),
+            buffer,
+        });
+        // SAFETY: as above.
+        unsafe { device.set_object_name(raw, name) }?;
+        Ok(structure)
+    }
+
+    /// The raw handle.
+    pub fn raw(&self) -> vk::AccelerationStructureKHR {
+        self.raw
+    }
+
+    /// Top or bottom.
+    pub fn level(&self) -> Level {
+        self.level
+    }
+
+    /// The bytes it holds.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The address instances name it by.
+    pub fn address(&self) -> vk::DeviceAddress {
+        self.address
+    }
+
+    /// The device it belongs to.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        self.buffer.device()
+    }
+
+    /// How the last recorded build made it, if one was recorded.
+    pub(crate) fn built(&self) -> Option<BuiltState> {
+        self.lock().built.clone()
+    }
+
+    /// Notes a recorded build: its state, and the bottom levels it names.
+    pub(crate) fn note_build(
+        &self,
+        built: BuiltState,
+        bottom_levels: &[&Arc<AccelerationStructure>],
+    ) {
+        let mut state = self.lock();
+        state.built = Some(built);
+        for bottom in bottom_levels {
+            if !state
+                .bottom_levels
+                .iter()
+                .any(|kept| Arc::ptr_eq(kept, bottom))
+            {
+                state.bottom_levels.push((*bottom).clone());
+            }
+        }
+    }
+
+    /// Notes a recorded copy from `source`: its build, and the bottom
+    /// levels it keeps.
+    pub(crate) fn note_copy(&self, source: &AccelerationStructure) {
+        let (built, bottom_levels) = {
+            let state = source.lock();
+            (state.built.clone(), state.bottom_levels.clone())
+        };
+        let Some(built) = built else {
+            return;
+        };
+        let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
+        self.note_build(built, &bottom_levels);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // Each change is a whole assignment or push, so a poisoned lock
+        // still holds a consistent state.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for AccelerationStructure {
+    fn drop(&mut self) {
+        let Ok(fns) = functions(self.device()) else {
+            unreachable!("the structure was made through these functions");
+        };
+        // SAFETY: the last `Arc` is gone, so no list, set or top level uses
+        // the structure; its buffer is freed after this, when it drops.
+        unsafe { fns.destroy_acceleration_structure(self.raw, None) };
+    }
+}
+
+/// The extension's functions, or why they're missing.
+pub(crate) fn functions(
+    device: &DeviceShared,
+) -> Result<&ash::khr::acceleration_structure::Device, AccelError> {
+    device
+        .extension_fns
+        .acceleration_structure
+        .as_ref()
+        .ok_or(AccelError::NotEnabled)
+}
+
+/// The device's acceleration structure limits.
+pub(crate) fn accel_limits(device: &DeviceShared) -> Result<AccelLimits, AccelError> {
+    let properties = extension_properties::<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>(
+        device,
+        ash::khr::acceleration_structure::NAME,
+    )
+    .ok_or(AccelError::NotEnabled)?;
+    Ok(AccelLimits {
+        max_geometries: properties.max_geometry_count,
+        max_instances: properties.max_instance_count,
+        max_primitives: properties.max_primitive_count,
+        scratch_alignment: u64::from(
+            properties.min_acceleration_structure_scratch_offset_alignment,
+        ),
+    })
+}

@@ -83,7 +83,8 @@ impl DescriptorSet {
             &self.limits,
         )?;
         let mut held = self.held();
-        let raw = prepared.raw(self.raw);
+        let mut chained = Vec::new();
+        let raw = prepared.raw(self.raw, &mut chained);
         // SAFETY: the writes were checked against the layout; the caller
         // vouches the set isn't in use. The lock orders writers.
         unsafe { self.layout.device().raw().update_descriptor_sets(&raw, &[]) };

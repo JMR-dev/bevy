@@ -6,6 +6,7 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod accel_commands;
 mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;
@@ -75,6 +76,7 @@ mod viewport;
 #[cfg(test)]
 mod viewport_tests;
 
+pub use self::accel_commands::CopyMode;
 pub use self::dynamic_1_3::StencilOps;
 pub use self::dynamic_bias_stipple::DepthBias2;
 pub(crate) use self::dynamic_bias_stipple::LineStippleFns;

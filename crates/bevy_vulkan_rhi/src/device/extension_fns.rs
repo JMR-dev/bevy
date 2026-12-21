@@ -91,6 +91,8 @@ pub struct ExtensionFns {
     pub(crate) external_memory_host: Option<ash::ext::external_memory_host::Device>,
     /// `VK_EXT_image_drm_format_modifier`.
     pub(crate) image_drm_format_modifier: Option<ash::ext::image_drm_format_modifier::Device>,
+    /// `VK_KHR_acceleration_structure`.
+    pub(crate) acceleration_structure: Option<ash::khr::acceleration_structure::Device>,
 }
 
 impl ExtensionFns {
@@ -201,6 +203,8 @@ impl ExtensionFns {
             image_drm_format_modifier: is_enabled(ash::ext::image_drm_format_modifier::NAME).then(
                 || ash::ext::image_drm_format_modifier::Device::new(&instance.instance, device),
             ),
+            acceleration_structure: is_enabled(ash::khr::acceleration_structure::NAME)
+                .then(|| ash::khr::acceleration_structure::Device::new(&instance.instance, device)),
         }
     }
 }

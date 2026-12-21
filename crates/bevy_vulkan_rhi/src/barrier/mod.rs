@@ -78,6 +78,15 @@ pub enum Access {
     Present,
     /// Any read or write by any stage; the coarsest and slowest choice.
     General,
+    /// An acceleration structure build reading its vertices, indices,
+    /// transforms, boxes or instances.
+    AccelerationStructureInput,
+    /// A build, copy or property query reading a structure.
+    AccelerationStructureRead,
+    /// A build or copy writing a structure or its scratch memory.
+    AccelerationStructureWrite,
+    /// A shader tracing rays through a structure.
+    AccelerationStructureTrace(Shader),
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -195,6 +204,32 @@ impl Access {
                 A::MEMORY_READ | A::MEMORY_WRITE,
                 L::GENERAL,
                 true,
+            ),
+            Self::AccelerationStructureInput => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::SHADER_READ,
+                L::GENERAL,
+                false,
+            ),
+            Self::AccelerationStructureRead => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::ACCELERATION_STRUCTURE_READ_KHR,
+                L::GENERAL,
+                false,
+            ),
+            // Scratch memory is read as well as written, so a later build
+            // reusing it waits for both.
+            Self::AccelerationStructureWrite => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::ACCELERATION_STRUCTURE_READ_KHR | A::ACCELERATION_STRUCTURE_WRITE_KHR,
+                L::GENERAL,
+                true,
+            ),
+            Self::AccelerationStructureTrace(shader) => (
+                shader.stage(),
+                A::ACCELERATION_STRUCTURE_READ_KHR,
+                L::GENERAL,
+                false,
             ),
         };
         AccessInfo {
@@ -366,5 +401,7 @@ fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
     }
 }
 
+#[cfg(test)]
+mod accel_tests;
 #[cfg(test)]
 mod tests;

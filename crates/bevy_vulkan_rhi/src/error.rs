@@ -80,6 +80,9 @@ pub enum VulkanError {
     /// A sparse resource or bind was refused.
     #[error(transparent)]
     Sparse(#[from] crate::sparse::SparseError),
+    /// An acceleration structure, build or copy was refused.
+    #[error(transparent)]
+    Accel(#[from] crate::accel::AccelError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

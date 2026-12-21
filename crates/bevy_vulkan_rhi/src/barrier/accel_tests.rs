@@ -1,0 +1,59 @@
+//! Unit tests for acceleration structure accesses.
+
+use ash::vk;
+
+use super::*;
+
+const BUILD: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_BUILD_KHR;
+
+#[test]
+fn a_build_reads_its_inputs_as_shader_reads() {
+    let masks = memory_masks(&[Access::HostWrite], &[Access::AccelerationStructureInput])
+        .unwrap()
+        .unwrap();
+    assert_eq!(masks.dst_stage, BUILD);
+    assert_eq!(masks.dst_access, vk::AccessFlags2::SHADER_READ);
+}
+
+#[test]
+fn a_build_after_a_build_sees_its_writes() {
+    let masks = memory_masks(
+        &[Access::AccelerationStructureWrite],
+        &[Access::AccelerationStructureRead],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(masks.src_stage, BUILD);
+    assert!(masks
+        .src_access
+        .contains(vk::AccessFlags2::ACCELERATION_STRUCTURE_WRITE_KHR));
+    assert_eq!(masks.dst_stage, BUILD);
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::ACCELERATION_STRUCTURE_READ_KHR
+    );
+}
+
+#[test]
+fn a_shader_traces_through_a_built_structure() {
+    let masks = memory_masks(
+        &[Access::AccelerationStructureWrite],
+        &[Access::AccelerationStructureTrace(Shader::Compute)],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(masks.dst_stage, vk::PipelineStageFlags2::COMPUTE_SHADER);
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::ACCELERATION_STRUCTURE_READ_KHR
+    );
+}
+
+#[test]
+fn reusing_scratch_waits_for_the_last_build() {
+    let write = Access::AccelerationStructureWrite.info();
+    assert!(write.writes);
+    assert!(write
+        .access
+        .contains(vk::AccessFlags2::ACCELERATION_STRUCTURE_READ_KHR));
+}

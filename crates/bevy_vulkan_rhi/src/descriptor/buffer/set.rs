@@ -177,6 +177,10 @@ fn sources(write: &DescriptorWrite<'_>) -> Result<Vec<Source>, VulkanError> {
             })
             .collect(),
         DescriptorWrite::Inline { .. } => Ok(Vec::new()),
+        DescriptorWrite::AccelerationStructures { .. } => Err(DescriptorError::Invalid(
+            "descriptor buffers don't hold acceleration structures yet",
+        )
+        .into()),
     }
 }
 

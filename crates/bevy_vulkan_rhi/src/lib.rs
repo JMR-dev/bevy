@@ -13,6 +13,8 @@
 
 extern crate alloc;
 
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod accel;
 pub mod barrier;
 pub mod buffer;
 #[expect(unsafe_code, reason = "creates and destroys buffer views")]
