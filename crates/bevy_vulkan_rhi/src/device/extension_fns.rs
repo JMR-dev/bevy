@@ -109,6 +109,8 @@ pub struct ExtensionFns {
     pub(crate) cuda_kernel_launch: Option<ash::nv::cuda_kernel_launch::Device>,
     /// `VK_NVX_binary_import`, whose calls ash offers only raw.
     pub(crate) binary_import: Option<ash::nvx::binary_import::Device>,
+    /// `VK_NV_memory_decompression`.
+    pub(crate) memory_decompression: Option<ash::nv::memory_decompression::Device>,
     /// `VK_NV_copy_memory_indirect`.
     pub(crate) copy_memory_indirect: Option<ash::nv::copy_memory_indirect::Device>,
     /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
@@ -248,6 +250,8 @@ impl ExtensionFns {
                 .then(|| ash::nv::cuda_kernel_launch::Device::new(&instance.instance, device)),
             binary_import: is_enabled(ash::nvx::binary_import::NAME)
                 .then(|| ash::nvx::binary_import::Device::new(&instance.instance, device)),
+            memory_decompression: is_enabled(ash::nv::memory_decompression::NAME)
+                .then(|| ash::nv::memory_decompression::Device::new(&instance.instance, device)),
             copy_memory_indirect: is_enabled(ash::nv::copy_memory_indirect::NAME)
                 .then(|| ash::nv::copy_memory_indirect::Device::new(&instance.instance, device)),
             fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)

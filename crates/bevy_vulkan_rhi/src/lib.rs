@@ -70,6 +70,10 @@ pub mod swapchain;
 #[cfg(test)]
 mod test_fixture;
 #[cfg(test)]
+mod test_gdeflate;
+#[cfg(test)]
+mod test_gdeflate_tests;
+#[cfg(test)]
 mod test_support;
 mod two_call;
 #[cfg(test)]

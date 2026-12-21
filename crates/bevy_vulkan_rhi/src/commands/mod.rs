@@ -12,6 +12,13 @@ mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;
 mod conditional;
+mod decompress_commands;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records decompressions")]
+mod decompress_device_tests;
+mod decompress_rules;
+#[cfg(test)]
+mod decompress_rules_tests;
 mod descriptor_buffer_commands;
 mod descriptor_commands;
 mod device_group_commands;
