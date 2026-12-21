@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::QueryError;
+use crate::video::VideoProfile;
 
 /// What a query pool's queries measure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,14 @@ pub enum QueryKind {
     MicromapSerializationSize,
     /// Primitives mesh shaders emitted.
     MeshPrimitivesGenerated,
+    /// What a video encode wrote, as `flags` names, in bit order, then
+    /// the encode's status.
+    VideoEncodeFeedback {
+        /// The encode profile the queries are for.
+        profile: VideoProfile,
+        /// The values each query reports.
+        flags: vk::VideoEncodeFeedbackFlagsKHR,
+    },
 }
 
 /// The enabled features query kinds depend on.
@@ -50,6 +59,8 @@ pub struct QueryFeatures {
     pub micromap: bool,
     /// `meshShaderQueries`, with `VK_EXT_mesh_shader`.
     pub mesh_queries: bool,
+    /// `VK_KHR_video_encode_queue` is enabled.
+    pub video_encode: bool,
 }
 
 /// The pipeline statistics core Vulkan defines.
@@ -85,6 +96,7 @@ impl QueryKind {
             Self::MicromapCompactedSize => T::MICROMAP_COMPACTED_SIZE_EXT,
             Self::MicromapSerializationSize => T::MICROMAP_SERIALIZATION_SIZE_EXT,
             Self::MeshPrimitivesGenerated => T::MESH_PRIMITIVES_GENERATED_EXT,
+            Self::VideoEncodeFeedback { .. } => T::VIDEO_ENCODE_FEEDBACK_KHR,
         }
     }
 
@@ -92,9 +104,16 @@ impl QueryKind {
     pub fn values(self) -> usize {
         match self {
             Self::PipelineStatistics(flags) => flags.as_raw().count_ones() as usize,
+            Self::VideoEncodeFeedback { flags, .. } => flags.as_raw().count_ones() as usize,
             Self::TransformFeedbackStream => 2,
             _ => 1,
         }
+    }
+
+    /// Whether results end in a status, read with `WITH_STATUS`, in
+    /// place of an availability value.
+    pub fn reports_status(self) -> bool {
+        matches!(self, Self::VideoEncodeFeedback { .. })
     }
 
     /// The pipeline statistics flags, empty for other kinds.
@@ -118,6 +137,7 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
             require(features.micromap, "micromap")
         }
         QueryKind::MeshPrimitivesGenerated => require(features.mesh_queries, "meshShaderQueries"),
+        QueryKind::VideoEncodeFeedback { flags, .. } => check_feedback(flags, features),
         _ => require(features.acceleration_structure, "accelerationStructure"),
     }
 }
@@ -128,6 +148,19 @@ fn require(enabled: bool, feature: &'static str) -> Result<(), QueryError> {
     } else {
         Err(QueryError::FeatureNotEnabled(feature))
     }
+}
+
+fn check_feedback(
+    flags: vk::VideoEncodeFeedbackFlagsKHR,
+    features: &QueryFeatures,
+) -> Result<(), QueryError> {
+    require(features.video_encode, "VK_KHR_video_encode_queue")?;
+    if flags.is_empty() {
+        return Err(QueryError::Invalid(
+            "encode feedback reports at least one value",
+        ));
+    }
+    Ok(())
 }
 
 fn check_statistics(
@@ -165,6 +198,30 @@ pub fn decode(raw: &[u64], values: usize) -> Vec<Option<Vec<u64>>> {
         .map(|query| {
             let (results, availability) = query.split_at(values);
             (availability[0] != 0).then(|| results.to_vec())
+        })
+        .collect()
+}
+
+/// Splits raw results, each query's `values` followed by its status,
+/// into each query's values and status, or `None` while the status is
+/// 0: not ready. Negative statuses are failures.
+pub(crate) fn decode_status(raw: &[u64], values: usize) -> Vec<Option<Vec<u64>>> {
+    raw.chunks_exact(values + 1)
+        .map(|query| (query[values] != 0).then(|| query.to_vec()))
+        .collect()
+}
+
+/// Widens 32-bit results, each query's `values` followed by its status,
+/// to the 64-bit words [`decode_status`] takes, sign-extending statuses.
+pub(crate) fn widen_status_words(words: &[u32], values: usize) -> Vec<u64> {
+    words
+        .chunks_exact(values + 1)
+        .flat_map(|query| {
+            let status = i64::from(query[values].cast_signed()).cast_unsigned();
+            query[..values]
+                .iter()
+                .map(|&value| u64::from(value))
+                .chain(core::iter::once(status))
         })
         .collect()
 }

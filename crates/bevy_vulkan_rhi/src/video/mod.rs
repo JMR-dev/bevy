@@ -2,11 +2,22 @@
 //! formats, sessions with their memory, session parameters, and the
 //! coding scope decode and encode commands record in.
 
+mod bitstream;
 #[expect(unsafe_code, reason = "queries video capabilities and formats")]
 pub(crate) mod capabilities;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records video coding scopes in device tests")]
 mod device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records encodes in device tests")]
+mod encode_device_tests;
+pub(crate) mod encode_rules;
+#[cfg(test)]
+mod encode_rules_tests;
+mod encode_types;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "zeroes std-video structs for device tests")]
+pub(crate) mod h264_test_sets;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]
 mod parameters;
 pub(crate) mod profile;
@@ -19,6 +30,10 @@ mod session;
 use alloc::sync::Arc;
 
 pub use self::capabilities::{video_capabilities, video_formats};
+pub use self::encode_types::{
+    H264Slice, VideoCodingControl, VideoEncode, VideoEncodeCodec, VideoEncodeLimits,
+    VideoRateControl, VideoRateLayer,
+};
 pub use self::parameters::{VideoParameterSets, VideoSessionParameters};
 pub use self::session::VideoSession;
 
@@ -120,8 +135,8 @@ pub struct VideoCapabilities {
     pub std_header_version: vk::ExtensionProperties,
     /// Decode capabilities; empty for encode profiles.
     pub decode_flags: vk::VideoDecodeCapabilityFlagsKHR,
-    /// Encode capabilities; empty for decode profiles.
-    pub encode_flags: vk::VideoEncodeCapabilityFlagsKHR,
+    /// Encode capabilities and limits; all empty for decode profiles.
+    pub encode: VideoEncodeLimits,
 }
 
 /// An image format the device takes for a video use, and what images in

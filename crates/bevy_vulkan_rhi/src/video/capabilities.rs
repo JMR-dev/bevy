@@ -8,7 +8,7 @@ use ash::vk;
 
 use super::profile::{codec_infos, profile_infos};
 use super::rules::check_profile;
-use super::{VideoCapabilities, VideoCodec, VideoFormat, VideoProfile};
+use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile};
 use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -24,6 +24,18 @@ pub(crate) fn video_fns(
         .as_ref()
         .map(ash::khr::video_queue::Device::fp)
         .ok_or(CommandError::NeedsExtension("VK_KHR_video_queue"))
+}
+
+/// `VK_KHR_video_encode_queue`'s calls, or an error naming it.
+pub(crate) fn encode_fns(
+    device: &DeviceShared,
+) -> Result<&ash::khr::video_encode_queue::DeviceFn, CommandError> {
+    device
+        .extension_fns
+        .video_encode_queue
+        .as_ref()
+        .map(ash::khr::video_encode_queue::Device::fp)
+        .ok_or(CommandError::NeedsExtension("VK_KHR_video_encode_queue"))
 }
 
 /// The extension a codec operation needs, and its name for errors.
@@ -135,11 +147,25 @@ fn query<C: vk::ExtendsVideoCapabilitiesKHR>(
         max_active_reference_pictures: caps.max_active_reference_pictures,
         std_header_version: caps.std_header_version,
         decode_flags: vk::VideoDecodeCapabilityFlagsKHR::empty(),
-        encode_flags: vk::VideoEncodeCapabilityFlagsKHR::empty(),
+        encode: VideoEncodeLimits::default(),
     };
     found.decode_flags = decode.flags;
-    found.encode_flags = encode.flags;
+    if !profile.codec.is_decode() {
+        found.encode = encode_limits(&encode);
+    }
     Ok(found)
+}
+
+fn encode_limits(encode: &vk::VideoEncodeCapabilitiesKHR<'_>) -> VideoEncodeLimits {
+    VideoEncodeLimits {
+        flags: encode.flags,
+        rate_control_modes: encode.rate_control_modes,
+        max_rate_control_layers: encode.max_rate_control_layers,
+        max_bitrate: encode.max_bitrate,
+        max_quality_levels: encode.max_quality_levels,
+        input_image_granularity: encode.encode_input_picture_granularity,
+        feedback_flags: encode.supported_encode_feedback_flags,
+    }
 }
 
 /// The image formats the device takes for images used as `usage` with

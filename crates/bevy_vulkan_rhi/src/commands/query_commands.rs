@@ -15,7 +15,8 @@ use crate::error::VulkanError;
 use crate::query::{check_range, query_features, QueryError, QueryId, QueryKind, QueryPool};
 
 impl CommandRecorder<'_> {
-    /// Resets `count` queries from `first`, outside rendering.
+    /// Resets `count` queries from `first`, outside rendering and video
+    /// coding.
     ///
     /// # Safety
     /// No other pending or recording list may use the queries.
@@ -28,6 +29,9 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("query resets").into());
         }
+        if self.video.is_active() {
+            return Err(CommandError::Invalid("queries reset outside video coding").into());
+        }
         check_range(first, count, pool.size())?;
         // SAFETY: the range is in the pool, rendering isn't active, and the
         // caller vouches no other list uses the queries.
@@ -39,8 +43,10 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Begins occlusion or pipeline statistics query `query`. `precise`
-    /// counts samples exactly rather than reporting only zero or not.
+    /// Begins occlusion, pipeline statistics, mesh primitive or encode
+    /// feedback query `query`. `precise` counts samples exactly rather
+    /// than reporting only zero or not. Encode feedback queries begin in
+    /// a scope coding their profile; the rest outside video coding.
     ///
     /// # Safety
     /// The query was reset since its last use, and no other list uses it
@@ -52,6 +58,7 @@ impl CommandRecorder<'_> {
         precise: bool,
     ) -> Result<(), VulkanError> {
         let flags = scope_flags(pool, precise)?;
+        self.check_video_query(pool.kind())?;
         check_range(query, 1, pool.size())?;
         let id = QueryId {
             pool: pool.raw(),
@@ -185,15 +192,18 @@ fn scope_flags(pool: &QueryPool, precise: bool) -> Result<vk::QueryControlFlags,
         QueryKind::Occlusion
         | QueryKind::PipelineStatistics(_)
         | QueryKind::MeshPrimitivesGenerated
+        | QueryKind::VideoEncodeFeedback { .. }
             if !precise =>
         {
             Ok(vk::QueryControlFlags::empty())
         }
-        QueryKind::PipelineStatistics(_) | QueryKind::MeshPrimitivesGenerated => {
+        QueryKind::PipelineStatistics(_)
+        | QueryKind::MeshPrimitivesGenerated
+        | QueryKind::VideoEncodeFeedback { .. } => {
             Err(QueryError::Invalid("only occlusion queries are precise"))
         }
         _ => Err(QueryError::Invalid(
-            "only occlusion, pipeline statistics and mesh primitive queries begin here; stream queries begin with begin_stream_query",
+            "only occlusion, pipeline statistics, mesh primitive and encode feedback queries begin here; stream queries begin with begin_stream_query",
         )),
     }
 }

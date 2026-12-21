@@ -50,7 +50,7 @@ impl Buffer {
             let support = buffer_support(device, desc.usage, handle);
             check_support(&support, handle, Direction::Export)?;
         }
-        Self::create(allocator, desc, handle_types, |request| {
+        Self::create(allocator, desc, handle_types, &[], |request| {
             allocator.allocate_external(request, RawExternal::Export(handle_types))
         })
     }
@@ -92,7 +92,7 @@ impl Buffer {
                 type_bits,
                 size,
             };
-            Self::create(allocator, desc, handle, |request| {
+            Self::create(allocator, desc, handle, &[], |request| {
                 let block = allocator.allocate_external(request, external)?;
                 taken.set(true);
                 Ok(block)
@@ -116,7 +116,7 @@ impl Buffer {
         let support = buffer_support(device, desc.usage, HOST.as_raw());
         check_support(&support, HOST.as_raw(), Direction::Import)?;
         let type_bits = host_type_bits(device, pointer)?;
-        Self::create(allocator, desc, HOST, |request| {
+        Self::create(allocator, desc, HOST, &[], |request| {
             if request.requirements.size > desc.size {
                 return Err(ExternalError::Misaligned { alignment }.into());
             }

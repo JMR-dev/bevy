@@ -1,0 +1,67 @@
+//! H.264 parameter sets, picture and slice parameters for the device
+//! tests: one 4:2:0, 8-bit, progressive IDR picture of a given size.
+
+use ash::vk::native::{
+    StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader,
+    StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 as CHROMA_420,
+    StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1 as LEVEL_4_1,
+    StdVideoH264PictureParameterSet,
+    StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_IDR as PICTURE_IDR,
+    StdVideoH264PocType_STD_VIDEO_H264_POC_TYPE_0 as POC_TYPE_0,
+    StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH,
+    StdVideoH264SequenceParameterSet, StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_I as SLICE_I,
+};
+
+/// A zeroed std-video struct.
+///
+/// # Safety
+///
+/// `T` is one of the plain C structs of the std-video headers, for which
+/// all zero bytes are valid: integers, enums, bitfields and null pointers.
+unsafe fn zeroed<T>() -> T {
+    // SAFETY: the caller vouches all-zero is a valid `T`.
+    unsafe { core::mem::zeroed() }
+}
+
+/// A sequence parameter set for `width` × `height` pictures, both whole
+/// macroblocks: High profile, level 4.1, POC type 0, frames only.
+pub(crate) fn sps(width: u32, height: u32) -> StdVideoH264SequenceParameterSet {
+    // SAFETY: a std-video struct.
+    let mut sps: StdVideoH264SequenceParameterSet = unsafe { zeroed() };
+    sps.flags.set_frame_mbs_only_flag(1);
+    sps.flags.set_direct_8x8_inference_flag(1);
+    sps.profile_idc = HIGH;
+    sps.level_idc = LEVEL_4_1;
+    sps.chroma_format_idc = CHROMA_420;
+    sps.pic_order_cnt_type = POC_TYPE_0;
+    sps.log2_max_pic_order_cnt_lsb_minus4 = 4;
+    sps.max_num_ref_frames = 1;
+    sps.pic_width_in_mbs_minus1 = width / 16 - 1;
+    sps.pic_height_in_map_units_minus1 = height / 16 - 1;
+    sps
+}
+
+/// A picture parameter set for [`sps`], with CAVLC and deblocking control.
+pub(crate) fn pps() -> StdVideoH264PictureParameterSet {
+    // SAFETY: a std-video struct.
+    let mut pps: StdVideoH264PictureParameterSet = unsafe { zeroed() };
+    pps.flags.set_deblocking_filter_control_present_flag(1);
+    pps
+}
+
+/// The picture parameters of an IDR picture that nothing refers to.
+pub(crate) fn idr_picture() -> StdVideoEncodeH264PictureInfo {
+    // SAFETY: a std-video struct.
+    let mut picture: StdVideoEncodeH264PictureInfo = unsafe { zeroed() };
+    picture.flags.set_IdrPicFlag(1);
+    picture.primary_pic_type = PICTURE_IDR;
+    picture
+}
+
+/// The header of an I slice covering the whole picture.
+pub(crate) fn intra_slice() -> StdVideoEncodeH264SliceHeader {
+    // SAFETY: a std-video struct.
+    let mut header: StdVideoEncodeH264SliceHeader = unsafe { zeroed() };
+    header.slice_type = SLICE_I;
+    header
+}

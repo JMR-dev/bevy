@@ -6,10 +6,15 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::kind::{check_kind, check_range, decode, QueryFeatures, QueryKind, TimestampClock};
+use super::kind::{
+    check_kind, check_range, decode, decode_status, widen_status_words, QueryFeatures, QueryKind,
+    TimestampClock,
+};
 use super::QueryError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::video::profile::{codec_infos, profile_infos};
+use crate::video::VideoProfile;
 
 /// A pool of queries of one kind.
 #[derive(Debug)]
@@ -33,10 +38,18 @@ impl QueryPool {
         if size == 0 {
             return Err(QueryError::Invalid("a pool holds at least one query").into());
         }
-        let info = vk::QueryPoolCreateInfo::default()
+        let profiles = video_profile(kind);
+        let mut codecs = codec_infos(&profiles);
+        let mut infos = profile_infos(&profiles, &mut codecs);
+        let mut feedback = vk::QueryPoolVideoEncodeFeedbackCreateInfoKHR::default();
+        let mut info = vk::QueryPoolCreateInfo::default()
             .query_type(kind.raw())
             .query_count(size)
             .pipeline_statistics(kind.statistics());
+        if let QueryKind::VideoEncodeFeedback { flags, .. } = kind {
+            feedback = feedback.encode_feedback_flags(flags);
+            info = info.push_next(&mut feedback).push_next(&mut infos[0]);
+        }
         // SAFETY: the kind was checked against the enabled features.
         let raw =
             unsafe { device.raw().create_query_pool(&info, None) }.during("vkCreateQueryPool")?;
@@ -89,32 +102,61 @@ impl QueryPool {
     /// the device has written them. Never waits.
     pub fn results(&self, first: u32, count: u32) -> Result<Vec<Option<Vec<u64>>>, VulkanError> {
         check_range(first, count, self.size)?;
-        let per_query = self.kind.values() + 1;
-        let mut raw = vec![0_u64; per_query * count as usize];
-        let stride = (per_query * size_of::<u64>()) as vk::DeviceSize;
+        let values = self.kind.values();
+        let words = (values + 1) * count as usize;
+        if self.kind.reports_status() {
+            // NVIDIA 620.85.02 writes encode feedback values as 32-bit
+            // words even when asked for 64; 32-bit reads are right
+            // everywhere, and the values are offsets and sizes within one
+            // bitstream buffer.
+            let mut raw = vec![0_u32; words];
+            self.read(
+                first,
+                count,
+                &mut raw,
+                vk::QueryResultFlags::WITH_STATUS_KHR,
+            )?;
+            return Ok(decode_status(&widen_status_words(&raw, values), values));
+        }
+        let mut raw = vec![0_u64; words];
         let flags = vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WITH_AVAILABILITY;
+        self.read(first, count, &mut raw, flags)?;
+        Ok(decode(&raw, values))
+    }
+
+    /// Reads `count` queries from `first` into `raw`, which holds the
+    /// same number of words for each, as `flags` asks.
+    fn read<T>(
+        &self,
+        first: u32,
+        count: u32,
+        raw: &mut [T],
+        flags: vk::QueryResultFlags,
+    ) -> Result<(), VulkanError> {
+        let stride = (size_of_val(raw) / count as usize) as vk::DeviceSize;
         let get = self.device.raw().fp_v1_0().get_query_pool_results;
-        // SAFETY: `raw` holds `count` strides of 64-bit values and the range
-        // is in the pool. ash's wrapper fixes one value type per query,
-        // which doesn't fit pipeline statistics, hence the direct call.
+        // SAFETY: `raw` holds `count` strides of the words `flags` names
+        // and the range is in the pool. ash's wrapper fixes one value type
+        // per query, which doesn't fit pipeline statistics, hence the
+        // direct call.
         let result = unsafe {
             get(
                 self.device.raw().handle(),
                 self.raw,
                 first,
                 count,
-                size_of_val(raw.as_slice()),
+                size_of_val(raw),
                 raw.as_mut_ptr().cast(),
                 stride,
                 flags,
             )
         };
         // NOT_READY only means some queries aren't available yet, which
-        // their availability values say.
+        // their availability values or statuses say.
         if result != vk::Result::NOT_READY {
             result.result().during("vkGetQueryPoolResults")?;
         }
-        Ok(decode(&raw, self.kind.values()))
+        Ok(())
     }
 }
 
@@ -122,6 +164,15 @@ impl Drop for QueryPool {
     fn drop(&mut self) {
         // SAFETY: the last `Arc` is gone, so no list or submission uses it.
         unsafe { self.device.raw().destroy_query_pool(self.raw, None) };
+    }
+}
+
+/// The profile a video query pool is for, as a one-entry list; empty
+/// for other kinds.
+fn video_profile(kind: QueryKind) -> Vec<VideoProfile> {
+    match kind {
+        QueryKind::VideoEncodeFeedback { profile, .. } => vec![profile],
+        _ => Vec::new(),
     }
 }
 
@@ -149,6 +200,9 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         mesh_queries: features
             .get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>()
             .is_some_and(|f| f.mesh_shader_queries == vk::TRUE),
+        video_encode: device
+            .enabled_extensions()
+            .contains(&ash::khr::video_encode_queue::NAME),
     }
 }
 

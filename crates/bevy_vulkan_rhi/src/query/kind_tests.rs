@@ -2,8 +2,12 @@
 
 use ash::vk;
 
-use super::kind::{check_kind, check_range, decode, QueryFeatures, QueryKind, TimestampClock};
+use super::kind::{
+    check_kind, check_range, decode, decode_status, widen_status_words, QueryFeatures, QueryKind,
+    TimestampClock,
+};
 use super::QueryError;
+use crate::video::{VideoCodec, VideoProfile};
 
 const STATS: vk::QueryPipelineStatisticFlags = vk::QueryPipelineStatisticFlags::from_raw(
     vk::QueryPipelineStatisticFlags::VERTEX_SHADER_INVOCATIONS.as_raw()
@@ -173,4 +177,54 @@ fn mesh_queries_need_mesh_shader_queries() {
     assert_eq!(counters.values(), 4);
     assert!(check_kind(counters, &statistics).is_err());
     assert_eq!(check_kind(counters, &mesh), Ok(()));
+}
+
+fn feedback(flags: vk::VideoEncodeFeedbackFlagsKHR) -> QueryKind {
+    let profile = VideoProfile::new(VideoCodec::EncodeH264 {
+        profile_idc: vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
+    });
+    QueryKind::VideoEncodeFeedback { profile, flags }
+}
+
+#[test]
+fn encode_feedback_reports_its_flags_and_a_status() {
+    use vk::VideoEncodeFeedbackFlagsKHR as F;
+    let kind = feedback(F::BITSTREAM_BUFFER_OFFSET | F::BITSTREAM_BYTES_WRITTEN);
+    assert_eq!(kind.raw(), vk::QueryType::VIDEO_ENCODE_FEEDBACK_KHR);
+    assert_eq!(kind.values(), 2);
+    assert!(kind.reports_status());
+    assert!(!QueryKind::Occlusion.reports_status());
+    let encoding = QueryFeatures {
+        video_encode: true,
+        ..QueryFeatures::default()
+    };
+    assert_eq!(check_kind(kind, &encoding), Ok(()));
+    assert_eq!(
+        check_kind(kind, &QueryFeatures::default()),
+        Err(QueryError::FeatureNotEnabled("VK_KHR_video_encode_queue"))
+    );
+    assert!(matches!(
+        check_kind(feedback(F::empty()), &encoding),
+        Err(QueryError::Invalid(_))
+    ));
+}
+
+#[test]
+fn status_words_widen_with_signed_statuses() {
+    let failed = (-1_i32).cast_unsigned();
+    let words = [0, 297, 1, 5, 6, failed];
+    assert_eq!(
+        widen_status_words(&words, 2),
+        [0, 297, 1, 5, 6, (-1_i64).cast_unsigned()]
+    );
+}
+
+#[test]
+fn status_results_keep_their_status_and_wait_while_it_is_zero() {
+    let failed = (-1_i64).cast_unsigned();
+    let raw = [5, 10, 1, 7, 9, 0, 3, 4, failed];
+    assert_eq!(
+        decode_status(&raw, 2),
+        [Some(vec![5, 10, 1]), None, Some(vec![3, 4, failed])]
+    );
 }

@@ -26,7 +26,7 @@ impl Buffer {
         check_features(SparseKind::Buffer, use_, &enabled_sparse_features(device))?;
         let flags = buffer_flags(use_);
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
-        let raw = buffer::create_raw(device, size, usage, flags, none)?;
+        let raw = buffer::create_raw(device, size, usage, flags, none, &[])?;
         // SAFETY: the buffer was just made on this device.
         let requirements = unsafe { device.raw().get_buffer_memory_requirements(raw) };
         let memory = SparseMemory::new(device, use_, requirements, Vec::new());

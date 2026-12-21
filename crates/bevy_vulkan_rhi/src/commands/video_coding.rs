@@ -7,31 +7,41 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::video_encode::{encode_session, raw_layers, raw_rate_control};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::video::capabilities::video_fns;
+use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::rules::{check_slots, SlotUse};
-use crate::video::{VideoReferenceSlot, VideoSession, VideoSessionParameters};
+use crate::video::{
+    VideoCodingControl, VideoRateControl, VideoReferenceSlot, VideoSession, VideoSessionParameters,
+};
 
 impl CommandRecorder<'_> {
     /// Begins coding with `session` and its `parameters`, binding the
     /// pictures `slots` name to their DPB slots. Records outside
     /// rendering, with no queries active, in a list from the session's
-    /// queue family.
+    /// queue family. An encode session names the rate control it is in,
+    /// or `None` for the default.
     ///
     /// # Safety
     ///
     /// The session was reset before any other use, each non-negative slot
-    /// is active in it with the picture named, and the pictures are in
-    /// their DPB layout.
+    /// is active in it with the picture named, the pictures are in their
+    /// DPB layout, and `rate_control` is the session's current one.
     pub unsafe fn begin_video_coding(
         &mut self,
         session: &Arc<VideoSession>,
         parameters: Option<&Arc<VideoSessionParameters>>,
         slots: &[VideoReferenceSlot<'_>],
+        rate_control: Option<&VideoRateControl<'_>>,
     ) -> Result<(), VulkanError> {
         let begin = video_fns(self.device_shared())?.cmd_begin_video_coding_khr;
         self.check_begin(session, parameters, slots)?;
+        if let Some(rate_control) = rate_control {
+            let limits = &encode_session(session)?.capabilities().encode;
+            check_rate_control(rate_control, limits)?;
+        }
         let pictures: Vec<_> = slots
             .iter()
             .map(|slot| {
@@ -56,11 +66,17 @@ impl CommandRecorder<'_> {
             })
             .collect();
         let raw_parameters = parameters.map_or(vk::VideoSessionParametersKHR::null(), |p| p.raw());
-        let info = vk::VideoBeginCodingInfoKHR::default()
+        let layers = rate_control.map(raw_layers).unwrap_or_default();
+        let mut raw_rate = rate_control.map(|rate| raw_rate_control(rate, &layers));
+        let mut info = vk::VideoBeginCodingInfoKHR::default()
             .video_session(session.raw())
             .video_session_parameters(raw_parameters)
             .reference_slots(&raw_slots);
+        if let Some(raw_rate) = raw_rate.as_mut() {
+            info = info.push_next(raw_rate);
+        }
         self.video.begin(None)?;
+        self.video_session = Some(session.clone());
         // SAFETY: the extension is on and the scope checked; the caller
         // vouches for the slots' state and the pictures' layouts.
         unsafe { begin(self.raw(), &info) };
@@ -108,38 +124,81 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Controls the session in the active scope; `RESET` readies a new
-    /// session, or one being reused, for coding. Rate control and quality
-    /// levels come with encoding.
+    /// Controls the session in the active scope: a reset readies a new
+    /// session, or one being reused, for coding, and encode sessions
+    /// take a rate control and a quality level.
     ///
     /// # Safety
     ///
     /// Resetting deactivates every DPB slot: later coding doesn't refer to
-    /// the pictures they held.
+    /// the pictures they held. Scopes begun later name the rate control
+    /// set here.
     pub unsafe fn control_video_coding(
         &mut self,
-        flags: vk::VideoCodingControlFlagsKHR,
+        control: &VideoCodingControl<'_>,
     ) -> Result<(), VulkanError> {
         let fns = video_fns(self.device_shared())?;
-        if !self.video.is_active() {
-            return Err(CommandError::NotActive("video coding").into());
+        let session = self
+            .video_session
+            .clone()
+            .ok_or(CommandError::NotActive("video coding"))?;
+        let flags = control_flags(control);
+        if flags.is_empty() {
+            return Err(CommandError::Invalid("a video coding control changes something").into());
         }
         if flags != vk::VideoCodingControlFlagsKHR::RESET {
-            return Err(CommandError::Invalid("video coding control resets the session").into());
+            check_control(control, &encode_session(&session)?.capabilities().encode)?;
         }
-        let info = vk::VideoCodingControlInfoKHR::default().flags(flags);
+        let layers = control
+            .rate_control
+            .as_ref()
+            .map(raw_layers)
+            .unwrap_or_default();
+        let mut raw_rate = control
+            .rate_control
+            .as_ref()
+            .map(|rate| raw_rate_control(rate, &layers));
+        let mut quality = vk::VideoEncodeQualityLevelInfoKHR::default()
+            .quality_level(control.quality_level.unwrap_or_default());
+        let mut info = vk::VideoCodingControlInfoKHR::default().flags(flags);
+        if let Some(raw_rate) = raw_rate.as_mut() {
+            info = info.push_next(raw_rate);
+        }
+        if control.quality_level.is_some() {
+            info = info.push_next(&mut quality);
+        }
         // SAFETY: the extension is on and a scope is active.
         unsafe { (fns.cmd_control_video_coding_khr)(self.raw(), &info) };
         Ok(())
     }
 
-    /// Ends the active video coding scope.
+    /// Ends the active video coding scope, once its queries have ended.
     pub fn end_video_coding(&mut self) -> Result<(), VulkanError> {
         let end = video_fns(self.device_shared())?.cmd_end_video_coding_khr;
+        if self.video.is_active() {
+            self.queries.check_finished()?;
+        }
         self.video.end(None)?;
+        self.video_session = None;
         let info = vk::VideoEndCodingInfoKHR::default();
         // SAFETY: the extension is on, and the scope this ends is active.
         unsafe { end(self.raw(), &info) };
         Ok(())
     }
+}
+
+/// The control flags for what `control` changes.
+fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlagsKHR {
+    use vk::VideoCodingControlFlagsKHR as F;
+    let mut flags = F::empty();
+    if control.reset {
+        flags |= F::RESET;
+    }
+    if control.rate_control.is_some() {
+        flags |= F::ENCODE_RATE_CONTROL;
+    }
+    if control.quality_level.is_some() {
+        flags |= F::ENCODE_QUALITY_LEVEL;
+    }
+    flags
 }

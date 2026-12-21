@@ -2,11 +2,12 @@
 //! operations refer to.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use ash::vk;
 use ash::vk::native::{StdVideoH264PictureParameterSet, StdVideoH264SequenceParameterSet};
 
-use super::capabilities::video_fns;
+use super::capabilities::{encode_fns, video_fns};
 use super::session::VideoSession;
 use super::VideoCodec;
 use crate::commands::CommandError;
@@ -107,6 +108,56 @@ impl VideoSessionParameters {
     /// The session they are for.
     pub fn session(&self) -> &Arc<VideoSession> {
         &self.session
+    }
+
+    /// The H.264 sequence parameter set `sps_id` and picture parameter set
+    /// `pps_id`, as the encoder writes them into bitstreams: NAL units with
+    /// start codes. Leave out either with `None`, not both.
+    pub fn encoded_h264(
+        &self,
+        sps_id: Option<u8>,
+        pps_id: Option<u8>,
+    ) -> Result<Vec<u8>, VulkanError> {
+        let get = encode_fns(self.session.device())?.get_encoded_video_session_parameters_khr;
+        if !matches!(self.session.profile().codec, VideoCodec::EncodeH264 { .. }) {
+            return Err(
+                CommandError::Invalid("H.264 sets come from H.264 encode parameters").into(),
+            );
+        }
+        if sps_id.is_none() && pps_id.is_none() {
+            return Err(CommandError::Invalid("encoded sets name at least one set").into());
+        }
+        let mut h264 = vk::VideoEncodeH264SessionParametersGetInfoKHR::default()
+            .write_std_sps(sps_id.is_some())
+            .write_std_pps(pps_id.is_some())
+            .std_sps_id(sps_id.unwrap_or_default().into())
+            .std_pps_id(pps_id.unwrap_or_default().into());
+        let info = vk::VideoEncodeSessionParametersGetInfoKHR::default()
+            .video_session_parameters(self.raw)
+            .push_next(&mut h264);
+        let device = self.session.device().raw().handle();
+        let no_feedback = core::ptr::null_mut();
+        let mut size = 0;
+        // SAFETY: the parameters are alive and encode H.264; a null data
+        // pointer asks only for the size.
+        unsafe { get(device, &info, no_feedback, &mut size, core::ptr::null_mut()) }
+            .result()
+            .during("vkGetEncodedVideoSessionParametersKHR")?;
+        let mut bytes = alloc::vec![0_u8; size];
+        // SAFETY: as above, with `bytes` holding the `size` bytes asked for.
+        unsafe {
+            get(
+                device,
+                &info,
+                no_feedback,
+                &mut size,
+                bytes.as_mut_ptr().cast(),
+            )
+        }
+        .result()
+        .during("vkGetEncodedVideoSessionParametersKHR")?;
+        bytes.truncate(size);
+        Ok(bytes)
     }
 }
 

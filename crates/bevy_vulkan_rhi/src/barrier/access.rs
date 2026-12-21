@@ -128,6 +128,10 @@ pub enum Access {
     VideoDecodeDpb,
     /// Video encoding reading and writing DPB pictures.
     VideoEncodeDpb,
+    /// Video encoding reading its source picture.
+    VideoEncodeSrc,
+    /// Video encoding writing its bitstream buffer.
+    VideoEncodeBitstream,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -355,6 +359,18 @@ impl Access {
                 S::VIDEO_ENCODE_KHR,
                 A::VIDEO_ENCODE_READ_KHR | A::VIDEO_ENCODE_WRITE_KHR,
                 L::VIDEO_ENCODE_DPB_KHR,
+                true,
+            ),
+            Self::VideoEncodeSrc => (
+                S::VIDEO_ENCODE_KHR,
+                A::VIDEO_ENCODE_READ_KHR,
+                L::VIDEO_ENCODE_SRC_KHR,
+                false,
+            ),
+            Self::VideoEncodeBitstream => (
+                S::VIDEO_ENCODE_KHR,
+                A::VIDEO_ENCODE_WRITE_KHR,
+                L::GENERAL,
                 true,
             ),
         };

@@ -29,3 +29,17 @@ fn dpb_pictures_are_read_and_written_in_their_layouts() {
         assert!(info.writes, "{access:?}");
     }
 }
+
+#[test]
+fn encoding_reads_its_source_and_writes_its_bitstream() {
+    let source = Access::VideoEncodeSrc.info();
+    assert_eq!(source.stage, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+    assert_eq!(source.access, vk::AccessFlags2::VIDEO_ENCODE_READ_KHR);
+    assert_eq!(source.layout, vk::ImageLayout::VIDEO_ENCODE_SRC_KHR);
+    assert!(!source.writes);
+    let masks = memory_masks(&[Access::VideoEncodeBitstream], &[Access::HostRead])
+        .unwrap()
+        .unwrap();
+    assert_eq!(masks.src_stage, vk::PipelineStageFlags2::VIDEO_ENCODE_KHR);
+    assert_eq!(masks.src_access, vk::AccessFlags2::VIDEO_ENCODE_WRITE_KHR);
+}

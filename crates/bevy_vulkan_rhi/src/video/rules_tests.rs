@@ -3,8 +3,10 @@
 use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
-use super::rules::{check_profile, check_session, check_slots, session_memory_usage, SlotUse};
-use super::{VideoCapabilities, VideoCodec, VideoProfile, VideoSessionDesc};
+use super::rules::{
+    check_profile, check_session, check_slots, check_video_buffer, session_memory_usage, SlotUse,
+};
+use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
 use crate::memory::MemoryUsage;
 
@@ -34,7 +36,7 @@ fn capabilities() -> VideoCapabilities {
         max_active_reference_pictures: 16,
         std_header_version: vk::ExtensionProperties::default(),
         decode_flags: vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE,
-        encode_flags: vk::VideoEncodeCapabilityFlagsKHR::empty(),
+        encode: VideoEncodeLimits::default(),
     }
 }
 
@@ -178,4 +180,40 @@ fn session_memory_goes_where_its_binding_allows() {
     );
     assert_eq!(session_memory_usage(0b0_0001, &types), None);
     assert_eq!(session_memory_usage(1 << 9, &types), None);
+}
+
+#[test]
+fn video_buffers_name_a_profile_for_each_operation_they_serve() {
+    use vk::BufferUsageFlags as U;
+    let decode = VideoProfile::new(VideoCodec::DecodeH264 {
+        profile_idc: HIGH,
+        picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE,
+    });
+    let encode = VideoProfile::new(VideoCodec::EncodeH264 { profile_idc: HIGH });
+    let good = [
+        (U::VIDEO_ENCODE_DST_KHR, &[encode][..]),
+        (U::VIDEO_DECODE_SRC_KHR | U::TRANSFER_DST, &[decode][..]),
+        (
+            U::VIDEO_DECODE_SRC_KHR | U::VIDEO_ENCODE_DST_KHR,
+            &[decode, encode][..],
+        ),
+    ];
+    for (usage, profiles) in good {
+        assert!(check_video_buffer(usage, profiles).is_ok(), "{usage:?}");
+    }
+    let bad = [
+        (U::VIDEO_ENCODE_DST_KHR, &[decode][..]),
+        (U::VIDEO_DECODE_DST_KHR, &[encode][..]),
+        (U::TRANSFER_DST, &[encode][..]),
+        (U::VIDEO_ENCODE_DST_KHR, &[][..]),
+    ];
+    for (usage, profiles) in bad {
+        assert!(
+            matches!(
+                check_video_buffer(usage, profiles),
+                Err(CommandError::Invalid(_))
+            ),
+            "{usage:?}"
+        );
+    }
 }

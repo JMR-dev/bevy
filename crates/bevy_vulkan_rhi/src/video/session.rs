@@ -28,6 +28,7 @@ pub struct VideoSession {
     max_dpb_slots: u32,
     min_coded_extent: vk::Extent2D,
     max_coded_extent: vk::Extent2D,
+    capabilities: VideoCapabilities,
     _memory: Vec<MemoryBlock>,
     device: Arc<DeviceShared>,
 }
@@ -66,6 +67,7 @@ impl VideoSession {
             max_dpb_slots: desc.max_dpb_slots,
             min_coded_extent: caps.min_coded_extent,
             max_coded_extent: desc.max_coded_extent,
+            capabilities: caps,
             _memory: memory,
             device: device.clone(),
         });
@@ -97,6 +99,11 @@ impl VideoSession {
     /// The smallest and largest coded extents its pictures may have.
     pub fn coded_extents(&self) -> (vk::Extent2D, vk::Extent2D) {
         (self.min_coded_extent, self.max_coded_extent)
+    }
+
+    /// What the device can do with its profile.
+    pub fn capabilities(&self) -> &VideoCapabilities {
+        &self.capabilities
     }
 
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {

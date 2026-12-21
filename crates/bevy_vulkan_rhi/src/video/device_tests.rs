@@ -7,9 +7,9 @@ use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
 use super::{
-    video_capabilities, video_formats, VideoCapabilities, VideoCodec, VideoParameterSets,
-    VideoPicture, VideoProfile, VideoReferenceSlot, VideoSession, VideoSessionDesc,
-    VideoSessionParameters,
+    video_capabilities, video_formats, VideoCapabilities, VideoCodec, VideoCodingControl,
+    VideoEncodeLimits, VideoParameterSets, VideoPicture, VideoProfile, VideoRateControl,
+    VideoReferenceSlot, VideoSession, VideoSessionDesc, VideoSessionParameters,
 };
 use crate::barrier::{Access, Contents};
 use crate::commands::{CommandError, QueueTimeline};
@@ -28,6 +28,12 @@ const EXTENSIONS: [&core::ffi::CStr; 5] = [
     ash::khr::video_encode_queue::NAME,
     ash::khr::video_encode_h264::NAME,
 ];
+
+const RESET: VideoCodingControl<'static> = VideoCodingControl {
+    reset: true,
+    rate_control: None,
+    quality_level: None,
+};
 
 fn video_device(test_name: &'static str) -> Option<TestDevice> {
     support_for(test_name, &EXTENSIONS, &[])?;
@@ -143,6 +149,12 @@ fn reports_h264_capabilities_and_formats() {
     let encode = video_capabilities(&test.device, &encode_profile).unwrap();
     assert_eq!(std_name(&encode), "VK_STD_vulkan_video_codec_h264_encode");
     assert!(encode.decode_flags.is_empty());
+    assert_eq!(decode.encode, VideoEncodeLimits::default());
+    assert!(encode.encode.max_bitrate > 0 && encode.encode.max_quality_levels > 0);
+    let disabled = vk::VideoEncodeRateControlModeFlagsKHR::DISABLED;
+    assert!(encode.encode.rate_control_modes.contains(disabled));
+    let written = vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN;
+    assert!(encode.encode.feedback_flags.contains(written));
     let sources = video_formats(
         &test.device,
         &[encode_profile],
@@ -190,11 +202,9 @@ fn begins_resets_and_ends_a_decode_scope() {
                 )
                 .unwrap();
             recorder
-                .begin_video_coding(&session, Some(&parameters), &slots)
+                .begin_video_coding(&session, Some(&parameters), &slots, None)
                 .unwrap();
-            recorder
-                .control_video_coding(vk::VideoCodingControlFlagsKHR::RESET)
-                .unwrap();
+            recorder.control_video_coding(&RESET).unwrap();
         }
         recorder.end_video_coding().unwrap();
     });
@@ -253,17 +263,31 @@ fn refuses_sessions_and_scopes_the_rules_forbid() {
     fixture.run(|recorder| {
         // SAFETY: each call is refused before it records.
         unsafe {
-            assert!(invalid(recorder.begin_video_coding(&session, None, &[])));
-            let slots = recorder.begin_video_coding(&session, Some(&parameters), &past_end);
+            assert!(invalid(recorder.begin_video_coding(
+                &session,
+                None,
+                &[],
+                None
+            )));
+            let slots = recorder.begin_video_coding(&session, Some(&parameters), &past_end, None);
             assert!(invalid(slots));
-            let reset = vk::VideoCodingControlFlagsKHR::RESET;
-            assert!(not_active(recorder.control_video_coding(reset)));
+            let rate = VideoRateControl {
+                mode: vk::VideoEncodeRateControlModeFlagsKHR::DISABLED,
+                layers: &[],
+                virtual_buffer_size_ms: 0,
+                initial_virtual_buffer_size_ms: 0,
+            };
+            let decode_rate =
+                recorder.begin_video_coding(&session, Some(&parameters), &[], Some(&rate));
+            assert!(invalid(decode_rate));
+            assert!(not_active(recorder.control_video_coding(&RESET)));
         }
         assert!(not_active(recorder.end_video_coding()));
     });
     graphics.run(|recorder| {
         // SAFETY: the call is refused before it records.
-        let wrong_queue = unsafe { recorder.begin_video_coding(&session, Some(&parameters), &[]) };
+        let wrong_queue =
+            unsafe { recorder.begin_video_coding(&session, Some(&parameters), &[], None) };
         assert!(invalid(wrong_queue));
     });
     drop((parameters, session, fixture, graphics));

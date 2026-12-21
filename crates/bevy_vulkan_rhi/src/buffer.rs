@@ -16,6 +16,8 @@ use crate::memory::{
     MemoryError, MemoryTarget, MemoryUsage,
 };
 use crate::sparse::{Backing, SparseMemory};
+use crate::video::profile::{codec_infos, profile_infos};
+use crate::video::VideoProfile;
 
 /// One submission that uses a buffer.
 #[derive(Debug)]
@@ -62,20 +64,31 @@ impl Buffer {
         desc: &BufferDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
-        Self::create(allocator, desc, none, |request| allocator.allocate(request))
+        Self::create(allocator, desc, none, &[], |request| {
+            allocator.allocate(request)
+        })
     }
 
     /// Creates a buffer whose memory may use the `external` handle types,
-    /// allocates its memory with `allocate` and binds the two.
+    /// for use with `video_profiles`, allocates its memory with
+    /// `allocate` and binds the two.
     pub(crate) fn create(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
         external: vk::ExternalMemoryHandleTypeFlags,
+        video_profiles: &[VideoProfile],
         allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
         let flags = vk::BufferCreateFlags::empty();
-        let raw = create_raw(device, desc.size, desc.usage, flags, external)?;
+        let raw = create_raw(
+            device,
+            desc.size,
+            desc.usage,
+            flags,
+            external,
+            video_profiles,
+        )?;
         match bind_memory(allocator, raw, desc, allocate) {
             Ok(memory) => Ok(Self::from_parts(
                 raw,
@@ -212,15 +225,19 @@ impl Drop for Buffer {
 }
 
 /// Makes a buffer with no memory bound yet, whose memory may use the
-/// `external` handle types.
+/// `external` handle types, for use with `video_profiles`.
 pub(crate) fn create_raw(
     device: &DeviceShared,
     size: u64,
     usage: vk::BufferUsageFlags,
     flags: vk::BufferCreateFlags,
     external: vk::ExternalMemoryHandleTypeFlags,
+    video_profiles: &[VideoProfile],
 ) -> Result<vk::Buffer, VulkanError> {
     let mut external_info = vk::ExternalMemoryBufferCreateInfo::default().handle_types(external);
+    let mut codecs = codec_infos(video_profiles);
+    let profiles = profile_infos(video_profiles, &mut codecs);
+    let mut profile_list = vk::VideoProfileListInfoKHR::default().profiles(&profiles);
     let mut info = vk::BufferCreateInfo::default()
         .flags(flags)
         .size(size)
@@ -228,6 +245,9 @@ pub(crate) fn create_raw(
         .sharing_mode(vk::SharingMode::EXCLUSIVE);
     if !external.is_empty() {
         info = info.push_next(&mut external_info);
+    }
+    if !video_profiles.is_empty() {
+        info = info.push_next(&mut profile_list);
     }
     // SAFETY: the caller checked the external handle types and sparse
     // flags are supported for this usage.

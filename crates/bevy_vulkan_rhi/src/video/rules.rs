@@ -119,6 +119,26 @@ pub(crate) fn check_slots(
     Ok(())
 }
 
+/// Checks a buffer made for `profiles` serves video as `usage` says: a
+/// decode profile for each decode usage, an encode one for each encode
+/// usage, and some video usage at all.
+pub(crate) fn check_video_buffer(
+    usage: vk::BufferUsageFlags,
+    profiles: &[VideoProfile],
+) -> Result<(), CommandError> {
+    use vk::BufferUsageFlags as U;
+    let decodes = usage.intersects(U::VIDEO_DECODE_SRC_KHR | U::VIDEO_DECODE_DST_KHR);
+    let encodes = usage.intersects(U::VIDEO_ENCODE_SRC_KHR | U::VIDEO_ENCODE_DST_KHR);
+    let has_decode = profiles.iter().any(|profile| profile.codec.is_decode());
+    let has_encode = profiles.iter().any(|profile| !profile.codec.is_decode());
+    if !(decodes || encodes) || (decodes && !has_decode) || (encodes && !has_encode) {
+        return Err(CommandError::Invalid(
+            "video buffers have video usage and a profile for each operation",
+        ));
+    }
+    Ok(())
+}
+
 /// Where a session memory binding goes: device-local memory if a type
 /// it allows is, else cached host memory, else any host-visible memory.
 /// `allowed` is the binding's memory type bits, `types` the flags of the
