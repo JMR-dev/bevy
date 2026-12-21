@@ -36,6 +36,9 @@ impl Shader {
 pub enum Access {
     /// Read as indirect draw or dispatch arguments.
     IndirectBuffer,
+    /// Read as a conditional rendering predicate; needs
+    /// `conditionalRendering`.
+    ConditionalRenderingRead,
     /// Read as an index buffer.
     IndexBuffer,
     /// Read as a vertex buffer.
@@ -94,6 +97,12 @@ impl Access {
             Self::IndirectBuffer => (
                 S::DRAW_INDIRECT,
                 A::INDIRECT_COMMAND_READ,
+                L::GENERAL,
+                false,
+            ),
+            Self::ConditionalRenderingRead => (
+                S::CONDITIONAL_RENDERING_EXT,
+                A::CONDITIONAL_RENDERING_READ_EXT,
                 L::GENERAL,
                 false,
             ),

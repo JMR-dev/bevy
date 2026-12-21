@@ -237,3 +237,22 @@ fn ownership_transfers_always_get_masks() {
     )
     .is_err());
 }
+
+#[test]
+fn conditional_rendering_reads_its_predicate_in_its_own_stage() {
+    let masks = memory_masks(
+        &[Access::TransferWrite],
+        &[Access::ConditionalRenderingRead],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        masks.dst_stage,
+        vk::PipelineStageFlags2::CONDITIONAL_RENDERING_EXT
+    );
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::CONDITIONAL_RENDERING_READ_EXT
+    );
+    assert!(!Access::ConditionalRenderingRead.info().writes);
+}

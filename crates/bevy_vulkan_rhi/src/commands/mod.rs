@@ -6,9 +6,12 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod conditional;
 mod descriptor_buffer_commands;
 mod descriptor_commands;
 mod draw;
+mod draw_indirect;
+mod draw_multi;
 mod dynamic_1_3;
 mod dynamic_bias_stipple;
 mod dynamic_core;
@@ -37,6 +40,9 @@ mod image_transfer_tests;
 mod index;
 #[cfg(test)]
 mod index_tests;
+mod indirect_rules;
+#[cfg(test)]
+mod indirect_rules_tests;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
@@ -66,6 +72,7 @@ pub(crate) use self::dynamic_bias_stipple::LineStippleFns;
 pub use self::dynamic_locations::{InputAttachmentIndices, SampleLocations};
 pub use self::event::{Event, EventDependency};
 pub use self::index::{rendering_area_granularity, IndexType};
+pub use self::indirect_rules::IndirectDraws;
 pub use self::ownership::QueueTransfer;
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};

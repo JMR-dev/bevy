@@ -169,7 +169,7 @@ impl CommandRecorder<'_> {
     /// Checks a draw is inside rendering with every dynamic state the
     /// bound pipeline or shader objects need, and any shader objects
     /// bound to the stages a draw needs.
-    fn require_rendering(&self) -> Result<(), CommandError> {
+    pub(super) fn require_rendering(&self) -> Result<(), CommandError> {
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("draws"));
         }

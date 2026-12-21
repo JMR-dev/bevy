@@ -13,6 +13,12 @@ mod compute;
 #[expect(unsafe_code, reason = "writes descriptor sets and records dispatches")]
 pub(crate) mod compute_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records draws the recorder refuses")]
+mod draw_extras_refusal_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records indirect, multi and conditional draws")]
+mod draw_extras_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records draws with extended dynamic state")]
 mod dynamic_eds3_tests;
 mod dynamic_rules;

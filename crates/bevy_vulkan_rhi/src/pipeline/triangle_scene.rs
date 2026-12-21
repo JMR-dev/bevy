@@ -244,11 +244,25 @@ impl TriangleScene {
         pipeline: &Arc<Pipeline>,
         body: impl FnOnce(&mut CommandRecorder<'_>),
     ) {
+        self.record_with(test, pipeline, |recorder| {
+            body(recorder);
+            // SAFETY: `body` set every state the pipeline reads.
+            unsafe { recorder.draw(3, 1, 0, 0) }.unwrap();
+        });
+    }
+
+    /// Like [`Self::draw_with`], with `record` making the draws itself.
+    pub fn record_with(
+        &self,
+        test: &TestDevice,
+        pipeline: &Arc<Pipeline>,
+        record: impl FnOnce(&mut CommandRecorder<'_>),
+    ) {
         let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
         let mut pool = CommandPool::new(&timeline, "triangle scene").unwrap();
         let mut recorder = pool.begin().unwrap();
-        // SAFETY: the target is fresh; `body` sets every state the
-        // pipeline reads before the draw.
+        // SAFETY: the target is fresh; `record` sets every state the
+        // pipeline reads before it draws.
         unsafe {
             self.begin(&mut recorder);
             recorder.bind_pipeline(pipeline);
@@ -257,8 +271,7 @@ impl TriangleScene {
             recorder
                 .bind_vertex_buffers(0, &[(&self.vertices, 0)])
                 .unwrap();
-            body(&mut recorder);
-            recorder.draw(3, 1, 0, 0).unwrap();
+            record(&mut recorder);
             self.end_and_copy(&mut recorder);
         }
         submit_and_wait(&timeline, recorder.finish().unwrap());

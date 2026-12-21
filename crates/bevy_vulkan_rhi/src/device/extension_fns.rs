@@ -65,6 +65,10 @@ pub struct ExtensionFns {
     pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
     /// `VK_EXT_shader_object`.
     pub(crate) shader_object: Option<ash::ext::shader_object::Device>,
+    /// `VK_EXT_multi_draw`; ash 0.38 has only its raw functions.
+    pub(crate) multi_draw: Option<ash::ext::multi_draw::Device>,
+    /// `VK_EXT_conditional_rendering`; ash 0.38 has only its raw functions.
+    pub(crate) conditional_rendering: Option<ash::ext::conditional_rendering::Device>,
 }
 
 impl ExtensionFns {
@@ -148,6 +152,10 @@ impl ExtensionFns {
                 .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
             shader_object: is_enabled(ash::ext::shader_object::NAME)
                 .then(|| ash::ext::shader_object::Device::new(&instance.instance, device)),
+            multi_draw: is_enabled(ash::ext::multi_draw::NAME)
+                .then(|| ash::ext::multi_draw::Device::new(&instance.instance, device)),
+            conditional_rendering: is_enabled(ash::ext::conditional_rendering::NAME)
+                .then(|| ash::ext::conditional_rendering::Device::new(&instance.instance, device)),
         }
     }
 }

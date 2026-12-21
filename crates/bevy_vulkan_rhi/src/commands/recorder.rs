@@ -7,6 +7,7 @@ use core::marker::PhantomData;
 
 use ash::vk;
 
+use super::conditional::ConditionalScope;
 use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
@@ -45,6 +46,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) dynamic: DynamicTracker,
     /// The stages shader objects are bound to.
     pub(super) shaders: BoundShaders,
+    /// Whether conditional rendering is active, and where it began.
+    pub(super) conditional: ConditionalScope,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -91,6 +94,7 @@ impl<'pool> CommandRecorder<'pool> {
             rendering_count: 0,
             dynamic: DynamicTracker::default(),
             shaders: BoundShaders::default(),
+            conditional: ConditionalScope::default(),
             _pool: PhantomData,
         }
     }
@@ -113,6 +117,7 @@ impl<'pool> CommandRecorder<'pool> {
             return Err(CommandError::LabelsOpen(open).into());
         }
         self.queries.check_finished()?;
+        self.conditional.check_finished()?;
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);
