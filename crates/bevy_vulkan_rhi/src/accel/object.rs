@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
-use super::{AccelError, AccelLimits, BuiltState, Level};
+use super::{AccelError, AccelLimits, BuiltState, Level, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
@@ -104,6 +104,19 @@ impl AccelerationStructure {
     /// The address instances name it by.
     pub fn address(&self) -> vk::DeviceAddress {
         self.address
+    }
+
+    /// Whether `device` can deserialize the structure `header` came from.
+    pub fn is_compatible(
+        device: &DeviceShared,
+        header: &SerializedHeader,
+    ) -> Result<bool, VulkanError> {
+        let fns = functions(device)?;
+        let info = vk::AccelerationStructureVersionInfoKHR::default().version_data(&header.version);
+        // SAFETY: the version is the 32 bytes the info points to, alive
+        // for the call.
+        let compatibility = unsafe { fns.get_device_acceleration_structure_compatibility(&info) };
+        Ok(compatibility == vk::AccelerationStructureCompatibilityKHR::COMPATIBLE)
     }
 
     /// The device it belongs to.

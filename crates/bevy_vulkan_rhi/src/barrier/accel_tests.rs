@@ -50,6 +50,18 @@ fn a_shader_traces_through_a_built_structure() {
 }
 
 #[test]
+fn serialized_memory_moves_as_transfers_in_the_build_stage() {
+    let write = Access::AccelerationStructureSerialWrite.info();
+    assert_eq!(write.stage, BUILD);
+    assert_eq!(write.access, vk::AccessFlags2::TRANSFER_WRITE);
+    assert!(write.writes);
+    let read = Access::AccelerationStructureSerialRead.info();
+    assert_eq!(read.stage, BUILD);
+    assert_eq!(read.access, vk::AccessFlags2::TRANSFER_READ);
+    assert!(!read.writes);
+}
+
+#[test]
 fn reusing_scratch_waits_for_the_last_build() {
     let write = Access::AccelerationStructureWrite.info();
     assert!(write.writes);

@@ -147,7 +147,7 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    fn outside_rendering(&self) -> Result<(), CommandError> {
+    pub(super) fn outside_rendering(&self) -> Result<(), CommandError> {
         match self.rendering {
             Some(_) => Err(CommandError::InsideRendering(
                 "acceleration structure commands",
@@ -167,16 +167,7 @@ fn check_build<'a>(
     let shapes: Vec<Shape> = build.geometries.iter().map(Geometry::shape).collect();
     let limits = accel_limits(device)?;
     check_shapes(level, &shapes, &limits)?;
-    if level == Level::Bottom && !build.bottom_levels.is_empty() {
-        return Err(AccelError::Invalid("a bottom level instances nothing").into());
-    }
-    if build
-        .bottom_levels
-        .iter()
-        .any(|bottom| bottom.level() != Level::Bottom)
-    {
-        return Err(AccelError::Invalid("a top level instances bottom levels only").into());
-    }
+    check_bottom_levels(level, build.bottom_levels)?;
     let source = match build.mode {
         BuildMode::Build => None,
         BuildMode::Update { source } => {
@@ -208,6 +199,25 @@ fn check_build<'a>(
     let address = scratch.address()?;
     check_scratch(address, scratch.len(), needed, limits.scratch_alignment)?;
     Ok((shapes, source))
+}
+
+/// Checks that only a top level names bottom levels, and only those.
+pub(super) fn check_bottom_levels(
+    level: Level,
+    bottom_levels: &[&Arc<AccelerationStructure>],
+) -> Result<(), AccelError> {
+    if level == Level::Bottom && !bottom_levels.is_empty() {
+        return Err(AccelError::Invalid("a bottom level instances nothing"));
+    }
+    if bottom_levels
+        .iter()
+        .any(|bottom| bottom.level() != Level::Bottom)
+    {
+        return Err(AccelError::Invalid(
+            "a top level instances bottom levels only",
+        ));
+    }
+    Ok(())
 }
 
 fn check_copy(

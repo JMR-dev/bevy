@@ -9,6 +9,11 @@ mod object;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
+mod serial;
+#[cfg(test)]
+mod serial_device_tests;
+#[cfg(test)]
+mod serial_tests;
 #[cfg(test)]
 mod test_scene;
 
@@ -17,7 +22,10 @@ pub(crate) use self::geometry::{build_info, raw_geometries};
 pub use self::geometry::{build_sizes, BuildSizes};
 pub use self::object::AccelerationStructure;
 pub(crate) use self::object::{accel_limits, functions};
-pub(crate) use self::rules::{check_compaction, check_scratch, check_shapes, check_update};
+pub(crate) use self::rules::{
+    check_address, check_compaction, check_scratch, check_shapes, check_update,
+};
 pub use self::rules::{
     instance, instance_bytes, AccelError, AccelLimits, BuiltState, Level, Shape,
 };
+pub use self::serial::{SerializedHeader, HEADER_SIZE, SERIAL_ALIGNMENT};

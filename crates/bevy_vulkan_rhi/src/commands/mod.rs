@@ -7,6 +7,7 @@
 )]
 
 mod accel_commands;
+mod accel_serial_commands;
 mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;

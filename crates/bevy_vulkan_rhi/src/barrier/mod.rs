@@ -87,6 +87,10 @@ pub enum Access {
     AccelerationStructureWrite,
     /// A shader tracing rays through a structure.
     AccelerationStructureTrace(Shader),
+    /// Deserializing a structure from memory.
+    AccelerationStructureSerialRead,
+    /// Serializing a structure into memory.
+    AccelerationStructureSerialWrite,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -230,6 +234,18 @@ impl Access {
                 A::ACCELERATION_STRUCTURE_READ_KHR,
                 L::GENERAL,
                 false,
+            ),
+            Self::AccelerationStructureSerialRead => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::TRANSFER_READ,
+                L::GENERAL,
+                false,
+            ),
+            Self::AccelerationStructureSerialWrite => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::TRANSFER_WRITE,
+                L::GENERAL,
+                true,
             ),
         };
         AccessInfo {
