@@ -8,8 +8,8 @@ use core::time::Duration;
 use ash::vk;
 
 use super::{
-    build_sizes, instance, instance_bytes, AccelerationStructure, BufferSlice, Geometry, Level,
-    Triangles,
+    build_sizes, instance, instance_bytes, AccelerationStructure, BufferSlice, BuildDesc,
+    BuildMode, Geometry, Level, Triangles,
 };
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
@@ -39,6 +39,12 @@ pub(crate) const BUILD: vk::BuildAccelerationStructureFlagsKHR =
 
 /// A device with acceleration structures, ray queries and buffer addresses.
 pub(crate) fn ray_device(name: &'static str) -> Option<TestDevice> {
+    test_device_with(name, &ray_request())
+}
+
+/// A request for acceleration structures, ray queries and buffer
+/// addresses.
+pub(crate) fn ray_request() -> DeviceRequest {
     let mut request = DeviceRequest::default();
     request.extensions.extend([
         ash::khr::acceleration_structure::NAME,
@@ -50,7 +56,7 @@ pub(crate) fn ray_device(name: &'static str) -> Option<TestDevice> {
     });
     features.enable::<vk::PhysicalDeviceRayQueryFeaturesKHR>(|f| f.ray_query(true));
     features.enable::<vk::PhysicalDeviceVulkan12Features>(|f| f.buffer_device_address(true));
-    test_device_with(name, &request)
+    request
 }
 
 /// The scene's allocator, queue and buffers.
@@ -145,6 +151,49 @@ impl Scene {
         let sizes = build_sizes(device, level, flags, &[geometry]).unwrap();
         assert!(sizes.build_scratch.max(sizes.update_scratch) <= self.scratch.size());
         AccelerationStructure::new(&self.allocator, "structure", level, sizes.structure).unwrap()
+    }
+
+    /// The triangle's bottom level and a top level holding one instance of
+    /// it, built and ready to trace.
+    pub(crate) fn build(&self) -> (Arc<AccelerationStructure>, Arc<AccelerationStructure>) {
+        let bottom = self.structure(Level::Bottom, BUILD, self.triangle());
+        let top = self.structure(Level::Top, BUILD, self.instance_geometry());
+        self.place(&bottom, 0.0);
+        let (triangle, instances) = ([self.triangle()], [self.instance_geometry()]);
+        let scratch = BufferSlice::whole(&self.scratch);
+        self.run(|recorder| {
+            // SAFETY: the inputs were written before submission; the
+            // barrier orders the builds, which share the scratch memory.
+            unsafe {
+                recorder
+                    .build_acceleration_structure(&BuildDesc {
+                        destination: &bottom,
+                        mode: BuildMode::Build,
+                        flags: BUILD,
+                        geometries: &triangle,
+                        scratch,
+                        bottom_levels: &[],
+                    })
+                    .unwrap();
+                recorder
+                    .memory_barrier(
+                        &[Access::AccelerationStructureWrite],
+                        &[Access::AccelerationStructureWrite],
+                    )
+                    .unwrap();
+                recorder
+                    .build_acceleration_structure(&BuildDesc {
+                        destination: &top,
+                        mode: BuildMode::Build,
+                        flags: BUILD,
+                        geometries: &instances,
+                        scratch,
+                        bottom_levels: &[&bottom],
+                    })
+                    .unwrap();
+            }
+        });
+        (bottom, top)
     }
 
     /// Records with `record`, submits, and waits.

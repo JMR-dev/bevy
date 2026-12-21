@@ -29,7 +29,8 @@ fi
 
 status=0
 for source in "$shader_dir"/*.comp "$shader_dir"/*.vert "$shader_dir"/*.tesc \
-    "$shader_dir"/*.tese "$shader_dir"/*.frag; do
+    "$shader_dir"/*.tese "$shader_dir"/*.frag "$shader_dir"/*.rgen \
+    "$shader_dir"/*.rmiss "$shader_dir"/*.rchit; do
     # Skip a pattern that matched no files.
     [[ -e "$source" ]] || continue
     name="$(basename "$source")"

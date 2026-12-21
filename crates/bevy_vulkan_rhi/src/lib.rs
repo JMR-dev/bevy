@@ -45,6 +45,7 @@ pub mod memory;
 pub mod pipeline;
 pub mod query;
 pub mod queue_selection;
+pub mod ray_tracing;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod render_pass;
 pub mod sampler;

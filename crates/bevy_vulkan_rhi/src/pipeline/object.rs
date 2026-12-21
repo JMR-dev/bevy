@@ -11,7 +11,7 @@ use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
-/// A compute or graphics pipeline.
+/// A compute, graphics or ray tracing pipeline.
 #[derive(Debug)]
 pub struct Pipeline {
     raw: vk::Pipeline,
@@ -22,6 +22,8 @@ pub struct Pipeline {
     flags: vk::PipelineCreateFlags2KHR,
     /// The libraries it was linked from, kept alive with it.
     libraries: Vec<Arc<PipelineLibrary>>,
+    /// Its shader groups; zero unless it ray traces.
+    group_count: u32,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -56,6 +58,16 @@ impl Pipeline {
     pub fn layout(&self) -> &Arc<PipelineLayout> {
         &self.layout
     }
+
+    /// Its shader groups; zero unless it ray traces.
+    pub fn group_count(&self) -> u32 {
+        self.group_count
+    }
+
+    /// The device it belongs to.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
 }
 
 impl Drop for Pipeline {
@@ -72,6 +84,7 @@ pub(super) struct PipelineTraits {
     pub dynamic_states: Vec<vk::DynamicState>,
     pub flags: vk::PipelineCreateFlags2KHR,
     pub libraries: Vec<Arc<PipelineLibrary>>,
+    pub group_count: u32,
 }
 
 impl PipelineTraits {
@@ -82,6 +95,22 @@ impl PipelineTraits {
             dynamic_states: Vec::new(),
             flags,
             libraries: Vec::new(),
+            group_count: 0,
+        }
+    }
+
+    /// A ray tracing pipeline of `group_count` groups made with `flags`.
+    pub fn ray_tracing(
+        dynamic_states: Vec<vk::DynamicState>,
+        flags: vk::PipelineCreateFlags2KHR,
+        group_count: u32,
+    ) -> Self {
+        Self {
+            bind_point: vk::PipelineBindPoint::RAY_TRACING_KHR,
+            dynamic_states,
+            flags,
+            libraries: Vec::new(),
+            group_count,
         }
     }
 
@@ -96,6 +125,7 @@ impl PipelineTraits {
             dynamic_states,
             flags,
             libraries: Vec::new(),
+            group_count: 0,
         }
     }
 }
@@ -120,6 +150,14 @@ pub(super) fn flag_features(flags: vk::PipelineCreateFlags2KHR) -> Vec<&'static 
         (
             F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
             "pipelineExecutableInfo",
+        ),
+        (
+            F::RAY_TRACING_SKIP_TRIANGLES | F::RAY_TRACING_SKIP_AABBS,
+            "rayTraversalPrimitiveCulling",
+        ),
+        (
+            F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
+            "rayTracingPipelineShaderGroupHandleCaptureReplay",
         ),
     ];
     needs
@@ -187,6 +225,7 @@ pub(super) fn take_one(
         dynamic_states,
         flags,
         libraries,
+        group_count,
     } = traits;
     Ok(Arc::new(Pipeline {
         raw,
@@ -194,6 +233,7 @@ pub(super) fn take_one(
         dynamic_states,
         flags,
         libraries,
+        group_count,
         layout: layout.clone(),
         device: device.clone(),
     }))

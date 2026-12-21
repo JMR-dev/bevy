@@ -15,7 +15,7 @@ mod serial_device_tests;
 #[cfg(test)]
 mod serial_tests;
 #[cfg(test)]
-mod test_scene;
+pub(crate) mod test_scene;
 
 pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
 pub(crate) use self::geometry::{build_info, raw_geometries};

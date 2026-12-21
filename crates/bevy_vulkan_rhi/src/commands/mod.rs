@@ -63,6 +63,7 @@ mod pipeline_commands;
 mod pool;
 mod push_descriptors;
 mod query_commands;
+mod ray_tracing_commands;
 mod recorder;
 mod render_pass_commands;
 mod secondary;

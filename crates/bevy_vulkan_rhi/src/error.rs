@@ -83,6 +83,9 @@ pub enum VulkanError {
     /// An acceleration structure, build or copy was refused.
     #[error(transparent)]
     Accel(#[from] crate::accel::AccelError),
+    /// A ray tracing pipeline, table or trace was refused.
+    #[error(transparent)]
+    RayTracing(#[from] crate::ray_tracing::RayTracingError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

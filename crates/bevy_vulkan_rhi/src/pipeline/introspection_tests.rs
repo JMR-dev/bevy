@@ -27,6 +27,23 @@ fn names_the_features_create_flags_need() {
 }
 
 #[test]
+fn names_the_features_ray_tracing_flags_need() {
+    assert_eq!(
+        flag_features(F::RAY_TRACING_SKIP_TRIANGLES),
+        ["rayTraversalPrimitiveCulling"]
+    );
+    assert_eq!(
+        flag_features(F::RAY_TRACING_SKIP_AABBS),
+        ["rayTraversalPrimitiveCulling"]
+    );
+    assert_eq!(
+        flag_features(F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY),
+        ["rayTracingPipelineShaderGroupHandleCaptureReplay"]
+    );
+    assert!(flag_features(F::RAY_TRACING_NO_NULL_MISS_SHADERS).is_empty());
+}
+
+#[test]
 fn reads_statistic_values_by_their_format() {
     use vk::PipelineExecutableStatisticFormatKHR as Format;
     use vk::PipelineExecutableStatisticValueKHR as Value;

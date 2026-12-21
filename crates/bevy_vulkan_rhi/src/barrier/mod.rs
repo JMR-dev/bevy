@@ -16,6 +16,9 @@ pub enum Shader {
     Fragment,
     /// A compute shader.
     Compute,
+    /// Any ray tracing shader: ray generation, hits, misses, intersections
+    /// and callables.
+    RayTracing,
     /// Any stage; the coarsest and slowest choice.
     Any,
 }
@@ -26,6 +29,7 @@ impl Shader {
             Self::Vertex => vk::PipelineStageFlags2::VERTEX_SHADER,
             Self::Fragment => vk::PipelineStageFlags2::FRAGMENT_SHADER,
             Self::Compute => vk::PipelineStageFlags2::COMPUTE_SHADER,
+            Self::RayTracing => vk::PipelineStageFlags2::RAY_TRACING_SHADER_KHR,
             Self::Any => vk::PipelineStageFlags2::ALL_COMMANDS,
         }
     }
@@ -91,6 +95,8 @@ pub enum Access {
     AccelerationStructureSerialRead,
     /// Serializing a structure into memory.
     AccelerationStructureSerialWrite,
+    /// A trace reading its shader binding table.
+    ShaderBindingTableRead,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -247,6 +253,11 @@ impl Access {
                 L::GENERAL,
                 true,
             ),
+            // Shader reads include binding table reads, which need no
+            // extra extension.
+            Self::ShaderBindingTableRead => {
+                (S::RAY_TRACING_SHADER_KHR, A::SHADER_READ, L::GENERAL, false)
+            }
         };
         AccessInfo {
             stage,

@@ -93,6 +93,8 @@ pub struct ExtensionFns {
     pub(crate) image_drm_format_modifier: Option<ash::ext::image_drm_format_modifier::Device>,
     /// `VK_KHR_acceleration_structure`.
     pub(crate) acceleration_structure: Option<ash::khr::acceleration_structure::Device>,
+    /// `VK_KHR_ray_tracing_pipeline`.
+    pub(crate) ray_tracing_pipeline: Option<ash::khr::ray_tracing_pipeline::Device>,
 }
 
 impl ExtensionFns {
@@ -205,6 +207,8 @@ impl ExtensionFns {
             ),
             acceleration_structure: is_enabled(ash::khr::acceleration_structure::NAME)
                 .then(|| ash::khr::acceleration_structure::Device::new(&instance.instance, device)),
+            ray_tracing_pipeline: is_enabled(ash::khr::ray_tracing_pipeline::NAME)
+                .then(|| ash::khr::ray_tracing_pipeline::Device::new(&instance.instance, device)),
         }
     }
 }

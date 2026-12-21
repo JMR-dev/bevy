@@ -62,6 +62,17 @@ fn serialized_memory_moves_as_transfers_in_the_build_stage() {
 }
 
 #[test]
+fn ray_tracing_shaders_run_in_their_own_stage() {
+    let rays = vk::PipelineStageFlags2::RAY_TRACING_SHADER_KHR;
+    let write = Access::ShaderStorageWrite(Shader::RayTracing).info();
+    assert_eq!(write.stage, rays);
+    let table = Access::ShaderBindingTableRead.info();
+    assert_eq!(table.stage, rays);
+    assert_eq!(table.access, vk::AccessFlags2::SHADER_READ);
+    assert!(!table.writes);
+}
+
+#[test]
 fn reusing_scratch_waits_for_the_last_build() {
     let write = Access::AccelerationStructureWrite.info();
     assert!(write.writes);
