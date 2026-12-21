@@ -67,6 +67,35 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
+    /// Sets the blend constant color.
+    pub fn set_blend_constants(&mut self, constants: [f32; 4]) {
+        // SAFETY: any constants are valid.
+        unsafe {
+            self.device()
+                .cmd_set_blend_constants(self.raw(), &constants);
+        }
+    }
+
+    /// Sets the stencil reference for `faces`, which names at least one face.
+    pub fn set_stencil_reference(
+        &mut self,
+        faces: vk::StencilFaceFlags,
+        reference: u32,
+    ) -> Result<(), VulkanError> {
+        if faces.is_empty() || !vk::StencilFaceFlags::FRONT_AND_BACK.contains(faces) {
+            return Err(CommandError::Invalid(
+                "stencil references are set for the front face, the back face or both",
+            )
+            .into());
+        }
+        // SAFETY: the face mask was checked.
+        unsafe {
+            self.device()
+                .cmd_set_stencil_reference(self.raw(), faces, reference);
+        }
+        Ok(())
+    }
+
     /// Draws `vertex_count` vertices for each of `instance_count` instances.
     ///
     /// # Safety

@@ -96,6 +96,10 @@ fn triangle_pipeline(
     );
     state.vertex_input.bindings = &BINDINGS;
     state.vertex_input.attributes = &ATTRIBUTES;
+    state.dynamic_states = &[
+        vk::DynamicState::BLEND_CONSTANTS,
+        vk::DynamicState::STENCIL_REFERENCE,
+    ];
     adjust(&mut state);
     Pipeline::graphics(&GraphicsPipelineDesc::new("triangle", layout, state))
 }
@@ -171,6 +175,13 @@ unsafe fn record_triangle(
         recorder.bind_pipeline(pipeline);
         recorder.set_viewports(0, &[viewport]).unwrap();
         recorder.set_scissors(0, &[area]).unwrap();
+        recorder.set_blend_constants([0.0; 4]);
+        recorder
+            .set_stencil_reference(vk::StencilFaceFlags::FRONT_AND_BACK, 1)
+            .unwrap();
+        assert!(recorder
+            .set_stencil_reference(vk::StencilFaceFlags::empty(), 1)
+            .is_err());
         recorder.bind_vertex_buffers(0, &[(vertices, 0)]).unwrap();
         recorder
             .bind_index_buffer(indices, 0, None, IndexType::U16)
