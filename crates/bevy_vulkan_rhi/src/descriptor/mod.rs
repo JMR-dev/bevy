@@ -1,5 +1,8 @@
 //! Descriptor set layouts, pipeline layouts, pools and sets.
 
+mod dynamic_offsets;
+#[cfg(test)]
+mod dynamic_offsets_tests;
 #[expect(unsafe_code, reason = "queries descriptor limits")]
 mod features;
 #[expect(unsafe_code, reason = "creates and destroys set layouts")]
@@ -12,17 +15,40 @@ mod pipeline_layout;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "submits command lists")]
 mod pipeline_layout_tests;
+#[expect(
+    unsafe_code,
+    reason = "creates, allocates from and destroys descriptor pools"
+)]
+mod pool;
+mod pool_math;
+#[cfg(test)]
+mod pool_math_tests;
 mod push_constants;
 #[cfg(test)]
 mod push_constants_tests;
+#[expect(unsafe_code, reason = "writes and frees descriptor sets")]
+mod set;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes sets and submits command lists")]
+mod set_tests;
+mod write;
+mod write_check;
+#[cfg(test)]
+mod write_check_tests;
 
+pub(crate) use self::dynamic_offsets::check_dynamic_offsets;
+pub use self::dynamic_offsets::DynamicSlot;
 pub use self::features::descriptor_features;
 pub use self::layout::{SetLayout, SetLayoutCache};
 pub use self::layout_desc::{
     check, BindingDesc, DescriptorFeatures, PoolSizes, SetLayoutDesc, SetLayoutKey,
 };
 pub use self::pipeline_layout::PipelineLayout;
+pub use self::pool::DescriptorAllocator;
 pub use self::push_constants::{check_push, check_ranges};
+pub use self::set::DescriptorSet;
+pub use self::write::{BufferBinding, DescriptorWrite, ImageBinding};
+pub use self::write_check::BufferLimits;
 
 /// Why a descriptor layout, pool or set operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -36,6 +62,9 @@ pub enum DescriptorError {
     /// The device's support query says it can't make the layout.
     #[error("the device can't create this set layout")]
     Unsupported,
+    /// A resource lacks the usage its descriptor needs.
+    #[error("the resource was not created with {0}")]
+    MissingUsage(&'static str),
     /// The layout breaks a Vulkan rule.
     #[error("{0}")]
     Invalid(&'static str),

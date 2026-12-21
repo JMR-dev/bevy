@@ -15,6 +15,8 @@ extern crate alloc;
 
 pub mod barrier;
 pub mod buffer;
+#[expect(unsafe_code, reason = "creates and destroys buffer views")]
+pub mod buffer_view;
 pub mod capabilities;
 pub mod commands;
 pub mod debug_names;

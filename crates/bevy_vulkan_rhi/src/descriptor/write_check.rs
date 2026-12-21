@@ -1,0 +1,205 @@
+//! Checks on descriptor writes. Where a write lands is checked without
+//! Vulkan calls; what it writes is checked against the resources.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{BindingDesc, DescriptorError, SetLayoutDesc};
+use crate::buffer::Buffer;
+use crate::image::ImageView;
+
+/// Which kind of resource a write carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteKind {
+    /// Uniform or storage buffers, dynamic or not.
+    Buffers,
+    /// Image views, with samplers for combined bindings.
+    Images,
+    /// Samplers alone.
+    Samplers,
+    /// Texel buffer views.
+    TexelBuffers,
+    /// Bytes of an inline uniform block.
+    Inline,
+}
+
+impl WriteKind {
+    fn accepts(self, kind: vk::DescriptorType) -> bool {
+        use vk::DescriptorType as T;
+        let accepted: &[vk::DescriptorType] = match self {
+            Self::Buffers => &[
+                T::UNIFORM_BUFFER,
+                T::STORAGE_BUFFER,
+                T::UNIFORM_BUFFER_DYNAMIC,
+                T::STORAGE_BUFFER_DYNAMIC,
+            ],
+            Self::Images => &[
+                T::SAMPLED_IMAGE,
+                T::STORAGE_IMAGE,
+                T::COMBINED_IMAGE_SAMPLER,
+                T::INPUT_ATTACHMENT,
+            ],
+            Self::Samplers => &[T::SAMPLER],
+            Self::TexelBuffers => &[T::UNIFORM_TEXEL_BUFFER, T::STORAGE_TEXEL_BUFFER],
+            Self::Inline => &[T::INLINE_UNIFORM_BLOCK],
+        };
+        accepted.contains(&kind)
+    }
+}
+
+/// Checks a write of `count` elements from `first` into `binding` of a set
+/// of `desc` whose variable-count binding holds `variable_count`. For inline
+/// blocks, `first` and `count` are bytes.
+pub fn check_target(
+    desc: &SetLayoutDesc,
+    variable_count: u32,
+    binding: u32,
+    first: u32,
+    count: u32,
+    kind: WriteKind,
+) -> Result<&BindingDesc, DescriptorError> {
+    let target = desc
+        .bindings
+        .iter()
+        .find(|b| b.binding == binding)
+        .ok_or(DescriptorError::Invalid("the layout has no such binding"))?;
+    if !kind.accepts(target.kind) {
+        return Err(DescriptorError::Invalid(
+            "the write's resources don't match the binding's type",
+        ));
+    }
+    let variable = target
+        .flags
+        .contains(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT);
+    let length = if variable {
+        variable_count
+    } else {
+        target.count
+    };
+    let fits = first.checked_add(count).is_some_and(|end| end <= length);
+    if count == 0 || !fits {
+        return Err(DescriptorError::Invalid(
+            "the write must be non-empty and inside its binding",
+        ));
+    }
+    let unaligned = !first.is_multiple_of(4) || !count.is_multiple_of(4);
+    if kind == WriteKind::Inline && unaligned {
+        return Err(DescriptorError::Invalid(
+            "inline uniform writes are multiples of 4 bytes",
+        ));
+    }
+    Ok(target)
+}
+
+/// Device limits buffer writes are checked against.
+#[derive(Clone, Copy, Debug)]
+pub struct BufferLimits {
+    /// `minUniformBufferOffsetAlignment`.
+    pub uniform_alignment: u64,
+    /// `minStorageBufferOffsetAlignment`.
+    pub storage_alignment: u64,
+    /// `maxUniformBufferRange`.
+    pub max_uniform_range: u64,
+    /// `maxStorageBufferRange`.
+    pub max_storage_range: u64,
+}
+
+impl BufferLimits {
+    /// The limits of a device.
+    pub fn new(limits: &vk::PhysicalDeviceLimits) -> Self {
+        Self {
+            uniform_alignment: limits.min_uniform_buffer_offset_alignment,
+            storage_alignment: limits.min_storage_buffer_offset_alignment,
+            max_uniform_range: u64::from(limits.max_uniform_buffer_range),
+            max_storage_range: u64::from(limits.max_storage_buffer_range),
+        }
+    }
+}
+
+/// Checks one buffer written to a binding of `kind`.
+pub fn check_buffer(
+    kind: vk::DescriptorType,
+    buffer: &Buffer,
+    offset: u64,
+    range: u64,
+    limits: &BufferLimits,
+) -> Result<(), DescriptorError> {
+    let uniform = matches!(
+        kind,
+        vk::DescriptorType::UNIFORM_BUFFER | vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC
+    );
+    let (usage, name, alignment, max_range) = if uniform {
+        (
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            "UNIFORM_BUFFER",
+            limits.uniform_alignment,
+            limits.max_uniform_range,
+        )
+    } else {
+        (
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            "STORAGE_BUFFER",
+            limits.storage_alignment,
+            limits.max_storage_range,
+        )
+    };
+    if !buffer.usage().contains(usage) {
+        return Err(DescriptorError::MissingUsage(name));
+    }
+    if !offset.is_multiple_of(alignment) {
+        return Err(DescriptorError::Invalid(
+            "buffer descriptor offsets need the device's offset alignment",
+        ));
+    }
+    let size = buffer.size();
+    let effective = if range == vk::WHOLE_SIZE {
+        size.saturating_sub(offset)
+    } else {
+        range
+    };
+    let inside = offset < size && offset.checked_add(effective).is_some_and(|end| end <= size);
+    if effective == 0 || !inside || effective > max_range {
+        return Err(DescriptorError::Invalid(
+            "buffer descriptor ranges must be inside the buffer and its range limit",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks one image view written to a binding of `kind`.
+pub fn check_image(
+    kind: vk::DescriptorType,
+    view: &Arc<ImageView>,
+    has_sampler: bool,
+    binding: &BindingDesc,
+) -> Result<(), DescriptorError> {
+    let (usage, name) = match kind {
+        vk::DescriptorType::STORAGE_IMAGE => (vk::ImageUsageFlags::STORAGE, "STORAGE"),
+        vk::DescriptorType::INPUT_ATTACHMENT => {
+            (vk::ImageUsageFlags::INPUT_ATTACHMENT, "INPUT_ATTACHMENT")
+        }
+        _ => (vk::ImageUsageFlags::SAMPLED, "SAMPLED"),
+    };
+    if !view.usage().contains(usage) {
+        return Err(DescriptorError::MissingUsage(name));
+    }
+    let combined = kind == vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
+    let immutable = !binding.immutable_samplers().is_empty();
+    if combined && !immutable && !has_sampler {
+        return Err(DescriptorError::Invalid(
+            "combined image samplers need a sampler unless the binding has immutable ones",
+        ));
+    }
+    if has_sampler && (!combined || immutable) {
+        return Err(DescriptorError::Invalid(
+            "a sampler is given only to combined bindings without immutable samplers",
+        ));
+    }
+    if view.ycbcr().is_some() && !immutable {
+        return Err(DescriptorError::Invalid(
+            "YCbCr views are sampled through immutable samplers",
+        ));
+    }
+    Ok(())
+}

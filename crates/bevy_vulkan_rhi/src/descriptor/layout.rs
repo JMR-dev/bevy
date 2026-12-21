@@ -33,6 +33,10 @@ impl SetLayout {
         &self.desc
     }
 
+    pub(super) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// The largest count a set can give its variable-count binding, or 0
     /// without one.
     pub fn max_variable_count(&self) -> u32 {

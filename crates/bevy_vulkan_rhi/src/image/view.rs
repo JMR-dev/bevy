@@ -49,6 +49,7 @@ pub struct ImageView {
     view_type: vk::ImageViewType,
     format: vk::Format,
     range: vk::ImageSubresourceRange,
+    usage: vk::ImageUsageFlags,
     image: Arc<Image>,
     ycbcr: Option<Arc<YcbcrConversion>>,
 }
@@ -81,6 +82,7 @@ impl ImageView {
             view_type: desc.view_type,
             format: desc.format,
             range: desc.range,
+            usage: desc.usage.unwrap_or(image.usage()),
             image: image.clone(),
             ycbcr: desc.ycbcr.cloned(),
         });
@@ -112,6 +114,11 @@ impl ImageView {
     /// The YCbCr conversion the view samples through, if any.
     pub fn ycbcr(&self) -> Option<&Arc<YcbcrConversion>> {
         self.ycbcr.as_ref()
+    }
+
+    /// The usage the view allows: its own limit, or else its image's.
+    pub fn usage(&self) -> vk::ImageUsageFlags {
+        self.usage
     }
 
     /// The subresources the view covers.
