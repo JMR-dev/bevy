@@ -64,6 +64,9 @@ pub struct ImageDesc<'a> {
     pub lifetime: Lifetime,
     /// Memory priority from 0 to 1, applied to dedicated allocations.
     pub priority: Option<f32>,
+    /// How an optical flow session uses the image, if one does: see
+    /// [`crate::optical_flow::optical_flow_formats`].
+    pub optical_flow_usage: vk::OpticalFlowUsageFlagsNV,
 }
 
 impl<'a> ImageDesc<'a> {
@@ -87,6 +90,7 @@ impl<'a> ImageDesc<'a> {
             view_formats: &[],
             lifetime: Lifetime::General,
             priority: None,
+            optical_flow_usage: vk::OpticalFlowUsageFlagsNV::empty(),
         }
     }
 }
@@ -234,6 +238,8 @@ impl Image {
         let mut external_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(external);
         let mut modifier_list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
         let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
+        let mut optical_flow =
+            vk::OpticalFlowImageFormatInfoNV::default().usage(desc.optical_flow_usage);
         let mut info = vk::ImageCreateInfo::default()
             .flags(desc.flags)
             .image_type(desc.image_type)
@@ -266,6 +272,9 @@ impl Image {
         }
         if !external.is_empty() {
             info = info.push_next(&mut external_info);
+        }
+        if !desc.optical_flow_usage.is_empty() {
+            info = info.push_next(&mut optical_flow);
         }
         // SAFETY: the caller checked the description, tiling and handle
         // types against the device.

@@ -124,6 +124,10 @@ pub enum Access {
     /// Preprocessing generated commands writing the preprocess buffer,
     /// which execution reads as [`Access::IndirectBuffer`].
     CommandPreprocessWrite,
+    /// Optical flow reading its input, reference and hint images.
+    OpticalFlowRead,
+    /// Optical flow writing its flow vector and cost images.
+    OpticalFlowWrite,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -329,6 +333,18 @@ impl Access {
                 L::GENERAL,
                 true,
             ),
+            Self::OpticalFlowRead => (
+                S::OPTICAL_FLOW_NV,
+                A::OPTICAL_FLOW_READ_NV,
+                L::GENERAL,
+                false,
+            ),
+            Self::OpticalFlowWrite => (
+                S::OPTICAL_FLOW_NV,
+                A::OPTICAL_FLOW_WRITE_NV,
+                L::GENERAL,
+                true,
+            ),
         };
         AccessInfo {
             stage,
@@ -505,5 +521,7 @@ mod accel_tests;
 mod generated_tests;
 #[cfg(test)]
 mod micromap_tests;
+#[cfg(test)]
+mod optical_flow_tests;
 #[cfg(test)]
 mod tests;

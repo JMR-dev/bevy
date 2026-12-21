@@ -79,6 +79,7 @@ mod nv_copy_rules;
 #[cfg(test)]
 mod nv_copy_rules_tests;
 mod nv_shading_rate_commands;
+mod optical_flow_commands;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;
