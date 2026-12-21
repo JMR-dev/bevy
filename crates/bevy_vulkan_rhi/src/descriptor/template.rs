@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::write_check::{check_entries, template_data_size};
+use super::SetBacking;
 use super::{DescriptorError, PipelineLayout, SetLayout};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -43,7 +44,7 @@ impl DescriptorUpdateTemplate {
         name: &str,
         entries: &[vk::DescriptorUpdateTemplateEntry],
     ) -> Result<Arc<Self>, VulkanError> {
-        if layout.desc().push {
+        if layout.desc().backing == SetBacking::Push {
             return Err(DescriptorError::Invalid("push layouts take push templates").into());
         }
         let info = vk::DescriptorUpdateTemplateCreateInfo::default()
@@ -158,7 +159,7 @@ pub(crate) fn push_set_layout(
     layout
         .set_layouts()
         .get(set as usize)
-        .filter(|set_layout| set_layout.desc().push)
+        .filter(|set_layout| set_layout.desc().backing == SetBacking::Push)
         .ok_or(DescriptorError::Invalid(
             "the set isn't a push descriptor set of the layout",
         ))

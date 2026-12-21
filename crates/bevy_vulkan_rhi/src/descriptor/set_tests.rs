@@ -6,6 +6,7 @@ use core::time::Duration;
 use ash::vk;
 
 use super::layout_tests::bindless_request;
+use super::SetBacking;
 use super::{
     BindingDesc, BufferBinding, DescriptorAllocator, DescriptorError, DescriptorWrite,
     ImageBinding, PipelineLayout, SetLayoutCache, SetLayoutDesc,
@@ -73,7 +74,7 @@ fn mixed_layout() -> SetLayoutDesc {
             BindingDesc::new(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, 1, COMPUTE),
             BindingDesc::new(3, vk::DescriptorType::STORAGE_TEXEL_BUFFER, 1, COMPUTE),
         ],
-        push: false,
+        backing: SetBacking::Pool,
     }
 }
 
@@ -245,7 +246,7 @@ fn updates_bindless_sets_after_binding() {
         bindings: vec![
             BindingDesc::new(0, vk::DescriptorType::SAMPLED_IMAGE, 1024, COMPUTE).with_flags(flags),
         ],
-        push: false,
+        backing: SetBacking::Pool,
     };
     let layout = SetLayoutCache::new(&test.device).get(&desc).unwrap();
     let descriptors = DescriptorAllocator::new(&test.device);

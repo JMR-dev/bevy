@@ -13,6 +13,7 @@ use super::{
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::descriptor::SetBacking;
 use crate::descriptor::{
     BindingDesc, BufferBinding, DescriptorAllocator, DescriptorWrite, PipelineLayout,
     SetLayoutCache, SetLayoutDesc,
@@ -49,7 +50,7 @@ fn scale_layout(test: &TestDevice) -> (SetLayoutCache, Arc<PipelineLayout>) {
                 BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE),
                 BindingDesc::new(1, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE),
             ],
-            push: false,
+            backing: SetBacking::Pool,
         })
         .unwrap();
     let push = [vk::PushConstantRange {

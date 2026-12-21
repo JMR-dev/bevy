@@ -11,6 +11,7 @@ use wgpu_types as wgt;
 
 use super::state::compare_op;
 use super::AdapterError;
+use bevy_vulkan_rhi::descriptor::SetBacking;
 
 /// A set layout for `entries`. With `partially_bound`, array bindings may
 /// leave elements unwritten, as wgpu allows with
@@ -39,7 +40,7 @@ pub fn set_layout_desc(
         .collect::<Result<Vec<_>, AdapterError>>()?;
     Ok(SetLayoutDesc {
         bindings,
-        push: false,
+        backing: SetBacking::Pool,
     })
 }
 

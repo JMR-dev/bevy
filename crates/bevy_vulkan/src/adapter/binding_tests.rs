@@ -8,6 +8,7 @@ use wgpu_types as wgt;
 
 use super::binding::{sampler_desc, set_layout_desc, shader_stages};
 use super::AdapterError;
+use bevy_vulkan_rhi::descriptor::SetBacking;
 
 fn entry(
     binding: u32,
@@ -72,7 +73,7 @@ fn binding_types_map_to_descriptor_types() {
             desc.bindings[0].binding, binding,
             "binding numbers pass through"
         );
-        assert!(!desc.push);
+        assert_eq!(desc.backing, SetBacking::Pool);
     }
 }
 

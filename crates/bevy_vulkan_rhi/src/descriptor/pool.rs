@@ -10,6 +10,7 @@ use ash::vk;
 use super::pool_math::{next_capacity, pool_sizes};
 use super::set::DescriptorSet;
 use super::write_check::BufferLimits;
+use super::SetBacking;
 use super::{DescriptorError, PoolSizes, SetLayout};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -202,7 +203,7 @@ impl DescriptorAllocator {
 }
 
 fn check_request(layout: &SetLayout, count: Option<u32>) -> Result<(), DescriptorError> {
-    if layout.desc().push {
+    if layout.desc().backing == SetBacking::Push {
         return Err(DescriptorError::Invalid(
             "push descriptor sets are pushed, not allocated",
         ));

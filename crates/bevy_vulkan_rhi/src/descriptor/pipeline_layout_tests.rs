@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use ash::vk;
 
+use super::SetBacking;
 use super::{BindingDesc, DescriptorError, PipelineLayout, SetLayoutCache, SetLayoutDesc};
 use crate::commands::{CommandPool, QueueTimeline};
 use crate::error::VulkanError;
@@ -37,7 +38,7 @@ fn pushes_constants_through_a_pipeline_layout() {
                 1,
                 VERTEX | FRAGMENT,
             )],
-            push: false,
+            backing: SetBacking::Pool,
         })
         .unwrap();
     let ranges = [range(VERTEX, 0, 16), range(FRAGMENT, 16, 16)];

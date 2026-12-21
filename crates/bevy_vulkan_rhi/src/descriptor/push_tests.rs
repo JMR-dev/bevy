@@ -7,6 +7,7 @@ use core::time::Duration;
 use ash::vk::{self, Handle};
 
 use super::layout_tests::bindless_request;
+use super::SetBacking;
 use super::{
     BindingDesc, BufferBinding, DescriptorAllocator, DescriptorError, DescriptorUpdateTemplate,
     DescriptorWrite, PipelineLayout, SetCopy, SetLayoutCache, SetLayoutDesc,
@@ -37,13 +38,13 @@ fn storage(test: &TestDevice) -> (Arc<MemoryAllocator>, Arc<Buffer>) {
     (allocator.clone(), Buffer::new(&allocator, &desc).unwrap())
 }
 
-fn two_buffers(push: bool) -> SetLayoutDesc {
+fn two_buffers(backing: SetBacking) -> SetLayoutDesc {
     SetLayoutDesc {
         bindings: vec![
             BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE),
             BindingDesc::new(1, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE),
         ],
-        push,
+        backing,
     }
 }
 
@@ -77,8 +78,8 @@ fn pushes_descriptors_directly_and_through_templates() {
     };
     let (allocator, buffer) = storage(&test);
     let layouts = SetLayoutCache::new(&test.device);
-    let plain = layouts.get(&two_buffers(false)).unwrap();
-    let pushed = layouts.get(&two_buffers(true)).unwrap();
+    let plain = layouts.get(&two_buffers(SetBacking::Pool)).unwrap();
+    let pushed = layouts.get(&two_buffers(SetBacking::Push)).unwrap();
     let pipeline_layout = PipelineLayout::new(&test.device, "push", &[plain, pushed], &[]).unwrap();
     let template =
         DescriptorUpdateTemplate::for_push(&pipeline_layout, COMPUTE_POINT, 1, "push", &[entry(1)])
@@ -159,7 +160,7 @@ fn updates_copies_and_binds_sets_by_stage() {
     };
     let (allocator, buffer) = storage(&test);
     let layouts = SetLayoutCache::new(&test.device);
-    let layout = layouts.get(&two_buffers(false)).unwrap();
+    let layout = layouts.get(&two_buffers(SetBacking::Pool)).unwrap();
     let other = layouts
         .get(&SetLayoutDesc {
             bindings: vec![BindingDesc::new(
@@ -168,7 +169,7 @@ fn updates_copies_and_binds_sets_by_stage() {
                 1,
                 COMPUTE,
             )],
-            push: false,
+            backing: SetBacking::Pool,
         })
         .unwrap();
     let descriptors = DescriptorAllocator::new(&test.device);
@@ -256,7 +257,7 @@ fn stage_binds_need_maintenance6() {
         return;
     };
     let layouts = SetLayoutCache::new(&test.device);
-    let layout = layouts.get(&two_buffers(false)).unwrap();
+    let layout = layouts.get(&two_buffers(SetBacking::Pool)).unwrap();
     let descriptors = DescriptorAllocator::new(&test.device);
     let set = descriptors.allocate(&layout, "set").unwrap();
     let pipeline_layout =

@@ -82,14 +82,23 @@ impl BindingDesc {
     }
 }
 
+/// Where the descriptors of a layout's sets live.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SetBacking {
+    /// Sets allocated from descriptor pools.
+    #[default]
+    Pool,
+    /// Sets recorded into command lists with `VK_KHR_push_descriptor`.
+    Push,
+}
+
 /// A descriptor set layout.
 #[derive(Clone, Debug, Default)]
 pub struct SetLayoutDesc {
     /// The bindings, in any order.
     pub bindings: Vec<BindingDesc>,
-    /// Whether sets of this layout are pushed with `VK_KHR_push_descriptor`
-    /// instead of allocated.
-    pub push: bool,
+    /// Where sets of this layout keep their descriptors.
+    pub backing: SetBacking,
 }
 
 /// The enabled features and limits set layouts depend on.
@@ -132,7 +141,7 @@ pub struct SetLayoutKey {
         vk::DescriptorBindingFlags,
         Vec<vk::Sampler>,
     )>,
-    push: bool,
+    backing: SetBacking,
 }
 
 impl SetLayoutDesc {
@@ -146,7 +155,7 @@ impl SetLayoutDesc {
     /// The layout's create flags, implied by its bindings.
     pub fn create_flags(&self) -> vk::DescriptorSetLayoutCreateFlags {
         let mut flags = vk::DescriptorSetLayoutCreateFlags::empty();
-        if self.push {
+        if self.backing == SetBacking::Push {
             flags |= vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR;
         }
         if self.updates_after_bind() {
@@ -215,7 +224,7 @@ impl SetLayoutDesc {
             .collect();
         SetLayoutKey {
             bindings,
-            push: self.push,
+            backing: self.backing,
         }
     }
 }
@@ -240,7 +249,7 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
             ));
         }
     }
-    if desc.push {
+    if desc.backing == SetBacking::Push {
         check_push(desc, features)?;
     }
     Ok(())

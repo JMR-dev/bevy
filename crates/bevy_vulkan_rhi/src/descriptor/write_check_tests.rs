@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::write_check::{check_target, template_data_size, WriteKind};
+use super::SetBacking;
 use super::{BindingDesc, DescriptorError, SetLayoutDesc};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -16,7 +17,7 @@ fn layout() -> SetLayoutDesc {
             BindingDesc::new(3, vk::DescriptorType::SAMPLED_IMAGE, 100, COMPUTE)
                 .with_flags(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT),
         ],
-        push: false,
+        backing: SetBacking::Pool,
     }
 }
 

@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::SetBacking;
 use super::{BindingDesc, DescriptorError, SetLayoutCache, SetLayoutDesc};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -22,7 +23,7 @@ fn bindless() -> SetLayoutDesc {
                 .with_flags(vk::DescriptorBindingFlags::UPDATE_AFTER_BIND),
             BindingDesc::new(1, vk::DescriptorType::SAMPLED_IMAGE, 1024, COMPUTE).with_flags(flags),
         ],
-        push: false,
+        backing: SetBacking::Pool,
     }
 }
 
@@ -62,11 +63,11 @@ fn caches_set_layouts_by_value() {
         .with_immutable_samplers(core::slice::from_ref(&sampler));
     let forward = SetLayoutDesc {
         bindings: vec![buffers.clone(), fixed.clone()],
-        push: false,
+        backing: SetBacking::Pool,
     };
     let backward = SetLayoutDesc {
         bindings: vec![fixed, buffers],
-        push: false,
+        backing: SetBacking::Pool,
     };
     let held_before = Arc::strong_count(&sampler);
     let first = layouts.get(&forward).unwrap();
@@ -111,7 +112,7 @@ fn creates_bindless_inline_and_push_layouts() {
             64,
             COMPUTE,
         )],
-        push: false,
+        backing: SetBacking::Pool,
     };
     layouts.get(&inline).unwrap();
     let pushed = SetLayoutDesc {
@@ -121,9 +122,9 @@ fn creates_bindless_inline_and_push_layouts() {
             2,
             COMPUTE,
         )],
-        push: true,
+        backing: SetBacking::Push,
     };
-    assert!(layouts.get(&pushed).unwrap().desc().push);
+    assert!(layouts.get(&pushed).unwrap().desc().backing == SetBacking::Push);
     assert_eq!(layouts.len(), 3);
     drop((bindless, layouts));
     test.finish();

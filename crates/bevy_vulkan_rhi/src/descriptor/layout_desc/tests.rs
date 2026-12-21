@@ -28,7 +28,7 @@ fn bindless_features() -> DescriptorFeatures {
 fn layout(bindings: Vec<BindingDesc>) -> SetLayoutDesc {
     SetLayoutDesc {
         bindings,
-        push: false,
+        backing: SetBacking::Pool,
     }
 }
 
@@ -132,7 +132,7 @@ fn dynamic_buffers_cannot_update_after_bind_or_be_pushed() {
     ));
     let pushed = SetLayoutDesc {
         bindings: vec![binding(0, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, 1)],
-        push: true,
+        backing: SetBacking::Push,
     };
     assert!(matches!(
         check(&pushed, &features),
@@ -144,7 +144,7 @@ fn dynamic_buffers_cannot_update_after_bind_or_be_pushed() {
 fn push_layouts_fit_the_push_limit() {
     let pushed = SetLayoutDesc {
         bindings: vec![binding(0, vk::DescriptorType::STORAGE_BUFFER, 40)],
-        push: true,
+        backing: SetBacking::Push,
     };
     assert_eq!(
         check(&pushed, &DescriptorFeatures::default()),
@@ -160,7 +160,7 @@ fn push_layouts_fit_the_push_limit() {
     );
     let fits = SetLayoutDesc {
         bindings: vec![binding(0, vk::DescriptorType::STORAGE_BUFFER, 4)],
-        push: true,
+        backing: SetBacking::Push,
     };
     assert_eq!(check(&fits, &bindless_features()), Ok(()));
     assert_eq!(

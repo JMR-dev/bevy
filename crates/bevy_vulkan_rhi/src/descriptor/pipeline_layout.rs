@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::push_constants::check_ranges;
 use super::write_check::BufferLimits;
+use super::SetBacking;
 use super::{DescriptorError, SetLayout};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -100,7 +101,7 @@ fn check(
     }
     if set_layouts
         .iter()
-        .filter(|layout| layout.desc().push)
+        .filter(|layout| layout.desc().backing == SetBacking::Push)
         .count()
         > 1
     {

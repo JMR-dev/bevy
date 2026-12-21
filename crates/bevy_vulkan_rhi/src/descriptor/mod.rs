@@ -49,7 +49,7 @@ pub use self::dynamic_offsets::DynamicSlot;
 pub use self::features::descriptor_features;
 pub use self::layout::{SetLayout, SetLayoutCache};
 pub use self::layout_desc::{
-    check, BindingDesc, DescriptorFeatures, PoolSizes, SetLayoutDesc, SetLayoutKey,
+    check, BindingDesc, DescriptorFeatures, PoolSizes, SetBacking, SetLayoutDesc, SetLayoutKey,
 };
 pub use self::pipeline_layout::PipelineLayout;
 pub use self::pool::DescriptorAllocator;
