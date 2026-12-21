@@ -2,9 +2,11 @@
 //! structure and scratch memory must be.
 
 use alloc::vec::Vec;
+use core::ptr;
 
 use ash::vk;
 
+use super::attached::{check_attachments, raw_attachment, RawAttachment};
 use super::object::functions;
 use super::rules::{build_flag_features, check_address, check_index_type};
 use super::{AccelError, Geometry, Level, Triangles};
@@ -32,9 +34,14 @@ pub fn build_sizes(
 ) -> Result<BuildSizes, VulkanError> {
     let fns = functions(device)?;
     check_build_flags(device, flags)?;
-    let (raw, ranges) = raw_geometries(geometries)?;
-    let info = build_info(level, flags, &raw);
-    let counts: Vec<u32> = ranges.iter().map(|range| range.primitive_count).collect();
+    check_attachments(device, geometries)?;
+    let raw = raw_geometries(geometries)?;
+    let info = build_info(level, flags, &raw.geometries);
+    let counts: Vec<u32> = raw
+        .ranges
+        .iter()
+        .map(|range| range.primitive_count)
+        .collect();
     let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
     // SAFETY: the geometries were checked and the counts match them.
     unsafe {
@@ -83,16 +90,23 @@ pub(crate) fn build_info<'a>(
         .geometries(geometries)
 }
 
-type RawGeometries = (
-    Vec<vk::AccelerationStructureGeometryKHR<'static>>,
-    Vec<vk::AccelerationStructureBuildRangeInfoKHR>,
-);
+/// A build's geometries in Vulkan's form, with their primitive counts and
+/// the micromap attachments their triangles chain.
+pub(crate) struct RawGeometries<'a> {
+    pub geometries: Vec<vk::AccelerationStructureGeometryKHR<'static>>,
+    pub ranges: Vec<vk::AccelerationStructureBuildRangeInfoKHR>,
+    /// What `geometries` point at, so kept as long as they are.
+    _attachments: Vec<RawAttachment<'a>>,
+}
 
 /// Each geometry in Vulkan's form, with its primitive count, after
 /// checking its inputs' usage and alignment.
-pub(crate) fn raw_geometries(geometries: &[Geometry<'_>]) -> Result<RawGeometries, VulkanError> {
+pub(crate) fn raw_geometries<'a>(
+    geometries: &[Geometry<'a>],
+) -> Result<RawGeometries<'a>, VulkanError> {
     let mut raw = Vec::with_capacity(geometries.len());
     let mut ranges = Vec::with_capacity(geometries.len());
+    let mut attachments = Vec::new();
     for geometry in geometries {
         for input in geometry.inputs() {
             let usage = vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR;
@@ -103,7 +117,7 @@ pub(crate) fn raw_geometries(geometries: &[Geometry<'_>]) -> Result<RawGeometrie
                 .into());
             }
         }
-        let (data, ty, flags, count) = raw_data(geometry)?;
+        let (data, ty, flags, count) = raw_data(geometry, &mut attachments)?;
         raw.push(
             vk::AccelerationStructureGeometryKHR::default()
                 .geometry_type(ty)
@@ -112,7 +126,11 @@ pub(crate) fn raw_geometries(geometries: &[Geometry<'_>]) -> Result<RawGeometrie
         );
         ranges.push(vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(count));
     }
-    Ok((raw, ranges))
+    Ok(RawGeometries {
+        geometries: raw,
+        ranges,
+        _attachments: attachments,
+    })
 }
 
 type RawData = (
@@ -122,15 +140,24 @@ type RawData = (
     u32,
 );
 
-fn raw_data(geometry: &Geometry<'_>) -> Result<RawData, VulkanError> {
+fn raw_data<'a>(
+    geometry: &Geometry<'a>,
+    attachments: &mut Vec<RawAttachment<'a>>,
+) -> Result<RawData, VulkanError> {
     let address = |address| vk::DeviceOrHostAddressConstKHR {
         device_address: address,
     };
     Ok(match *geometry {
         Geometry::Triangles(triangles) => {
+            let mut raw = raw_triangles(&triangles)?;
+            if let Some(attached) = &triangles.micromap {
+                let attachment = raw_attachment(attached)?;
+                // The box keeps its address while `attachments` grows.
+                raw.p_next = ptr::from_ref(attachment.as_ref()).cast();
+                attachments.push(attachment);
+            }
             let (flags, count) = (triangles.flags, triangles.count);
-            let triangles = raw_triangles(&triangles)?;
-            let data = vk::AccelerationStructureGeometryDataKHR { triangles };
+            let data = vk::AccelerationStructureGeometryDataKHR { triangles: raw };
             (data, vk::GeometryTypeKHR::TRIANGLES, flags, count)
         }
         Geometry::Aabbs {

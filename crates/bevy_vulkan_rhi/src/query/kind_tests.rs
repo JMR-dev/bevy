@@ -117,3 +117,31 @@ fn elapsed_time_masks_and_wraps_the_valid_bits() {
     };
     assert_eq!(full.elapsed_ns(u64::MAX, 1), 2.0);
 }
+
+#[test]
+fn micromap_queries_need_micromaps() {
+    let kinds = [
+        (
+            QueryKind::MicromapCompactedSize,
+            vk::QueryType::MICROMAP_COMPACTED_SIZE_EXT,
+        ),
+        (
+            QueryKind::MicromapSerializationSize,
+            vk::QueryType::MICROMAP_SERIALIZATION_SIZE_EXT,
+        ),
+    ];
+    let structures_only = QueryFeatures {
+        acceleration_structure: true,
+        ..QueryFeatures::default()
+    };
+    let micromaps = QueryFeatures {
+        micromap: true,
+        ..QueryFeatures::default()
+    };
+    for (kind, raw) in kinds {
+        assert_eq!(kind.raw(), raw);
+        assert_eq!(kind.values(), 1);
+        assert!(check_kind(kind, &structures_only).is_err());
+        assert_eq!(check_kind(kind, &micromaps), Ok(()));
+    }
+}

@@ -10,9 +10,9 @@ use ash::vk;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::accel::{
-    accel_limits, build_info, build_sizes, check_compaction, check_scratch, check_shapes,
-    check_update, functions, raw_geometries, AccelError, AccelerationStructure, BuildDesc,
-    BuildMode, BuiltState, Geometry, Level, Shape,
+    accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
+    check_shapes, check_update, functions, raw_geometries, AccelError, AccelerationStructure,
+    BuildDesc, BuildMode, BuiltState, Geometry, Level, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -47,13 +47,13 @@ impl CommandRecorder<'_> {
         let fns = functions(device)?;
         let (shapes, source) = check_build(device, build)?;
         let scratch = build.scratch.address()?;
-        let (raw, ranges) = raw_geometries(build.geometries)?;
+        let raw = raw_geometries(build.geometries)?;
         let destination = build.destination;
         let mode = match source {
             Some(_) => vk::BuildAccelerationStructureModeKHR::UPDATE,
             None => vk::BuildAccelerationStructureModeKHR::BUILD,
         };
-        let mut info = build_info(destination.level(), build.flags, &raw)
+        let mut info = build_info(destination.level(), build.flags, &raw.geometries)
             .mode(mode)
             .dst_acceleration_structure(destination.raw())
             .scratch_data(vk::DeviceOrHostAddressKHR {
@@ -64,7 +64,7 @@ impl CommandRecorder<'_> {
         }
         // SAFETY: the build was checked against the structures and the
         // device; the caller vouches for the inputs and ordering.
-        unsafe { fns.cmd_build_acceleration_structures(self.raw(), &[info], &[&ranges]) };
+        unsafe { fns.cmd_build_acceleration_structures(self.raw(), &[info], &[&raw.ranges]) };
         for input in build.geometries.iter().flat_map(Geometry::inputs) {
             self.buffers.push(input.buffer.clone());
         }
@@ -78,6 +78,10 @@ impl CommandRecorder<'_> {
             shapes,
         };
         destination.note_build(built, build.bottom_levels);
+        for micromap in attached_micromaps(build.geometries) {
+            self.retain(micromap.clone());
+        }
+        destination.keep_micromaps(attached_micromaps(build.geometries));
         Ok(())
     }
 

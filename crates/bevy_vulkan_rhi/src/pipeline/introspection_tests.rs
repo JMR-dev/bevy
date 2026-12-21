@@ -40,6 +40,10 @@ fn names_the_features_ray_tracing_flags_need() {
         flag_features(F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY),
         ["rayTracingPipelineShaderGroupHandleCaptureReplay"]
     );
+    assert_eq!(
+        flag_features(F::RAY_TRACING_OPACITY_MICROMAP_EXT),
+        ["micromap"]
+    );
     assert!(flag_features(F::RAY_TRACING_NO_NULL_MISS_SHADERS).is_empty());
 }
 

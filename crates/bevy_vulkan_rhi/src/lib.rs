@@ -43,6 +43,7 @@ pub mod image;
 pub mod instance;
 pub mod instance_extensions;
 pub mod memory;
+pub mod micromap;
 pub mod pipeline;
 pub mod query;
 pub mod queue_selection;

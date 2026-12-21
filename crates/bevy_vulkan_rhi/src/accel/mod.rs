@@ -1,6 +1,7 @@
 //! Acceleration structures: bottom levels of triangles or boxes, top levels
 //! of their instances, built, updated, compacted and copied on the device.
 
+mod attached;
 mod desc;
 #[cfg(test)]
 mod device_tests;
@@ -17,6 +18,7 @@ mod serial_tests;
 #[cfg(test)]
 pub(crate) mod test_scene;
 
+pub(crate) use self::attached::attached_micromaps;
 pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
 pub(crate) use self::geometry::{build_info, raw_geometries};
 pub use self::geometry::{build_sizes, BuildSizes};

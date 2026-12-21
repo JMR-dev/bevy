@@ -145,6 +145,7 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         host_reset: on(v12.host_query_reset),
         transform_feedback: on(feedback.transform_feedback),
         acceleration_structure: on(structures.acceleration_structure),
+        micromap: features.is_on("micromap"),
     }
 }
 

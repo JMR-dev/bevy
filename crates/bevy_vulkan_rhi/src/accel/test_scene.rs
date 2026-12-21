@@ -115,6 +115,7 @@ impl Scene {
             transform: None,
             count: 1,
             flags: vk::GeometryFlagsKHR::OPAQUE,
+            micromap: None,
         })
     }
 
@@ -164,10 +165,19 @@ impl Scene {
         &self,
         bottom_flags: vk::BuildAccelerationStructureFlagsKHR,
     ) -> (Arc<AccelerationStructure>, Arc<AccelerationStructure>) {
-        let bottom = self.structure(Level::Bottom, bottom_flags, self.triangle());
+        self.build_geometry(bottom_flags, self.triangle())
+    }
+
+    /// The same, with the bottom level built from `bottom_geometry`.
+    pub(crate) fn build_geometry(
+        &self,
+        bottom_flags: vk::BuildAccelerationStructureFlagsKHR,
+        bottom_geometry: Geometry<'_>,
+    ) -> (Arc<AccelerationStructure>, Arc<AccelerationStructure>) {
+        let bottom = self.structure(Level::Bottom, bottom_flags, bottom_geometry);
         let top = self.structure(Level::Top, BUILD, self.instance_geometry());
         self.place(&bottom, 0.0);
-        let (triangle, instances) = ([self.triangle()], [self.instance_geometry()]);
+        let (triangle, instances) = ([bottom_geometry], [self.instance_geometry()]);
         let scratch = BufferSlice::whole(&self.scratch);
         self.run(|recorder| {
             // SAFETY: the inputs were written before submission; the

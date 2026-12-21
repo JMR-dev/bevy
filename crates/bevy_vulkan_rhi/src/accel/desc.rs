@@ -8,6 +8,7 @@ use ash::vk;
 use super::{AccelerationStructure, Shape};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
+use crate::micromap::AttachedMicromap;
 
 /// Bytes of a buffer from `offset` on, read or written by address.
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +64,8 @@ pub struct Triangles<'a> {
     pub count: u32,
     /// Opacity and any-hit flags.
     pub flags: vk::GeometryFlagsKHR,
+    /// An opacity micromap the triangles take finer opacity from.
+    pub micromap: Option<AttachedMicromap<'a>>,
 }
 
 /// One geometry of a build.
@@ -104,16 +107,17 @@ impl Geometry<'_> {
 
     /// The input slices the geometry reads.
     pub(crate) fn inputs(&self) -> impl Iterator<Item = BufferSlice<'_>> {
-        let (first, second, third) = match *self {
-            Self::Triangles(triangles) => (
+        let inputs = match *self {
+            Self::Triangles(triangles) => [
                 Some(triangles.vertices),
                 triangles.indices.map(|indices| indices.slice),
                 triangles.transform,
-            ),
-            Self::Aabbs { boxes, .. } => (Some(boxes), None, None),
-            Self::Instances { instances, .. } => (Some(instances), None, None),
+                triangles.micromap.and_then(|attached| attached.indices),
+            ],
+            Self::Aabbs { boxes, .. } => [Some(boxes), None, None, None],
+            Self::Instances { instances, .. } => [Some(instances), None, None, None],
         };
-        [first, second, third].into_iter().flatten()
+        inputs.into_iter().flatten()
     }
 }
 

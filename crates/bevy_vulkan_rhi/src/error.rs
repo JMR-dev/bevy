@@ -89,6 +89,9 @@ pub enum VulkanError {
     /// A deferred operation was refused.
     #[error(transparent)]
     Deferred(#[from] crate::deferred::DeferredError),
+    /// An opacity micromap, build or attachment was refused.
+    #[error(transparent)]
+    Micromap(#[from] crate::micromap::MicromapError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

@@ -25,6 +25,10 @@ pub enum QueryKind {
     AccelerationStructureSerializationBottomLevelPointers,
     /// An acceleration structure's size.
     AccelerationStructureSize,
+    /// A micromap's size after compaction.
+    MicromapCompactedSize,
+    /// A micromap's serialized size.
+    MicromapSerializationSize,
 }
 
 /// The enabled features query kinds depend on.
@@ -40,6 +44,8 @@ pub struct QueryFeatures {
     pub transform_feedback: bool,
     /// `accelerationStructure`, with `VK_KHR_acceleration_structure`.
     pub acceleration_structure: bool,
+    /// `micromap`, with `VK_EXT_opacity_micromap`.
+    pub micromap: bool,
 }
 
 /// The pipeline statistics core Vulkan defines. Mesh shading and vendor
@@ -66,6 +72,8 @@ impl QueryKind {
                 T::ACCELERATION_STRUCTURE_SERIALIZATION_BOTTOM_LEVEL_POINTERS_KHR
             }
             Self::AccelerationStructureSize => T::ACCELERATION_STRUCTURE_SIZE_KHR,
+            Self::MicromapCompactedSize => T::MICROMAP_COMPACTED_SIZE_EXT,
+            Self::MicromapSerializationSize => T::MICROMAP_SERIALIZATION_SIZE_EXT,
         }
     }
 
@@ -94,6 +102,9 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
         QueryKind::PipelineStatistics(flags) => check_statistics(flags, features),
         QueryKind::TransformFeedbackStream => {
             require(features.transform_feedback, "transformFeedback")
+        }
+        QueryKind::MicromapCompactedSize | QueryKind::MicromapSerializationSize => {
+            require(features.micromap, "micromap")
         }
         _ => require(features.acceleration_structure, "accelerationStructure"),
     }

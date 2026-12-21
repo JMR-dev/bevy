@@ -99,6 +99,8 @@ pub struct ExtensionFns {
     pub(crate) deferred_host_operations: Option<ash::khr::deferred_host_operations::Device>,
     /// `VK_KHR_ray_tracing_maintenance1`.
     pub(crate) ray_tracing_maintenance1: Option<ash::khr::ray_tracing_maintenance1::Device>,
+    /// `VK_EXT_opacity_micromap`, whose commands ash offers only raw.
+    pub(crate) opacity_micromap: Option<ash::ext::opacity_micromap::Device>,
 }
 
 impl ExtensionFns {
@@ -219,6 +221,8 @@ impl ExtensionFns {
             ray_tracing_maintenance1: is_enabled(ash::khr::ray_tracing_maintenance1::NAME).then(
                 || ash::khr::ray_tracing_maintenance1::Device::new(&instance.instance, device),
             ),
+            opacity_micromap: is_enabled(ash::ext::opacity_micromap::NAME)
+                .then(|| ash::ext::opacity_micromap::Device::new(&instance.instance, device)),
         }
     }
 }

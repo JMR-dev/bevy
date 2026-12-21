@@ -13,6 +13,7 @@ use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
+use crate::micromap::Micromap;
 
 /// A top- or bottom-level acceleration structure.
 #[derive(Debug)]
@@ -33,6 +34,9 @@ struct State {
     /// is destroyed, since a later build can't tell when the GPU stops
     /// tracing through an earlier one.
     bottom_levels: Vec<Arc<AccelerationStructure>>,
+    /// Every micromap a build of this bottom level attached, kept for
+    /// the same reason.
+    micromaps: Vec<Arc<Micromap>>,
 }
 
 impl AccelerationStructure {
@@ -148,18 +152,37 @@ impl AccelerationStructure {
         }
     }
 
+    /// Keeps `micromaps`, which a recorded build attached.
+    pub(crate) fn keep_micromaps<'a>(&self, micromaps: impl Iterator<Item = &'a Arc<Micromap>>) {
+        let mut state = self.lock();
+        for micromap in micromaps {
+            if !state
+                .micromaps
+                .iter()
+                .any(|kept| Arc::ptr_eq(kept, micromap))
+            {
+                state.micromaps.push(micromap.clone());
+            }
+        }
+    }
+
     /// Notes a recorded copy from `source`: its build, and the bottom
-    /// levels it keeps.
+    /// levels and micromaps it keeps.
     pub(crate) fn note_copy(&self, source: &AccelerationStructure) {
-        let (built, bottom_levels) = {
+        let (built, bottom_levels, micromaps) = {
             let state = source.lock();
-            (state.built.clone(), state.bottom_levels.clone())
+            (
+                state.built.clone(),
+                state.bottom_levels.clone(),
+                state.micromaps.clone(),
+            )
         };
         let Some(built) = built else {
             return;
         };
         let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
         self.note_build(built, &bottom_levels);
+        self.keep_micromaps(micromaps.iter());
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

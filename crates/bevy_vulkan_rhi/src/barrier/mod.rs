@@ -97,6 +97,15 @@ pub enum Access {
     AccelerationStructureSerialWrite,
     /// A trace reading its shader binding table.
     ShaderBindingTableRead,
+    /// A micromap build reading its opacity data or triangle array.
+    MicromapInput,
+    /// A copy or property query reading a micromap.
+    MicromapRead,
+    /// A build or copy writing a micromap or its scratch memory.
+    MicromapWrite,
+    /// An acceleration structure build reading a micromap attached to its
+    /// triangles.
+    MicromapAttached,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -258,6 +267,26 @@ impl Access {
             Self::ShaderBindingTableRead => {
                 (S::RAY_TRACING_SHADER_KHR, A::SHADER_READ, L::GENERAL, false)
             }
+            Self::MicromapInput => (S::MICROMAP_BUILD_EXT, A::SHADER_READ, L::GENERAL, false),
+            Self::MicromapRead => (
+                S::MICROMAP_BUILD_EXT,
+                A::MICROMAP_READ_EXT,
+                L::GENERAL,
+                false,
+            ),
+            // Scratch memory is read as well as written, as for structures.
+            Self::MicromapWrite => (
+                S::MICROMAP_BUILD_EXT,
+                A::MICROMAP_READ_EXT | A::MICROMAP_WRITE_EXT,
+                L::GENERAL,
+                true,
+            ),
+            Self::MicromapAttached => (
+                S::ACCELERATION_STRUCTURE_BUILD_KHR,
+                A::MICROMAP_READ_EXT,
+                L::GENERAL,
+                false,
+            ),
         };
         AccessInfo {
             stage,
@@ -430,5 +459,7 @@ fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
 
 #[cfg(test)]
 mod accel_tests;
+#[cfg(test)]
+mod micromap_tests;
 #[cfg(test)]
 mod tests;
