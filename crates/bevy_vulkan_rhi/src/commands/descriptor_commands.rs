@@ -10,7 +10,6 @@ use super::CommandError;
 use crate::descriptor::{
     check_dynamic_offsets, check_push, same_layout, DescriptorError, DescriptorSet, PipelineLayout,
 };
-use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {
@@ -76,7 +75,9 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorSet>],
         dynamic_offsets: &[u32],
     ) -> Result<(), VulkanError> {
-        let fns = maintenance6(self.device_shared())
+        let fns = self
+            .device_shared()
+            .maintenance6()
             .ok_or(CommandError::NeedsExtension("VK_KHR_maintenance6"))?;
         if stages.is_empty() {
             return Err(DescriptorError::Invalid("name at least one stage").into());
@@ -136,17 +137,4 @@ fn check_bind(
     let slots: Vec<_> = sets.iter().flat_map(|set| set.dynamic_slots()).collect();
     check_dynamic_offsets(&slots, dynamic_offsets, layout.buffer_limits())?;
     Ok(sets.iter().map(|set| set.raw()).collect())
-}
-
-/// The extension's functions, when it and its `maintenance6` feature are on.
-fn maintenance6(device: &DeviceShared) -> Option<&ash::khr::maintenance6::Device> {
-    let feature = device
-        .enabled_features()
-        .get::<vk::PhysicalDeviceMaintenance6FeaturesKHR>()
-        .is_some_and(|f| f.maintenance6 == vk::TRUE);
-    device
-        .extension_fns
-        .maintenance6
-        .as_ref()
-        .filter(|_| feature)
 }

@@ -42,7 +42,7 @@ impl PipelineLayout {
             raw,
             set_layouts: set_layouts.to_vec(),
             push_constant_ranges: ranges.to_vec(),
-            limits: BufferLimits::new(&device.limits()),
+            limits: BufferLimits::new(device.limits()),
             device: device.clone(),
         };
         // SAFETY: the handle was just made on this device.

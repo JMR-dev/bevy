@@ -53,7 +53,7 @@ impl CommandRecorder<'_> {
             )
             .into());
         }
-        let maintenance5 = maintenance5(self.device_shared());
+        let maintenance5 = self.device_shared().maintenance5();
         match (size, maintenance5) {
             (None, _) => {
                 check_range(buffer, offset, index_type.bytes())?;
@@ -96,20 +96,7 @@ pub fn rendering_area_granularity(
     device: &DeviceShared,
     info: &vk::RenderingAreaInfoKHR<'_>,
 ) -> Option<vk::Extent2D> {
-    let fns = maintenance5(device)?;
+    let fns = device.maintenance5()?;
     // SAFETY: the extension is enabled; the info only describes formats.
     Some(unsafe { fns.get_rendering_area_granularity(info) })
-}
-
-/// The extension's functions, when it and its `maintenance5` feature are on.
-fn maintenance5(device: &DeviceShared) -> Option<&ash::khr::maintenance5::Device> {
-    let feature = device
-        .enabled_features()
-        .get::<vk::PhysicalDeviceMaintenance5FeaturesKHR>()
-        .is_some_and(|f| f.maintenance5 == vk::TRUE);
-    device
-        .extension_fns
-        .maintenance5
-        .as_ref()
-        .filter(|_| feature)
 }

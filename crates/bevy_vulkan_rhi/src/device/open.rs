@@ -160,6 +160,7 @@ fn open(
     let device = create_logical_device(instance, physical_device, &validated)?;
     let queues = get_queues(&device, &validated.queues);
     let extension_fns = ExtensionFns::load(instance, &device, &validated.extensions.enabled);
+    let properties = properties(instance, physical_device);
     Ok(Arc::new(DeviceShared {
         instance: instance.clone(),
         physical_device,
@@ -168,7 +169,8 @@ fn open(
         extension_fns,
         enabled: validated,
         support,
-        workarounds: Workarounds::for_vendor(vendor_id(instance, physical_device)),
+        workarounds: Workarounds::for_vendor(properties.vendor_id),
+        properties,
         timelines: TimelineRegistry::default(),
         name,
     }))
@@ -242,7 +244,10 @@ fn log_device_order(candidates: &[DeviceCandidate]) {
     }
 }
 
-fn vendor_id(instance: &InstanceShared, physical: vk::PhysicalDevice) -> u32 {
+fn properties(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+) -> vk::PhysicalDeviceProperties {
     // SAFETY: `physical` came from this instance's enumeration.
-    unsafe { instance.instance.get_physical_device_properties(physical) }.vendor_id
+    unsafe { instance.instance.get_physical_device_properties(physical) }
 }

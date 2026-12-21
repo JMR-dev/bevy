@@ -38,6 +38,8 @@ pub struct DeviceShared {
     enabled: ValidatedRequest,
     support: DeviceSupport,
     workarounds: Workarounds,
+    /// Core properties, read once at open.
+    properties: vk::PhysicalDeviceProperties,
     /// Every queue timeline made for this device, for [`Self::maintain`].
     timelines: maintain::TimelineRegistry,
     /// Device name, for logs.
@@ -71,18 +73,31 @@ impl DeviceShared {
     }
 
     /// The device's core properties.
-    pub fn properties(&self) -> vk::PhysicalDeviceProperties {
-        // SAFETY: the physical device belongs to this device's instance.
-        unsafe {
-            self.instance
-                .instance
-                .get_physical_device_properties(self.physical_device)
-        }
+    pub fn properties(&self) -> &vk::PhysicalDeviceProperties {
+        &self.properties
     }
 
     /// The device's core limits.
-    pub fn limits(&self) -> vk::PhysicalDeviceLimits {
-        self.properties().limits
+    pub fn limits(&self) -> &vk::PhysicalDeviceLimits {
+        &self.properties.limits
+    }
+
+    /// `VK_KHR_maintenance5`'s functions, when it and its feature are on.
+    pub(crate) fn maintenance5(&self) -> Option<&ash::khr::maintenance5::Device> {
+        let feature = self
+            .enabled_features()
+            .get::<vk::PhysicalDeviceMaintenance5FeaturesKHR>()
+            .is_some_and(|f| f.maintenance5 == vk::TRUE);
+        self.extension_fns.maintenance5.as_ref().filter(|_| feature)
+    }
+
+    /// `VK_KHR_maintenance6`'s functions, when it and its feature are on.
+    pub(crate) fn maintenance6(&self) -> Option<&ash::khr::maintenance6::Device> {
+        let feature = self
+            .enabled_features()
+            .get::<vk::PhysicalDeviceMaintenance6FeaturesKHR>()
+            .is_some_and(|f| f.maintenance6 == vk::TRUE);
+        self.extension_fns.maintenance6.as_ref().filter(|_| feature)
     }
 
     /// The queue serving `role`, if the request asked for that role.

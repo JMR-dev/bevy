@@ -132,7 +132,7 @@ impl DescriptorAllocator {
     pub fn new(device: &Arc<DeviceShared>) -> Self {
         Self {
             buckets: Mutex::new(HashMap::new()),
-            limits: BufferLimits::new(&device.limits()),
+            limits: BufferLimits::new(device.limits()),
             device: device.clone(),
         }
     }
