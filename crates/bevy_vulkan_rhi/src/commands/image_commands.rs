@@ -92,7 +92,7 @@ impl CommandRecorder<'_> {
     }
 }
 
-fn require_image_usage(
+pub(super) fn require_image_usage(
     image: &Image,
     usage: vk::ImageUsageFlags,
     name: &'static str,

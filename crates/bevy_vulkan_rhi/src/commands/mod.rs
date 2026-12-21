@@ -9,6 +9,9 @@
 #[cfg(test)]
 pub(crate) mod gate;
 mod image_commands;
+mod image_transfer;
+#[cfg(test)]
+mod image_transfer_tests;
 mod pool;
 mod recorder;
 #[cfg(test)]
@@ -18,6 +21,8 @@ mod timeline;
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::timeline::{QueueTimeline, Submission};
+use ash::vk;
+
 use crate::barrier::BarrierError;
 use crate::queue_selection::QueueRole;
 
@@ -36,9 +41,20 @@ pub enum CommandError {
     /// A list or submission belongs to another timeline.
     #[error("the command list or submission belongs to another queue timeline")]
     WrongTimeline,
-    /// A buffer lacks the usage a command needs.
-    #[error("the buffer was not created with {0}")]
+    /// A buffer or image lacks the usage a command needs.
+    #[error("the resource was not created with {0}")]
     MissingUsage(&'static str),
+    /// An image's format lacks a feature a command needs.
+    #[error("{format:?} lacks {feature} with optimal tiling")]
+    MissingFormatFeature {
+        /// The image's format.
+        format: vk::Format,
+        /// The missing feature.
+        feature: &'static str,
+    },
+    /// An image's sample count doesn't suit the command.
+    #[error("wrong sample count: {0}")]
+    SampleCount(&'static str),
     /// A command reaches past the end of a buffer.
     #[error("bytes {offset}..{offset}+{size} are outside a {buffer_size}-byte buffer")]
     OutOfRange {

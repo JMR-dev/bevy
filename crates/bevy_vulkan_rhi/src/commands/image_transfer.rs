@@ -1,0 +1,200 @@
+//! Image clears, copies, blits and resolves. Each checks usages, formats and
+//! sample counts that can be checked cheaply, and retains the images.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::image_commands::require_image_usage;
+use super::recorder::CommandRecorder;
+use super::CommandError;
+use crate::error::VulkanError;
+use crate::image::format::format_features;
+use crate::image::Image;
+
+impl CommandRecorder<'_> {
+    /// Clears `ranges` of a color image in `layout` to `color`.
+    ///
+    /// # Safety
+    /// `layout` must be current and `TRANSFER_DST_OPTIMAL` or `GENERAL`, and
+    /// barriers must order the clear against other accesses.
+    pub unsafe fn clear_color_image(
+        &mut self,
+        image: &Arc<Image>,
+        layout: vk::ImageLayout,
+        color: vk::ClearColorValue,
+        ranges: &[vk::ImageSubresourceRange],
+    ) -> Result<(), VulkanError> {
+        require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        // SAFETY: usage checked; the caller vouches for layout and ordering.
+        unsafe {
+            self.device()
+                .cmd_clear_color_image(self.raw(), image.raw(), layout, &color, ranges);
+        }
+        self.retain(image.clone());
+        Ok(())
+    }
+
+    /// Clears `ranges` of a depth/stencil image in `layout` to `value`.
+    ///
+    /// # Safety
+    /// As for [`Self::clear_color_image`].
+    pub unsafe fn clear_depth_stencil_image(
+        &mut self,
+        image: &Arc<Image>,
+        layout: vk::ImageLayout,
+        value: vk::ClearDepthStencilValue,
+        ranges: &[vk::ImageSubresourceRange],
+    ) -> Result<(), VulkanError> {
+        require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        // SAFETY: usage checked; the caller vouches for layout and ordering.
+        unsafe {
+            self.device().cmd_clear_depth_stencil_image(
+                self.raw(),
+                image.raw(),
+                layout,
+                &value,
+                ranges,
+            );
+        }
+        self.retain(image.clone());
+        Ok(())
+    }
+
+    /// Clears regions of the current rendering's attachments.
+    ///
+    /// # Safety
+    /// Must be recorded inside dynamic rendering, with attachments and
+    /// rectangles inside the render area.
+    pub unsafe fn clear_attachments(
+        &mut self,
+        attachments: &[vk::ClearAttachment],
+        rects: &[vk::ClearRect],
+    ) {
+        // SAFETY: the caller vouches for the rendering scope.
+        unsafe {
+            self.device()
+                .cmd_clear_attachments(self.raw(), attachments, rects);
+        }
+    }
+
+    /// Copies `regions` from `src` to `dst`.
+    ///
+    /// # Safety
+    /// Layouts must be current and valid for transfers; regions must lie in
+    /// both images; barriers must order the copy.
+    pub unsafe fn copy_image(
+        &mut self,
+        src: &Arc<Image>,
+        src_layout: vk::ImageLayout,
+        dst: &Arc<Image>,
+        dst_layout: vk::ImageLayout,
+        regions: &[vk::ImageCopy2<'_>],
+    ) -> Result<(), VulkanError> {
+        require_transfer_pair(src, dst)?;
+        let info = vk::CopyImageInfo2::default()
+            .src_image(src.raw())
+            .src_image_layout(src_layout)
+            .dst_image(dst.raw())
+            .dst_image_layout(dst_layout)
+            .regions(regions);
+        // SAFETY: usages checked; the caller vouches for the rest.
+        unsafe { self.device().cmd_copy_image2(self.raw(), &info) };
+        self.retain_pair(src, dst);
+        Ok(())
+    }
+
+    /// Scales and converts `regions` from `src` to `dst` with `filter`.
+    ///
+    /// # Safety
+    /// As for [`Self::copy_image`].
+    pub unsafe fn blit_image(
+        &mut self,
+        src: &Arc<Image>,
+        src_layout: vk::ImageLayout,
+        dst: &Arc<Image>,
+        dst_layout: vk::ImageLayout,
+        regions: &[vk::ImageBlit2<'_>],
+        filter: vk::Filter,
+    ) -> Result<(), VulkanError> {
+        require_transfer_pair(src, dst)?;
+        let linear = filter == vk::Filter::LINEAR;
+        self.require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
+        self.require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
+        if linear {
+            let feature = vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
+            self.require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
+        }
+        let info = vk::BlitImageInfo2::default()
+            .src_image(src.raw())
+            .src_image_layout(src_layout)
+            .dst_image(dst.raw())
+            .dst_image_layout(dst_layout)
+            .regions(regions)
+            .filter(filter);
+        // SAFETY: usages and format features checked; the caller vouches for
+        // the rest.
+        unsafe { self.device().cmd_blit_image2(self.raw(), &info) };
+        self.retain_pair(src, dst);
+        Ok(())
+    }
+
+    /// Resolves the multisampled `src` into the single-sampled `dst`.
+    ///
+    /// # Safety
+    /// As for [`Self::copy_image`].
+    pub unsafe fn resolve_image(
+        &mut self,
+        src: &Arc<Image>,
+        src_layout: vk::ImageLayout,
+        dst: &Arc<Image>,
+        dst_layout: vk::ImageLayout,
+        regions: &[vk::ImageResolve2<'_>],
+    ) -> Result<(), VulkanError> {
+        if src.samples() == vk::SampleCountFlags::TYPE_1 {
+            return Err(CommandError::SampleCount("resolve sources must be multisampled").into());
+        }
+        if dst.samples() != vk::SampleCountFlags::TYPE_1 {
+            return Err(CommandError::SampleCount("resolve targets must be single-sampled").into());
+        }
+        require_transfer_pair(src, dst)?;
+        let info = vk::ResolveImageInfo2::default()
+            .src_image(src.raw())
+            .src_image_layout(src_layout)
+            .dst_image(dst.raw())
+            .dst_image_layout(dst_layout)
+            .regions(regions);
+        // SAFETY: usages and sample counts checked; the caller vouches for the
+        // rest.
+        unsafe { self.device().cmd_resolve_image2(self.raw(), &info) };
+        self.retain_pair(src, dst);
+        Ok(())
+    }
+
+    fn require_format_feature(
+        &self,
+        image: &Image,
+        feature: vk::FormatFeatureFlags2,
+        name: &'static str,
+    ) -> Result<(), CommandError> {
+        let features = format_features(self.device_shared(), image.format()).optimal;
+        if features.contains(feature) {
+            Ok(())
+        } else {
+            Err(CommandError::MissingFormatFeature {
+                format: image.format(),
+                feature: name,
+            })
+        }
+    }
+
+    fn retain_pair(&mut self, src: &Arc<Image>, dst: &Arc<Image>) {
+        self.retain(src.clone());
+        self.retain(dst.clone());
+    }
+}
+
+fn require_transfer_pair(src: &Image, dst: &Image) -> Result<(), VulkanError> {
+    require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+    require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")
+}

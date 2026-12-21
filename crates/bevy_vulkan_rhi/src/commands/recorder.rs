@@ -283,6 +283,10 @@ impl<'pool> CommandRecorder<'pool> {
         self.pool.device.raw()
     }
 
+    pub(super) fn device_shared(&self) -> &crate::device::DeviceShared {
+        &self.pool.device
+    }
+
     fn source_stage(&self, stage: vk::PipelineStageFlags2) -> vk::PipelineStageFlags2 {
         barrier_source_stage(self.pool.device.workarounds(), stage)
     }
