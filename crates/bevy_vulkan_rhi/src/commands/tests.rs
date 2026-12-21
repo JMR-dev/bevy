@@ -238,3 +238,28 @@ fn checks_recording_arguments() {
     drop((small, pool, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn trimming_a_pool_keeps_its_lists_and_lets_it_record() {
+    let Some(test) = test_device("trimming_a_pool_keeps_its_lists_and_lets_it_record") else {
+        return;
+    };
+    let fixture = fixture(&test);
+    let local = buffer(&fixture, "local", 64, MemoryUsage::DeviceLocal);
+    let mut pool = CommandPool::new(&fixture.timeline, "trimmed").unwrap();
+    for _ in 0..2 {
+        let mut recorder = pool.begin().unwrap();
+        // SAFETY: nothing else uses the buffer while the list runs.
+        unsafe { recorder.fill_buffer(&local, 0, 64, 1) }.unwrap();
+        let list = recorder.finish().unwrap();
+        pool.trim();
+        // SAFETY: no semaphores, and the list has one command.
+        let submission = unsafe { fixture.timeline.submit(vec![list], &[], &[]) }.unwrap();
+        assert!(fixture.timeline.wait(submission, WAIT).unwrap());
+        pool.reset().unwrap();
+        pool.trim();
+    }
+    drop((pool, local, fixture));
+    test.finish();
+}

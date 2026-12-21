@@ -15,6 +15,9 @@ pub struct ExtensionFns {
     pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
     /// `VK_KHR_map_memory2`, used to map raw allocations when enabled.
     pub(crate) map_memory2: Option<ash::khr::map_memory2::Device>,
+    /// `VK_EXT_pageable_device_local_memory`, whose call ash offers only
+    /// raw.
+    pub(crate) pageable_device_local_memory: Option<ash::ext::pageable_device_local_memory::Device>,
     /// `VK_EXT_host_image_copy`, for copies between host memory and images.
     pub(crate) host_image_copy: Option<ash::ext::host_image_copy::Device>,
     /// `VK_KHR_maintenance5`, for sized index buffers and area granularity.
@@ -151,6 +154,10 @@ impl ExtensionFns {
                 .then(|| ash::ext::debug_utils::Device::new(&instance.instance, device)),
             map_memory2: is_enabled(ash::khr::map_memory2::NAME)
                 .then(|| ash::khr::map_memory2::Device::new(&instance.instance, device)),
+            pageable_device_local_memory: is_enabled(ash::ext::pageable_device_local_memory::NAME)
+                .then(|| {
+                    ash::ext::pageable_device_local_memory::Device::new(&instance.instance, device)
+                }),
             host_image_copy: is_enabled(ash::ext::host_image_copy::NAME)
                 .then(|| ash::ext::host_image_copy::Device::new(&instance.instance, device)),
             maintenance5: is_enabled(ash::khr::maintenance5::NAME)

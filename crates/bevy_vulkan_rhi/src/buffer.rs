@@ -12,8 +12,8 @@ use crate::commands::{QueueTimeline, Submission};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
-    AllocationRequest, DedicatedRequirements, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
-    MemoryError, MemoryTarget, MemoryUsage,
+    AllocationRequest, HostMapping, Lifetime, MemoryAllocator, MemoryBlock, MemoryError,
+    MemoryTarget, MemoryUsage, ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
 use crate::video::profile::{codec_infos, profile_infos};
@@ -224,16 +224,18 @@ impl Drop for Buffer {
     }
 }
 
-/// Makes a buffer with no memory bound yet, whose memory may use the
-/// `external` handle types, for use with `video_profiles`.
-pub(crate) fn create_raw(
-    device: &DeviceShared,
+/// Calls `use_info` with the create info for a buffer of `size` bytes for
+/// `usage` and `video_profiles`, whose memory may use the `external`
+/// handle types. The info points at structs that live only as long as
+/// the call.
+pub(crate) fn with_create_info<R>(
     size: u64,
     usage: vk::BufferUsageFlags,
     flags: vk::BufferCreateFlags,
     external: vk::ExternalMemoryHandleTypeFlags,
     video_profiles: &[VideoProfile],
-) -> Result<vk::Buffer, VulkanError> {
+    use_info: impl FnOnce(&vk::BufferCreateInfo<'_>) -> R,
+) -> R {
     let mut external_info = vk::ExternalMemoryBufferCreateInfo::default().handle_types(external);
     let mut codecs = codec_infos(video_profiles);
     let profiles = profile_infos(video_profiles, &mut codecs);
@@ -249,9 +251,24 @@ pub(crate) fn create_raw(
     if !video_profiles.is_empty() {
         info = info.push_next(&mut profile_list);
     }
-    // SAFETY: the caller checked the external handle types and sparse
-    // flags are supported for this usage.
-    unsafe { device.raw().create_buffer(&info, None) }.during("vkCreateBuffer")
+    use_info(&info)
+}
+
+/// Makes a buffer with no memory bound yet, whose memory may use the
+/// `external` handle types, for use with `video_profiles`.
+pub(crate) fn create_raw(
+    device: &DeviceShared,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+    flags: vk::BufferCreateFlags,
+    external: vk::ExternalMemoryHandleTypeFlags,
+    video_profiles: &[VideoProfile],
+) -> Result<vk::Buffer, VulkanError> {
+    with_create_info(size, usage, flags, external, video_profiles, |info| {
+        // SAFETY: the caller checked the external handle types and sparse
+        // flags are supported for this usage.
+        unsafe { device.raw().create_buffer(info, None) }.during("vkCreateBuffer")
+    })
 }
 
 fn bind_memory(
@@ -261,11 +278,15 @@ fn bind_memory(
     allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
 ) -> Result<MemoryBlock, VulkanError> {
     let device = allocator.device();
-    let (requirements, dedicated) = requirements(device.raw(), buffer);
+    let info = vk::BufferMemoryRequirementsInfo2::default().buffer(buffer);
+    let needs = ResourceRequirements::from_query(|out| {
+        // SAFETY: the buffer belongs to this device.
+        unsafe { device.raw().get_buffer_memory_requirements2(&info, out) };
+    });
     let memory = allocate(&AllocationRequest {
         name: desc.name,
-        requirements,
-        dedicated,
+        requirements: needs.memory,
+        dedicated: needs.dedicated,
         usage: desc.memory,
         lifetime: desc.lifetime,
         priority: desc.priority,
@@ -283,23 +304,6 @@ fn bind_memory(
     // SAFETY: the buffer belongs to this device.
     unsafe { device.set_object_name(buffer, desc.name) }?;
     Ok(memory)
-}
-
-fn requirements(
-    device: &ash::Device,
-    buffer: vk::Buffer,
-) -> (vk::MemoryRequirements, DedicatedRequirements) {
-    let info = vk::BufferMemoryRequirementsInfo2::default().buffer(buffer);
-    let mut dedicated = vk::MemoryDedicatedRequirements::default();
-    let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
-    // SAFETY: the buffer belongs to this device.
-    unsafe { device.get_buffer_memory_requirements2(&info, &mut requirements) };
-    let memory_requirements = requirements.memory_requirements;
-    let dedicated = DedicatedRequirements {
-        prefers: dedicated.prefers_dedicated_allocation == vk::TRUE,
-        requires: dedicated.requires_dedicated_allocation == vk::TRUE,
-    };
-    (memory_requirements, dedicated)
 }
 
 #[cfg(test)]

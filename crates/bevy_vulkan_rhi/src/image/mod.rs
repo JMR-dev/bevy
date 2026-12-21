@@ -2,6 +2,7 @@
 
 #![expect(unsafe_code, reason = "creates, binds and destroys Vulkan images")]
 
+mod create_info;
 mod drm;
 mod drm_rules;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+pub(crate) use self::create_info::{with_create_info, Tiling};
 pub use self::drm::drm_format_modifiers;
 pub(crate) use self::drm::{modifier_support, offered};
 pub(crate) use self::drm_rules::check_planes;
@@ -32,11 +34,10 @@ pub use self::view::{ImageView, ImageViewDesc};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
-    AllocationRequest, DedicatedRequirements, Lifetime, MemoryAllocator, MemoryBlock, MemoryTarget,
-    MemoryUsage,
+    AllocationRequest, Lifetime, MemoryAllocator, MemoryBlock, MemoryTarget, MemoryUsage,
+    ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
-use crate::video::profile::{codec_infos, profile_infos};
 use crate::video::VideoProfile;
 
 /// How to create an [`Image`]. Images are optimally tiled and device local.
@@ -149,30 +150,6 @@ pub struct Image {
     memory: Backing,
 }
 
-/// How an image's texels are laid out in memory.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Tiling<'a> {
-    /// The driver's own layout.
-    Optimal,
-    /// One of these DRM format modifiers, as the driver picks.
-    Modifiers(&'a [u64]),
-    /// This modifier with these plane layouts, as an import names them.
-    Explicit {
-        modifier: u64,
-        planes: &'a [vk::SubresourceLayout],
-    },
-}
-
-impl Tiling<'_> {
-    /// The Vulkan tiling.
-    fn raw(self) -> vk::ImageTiling {
-        match self {
-            Self::Optimal => vk::ImageTiling::OPTIMAL,
-            Self::Modifiers(_) | Self::Explicit { .. } => vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
-        }
-    }
-}
-
 impl Image {
     /// Checks the description against the device, then creates the image,
     /// allocates its memory and binds the two.
@@ -239,58 +216,11 @@ impl Image {
         tiling: Tiling<'_>,
         external: vk::ExternalMemoryHandleTypeFlags,
     ) -> Result<vk::Image, VulkanError> {
-        let mut format_list =
-            vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
-        let mut external_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(external);
-        let mut modifier_list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
-        let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
-        let mut codecs = codec_infos(desc.video_profiles);
-        let profiles = profile_infos(desc.video_profiles, &mut codecs);
-        let mut profile_list = vk::VideoProfileListInfoKHR::default().profiles(&profiles);
-        let mut optical_flow =
-            vk::OpticalFlowImageFormatInfoNV::default().usage(desc.optical_flow_usage);
-        let mut info = vk::ImageCreateInfo::default()
-            .flags(desc.flags)
-            .image_type(desc.image_type)
-            .format(desc.format)
-            .extent(desc.extent)
-            .mip_levels(desc.mip_levels)
-            .array_layers(desc.array_layers)
-            .samples(desc.samples)
-            .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(desc.usage)
-            .sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .initial_layout(vk::ImageLayout::UNDEFINED);
-        match tiling {
-            Tiling::Optimal => {}
-            Tiling::Modifiers(modifiers) => {
-                modifier_list = modifier_list.drm_format_modifiers(modifiers);
-                info = info
-                    .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-                    .push_next(&mut modifier_list);
-            }
-            Tiling::Explicit { modifier, planes } => {
-                explicit = explicit.drm_format_modifier(modifier).plane_layouts(planes);
-                info = info
-                    .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
-                    .push_next(&mut explicit);
-            }
-        }
-        if !desc.view_formats.is_empty() {
-            info = info.push_next(&mut format_list);
-        }
-        if !external.is_empty() {
-            info = info.push_next(&mut external_info);
-        }
-        if !profiles.is_empty() {
-            info = info.push_next(&mut profile_list);
-        }
-        if !desc.optical_flow_usage.is_empty() {
-            info = info.push_next(&mut optical_flow);
-        }
-        // SAFETY: the caller checked the description, tiling and handle
-        // types against the device.
-        unsafe { device.raw().create_image(&info, None) }.during("vkCreateImage")
+        with_create_info(desc, tiling, external, |info| {
+            // SAFETY: the caller checked the description, tiling and handle
+            // types against the device.
+            unsafe { device.raw().create_image(info, None) }.during("vkCreateImage")
+        })
     }
 
     /// How the texels are laid out: optimally or by a DRM format modifier.
@@ -439,7 +369,11 @@ fn bind_memory(
     allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
 ) -> Result<MemoryBlock, VulkanError> {
     let device = allocator.device();
-    let (requirements, dedicated) = requirements(device.raw(), image);
+    let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
+    let needs = ResourceRequirements::from_query(|out| {
+        // SAFETY: the image belongs to this device and isn't disjoint.
+        unsafe { device.raw().get_image_memory_requirements2(&info, out) };
+    });
     let usage = if desc
         .usage
         .contains(vk::ImageUsageFlags::TRANSIENT_ATTACHMENT)
@@ -450,8 +384,8 @@ fn bind_memory(
     };
     let memory = allocate(&AllocationRequest {
         name: desc.name,
-        requirements,
-        dedicated,
+        requirements: needs.memory,
+        dedicated: needs.dedicated,
         usage,
         lifetime: desc.lifetime,
         priority: desc.priority,
@@ -467,21 +401,4 @@ fn bind_memory(
     // SAFETY: the image belongs to this device.
     unsafe { device.set_object_name(image, desc.name) }?;
     Ok(memory)
-}
-
-fn requirements(
-    device: &ash::Device,
-    image: vk::Image,
-) -> (vk::MemoryRequirements, DedicatedRequirements) {
-    let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
-    let mut dedicated = vk::MemoryDedicatedRequirements::default();
-    let mut requirements = vk::MemoryRequirements2::default().push_next(&mut dedicated);
-    // SAFETY: the image belongs to this device and isn't disjoint.
-    unsafe { device.get_image_memory_requirements2(&info, &mut requirements) };
-    let memory_requirements = requirements.memory_requirements;
-    let dedicated = DedicatedRequirements {
-        prefers: dedicated.prefers_dedicated_allocation == vk::TRUE,
-        requires: dedicated.requires_dedicated_allocation == vk::TRUE,
-    };
-    (memory_requirements, dedicated)
 }

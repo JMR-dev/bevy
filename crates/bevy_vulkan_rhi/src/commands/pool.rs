@@ -137,6 +137,20 @@ impl CommandPool {
         self.free_secondary.append(&mut self.used_secondary);
         Ok(())
     }
+
+    /// Returns memory the pool no longer uses to the driver, such as
+    /// after a [`Self::reset`] that follows unusually long lists. Lists
+    /// recorded from the pool stay valid.
+    pub fn trim(&mut self) {
+        // SAFETY: the pool is alive, and `&mut self` keeps other threads
+        // and every recorder off it.
+        unsafe {
+            self.shared
+                .device
+                .raw()
+                .trim_command_pool(self.shared.raw, vk::CommandPoolTrimFlags::empty());
+        }
+    }
 }
 
 /// Allocates one command buffer of `level` from the pool, which the caller

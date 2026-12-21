@@ -11,6 +11,7 @@ use gpu_allocator::vulkan::Allocation;
 use super::mapping::HostMapping;
 use super::raw::{self, RawMemory};
 use super::{AllocationRequest, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
@@ -118,6 +119,32 @@ impl MemoryBlock {
         matches!(self.kind, Kind::Raw(_))
     }
 
+    /// Changes how strongly the driver keeps the memory on the device when
+    /// it runs short, from 0 to 1. Needs the `pageableDeviceLocalMemory`
+    /// feature and a block with memory of its own, since a priority covers
+    /// a whole `VkDeviceMemory`.
+    pub fn set_priority(&self, priority: f32) -> Result<(), VulkanError> {
+        const FEATURE: &str = "pageableDeviceLocalMemory";
+        let device = self.device();
+        let fns = device
+            .extension_fns
+            .pageable_device_local_memory
+            .as_ref()
+            .filter(|_| device.enabled_features().is_on(FEATURE))
+            .ok_or(CommandError::FeatureNotEnabled(FEATURE))?;
+        check_priority(priority, self.is_dedicated())?;
+        // SAFETY: the block keeps its memory alive, the feature is on and
+        // the priority is in range.
+        unsafe {
+            (fns.fp().set_device_memory_priority_ext)(
+                device.raw().handle(),
+                self.memory(),
+                priority,
+            );
+        }
+        Ok(())
+    }
+
     /// The handle types the memory can be exported as, its allocation size
     /// and its memory type index; `None` unless it was made exportable.
     pub(crate) fn export_info(&self) -> Option<(vk::ExternalMemoryHandleTypeFlags, u64, u32)> {
@@ -170,6 +197,18 @@ impl MemoryBlock {
     }
 }
 
+/// Checks `priority` may be set on a block, which `is_dedicated` says has
+/// memory of its own.
+fn check_priority(priority: f32, is_dedicated: bool) -> Result<(), MemoryError> {
+    if !(0.0..=1.0).contains(&priority) {
+        return Err(MemoryError::InvalidPriority(priority));
+    }
+    if !is_dedicated {
+        return Err(MemoryError::SharedMemory);
+    }
+    Ok(())
+}
+
 impl Drop for MemoryBlock {
     fn drop(&mut self) {
         match &mut self.kind {
@@ -185,5 +224,30 @@ impl Drop for MemoryBlock {
             // no mapping outlives the block.
             Kind::Raw(raw) => unsafe { raw::free(&self.allocator.device, raw) },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_priority, MemoryError};
+
+    #[test]
+    fn priorities_are_from_0_to_1_and_cover_whole_memory() {
+        for priority in [0.0, 0.5, 1.0] {
+            assert!(check_priority(priority, true).is_ok(), "{priority}");
+        }
+        for priority in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            assert!(
+                matches!(
+                    check_priority(priority, true),
+                    Err(MemoryError::InvalidPriority(_))
+                ),
+                "{priority}"
+            );
+        }
+        assert!(matches!(
+            check_priority(0.5, false),
+            Err(MemoryError::SharedMemory)
+        ));
     }
 }

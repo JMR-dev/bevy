@@ -1,0 +1,126 @@
+//! Device tests for changing memory priorities and for requirements asked
+//! before a resource exists.
+
+use ash::vk;
+
+use super::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::CommandError;
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::image::{Image, ImageDesc};
+use crate::test_support::{test_device, test_device_offering};
+
+fn buffer_desc(size: u64, priority: Option<f32>) -> BufferDesc<'static> {
+    BufferDesc {
+        name: "memory",
+        size,
+        usage: vk::BufferUsageFlags::STORAGE_BUFFER,
+        memory: MemoryUsage::DeviceLocal,
+        lifetime: Lifetime::General,
+        priority,
+    }
+}
+
+/// Small blocks, and memory of its own for anything of 1 MiB or more.
+const CONFIG: AllocatorConfig = AllocatorConfig {
+    device_block_size: 4 << 20,
+    host_block_size: 4 << 20,
+    transient_block_size: 4 << 20,
+    dedicated_threshold: 1 << 20,
+};
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn changes_the_priority_of_memory_a_resource_owns() {
+    let mut request = DeviceRequest {
+        extensions: alloc::vec![
+            ash::ext::memory_priority::NAME,
+            ash::ext::pageable_device_local_memory::NAME,
+        ],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMemoryPriorityFeaturesEXT| f.memory_priority(true));
+    request.features.enable(
+        |f: vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT| {
+            f.pageable_device_local_memory(true)
+        },
+    );
+    const TEST: &str = "changes_the_priority_of_memory_a_resource_owns";
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
+    let owned = Buffer::new(&allocator, &buffer_desc(2 << 20, Some(0.5))).unwrap();
+    let owned_memory = owned.memory().unwrap();
+    owned_memory.set_priority(1.0).unwrap();
+    owned_memory.set_priority(0.0).unwrap();
+    assert!(matches!(
+        owned_memory.set_priority(1.5),
+        Err(VulkanError::Memory(MemoryError::InvalidPriority(_)))
+    ));
+    let shared = Buffer::new(&allocator, &buffer_desc(256, None)).unwrap();
+    assert!(matches!(
+        shared.memory().unwrap().set_priority(1.0),
+        Err(VulkanError::Memory(MemoryError::SharedMemory))
+    ));
+    drop((owned, shared, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn changing_priorities_needs_pageable_memory() {
+    let Some(test) = test_device("changing_priorities_needs_pageable_memory") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
+    let owned = Buffer::new(&allocator, &buffer_desc(2 << 20, None)).unwrap();
+    assert!(matches!(
+        owned.memory().unwrap().set_priority(1.0),
+        Err(VulkanError::Command(CommandError::FeatureNotEnabled(_)))
+    ));
+    drop((owned, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn requirements_are_known_before_the_resource_exists() {
+    let Some(test) = test_device("requirements_are_known_before_the_resource_exists") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
+    let desc = buffer_desc(1000, None);
+    let expected = Buffer::requirements(&allocator, &desc);
+    let buffer = Buffer::new(&allocator, &desc).unwrap();
+    assert!(expected.memory.size >= desc.size);
+    assert_eq!(expected.memory.size, buffer.memory().unwrap().size());
+
+    let image_desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: 256,
+            height: 128,
+            depth: 1,
+        },
+        ..ImageDesc::new(
+            "image",
+            vk::Format::R8G8B8A8_UNORM,
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+        )
+    };
+    let expected = Image::requirements(&allocator, &image_desc).unwrap();
+    let image = Image::new(&allocator, &image_desc).unwrap();
+    assert!(expected.memory.size >= 256 * 128 * 4);
+    assert_eq!(expected.memory.size, image.memory().unwrap().size());
+
+    let unsupported = ImageDesc {
+        mip_levels: 99,
+        ..image_desc
+    };
+    assert!(Image::requirements(&allocator, &unsupported).is_err());
+    drop((buffer, image, allocator));
+    test.finish();
+}

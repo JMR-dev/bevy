@@ -8,9 +8,12 @@
 
 mod block;
 mod budget;
+#[cfg(test)]
+mod device_tests;
 mod mapping;
 mod placement;
 mod raw;
+mod requirements;
 mod retry;
 
 use alloc::sync::Arc;
@@ -31,6 +34,7 @@ pub use self::placement::{
     PlacementInput,
 };
 pub(crate) use self::raw::{RawExternal, RawOptions};
+pub use self::requirements::ResourceRequirements;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
@@ -97,6 +101,12 @@ pub enum MemoryError {
     /// The resource lacks a usage flag the call needs.
     #[error("the resource was not created with {0}")]
     MissingUsage(&'static str),
+    /// A memory priority outside 0 to 1.
+    #[error("memory priority {0} is not between 0 and 1")]
+    InvalidPriority(f32),
+    /// The block shares its `VkDeviceMemory` with other resources.
+    #[error("the memory is shared with other resources")]
+    SharedMemory,
     /// A submission that uses the memory hasn't finished.
     #[error("a submission that uses the memory has not finished")]
     InUseByGpu,
