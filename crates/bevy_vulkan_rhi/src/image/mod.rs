@@ -2,6 +2,10 @@
 
 #![expect(unsafe_code, reason = "creates, binds and destroys Vulkan images")]
 
+mod drm;
+mod drm_rules;
+#[cfg(test)]
+mod drm_rules_tests;
 pub mod format;
 mod host_copy;
 #[cfg(test)]
@@ -14,6 +18,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+pub use self::drm::drm_format_modifiers;
+pub(crate) use self::drm::{modifier_support, offered};
+pub(crate) use self::drm_rules::check_planes;
+pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
@@ -96,6 +104,15 @@ pub enum ImageError {
     /// The image wasn't created with a usage the operation needs.
     #[error("the image lacks the {0} usage")]
     MissingUsage(&'static str),
+    /// DRM format modifiers need `VK_EXT_image_drm_format_modifier`.
+    #[error("DRM format modifiers need VK_EXT_image_drm_format_modifier")]
+    ModifiersNotEnabled,
+    /// The image is optimally tiled, not by a DRM format modifier.
+    #[error("the image isn't tiled by a DRM format modifier")]
+    NotModifierTiled,
+    /// An import's plane layouts don't fit its modifier.
+    #[error(transparent)]
+    Planes(#[from] PlaneError),
 }
 
 /// An optimally tiled image and its memory. The image is destroyed before its
@@ -110,7 +127,22 @@ pub struct Image {
     array_layers: u32,
     samples: vk::SampleCountFlags,
     usage: vk::ImageUsageFlags,
+    tiling: vk::ImageTiling,
     memory: MemoryBlock,
+}
+
+/// How an image's texels are laid out in memory.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Tiling<'a> {
+    /// The driver's own layout.
+    Optimal,
+    /// One of these DRM format modifiers, as the driver picks.
+    Modifiers(&'a [u64]),
+    /// This modifier with these plane layouts, as an import names them.
+    Explicit {
+        modifier: u64,
+        planes: &'a [vk::SubresourceLayout],
+    },
 }
 
 impl Image {
@@ -121,9 +153,28 @@ impl Image {
         desc: &ImageDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
         check_support(allocator, desc)?;
+        let none = vk::ExternalMemoryHandleTypeFlags::empty();
+        Self::create(allocator, desc, Tiling::Optimal, none, |request| {
+            allocator.allocate(request)
+        })
+    }
+
+    /// Creates an image with `tiling`, whose memory may use the `external`
+    /// handle types, allocates its memory with `allocate` and binds the two.
+    /// The caller checked the description against the device.
+    pub(crate) fn create(
+        allocator: &Arc<MemoryAllocator>,
+        desc: &ImageDesc<'_>,
+        tiling: Tiling<'_>,
+        external: vk::ExternalMemoryHandleTypeFlags,
+        allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
+    ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
         let mut format_list =
             vk::ImageFormatListCreateInfo::default().view_formats(desc.view_formats);
+        let mut external_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(external);
+        let mut modifier_list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
+        let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
         let mut info = vk::ImageCreateInfo::default()
             .flags(desc.flags)
             .image_type(desc.image_type)
@@ -136,14 +187,34 @@ impl Image {
             .usage(desc.usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
+        match tiling {
+            Tiling::Optimal => {}
+            Tiling::Modifiers(modifiers) => {
+                modifier_list = modifier_list.drm_format_modifiers(modifiers);
+                info = info
+                    .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+                    .push_next(&mut modifier_list);
+            }
+            Tiling::Explicit { modifier, planes } => {
+                explicit = explicit.drm_format_modifier(modifier).plane_layouts(planes);
+                info = info
+                    .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+                    .push_next(&mut explicit);
+            }
+        }
         if !desc.view_formats.is_empty() {
             info = info.push_next(&mut format_list);
         }
-        // SAFETY: the description passed the device's format checks.
+        if !external.is_empty() {
+            info = info.push_next(&mut external_info);
+        }
+        // SAFETY: the caller checked the description, tiling and handle
+        // types against the device.
         let raw = unsafe { device.raw().create_image(&info, None) }.during("vkCreateImage")?;
-        match bind_memory(allocator, raw, desc) {
+        match bind_memory(allocator, raw, desc, allocate) {
             Ok(memory) => Ok(Arc::new(Self {
                 raw,
+                tiling: info.tiling,
                 image_type: desc.image_type,
                 format: desc.format,
                 extent: desc.extent,
@@ -159,6 +230,11 @@ impl Image {
                 Err(error)
             }
         }
+    }
+
+    /// How the texels are laid out: optimally or by a DRM format modifier.
+    pub fn tiling(&self) -> vk::ImageTiling {
+        self.tiling
     }
 
     /// The `VkImage`.
@@ -239,6 +315,18 @@ fn check_support(allocator: &MemoryAllocator, desc: &ImageDesc<'_>) -> Result<()
     let Some(limits) = image_format_properties(allocator.device(), &info)? else {
         return Err(unsupported("this type, usage and flags are unsupported").into());
     };
+    check_limits(desc, &limits)
+}
+
+/// Checks `desc` fits the `limits` the device reported for its format.
+fn check_limits(
+    desc: &ImageDesc<'_>,
+    limits: &vk::ImageFormatProperties,
+) -> Result<(), VulkanError> {
+    let unsupported = |reason| ImageError::Unsupported {
+        format: desc.format,
+        reason,
+    };
     let extent = desc.extent;
     let max = limits.max_extent;
     let checks = [
@@ -269,6 +357,7 @@ fn bind_memory(
     allocator: &Arc<MemoryAllocator>,
     image: vk::Image,
     desc: &ImageDesc<'_>,
+    allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
 ) -> Result<MemoryBlock, VulkanError> {
     let device = allocator.device();
     let (requirements, dedicated) = requirements(device.raw(), image);
@@ -280,7 +369,7 @@ fn bind_memory(
     } else {
         MemoryUsage::DeviceLocal
     };
-    let memory = allocator.allocate(&AllocationRequest {
+    let memory = allocate(&AllocationRequest {
         name: desc.name,
         requirements,
         dedicated,

@@ -89,6 +89,8 @@ pub struct ExtensionFns {
     pub(crate) external_fence_fd: Option<ash::khr::external_fence_fd::Device>,
     /// `VK_EXT_external_memory_host`.
     pub(crate) external_memory_host: Option<ash::ext::external_memory_host::Device>,
+    /// `VK_EXT_image_drm_format_modifier`.
+    pub(crate) image_drm_format_modifier: Option<ash::ext::image_drm_format_modifier::Device>,
 }
 
 impl ExtensionFns {
@@ -196,6 +198,9 @@ impl ExtensionFns {
                 .then(|| ash::khr::external_fence_fd::Device::new(&instance.instance, device)),
             external_memory_host: is_enabled(ash::ext::external_memory_host::NAME)
                 .then(|| ash::ext::external_memory_host::Device::new(&instance.instance, device)),
+            image_drm_format_modifier: is_enabled(ash::ext::image_drm_format_modifier::NAME).then(
+                || ash::ext::image_drm_format_modifier::Device::new(&instance.instance, device),
+            ),
         }
     }
 }
