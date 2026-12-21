@@ -17,6 +17,9 @@ pub mod commands;
 pub mod entry_point;
 pub mod extract;
 pub mod pipeline;
+pub mod pipeline_builder;
+#[cfg(test)]
+mod pipeline_builder_tests;
 pub mod render;
 pub mod resources;
 pub mod shader;

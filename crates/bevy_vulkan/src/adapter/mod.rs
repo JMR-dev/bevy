@@ -17,12 +17,16 @@ mod state_tests;
 mod usage;
 #[cfg(test)]
 mod usage_tests;
+mod vertex;
+#[cfg(test)]
+mod vertex_tests;
 
 pub use self::binding::{sampler_desc, set_layout_desc, shader_stages};
 pub use self::capabilities::{naga_capabilities, ALWAYS};
 pub use self::format::{index_format, texture_format, vertex_format, DepthFormats};
 pub use self::state::{compare_op, graphics_state, ConvertedState, StateInput};
 pub use self::usage::{buffer_usage, texture_usage};
+pub use self::vertex::{immediate_range, vertex_input, ConvertedVertexInput};
 
 /// Why a descriptor can't be translated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
