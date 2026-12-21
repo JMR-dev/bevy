@@ -231,6 +231,11 @@ pub struct GraphicsState<'a> {
     pub shading_rate_enum: Option<EnumShadingRate>,
     /// How the pipeline reads an NVIDIA shading rate image.
     pub shading_rate_image: Option<ShadingRateImageState<'a>>,
+    /// More shader groups after `stages`, each with the same kinds of
+    /// stage, for generated commands or
+    /// [`crate::commands::CommandRecorder::bind_pipeline_shader_group`]
+    /// to pick; needs `deviceGeneratedCommands`.
+    pub shader_groups: &'a [&'a [ShaderStage<'a>]],
 }
 
 impl<'a> GraphicsState<'a> {
@@ -252,6 +257,7 @@ impl<'a> GraphicsState<'a> {
             shading_rate: None,
             shading_rate_enum: None,
             shading_rate_image: None,
+            shader_groups: &[],
         }
     }
 }

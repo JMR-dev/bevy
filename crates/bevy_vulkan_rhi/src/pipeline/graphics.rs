@@ -11,6 +11,7 @@ use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
+use super::shader_groups::{check_shader_groups, with_shader_groups, GroupBase};
 use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
 };
@@ -189,7 +190,14 @@ pub(super) fn create_graphics(
         .fold(vk::ShaderStageFlags::empty(), |all, stage| {
             all | stage.stage
         });
-    make_graphics(desc, &info, traits)
+    let base = GroupBase {
+        stages: &stage_infos,
+        vertex_input: (!has_mesh_stage(&stages)).then_some(&fixed.vertex_input),
+        tessellation: tessellation.as_ref(),
+    };
+    let make =
+        |info: &vk::GraphicsPipelineCreateInfo<'_>, traits| make_graphics(desc, info, traits);
+    with_shader_groups(device, state.shader_groups, info, traits, &base, make)
 }
 
 /// Creates the pipeline `info` describes, in `desc`'s cache, and names it.
@@ -242,7 +250,9 @@ fn check_graphics(
     let library_flag = library.map_or(vk::PipelineCreateFlags2KHR::empty(), |_| {
         vk::PipelineCreateFlags2KHR::LIBRARY
     });
-    Ok(check_flags(device, desc.layout, desc.flags | library_flag)?)
+    let group_flag = check_shader_groups(device, &desc.state, library.is_some())?;
+    let flags = desc.flags | library_flag | group_flag;
+    Ok(check_flags(device, desc.layout, flags)?)
 }
 
 /// The stages that belong to `parts`.

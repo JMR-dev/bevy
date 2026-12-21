@@ -81,6 +81,7 @@ mod ray_tracing_create;
 mod ray_tracing_library;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
 mod shader;
+mod shader_groups;
 mod shading_rate_state;
 mod stage;
 #[cfg(test)]

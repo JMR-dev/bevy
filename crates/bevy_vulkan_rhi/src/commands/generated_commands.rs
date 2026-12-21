@@ -1,5 +1,6 @@
 //! Preprocessing and executing NVIDIA's device-generated commands.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ash::vk;
@@ -88,6 +89,34 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
+    /// Binds `pipeline` with shader group `group` drawing, as
+    /// [`Self::bind_pipeline`] does; group 0 is its own stages.
+    pub fn bind_pipeline_shader_group(
+        &mut self,
+        pipeline: &Arc<Pipeline>,
+        group: u32,
+    ) -> Result<(), VulkanError> {
+        let bind_group = generated_fns(self.device_shared())?.cmd_bind_pipeline_shader_group_nv;
+        if !has_shader_groups(pipeline) || group >= pipeline.group_count() {
+            return Err(CommandError::Invalid(
+                "the group is one of the graphics pipeline's shader groups",
+            )
+            .into());
+        }
+        self.bind_pipeline(pipeline);
+        // SAFETY: the extension is on, and the pipeline, retained by the
+        // bind above, has the group.
+        unsafe {
+            bind_group(
+                self.raw(),
+                vk::PipelineBindPoint::GRAPHICS,
+                pipeline.raw(),
+                group,
+            );
+        }
+        Ok(())
+    }
+
     fn check_generated(&self, commands: &GeneratedCommands<'_>) -> Result<(), VulkanError> {
         let properties = extension_properties::<Properties<'_>>(
             self.device_shared(),
@@ -117,6 +146,15 @@ impl CommandRecorder<'_> {
     }
 }
 
+/// Whether `pipeline` is a graphics pipeline made with shader groups.
+fn has_shader_groups(pipeline: &Pipeline) -> bool {
+    pipeline.bind_point() == vk::PipelineBindPoint::GRAPHICS
+        && pipeline
+            .flags()
+            .contains(vk::PipelineCreateFlags2KHR::INDIRECT_BINDABLE_NV)
+        && pipeline.group_count() > 1
+}
+
 fn require_explicit(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> {
     if commands.layout.usage().contains(Usage::EXPLICIT_PREPROCESS) {
         Ok(())
@@ -141,6 +179,15 @@ fn check_pipeline(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> 
         pipeline.bind_point() == vk::PipelineBindPoint::COMPUTE
             && pipeline.indirect_metadata().is_none()
     });
+    let missing_groups = layout.binds_shader_groups()
+        && !commands
+            .pipeline
+            .is_some_and(|pipeline| has_shader_groups(pipeline));
+    if missing_groups {
+        return Err(CommandError::Invalid(
+            "shader group tokens need a pipeline made with shader groups",
+        ));
+    }
     if missing_metadata {
         return Err(CommandError::Invalid(
             "generated dispatches need a pipeline made with metadata",
@@ -302,7 +349,7 @@ fn raw_info<'a>(
         .sequences_index_offset(index_offset)
 }
 
-fn raw_slice(slice: Option<(&alloc::sync::Arc<Buffer>, u64)>) -> (vk::Buffer, u64) {
+fn raw_slice(slice: Option<(&Arc<Buffer>, u64)>) -> (vk::Buffer, u64) {
     slice.map_or((vk::Buffer::null(), 0), |(buffer, offset)| {
         (buffer.raw(), offset)
     })

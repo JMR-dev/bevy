@@ -9,6 +9,9 @@ mod compute_device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records generated commands in device tests")]
 mod device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records grouped draws in device tests")]
+mod group_device_tests;
 mod layout;
 mod rules;
 #[cfg(test)]
