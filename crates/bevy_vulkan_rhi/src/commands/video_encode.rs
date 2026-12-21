@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::recorder::require_usage;
+use super::video_coding::raw_setup_slot;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
@@ -60,16 +61,18 @@ pub(super) fn encode_session(session: &VideoSession) -> Result<&VideoSession, Co
 }
 
 impl CommandRecorder<'_> {
-    /// Encodes `encode.src` into `encode.dst` with the bound session.
-    /// The picture is intra only: it neither refers to DPB pictures nor
-    /// becomes one.
+    /// Encodes `encode.src` into `encode.dst` with the bound session. The
+    /// picture is intra coded, and kept as a reference picture in the
+    /// setup slot its codec names, if any.
     ///
     /// # Safety
     ///
     /// The source is in its encode source layout, the bitstream range is
     /// ordered after earlier uses, the session's parameters hold the sets
     /// the codec parameters name, and each slice's QP suits the session's
-    /// rate control mode: in range when disabled, 0 otherwise.
+    /// rate control mode: in range when disabled, 0 otherwise. A setup
+    /// picture is in its DPB layout and was bound, with slot index -1,
+    /// when the scope began.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
         let fns = encode_fns(self.device_shared())?;
         let session = self
@@ -77,7 +80,21 @@ impl CommandRecorder<'_> {
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
         check_encode(encode_session(&session)?, encode)?;
-        let VideoEncodeCodec::H264 { picture, slices } = encode.codec;
+        let VideoEncodeCodec::H264 {
+            picture,
+            slices,
+            setup,
+        } = encode.codec;
+        let setup_picture = setup.map(|setup| setup.picture.raw());
+        let mut setup_codec = setup.map(|setup| {
+            vk::VideoEncodeH264DpbSlotInfoKHR::default().std_reference_info(setup.reference)
+        });
+        let setup_slot = match (setup, &setup_picture, setup_codec.as_mut()) {
+            (Some(setup), Some(raw), Some(codec)) => {
+                Some(raw_setup_slot(setup.slot_index, raw, codec))
+            }
+            _ => None,
+        };
         let entries: Vec<_> = slices
             .iter()
             .map(|slice| {
@@ -90,25 +107,32 @@ impl CommandRecorder<'_> {
             .nalu_slice_entries(&entries)
             .std_picture_info(picture);
         let src = encode.src.raw();
-        let info = vk::VideoEncodeInfoKHR::default()
+        let mut info = vk::VideoEncodeInfoKHR::default()
             .dst_buffer(encode.dst.raw())
             .dst_buffer_offset(encode.dst_offset)
             .dst_buffer_range(encode.dst_range)
             .src_picture_resource(src)
             .push_next(&mut h264);
+        if let Some(setup_slot) = &setup_slot {
+            info = info.setup_reference_slot(setup_slot);
+        }
         // SAFETY: a scope with an encode session is active and the encode
-        // checked; the caller vouches for layouts, ordering and QPs.
+        // checked; the caller vouches for layouts, ordering, QPs and the
+        // setup picture's binding.
         unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
         self.retain(encode.dst.clone());
         self.retain(encode.src.view.clone());
+        if let Some(setup) = setup {
+            self.retain(setup.picture.view.clone());
+        }
         Ok(())
     }
 }
 
 /// Checks an encode against its session: the codec, slices, bitstream
-/// range and source extent.
+/// range, source extent and setup slot.
 fn check_encode(session: &VideoSession, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
-    let VideoEncodeCodec::H264 { slices, .. } = encode.codec;
+    let VideoEncodeCodec::H264 { slices, setup, .. } = encode.codec;
     if !matches!(session.profile().codec, VideoCodec::EncodeH264 { .. }) {
         return Err(CommandError::Invalid("encodes use the session's codec").into());
     }
@@ -122,6 +146,11 @@ fn check_encode(session: &VideoSession, encode: &VideoEncode<'_>) -> Result<(), 
     )?;
     session.check_bitstream(encode.dst, encode.dst_offset, encode.dst_range)?;
     session.check_coded_extent(encode.src.coded_extent)?;
+    session.check_setup(
+        setup
+            .as_ref()
+            .map(|setup| (setup.slot_index, &setup.picture)),
+    )?;
     Ok(())
 }
 

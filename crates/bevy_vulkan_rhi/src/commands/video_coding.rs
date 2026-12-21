@@ -225,3 +225,18 @@ impl CommandRecorder<'_> {
         }
     }
 }
+
+/// A coding operation's setup slot as Vulkan takes it: slot `index`
+/// holding `picture`, with the codec's DPB slot info `codec` chained.
+pub(super) fn raw_setup_slot<'a, C: vk::ExtendsVideoReferenceSlotInfoKHR + ?Sized>(
+    index: u32,
+    picture: &'a vk::VideoPictureResourceInfoKHR<'a>,
+    codec: &'a mut C,
+) -> vk::VideoReferenceSlotInfoKHR<'a> {
+    // `check_setup` keeps the index below the session's DPB slot count.
+    let index = i32::try_from(index).unwrap_or(i32::MAX);
+    vk::VideoReferenceSlotInfoKHR::default()
+        .slot_index(index)
+        .picture_resource(picture)
+        .push_next(codec)
+}

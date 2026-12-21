@@ -10,10 +10,10 @@ use super::device_tests::{
     decode_fixture, decode_format, decode_profile, empty_parameters, invalid, not_active,
     session_desc, video_device, RESET,
 };
-use super::h264_test_sets::idr_decode_picture;
+use super::h264_test_sets::{idr_decode_picture, idr_decode_reference};
 use super::{
     video_capabilities, VideoCapabilities, VideoDecode, VideoDecodeCodec, VideoPicture,
-    VideoSession, VideoSessionDesc,
+    VideoSession, VideoSessionDesc, VideoSetup,
 };
 use crate::buffer::{Buffer, BufferDesc};
 use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
@@ -45,13 +45,18 @@ pub(super) fn bitstream(fixture: &Fixture, size: u64) -> Arc<Buffer> {
     Buffer::for_video(&fixture.allocator, &desc, &[decode_profile()]).unwrap()
 }
 
-/// An output picture of `desc`'s size, readable by transfers.
+/// The usage of an output picture that transfers can read.
+pub(super) const OUTPUT_USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR.as_raw() | vk::ImageUsageFlags::TRANSFER_SRC.as_raw(),
+);
+
+/// An output picture of `desc`'s size and picture format, for `usage`.
 pub(super) fn output(
     fixture: &Fixture,
     desc: &VideoSessionDesc<'_>,
+    usage: vk::ImageUsageFlags,
 ) -> (Arc<Image>, Arc<ImageView>) {
     let profiles = [desc.profile];
-    let usage = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR | vk::ImageUsageFlags::TRANSFER_SRC;
     let image_desc = ImageDesc {
         extent: vk::Extent3D {
             width: desc.max_coded_extent.width,
@@ -98,9 +103,8 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
     };
     let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
     let one_slot = session_desc(&test, &caps);
-    let usage = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR | vk::ImageUsageFlags::TRANSFER_SRC;
     let intra = VideoSessionDesc {
-        picture_format: decode_format(&test, usage),
+        picture_format: decode_format(&test, OUTPUT_USAGE),
         ..intra_desc(one_slot)
     };
     let fixture = decode_fixture(&test);
@@ -110,41 +114,49 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
     let dpb_parameters = empty_parameters(&dpb_session);
     let size = aligned_size(&caps);
     let src = bitstream(&fixture, size);
-    let (_image, view) = output(&fixture, &intra);
+    let (_image, view) = output(&fixture, &intra, OUTPUT_USAGE);
     let occlusion = QueryPool::new(&test.device, "occlusion", QueryKind::Occlusion, 1).unwrap();
     let status = status_pool(
         "refuses_decodes_and_queries_the_rules_forbid",
         &test,
         &fixture,
     );
-    let picture = idr_decode_picture();
+    let picture = idr_decode_picture(false);
+    let reference = idr_decode_reference();
+    let output = VideoPicture {
+        view: &view,
+        coded_offset: vk::Offset2D::default(),
+        coded_extent: intra.max_coded_extent,
+        base_array_layer: 0,
+    };
+    let codec = |slice_offsets, setup| VideoDecodeCodec::H264 {
+        picture: &picture,
+        slice_offsets,
+        setup,
+    };
     let decode = VideoDecode {
         src: &src,
         src_offset: 0,
         src_range: size,
-        dst: VideoPicture {
-            view: &view,
-            coded_offset: vk::Offset2D::default(),
-            coded_extent: intra.max_coded_extent,
-            base_array_layer: 0,
-        },
-        codec: VideoDecodeCodec::H264 {
-            picture: &picture,
-            slice_offsets: &[0],
-        },
+        dst: output,
+        codec: codec(&[0], None),
     };
     let no_slices = VideoDecode {
-        codec: VideoDecodeCodec::H264 {
-            picture: &picture,
-            slice_offsets: &[],
-        },
+        codec: codec(&[], None),
         ..decode
     };
+    let past_end = [u32::try_from(size).unwrap()];
     let slice_past_end = VideoDecode {
-        codec: VideoDecodeCodec::H264 {
-            picture: &picture,
-            slice_offsets: &[u32::try_from(size).unwrap()],
-        },
+        codec: codec(&past_end, None),
+        ..decode
+    };
+    let setup = VideoSetup {
+        slot_index: 0,
+        picture: output,
+        reference: &reference,
+    };
+    let setup_without_slots = VideoDecode {
+        codec: codec(&[0], Some(setup)),
         ..decode
     };
     let misaligned = VideoDecode {
@@ -166,7 +178,13 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
                 .begin_video_coding(&session, Some(&parameters), &[], None)
                 .unwrap();
             recorder.control_video_coding(&RESET).unwrap();
-            for bad in [no_slices, slice_past_end, misaligned, too_big] {
+            for bad in [
+                no_slices,
+                slice_past_end,
+                misaligned,
+                too_big,
+                setup_without_slots,
+            ] {
                 assert!(invalid(recorder.decode_video(&bad)), "{bad:?}");
             }
             assert!(invalid(recorder.begin_query(&occlusion, 0, false)));

@@ -204,6 +204,42 @@ pub(crate) fn check_slice_offsets(offsets: &[u32], range: u64) -> Result<(), Com
     Ok(())
 }
 
+/// Checks a coding operation's setup slot: a session with DPB slots sets
+/// one up every time, naming a slot it has; one without sets none up.
+pub(crate) fn check_setup(setup: Option<u32>, max_dpb_slots: u32) -> Result<(), CommandError> {
+    let fits = match setup {
+        None => max_dpb_slots == 0,
+        Some(slot) => slot < max_dpb_slots,
+    };
+    if !fits {
+        return Err(CommandError::Invalid(
+            "sessions with DPB slots set one of them up each operation; others set none up",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a decode's output may be its setup picture or a picture of its
+/// own, as `flags` allow; `same` says which it is, or `None` without a
+/// setup picture.
+pub(crate) fn check_decode_output(
+    flags: vk::VideoDecodeCapabilityFlagsKHR,
+    same: Option<bool>,
+) -> Result<(), CommandError> {
+    use vk::VideoDecodeCapabilityFlagsKHR as F;
+    let allowed = match same {
+        None => true,
+        Some(true) => flags.contains(F::DPB_AND_OUTPUT_COINCIDE),
+        Some(false) => flags.contains(F::DPB_AND_OUTPUT_DISTINCT),
+    };
+    if !allowed {
+        return Err(CommandError::Invalid(
+            "decode outputs coincide with or differ from their setup picture as the device allows",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a picture's coded extent is between a session's `min` and `max`.
 pub(crate) fn check_coded_extent(
     extent: vk::Extent2D,

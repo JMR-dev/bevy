@@ -1,0 +1,332 @@
+//! Device test for an H.264 round trip: a frame encoded on the encode
+//! queue decodes on the decode queue to nearly the frame encoded, using
+//! the same parameter sets for both. Each side keeps the IDR picture in
+//! one DPB slot, as H.264 keeps every IDR picture for reference.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+use ash::vk::native::{StdVideoDecodeH264PictureInfo, StdVideoDecodeH264ReferenceInfo};
+
+use super::decode_device_tests::{bitstream, output, status_pool, OUTPUT_USAGE};
+use super::device_tests::{decode_fixture, decode_format, decode_profile, EXTENSIONS, RESET};
+use super::encode_test_support::{
+    encode_fixture, feedback_pool, plane_copy, source_texels, whole_picture, Frame, SIDE,
+};
+use super::h264_test_sets::{idr_decode_picture, idr_decode_reference, pps, sps};
+use super::{
+    video_capabilities, VideoDecode, VideoDecodeCodec, VideoParameterSets, VideoReferenceSlot,
+    VideoSession, VideoSessionDesc, VideoSessionParameters, VideoSetup,
+};
+use crate::barrier::{Access, Contents};
+use crate::buffer::Buffer;
+use crate::commands::CommandRecorder;
+use crate::device_request::DeviceRequest;
+use crate::image::{full_range, Image, ImageView};
+use crate::memory::MemoryUsage;
+use crate::query::QueryPool;
+use crate::queue_selection::QueueRole;
+use crate::test_fixture::{read, Fixture};
+use crate::test_support::{skip, support_for, test_device_with, TestDevice};
+
+const TEST_NAME: &str = "decodes_what_the_encoder_wrote";
+
+/// The most the decoded picture may differ from the source on average,
+/// per sample, at the encoder's constant QP.
+const MAX_MEAN_ERROR: f64 = 3.0;
+
+/// A device with both an encode and a decode queue for H.264.
+fn round_trip_device() -> Option<TestDevice> {
+    support_for(TEST_NAME, &EXTENSIONS, &[])?;
+    let mut request = DeviceRequest {
+        queue_roles: alloc::vec![QueueRole::VideoEncode, QueueRole::VideoDecode],
+        ..DeviceRequest::default()
+    };
+    request.extensions.extend(EXTENSIONS);
+    test_device_with(TEST_NAME, &request)
+}
+
+/// Encodes the shared frame as a reference IDR picture and returns the
+/// bytes the encoder wrote.
+fn encoded_frame(test: &TestDevice) -> Vec<u8> {
+    let fixture = encode_fixture(test);
+    let frame = Frame::with_reference(test, &fixture);
+    let feedback = feedback_pool(test);
+    frame.encode_with_feedback(&fixture, &feedback);
+    let results = feedback.results(0, 1).unwrap();
+    let [offset, written, status] = results[0].as_deref().unwrap() else {
+        panic!("three values: {results:?}");
+    };
+    assert_eq!(*status, 1, "the encode completed");
+    let start = usize::try_from(*offset).unwrap();
+    let end = start + usize::try_from(*written).unwrap();
+    read(&frame.output)[start..end].to_vec()
+}
+
+/// Where each slice NAL unit (types 1 and 5) starts in `bytes`, at its
+/// three-byte start code.
+fn slice_offsets(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| window[..3] == [0, 0, 1] && matches!(window[3] & 0x1f, 1 | 5))
+        .map(|(offset, _)| u32::try_from(offset).unwrap())
+        .collect()
+}
+
+/// `bytes` in a decode bitstream buffer, padded to the profile's size
+/// alignment; returns the buffer and the padded range.
+fn upload_bitstream(test: &TestDevice, fixture: &Fixture, bytes: &[u8]) -> (Arc<Buffer>, u64) {
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let alignment = caps.min_bitstream_buffer_size_alignment.max(1);
+    let range = (bytes.len() as u64).next_multiple_of(alignment);
+    let mut padded = bytes.to_vec();
+    padded.resize(usize::try_from(range).unwrap(), 0);
+    let buffer = bitstream(fixture, range);
+    buffer.map().unwrap().write(0, &padded).unwrap();
+    (buffer, range)
+}
+
+/// A one-slot decode session whose output picture is also its DPB
+/// picture, with the parameter sets the encoder used.
+struct Decoder {
+    session: Arc<VideoSession>,
+    parameters: Arc<VideoSessionParameters>,
+    image: Arc<Image>,
+    view: Arc<ImageView>,
+    picture: StdVideoDecodeH264PictureInfo,
+    reference: StdVideoDecodeH264ReferenceInfo,
+}
+
+impl Decoder {
+    /// The decoder, or `None` after a skip line when the device can't
+    /// decode into the DPB picture itself.
+    fn new(test: &TestDevice, fixture: &Fixture) -> Option<Self> {
+        let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+        let coincide = vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE;
+        if !caps.decode_flags.contains(coincide) {
+            skip(TEST_NAME, &"the decoder's output can't be its DPB picture");
+            return None;
+        }
+        let usage = OUTPUT_USAGE | vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR;
+        let format = decode_format(test, usage);
+        let desc = VideoSessionDesc {
+            name: "decode",
+            profile: decode_profile(),
+            flags: vk::VideoSessionCreateFlagsKHR::empty(),
+            picture_format: format,
+            max_coded_extent: vk::Extent2D {
+                width: SIDE,
+                height: SIDE,
+            },
+            reference_picture_format: format,
+            max_dpb_slots: 1,
+            max_active_reference_pictures: 1,
+        };
+        let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
+        let sets = VideoParameterSets::H264 {
+            max_sps: 1,
+            max_pps: 1,
+            sps: &[sps(SIDE, SIDE)],
+            pps: &[pps()],
+        };
+        let parameters = VideoSessionParameters::new(&session, "parameters", &sets).unwrap();
+        let (image, view) = output(fixture, &desc, usage);
+        Some(Self {
+            session,
+            parameters,
+            image,
+            view,
+            picture: idr_decode_picture(true),
+            reference: idr_decode_reference(),
+        })
+    }
+
+    /// Decodes `range` bytes of `src`, whose slices start at `offsets`,
+    /// into the DPB picture as slot 0.
+    fn decode<'a>(
+        &'a self,
+        src: &'a Arc<Buffer>,
+        range: u64,
+        offsets: &'a [u32],
+    ) -> VideoDecode<'a> {
+        VideoDecode {
+            src,
+            src_offset: 0,
+            src_range: range,
+            dst: whole_picture(&self.view),
+            codec: VideoDecodeCodec::H264 {
+                picture: &self.picture,
+                slice_offsets: offsets,
+                setup: Some(VideoSetup {
+                    slot_index: 0,
+                    picture: whole_picture(&self.view),
+                    reference: &self.reference,
+                }),
+            },
+        }
+    }
+
+    /// Records `decode`, measured by `status` when there is one.
+    ///
+    /// # Safety
+    ///
+    /// The DPB picture was readied for decoding earlier in the same list.
+    unsafe fn record(
+        &self,
+        recorder: &mut CommandRecorder<'_>,
+        decode: &VideoDecode<'_>,
+        status: Option<&Arc<QueryPool>>,
+    ) {
+        let slots = [VideoReferenceSlot {
+            slot_index: -1,
+            picture: Some(whole_picture(&self.view)),
+        }];
+        // SAFETY: the query is reset before it begins, the session is
+        // reset before it decodes, the setup picture is bound with slot -1,
+        // and the caller readied it.
+        unsafe {
+            if let Some(status) = status {
+                recorder.reset_queries(status, 0, 1).unwrap();
+            }
+            recorder
+                .begin_video_coding(&self.session, Some(&self.parameters), &slots, None)
+                .unwrap();
+            recorder.control_video_coding(&RESET).unwrap();
+            if let Some(status) = status {
+                recorder.begin_query(status, 0, false).unwrap();
+            }
+            recorder.decode_video(decode).unwrap();
+            if let Some(status) = status {
+                recorder.end_query(status, 0).unwrap();
+            }
+        }
+        recorder.end_video_coding().unwrap();
+    }
+}
+
+/// Readies `image` for decoding into as a DPB picture.
+///
+/// # Safety
+///
+/// Nothing used the image before.
+unsafe fn ready_dpb(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>) {
+    // SAFETY: the barrier orders the decode's write after nothing.
+    unsafe {
+        recorder
+            .image_barrier_on(
+                image,
+                full_range(image),
+                &[],
+                &[Access::VideoDecodeDpb],
+                Contents::Discard,
+            )
+            .unwrap();
+    }
+}
+
+/// Copies both planes of the decoded DPB picture into `readback`.
+///
+/// # Safety
+///
+/// The picture was decoded earlier in the same list.
+unsafe fn copy_out(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>, readback: &Arc<Buffer>) {
+    let range = full_range(image);
+    let regions = [
+        plane_copy(vk::ImageAspectFlags::PLANE_0, 0, SIDE),
+        plane_copy(
+            vk::ImageAspectFlags::PLANE_1,
+            u64::from(SIDE * SIDE),
+            SIDE / 2,
+        ),
+    ];
+    let layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+    // SAFETY: the barrier orders the copy after the decode's write, and the
+    // buffer barrier orders the host's read after the copy.
+    unsafe {
+        recorder
+            .image_barrier_on(
+                image,
+                range,
+                &[Access::VideoDecodeDpb],
+                &[Access::TransferRead],
+                Contents::Keep,
+            )
+            .unwrap();
+        recorder
+            .copy_image_to_buffer(image, layout, readback, &regions)
+            .unwrap();
+    }
+    recorder
+        .buffer_barrier(readback, &[Access::TransferWrite], &[Access::HostRead])
+        .unwrap();
+}
+
+fn mean_error(decoded: &[u8], source: &[u8]) -> f64 {
+    let total: u64 = decoded
+        .iter()
+        .zip(source)
+        .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+        .sum();
+    total as f64 / source.len() as f64
+}
+
+/// Prints the encoded size and the mean errors, which the findings record.
+#[expect(
+    clippy::print_stdout,
+    reason = "the device-test log keeps the round trip's size and error"
+)]
+fn report(encoded_len: usize, luma_error: f64, chroma_error: f64) {
+    println!(
+        "round trip: {encoded_len} bytes, mean error luma {luma_error:.2}, chroma {chroma_error:.2}"
+    );
+}
+
+/// Checks the decoded picture is close to the source, plane by plane.
+fn check_close(decoded: &[u8], source: &[u8], encoded_len: usize) {
+    let luma = (SIDE * SIDE) as usize;
+    let luma_error = mean_error(&decoded[..luma], &source[..luma]);
+    let chroma_error = mean_error(&decoded[luma..], &source[luma..]);
+    report(encoded_len, luma_error, chroma_error);
+    assert!(luma_error <= MAX_MEAN_ERROR, "luma {luma_error}");
+    assert!(chroma_error <= MAX_MEAN_ERROR, "chroma {chroma_error}");
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn decodes_what_the_encoder_wrote() {
+    let Some(test) = round_trip_device() else {
+        return;
+    };
+    let fixture = decode_fixture(&test);
+    let Some(decoder) = Decoder::new(&test, &fixture) else {
+        return;
+    };
+    let encoded = encoded_frame(&test);
+    let (src, range) = upload_bitstream(&test, &fixture, &encoded);
+    let source = source_texels();
+    let readback = fixture.buffer(
+        &alloc::vec![0; source.len()],
+        vk::BufferUsageFlags::TRANSFER_DST,
+        MemoryUsage::Readback,
+    );
+    let status = status_pool(TEST_NAME, &test, &fixture);
+    let offsets = slice_offsets(&encoded);
+    let decode = decoder.decode(&src, range, &offsets);
+    fixture.run(|recorder| {
+        // SAFETY: the DPB picture is readied before the decode, which
+        // comes before the copy out.
+        unsafe {
+            ready_dpb(recorder, &decoder.image);
+            decoder.record(recorder, &decode, status.as_ref());
+            copy_out(recorder, &decoder.image, &readback);
+        }
+    });
+    if let Some(status) = &status {
+        assert_eq!(status.results(0, 1).unwrap(), [Some(alloc::vec![1])]);
+    }
+    check_close(&read(&readback), &source, encoded.len());
+    drop((decoder, src, readback, status, fixture));
+    test.finish();
+}

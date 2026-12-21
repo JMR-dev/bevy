@@ -9,9 +9,10 @@ use ash::vk;
 use super::capabilities::{family_video, video_capabilities, video_fns, video_formats};
 use super::profile::{codec_infos, profile_infos};
 use super::rules::{
-    check_bitstream, check_coded_extent, check_session, session_memory_usage, Bitstream,
+    check_bitstream, check_coded_extent, check_session, check_setup, session_memory_usage,
+    Bitstream,
 };
-use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
+use super::{VideoCapabilities, VideoPicture, VideoProfile, VideoSessionDesc};
 use crate::buffer::Buffer;
 use crate::commands::{CommandError, QueueTimeline};
 use crate::device::DeviceShared;
@@ -129,6 +130,19 @@ impl VideoSession {
     /// Checks a picture's coded extent is one the session codes.
     pub(crate) fn check_coded_extent(&self, extent: vk::Extent2D) -> Result<(), CommandError> {
         check_coded_extent(extent, self.min_coded_extent, self.max_coded_extent)
+    }
+
+    /// Checks an operation's setup slot index and picture, `None` when it
+    /// sets none up, against the session's DPB slots and extents.
+    pub(crate) fn check_setup(
+        &self,
+        setup: Option<(u32, &VideoPicture<'_>)>,
+    ) -> Result<(), CommandError> {
+        check_setup(setup.map(|(index, _)| index), self.max_dpb_slots)?;
+        match setup {
+            Some((_, picture)) => self.check_coded_extent(picture.coded_extent),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {

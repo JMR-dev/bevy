@@ -21,7 +21,7 @@ use crate::queue_selection::QueueRole;
 use crate::test_fixture::Fixture;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
-const EXTENSIONS: [&core::ffi::CStr; 5] = [
+pub(super) const EXTENSIONS: [&core::ffi::CStr; 5] = [
     ash::khr::video_queue::NAME,
     ash::khr::video_decode_queue::NAME,
     ash::khr::video_decode_h264::NAME,

@@ -7,14 +7,16 @@ use alloc::vec::Vec;
 
 use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
-use ash::vk::native::{StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader};
+use ash::vk::native::{
+    StdVideoEncodeH264PictureInfo, StdVideoEncodeH264ReferenceInfo, StdVideoEncodeH264SliceHeader,
+};
 use vk::VideoEncodeFeedbackFlagsKHR as Feedback;
 
-use super::h264_test_sets::{idr_picture, intra_slice, pps, sps};
+use super::h264_test_sets::{idr_encode_reference, idr_picture, intra_slice, pps, sps};
 use super::{
     video_formats, H264Slice, VideoCodec, VideoCodingControl, VideoEncode, VideoEncodeCodec,
-    VideoParameterSets, VideoPicture, VideoProfile, VideoRateControl, VideoSession,
-    VideoSessionDesc, VideoSessionParameters,
+    VideoParameterSets, VideoPicture, VideoProfile, VideoRateControl, VideoReferenceSlot,
+    VideoSession, VideoSessionDesc, VideoSessionParameters, VideoSetup,
 };
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
@@ -32,7 +34,7 @@ const EXTENSIONS: [&core::ffi::CStr; 3] = [
     ash::khr::video_encode_queue::NAME,
     ash::khr::video_encode_h264::NAME,
 ];
-const SIDE: u32 = 256;
+pub(super) const SIDE: u32 = 256;
 pub(super) const BITSTREAM_SIZE: u64 = 1 << 20;
 const QP: i32 = 26;
 /// What the feedback queries report: the encode's offset and size in the
@@ -95,22 +97,69 @@ pub(super) fn disabled_rate_control() -> VideoCodingControl<'static> {
     }
 }
 
-/// An intra-only session for `SIDE` × `SIDE` pictures.
-fn session_desc(test: &TestDevice) -> VideoSessionDesc<'static> {
-    let usage = vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR;
+/// The first format the device takes for `usage` with the encode profile.
+fn encode_format(test: &TestDevice, usage: vk::ImageUsageFlags) -> vk::Format {
     let formats = video_formats(&test.device, &[profile()], usage).unwrap();
+    formats.first().expect("a format for the usage").format
+}
+
+/// A session for `SIDE` × `SIDE` pictures with `slots` DPB slots; none
+/// makes it intra-only.
+fn session_desc(test: &TestDevice, slots: u32) -> VideoSessionDesc<'static> {
+    let reference_picture_format = if slots == 0 {
+        vk::Format::UNDEFINED
+    } else {
+        encode_format(test, vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR)
+    };
     VideoSessionDesc {
         name: "encode",
         profile: profile(),
         flags: vk::VideoSessionCreateFlagsKHR::empty(),
-        picture_format: formats[0].format,
+        picture_format: encode_format(test, vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR),
         max_coded_extent: vk::Extent2D {
             width: SIDE,
             height: SIDE,
         },
-        reference_picture_format: vk::Format::UNDEFINED,
-        max_dpb_slots: 0,
-        max_active_reference_pictures: 0,
+        reference_picture_format,
+        max_dpb_slots: slots,
+        max_active_reference_pictures: slots,
+    }
+}
+
+/// A `SIDE` × `SIDE` encode picture of `format` for `usage`, with a view
+/// of the whole image.
+fn picture_image(
+    fixture: &Fixture,
+    name: &'static str,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+) -> (Arc<Image>, Arc<ImageView>) {
+    let profiles = [profile()];
+    let desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: SIDE,
+            height: SIDE,
+            depth: 1,
+        },
+        video_profiles: &profiles,
+        ..ImageDesc::new(name, format, usage)
+    };
+    let image = Image::new(&fixture.allocator, &desc).unwrap();
+    let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+    let view = ImageView::new(&image, &whole).unwrap();
+    (image, view)
+}
+
+/// The whole of `view` as a `SIDE` × `SIDE` picture.
+pub(super) fn whole_picture(view: &Arc<ImageView>) -> VideoPicture<'_> {
+    VideoPicture {
+        view,
+        coded_offset: vk::Offset2D::default(),
+        coded_extent: vk::Extent2D {
+            width: SIDE,
+            height: SIDE,
+        },
+        base_array_layer: 0,
     }
 }
 
@@ -126,32 +175,26 @@ fn parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionParameters> {
 
 /// The source picture: a luma ramp with flat chroma, in a 4:2:0 image.
 fn source(fixture: &Fixture, format: vk::Format) -> (Arc<Image>, Arc<ImageView>, Arc<Buffer>) {
-    let profiles = [profile()];
     let usage = vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR | vk::ImageUsageFlags::TRANSFER_DST;
-    let desc = ImageDesc {
-        extent: vk::Extent3D {
-            width: SIDE,
-            height: SIDE,
-            depth: 1,
-        },
-        video_profiles: &profiles,
-        ..ImageDesc::new("source", format, usage)
-    };
-    let image = Image::new(&fixture.allocator, &desc).unwrap();
-    let view = ImageView::new(
-        &image,
-        &ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D),
-    )
-    .unwrap();
-    let luma = (0..SIDE * SIDE).map(|texel| (texel % SIDE) as u8);
-    let chroma = core::iter::repeat_n(128, (SIDE * SIDE / 2) as usize);
-    let texels: Vec<u8> = luma.chain(chroma).collect();
+    let (image, view) = picture_image(fixture, "source", format, usage);
     let usage = vk::BufferUsageFlags::TRANSFER_SRC;
-    let staging = fixture.buffer(&texels, usage, MemoryUsage::Upload);
+    let staging = fixture.buffer(&source_texels(), usage, MemoryUsage::Upload);
     (image, view, staging)
 }
 
-fn plane_copy(aspect: vk::ImageAspectFlags, offset: u64, side: u32) -> vk::BufferImageCopy {
+/// The source picture's NV12 texels: a horizontal luma ramp, then flat
+/// interleaved chroma at half resolution.
+pub(super) fn source_texels() -> Vec<u8> {
+    let luma = (0..SIDE * SIDE).map(|texel| (texel % SIDE) as u8);
+    let chroma = core::iter::repeat_n(128, (SIDE * SIDE / 2) as usize);
+    luma.chain(chroma).collect()
+}
+
+pub(super) fn plane_copy(
+    aspect: vk::ImageAspectFlags,
+    offset: u64,
+    side: u32,
+) -> vk::BufferImageCopy {
     vk::BufferImageCopy {
         buffer_offset: offset,
         image_subresource: vk::ImageSubresourceLayers {
@@ -221,34 +264,51 @@ fn bitstream(fixture: &Fixture) -> Arc<Buffer> {
 }
 
 /// One IDR picture to encode: the session and parameters coding it, its
-/// source, and the host-readable buffer it is encoded into.
+/// source, the host-readable buffer it is encoded into and, for a session
+/// with a DPB slot, the picture it is kept in as a reference picture.
 pub(super) struct Frame {
     pub(super) session: Arc<VideoSession>,
     pub(super) parameters: Arc<VideoSessionParameters>,
     pub(super) output: Arc<Buffer>,
-    coded_extent: vk::Extent2D,
     image: Arc<Image>,
     view: Arc<ImageView>,
     staging: Arc<Buffer>,
+    dpb: Option<(Arc<Image>, Arc<ImageView>)>,
     picture: StdVideoEncodeH264PictureInfo,
+    reference: StdVideoEncodeH264ReferenceInfo,
     header: StdVideoEncodeH264SliceHeader,
 }
 
 impl Frame {
+    /// An intra-only frame: no DPB slot, and nothing refers to it.
     pub(super) fn new(test: &TestDevice, fixture: &Fixture) -> Self {
-        let desc = session_desc(test);
+        Self::with_slots(test, fixture, 0)
+    }
+
+    /// A frame kept as a reference picture in DPB slot 0, as H.264
+    /// keeps every IDR picture.
+    pub(super) fn with_reference(test: &TestDevice, fixture: &Fixture) -> Self {
+        Self::with_slots(test, fixture, 1)
+    }
+
+    fn with_slots(test: &TestDevice, fixture: &Fixture, slots: u32) -> Self {
+        let desc = session_desc(test, slots);
         let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
         let parameters = parameters(&session);
         let (image, view, staging) = source(fixture, desc.picture_format);
+        let usage = vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR;
+        let dpb = (slots > 0)
+            .then(|| picture_image(fixture, "dpb", desc.reference_picture_format, usage));
         Self {
             session,
             parameters,
             output: bitstream(fixture),
-            coded_extent: desc.max_coded_extent,
             image,
             view,
             staging,
-            picture: idr_picture(),
+            picture: idr_picture(dpb.is_some()),
+            dpb,
+            reference: idr_encode_reference(),
             header: intra_slice(),
         }
     }
@@ -267,16 +327,47 @@ impl Frame {
             dst: &self.output,
             dst_offset: 0,
             dst_range: BITSTREAM_SIZE,
-            src: VideoPicture {
-                view: &self.view,
-                coded_offset: vk::Offset2D::default(),
-                coded_extent: self.coded_extent,
-                base_array_layer: 0,
-            },
+            src: whole_picture(&self.view),
             codec: VideoEncodeCodec::H264 {
                 picture: &self.picture,
                 slices,
+                setup: self.dpb.as_ref().map(|(_, dpb)| VideoSetup {
+                    slot_index: 0,
+                    picture: whole_picture(dpb),
+                    reference: &self.reference,
+                }),
             },
+        }
+    }
+
+    /// The DPB pictures the scope binds: the setup picture, not yet
+    /// active, for a frame kept as a reference picture.
+    fn bound_slots(&self) -> Vec<VideoReferenceSlot<'_>> {
+        self.dpb
+            .iter()
+            .map(|(_, dpb)| VideoReferenceSlot {
+                slot_index: -1,
+                picture: Some(whole_picture(dpb)),
+            })
+            .collect()
+    }
+
+    /// Readies the DPB picture, if any, for the encode to write.
+    fn ready_dpb(&self, recorder: &mut CommandRecorder<'_>) {
+        if let Some((dpb, _)) = &self.dpb {
+            // SAFETY: nothing used the DPB picture before; the barrier
+            // orders the encode's write after nothing.
+            unsafe {
+                recorder
+                    .image_barrier_on(
+                        dpb,
+                        full_range(dpb),
+                        &[],
+                        &[Access::VideoEncodeDpb],
+                        Contents::Discard,
+                    )
+                    .unwrap();
+            }
         }
     }
 
@@ -286,14 +377,16 @@ impl Frame {
     pub(super) fn encode_with_feedback(&self, fixture: &Fixture, feedback: &Arc<QueryPool>) {
         let slices = self.slices();
         let encode = self.encode(&slices);
+        let slots = self.bound_slots();
         fixture.run(|recorder| {
             upload(recorder, &self.image, &self.staging);
-            // SAFETY: the session is reset first, the source is ready, and
-            // the query is reset before it begins.
+            self.ready_dpb(recorder);
+            // SAFETY: the session is reset first, the source and any DPB
+            // picture are ready, and the query is reset before it begins.
             unsafe {
                 recorder.reset_queries(feedback, 0, 1).unwrap();
                 recorder
-                    .begin_video_coding(&self.session, Some(&self.parameters), &[], None)
+                    .begin_video_coding(&self.session, Some(&self.parameters), &slots, None)
                     .unwrap();
                 recorder
                     .control_video_coding(&disabled_rate_control())

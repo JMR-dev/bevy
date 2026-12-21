@@ -31,6 +31,9 @@ pub(crate) mod h264_test_sets;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]
 mod parameters;
 pub(crate) mod profile;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records an encode and a decode in device tests")]
+mod round_trip_device_tests;
 pub(crate) mod rules;
 #[cfg(test)]
 mod rules_tests;
@@ -209,6 +212,28 @@ impl VideoPicture<'_> {
             .base_array_layer(self.base_array_layer)
             .image_view_binding(self.view.raw())
     }
+
+    /// Whether `other` is the same picture: the same view, offset, extent
+    /// and layer.
+    pub(crate) fn same_as(&self, other: &VideoPicture<'_>) -> bool {
+        Arc::ptr_eq(self.view, other.view)
+            && self.coded_offset == other.coded_offset
+            && self.coded_extent == other.coded_extent
+            && self.base_array_layer == other.base_array_layer
+    }
+}
+
+/// A picture a coding operation writes into a DPB slot, activating the
+/// slot with it as a reference picture. `R` is the codec's reference
+/// information.
+#[derive(Clone, Copy, Debug)]
+pub struct VideoSetup<'a, R> {
+    /// The slot, below the session's DPB slot count.
+    pub slot_index: u32,
+    /// The picture, bound to the scope with slot index -1 when it begins.
+    pub picture: VideoPicture<'a>,
+    /// The codec's reference information for the picture.
+    pub reference: &'a R,
 }
 
 /// A DPB slot a coding scope uses: an active slot with its picture, or a

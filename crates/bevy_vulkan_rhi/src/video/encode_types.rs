@@ -4,9 +4,11 @@
 use alloc::sync::Arc;
 
 use ash::vk;
-use ash::vk::native::{StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader};
+use ash::vk::native::{
+    StdVideoEncodeH264PictureInfo, StdVideoEncodeH264ReferenceInfo, StdVideoEncodeH264SliceHeader,
+};
 
-use super::VideoPicture;
+use super::{VideoPicture, VideoSetup};
 use crate::buffer::Buffer;
 
 /// What the device's encoder can do with a profile; all empty for decode
@@ -83,11 +85,14 @@ pub enum VideoEncodeCodec<'a> {
         picture: &'a StdVideoEncodeH264PictureInfo,
         /// Its slices, in order.
         slices: &'a [H264Slice<'a>],
+        /// Where the reconstructed picture is kept as a reference picture;
+        /// required when the session has DPB slots.
+        setup: Option<VideoSetup<'a, StdVideoEncodeH264ReferenceInfo>>,
     },
 }
 
-/// One picture to encode, intra only: it neither uses nor makes reference
-/// pictures.
+/// One intra-coded picture to encode. It refers to no other picture, and
+/// becomes a reference picture when its codec names a setup slot.
 #[derive(Clone, Copy, Debug)]
 pub struct VideoEncode<'a> {
     /// The buffer the bitstream goes into.

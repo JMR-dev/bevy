@@ -4,8 +4,9 @@ use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
 use super::rules::{
-    check_bitstream, check_coded_extent, check_profile, check_session, check_slice_offsets,
-    check_slots, check_video_buffer, session_memory_usage, Bitstream, SlotUse,
+    check_bitstream, check_coded_extent, check_decode_output, check_profile, check_session,
+    check_setup, check_slice_offsets, check_slots, check_video_buffer, session_memory_usage,
+    Bitstream, SlotUse,
 };
 use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
@@ -256,4 +257,35 @@ fn coded_extents_are_within_the_session_range() {
     for bad in [extent(32, 256), extent(256, 8), extent(8192, 256)] {
         assert!(invalid(check_coded_extent(bad, min, max)), "{bad:?}");
     }
+}
+
+#[test]
+fn sessions_with_dpb_slots_set_one_up_each_operation() {
+    assert!(check_setup(None, 0).is_ok());
+    assert!(check_setup(Some(0), 1).is_ok());
+    assert!(check_setup(Some(16), 17).is_ok());
+    assert!(invalid(check_setup(None, 1)));
+    assert!(invalid(check_setup(Some(0), 0)));
+    assert!(invalid(check_setup(Some(1), 1)));
+}
+
+#[test]
+fn decode_outputs_coincide_with_or_differ_from_their_setup_as_allowed() {
+    use vk::VideoDecodeCapabilityFlagsKHR as F;
+    let both = F::DPB_AND_OUTPUT_COINCIDE | F::DPB_AND_OUTPUT_DISTINCT;
+    for flags in [F::DPB_AND_OUTPUT_COINCIDE, F::DPB_AND_OUTPUT_DISTINCT, both] {
+        assert!(check_decode_output(flags, None).is_ok(), "{flags:?}");
+    }
+    assert!(check_decode_output(F::DPB_AND_OUTPUT_COINCIDE, Some(true)).is_ok());
+    assert!(check_decode_output(F::DPB_AND_OUTPUT_DISTINCT, Some(false)).is_ok());
+    assert!(check_decode_output(both, Some(true)).is_ok());
+    assert!(check_decode_output(both, Some(false)).is_ok());
+    assert!(invalid(check_decode_output(
+        F::DPB_AND_OUTPUT_COINCIDE,
+        Some(false)
+    )));
+    assert!(invalid(check_decode_output(
+        F::DPB_AND_OUTPUT_DISTINCT,
+        Some(true)
+    )));
 }

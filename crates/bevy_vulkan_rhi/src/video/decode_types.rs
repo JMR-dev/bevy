@@ -2,9 +2,9 @@
 
 use alloc::sync::Arc;
 
-use ash::vk::native::StdVideoDecodeH264PictureInfo;
+use ash::vk::native::{StdVideoDecodeH264PictureInfo, StdVideoDecodeH264ReferenceInfo};
 
-use super::VideoPicture;
+use super::{VideoPicture, VideoSetup};
 use crate::buffer::Buffer;
 
 /// The codec-specific part of a decode.
@@ -17,11 +17,15 @@ pub enum VideoDecodeCodec<'a> {
         /// Where each slice's NAL unit, start code included, begins,
         /// from the start of the bitstream range.
         slice_offsets: &'a [u32],
+        /// Where the decoded picture is kept as a reference picture;
+        /// required when the session has DPB slots. Its picture may be
+        /// the output itself, as the device's decode flags allow.
+        setup: Option<VideoSetup<'a, StdVideoDecodeH264ReferenceInfo>>,
     },
 }
 
-/// One picture to decode, intra only: it neither uses nor makes reference
-/// pictures, so its session has no DPB slots.
+/// One intra-coded picture to decode. It refers to no other picture, and
+/// becomes a reference picture when its codec names a setup slot.
 #[derive(Clone, Copy, Debug)]
 pub struct VideoDecode<'a> {
     /// The buffer holding the bitstream.

@@ -2,7 +2,8 @@
 //! tests: one 4:2:0, 8-bit, progressive IDR picture of a given size.
 
 use ash::vk::native::{
-    StdVideoDecodeH264PictureInfo, StdVideoEncodeH264PictureInfo, StdVideoEncodeH264SliceHeader,
+    StdVideoDecodeH264PictureInfo, StdVideoDecodeH264ReferenceInfo, StdVideoEncodeH264PictureInfo,
+    StdVideoEncodeH264ReferenceInfo, StdVideoEncodeH264SliceHeader,
     StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 as CHROMA_420,
     StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1 as LEVEL_4_1,
     StdVideoH264PictureParameterSet,
@@ -49,13 +50,24 @@ pub(crate) fn pps() -> StdVideoH264PictureParameterSet {
     pps
 }
 
-/// The picture parameters of an IDR picture that nothing refers to.
-pub(crate) fn idr_picture() -> StdVideoEncodeH264PictureInfo {
+/// The picture parameters of an IDR picture, kept as a reference picture
+/// when `reference` is set.
+pub(crate) fn idr_picture(reference: bool) -> StdVideoEncodeH264PictureInfo {
     // SAFETY: a std-video struct.
     let mut picture: StdVideoEncodeH264PictureInfo = unsafe { zeroed() };
     picture.flags.set_IdrPicFlag(1);
+    picture.flags.set_is_reference(reference.into());
     picture.primary_pic_type = PICTURE_IDR;
     picture
+}
+
+/// The reference information of the IDR picture [`idr_picture`] keeps:
+/// frame number and order count 0.
+pub(crate) fn idr_encode_reference() -> StdVideoEncodeH264ReferenceInfo {
+    // SAFETY: a std-video struct.
+    let mut reference: StdVideoEncodeH264ReferenceInfo = unsafe { zeroed() };
+    reference.primary_pic_type = PICTURE_IDR;
+    reference
 }
 
 /// The header of an I slice covering the whole picture.
@@ -67,11 +79,20 @@ pub(crate) fn intra_slice() -> StdVideoEncodeH264SliceHeader {
 }
 
 /// The decode parameters of the picture [`idr_picture`] encodes: an IDR,
-/// intra picture with frame number, IDR id and order count 0.
-pub(crate) fn idr_decode_picture() -> StdVideoDecodeH264PictureInfo {
+/// intra picture with frame number, IDR id and order count 0, a reference
+/// picture when `reference` is set.
+pub(crate) fn idr_decode_picture(reference: bool) -> StdVideoDecodeH264PictureInfo {
     // SAFETY: a std-video struct.
     let mut picture: StdVideoDecodeH264PictureInfo = unsafe { zeroed() };
     picture.flags.set_IdrPicFlag(1);
     picture.flags.set_is_intra(1);
+    picture.flags.set_is_reference(reference.into());
     picture
+}
+
+/// The reference information of a decoded IDR picture: frame number and
+/// order counts 0.
+pub(crate) fn idr_decode_reference() -> StdVideoDecodeH264ReferenceInfo {
+    // SAFETY: a std-video struct.
+    unsafe { zeroed() }
 }
