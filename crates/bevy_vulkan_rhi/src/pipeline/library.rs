@@ -97,6 +97,12 @@ impl Pipeline {
             .iter()
             .map(|&library| library.clone())
             .collect();
+        traits.stages = desc
+            .libraries
+            .iter()
+            .fold(vk::ShaderStageFlags::empty(), |all, library| {
+                all | library.pipeline.stages()
+            });
         let pipeline = take_one(
             device,
             result,

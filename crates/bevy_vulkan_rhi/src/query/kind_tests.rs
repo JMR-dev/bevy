@@ -145,3 +145,32 @@ fn micromap_queries_need_micromaps() {
         assert_eq!(check_kind(kind, &micromaps), Ok(()));
     }
 }
+
+#[test]
+fn mesh_queries_need_mesh_shader_queries() {
+    let generated = QueryKind::MeshPrimitivesGenerated;
+    assert_eq!(
+        generated.raw(),
+        vk::QueryType::MESH_PRIMITIVES_GENERATED_EXT
+    );
+    assert_eq!(generated.values(), 1);
+    let statistics = QueryFeatures {
+        pipeline_statistics: true,
+        ..QueryFeatures::default()
+    };
+    let mesh = QueryFeatures {
+        mesh_queries: true,
+        ..statistics
+    };
+    assert_eq!(
+        check_kind(generated, &statistics),
+        Err(QueryError::FeatureNotEnabled("meshShaderQueries"))
+    );
+    assert_eq!(check_kind(generated, &mesh), Ok(()));
+    let invocations = vk::QueryPipelineStatisticFlags::TASK_SHADER_INVOCATIONS_EXT
+        | vk::QueryPipelineStatisticFlags::MESH_SHADER_INVOCATIONS_EXT;
+    let counters = QueryKind::PipelineStatistics(STATS | invocations);
+    assert_eq!(counters.values(), 4);
+    assert!(check_kind(counters, &statistics).is_err());
+    assert_eq!(check_kind(counters, &mesh), Ok(()));
+}

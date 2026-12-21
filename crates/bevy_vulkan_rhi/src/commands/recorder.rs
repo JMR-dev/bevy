@@ -49,6 +49,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) dynamic: DynamicTracker,
     /// The stages shader objects are bound to.
     pub(super) shaders: BoundShaders,
+    /// The graphics stages of the bound graphics pipeline.
+    pub(super) pipeline_stages: vk::ShaderStageFlags,
     /// Whether conditional rendering is active, and where it began.
     pub(super) conditional: ActiveScope,
     /// Whether transform feedback is active, and where it began.
@@ -100,6 +102,7 @@ impl<'pool> CommandRecorder<'pool> {
             rendering_count: 0,
             dynamic: DynamicTracker::default(),
             shaders: BoundShaders::default(),
+            pipeline_stages: vk::ShaderStageFlags::empty(),
             conditional: ActiveScope::new("conditional rendering"),
             feedback: ActiveScope::new("transform feedback"),
             _pool: PhantomData,

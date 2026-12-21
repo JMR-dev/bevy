@@ -9,6 +9,7 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
+use super::mesh::has_mesh_stage;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
 use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
@@ -141,8 +142,6 @@ pub(super) fn create_graphics(
     let mut info = vk::GraphicsPipelineCreateInfo::default()
         .flags(flags.legacy)
         .stages(&stage_infos)
-        .vertex_input_state(&fixed.vertex_input)
-        .input_assembly_state(&fixed.input_assembly)
         .viewport_state(&viewport)
         .rasterization_state(&fixed.rasterization)
         .multisample_state(&fixed.multisample)
@@ -168,7 +167,18 @@ pub(super) fn create_graphics(
     if let Some(tessellation) = tessellation.as_ref() {
         info = info.tessellation_state(tessellation);
     }
-    let traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    // Mesh shaders make their own primitives, from no vertex input.
+    if !has_mesh_stage(&stages) {
+        info = info
+            .vertex_input_state(&fixed.vertex_input)
+            .input_assembly_state(&fixed.input_assembly);
+    }
+    let mut traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    traits.stages = stages
+        .iter()
+        .fold(vk::ShaderStageFlags::empty(), |all, stage| {
+            all | stage.stage
+        });
     make_graphics(desc, &info, traits)
 }
 

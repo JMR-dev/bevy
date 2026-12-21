@@ -26,6 +26,8 @@ pub struct Pipeline {
     linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
+    /// Its graphics shader stages; empty for other pipelines.
+    stages: vk::ShaderStageFlags,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -72,6 +74,12 @@ impl Pipeline {
         self.group_count
     }
 
+    /// Its graphics shader stages; empty for compute and ray tracing
+    /// pipelines.
+    pub fn stages(&self) -> vk::ShaderStageFlags {
+        self.stages
+    }
+
     /// The device it belongs to.
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
@@ -94,6 +102,7 @@ pub(super) struct PipelineTraits {
     pub libraries: Vec<Arc<PipelineLibrary>>,
     pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
+    pub stages: vk::ShaderStageFlags,
 }
 
 impl PipelineTraits {
@@ -106,6 +115,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count: 0,
+            stages: vk::ShaderStageFlags::empty(),
         }
     }
 
@@ -122,6 +132,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count,
+            stages: vk::ShaderStageFlags::empty(),
         }
     }
 
@@ -138,6 +149,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count: 0,
+            stages: vk::ShaderStageFlags::empty(),
         }
     }
 }
@@ -240,6 +252,7 @@ pub(super) fn take_one(
         libraries,
         linked,
         group_count,
+        stages,
     } = traits;
     Ok(Arc::new(Pipeline {
         raw,
@@ -249,6 +262,7 @@ pub(super) fn take_one(
         libraries,
         linked,
         group_count,
+        stages,
         layout: layout.clone(),
         device: device.clone(),
     }))

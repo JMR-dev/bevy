@@ -173,6 +173,17 @@ impl CommandRecorder<'_> {
         command_size: u32,
     ) -> Result<(), VulkanError> {
         self.require_rendering()?;
+        self.check_indirect_args(buffer, draws, command_size)
+    }
+
+    /// Checks `buffer` holds `draws` of `command_size` bytes each, within
+    /// the device's draw count rules.
+    pub(super) fn check_indirect_args(
+        &self,
+        buffer: &Buffer,
+        draws: IndirectDraws,
+        command_size: u32,
+    ) -> Result<(), VulkanError> {
         require_usage(
             buffer,
             vk::BufferUsageFlags::INDIRECT_BUFFER,
@@ -195,6 +206,18 @@ impl CommandRecorder<'_> {
         command_size: u32,
     ) -> Result<(), VulkanError> {
         self.require_rendering()?;
+        self.check_counted_args(buffer, draws, (count_buffer, count_offset), command_size)
+    }
+
+    /// Checks `buffer` holds up to `draws` of `command_size` bytes each,
+    /// and the count buffer holds their count at its offset.
+    pub(super) fn check_counted_args(
+        &self,
+        buffer: &Buffer,
+        draws: IndirectDraws,
+        (count_buffer, count_offset): (&Buffer, u64),
+        command_size: u32,
+    ) -> Result<(), VulkanError> {
         self.require_feature("drawIndirectCount")?;
         for used in [buffer, count_buffer] {
             require_usage(

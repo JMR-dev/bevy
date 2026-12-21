@@ -29,6 +29,8 @@ pub enum QueryKind {
     MicromapCompactedSize,
     /// A micromap's serialized size.
     MicromapSerializationSize,
+    /// Primitives mesh shaders emitted.
+    MeshPrimitivesGenerated,
 }
 
 /// The enabled features query kinds depend on.
@@ -46,12 +48,20 @@ pub struct QueryFeatures {
     pub acceleration_structure: bool,
     /// `micromap`, with `VK_EXT_opacity_micromap`.
     pub micromap: bool,
+    /// `meshShaderQueries`, with `VK_EXT_mesh_shader`.
+    pub mesh_queries: bool,
 }
 
-/// The pipeline statistics core Vulkan defines. Mesh shading and vendor
-/// counters come with the slices that wrap them.
+/// The pipeline statistics core Vulkan defines.
 const CORE_STATISTICS: vk::QueryPipelineStatisticFlags =
     vk::QueryPipelineStatisticFlags::from_raw(0x7ff);
+
+/// The task and mesh shader invocation counters, which need
+/// `meshShaderQueries`.
+const MESH_STATISTICS: vk::QueryPipelineStatisticFlags = vk::QueryPipelineStatisticFlags::from_raw(
+    vk::QueryPipelineStatisticFlags::TASK_SHADER_INVOCATIONS_EXT.as_raw()
+        | vk::QueryPipelineStatisticFlags::MESH_SHADER_INVOCATIONS_EXT.as_raw(),
+);
 
 impl QueryKind {
     /// The Vulkan query type.
@@ -74,6 +84,7 @@ impl QueryKind {
             Self::AccelerationStructureSize => T::ACCELERATION_STRUCTURE_SIZE_KHR,
             Self::MicromapCompactedSize => T::MICROMAP_COMPACTED_SIZE_EXT,
             Self::MicromapSerializationSize => T::MICROMAP_SERIALIZATION_SIZE_EXT,
+            Self::MeshPrimitivesGenerated => T::MESH_PRIMITIVES_GENERATED_EXT,
         }
     }
 
@@ -106,6 +117,7 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
         QueryKind::MicromapCompactedSize | QueryKind::MicromapSerializationSize => {
             require(features.micromap, "micromap")
         }
+        QueryKind::MeshPrimitivesGenerated => require(features.mesh_queries, "meshShaderQueries"),
         _ => require(features.acceleration_structure, "accelerationStructure"),
     }
 }
@@ -125,9 +137,14 @@ fn check_statistics(
     if !features.pipeline_statistics {
         return Err(QueryError::FeatureNotEnabled("pipelineStatisticsQuery"));
     }
-    if flags.is_empty() || !CORE_STATISTICS.contains(flags) {
+    let allowed = if features.mesh_queries {
+        CORE_STATISTICS | MESH_STATISTICS
+    } else {
+        CORE_STATISTICS
+    };
+    if flags.is_empty() || !allowed.contains(flags) {
         return Err(QueryError::Invalid(
-            "pipeline statistics name one or more core counters",
+            "pipeline statistics name one or more counters the device has on",
         ));
     }
     Ok(())

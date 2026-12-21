@@ -101,6 +101,8 @@ pub struct ExtensionFns {
     pub(crate) ray_tracing_maintenance1: Option<ash::khr::ray_tracing_maintenance1::Device>,
     /// `VK_EXT_opacity_micromap`, whose commands ash offers only raw.
     pub(crate) opacity_micromap: Option<ash::ext::opacity_micromap::Device>,
+    /// `VK_EXT_mesh_shader`.
+    pub(crate) mesh_shader: Option<ash::ext::mesh_shader::Device>,
 }
 
 impl ExtensionFns {
@@ -223,6 +225,8 @@ impl ExtensionFns {
             ),
             opacity_micromap: is_enabled(ash::ext::opacity_micromap::NAME)
                 .then(|| ash::ext::opacity_micromap::Device::new(&instance.instance, device)),
+            mesh_shader: is_enabled(ash::ext::mesh_shader::NAME)
+                .then(|| ash::ext::mesh_shader::Device::new(&instance.instance, device)),
         }
     }
 }

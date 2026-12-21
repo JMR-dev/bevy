@@ -180,14 +180,21 @@ pub(crate) fn check_draw_stages(
     shown: Stage,
     required: Stage,
 ) -> Result<(), &'static str> {
-    if !bound.contains(required) {
-        return Err("draws need every graphics stage bound, null or not");
-    }
+    check_bound_stages(bound, required)?;
     if !shown.contains(Stage::VERTEX) {
         return Err("draws need a vertex shader");
     }
     if shown.intersects(MESH_STAGES) {
         return Err("vertex draws need task and mesh stages bound null");
+    }
+    Ok(())
+}
+
+/// Checks every `required` stage is `bound`, as any draw with shader
+/// objects needs.
+pub(crate) fn check_bound_stages(bound: Stage, required: Stage) -> Result<(), &'static str> {
+    if !bound.contains(required) {
+        return Err("draws need every graphics stage bound, null or not");
     }
     Ok(())
 }

@@ -20,6 +20,7 @@ impl CommandRecorder<'_> {
         self.shaders.unbind(pipeline.bind_point());
         if pipeline.bind_point() == ash::vk::PipelineBindPoint::GRAPHICS {
             self.dynamic.bind(pipeline.dynamic_states());
+            self.pipeline_stages = pipeline.stages();
         }
         self.retain(pipeline.clone());
     }

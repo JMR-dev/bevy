@@ -19,6 +19,10 @@ pub enum Shader {
     /// Any ray tracing shader: ray generation, hits, misses, intersections
     /// and callables.
     RayTracing,
+    /// A task shader.
+    Task,
+    /// A mesh shader.
+    Mesh,
     /// Any stage; the coarsest and slowest choice.
     Any,
 }
@@ -30,6 +34,8 @@ impl Shader {
             Self::Fragment => vk::PipelineStageFlags2::FRAGMENT_SHADER,
             Self::Compute => vk::PipelineStageFlags2::COMPUTE_SHADER,
             Self::RayTracing => vk::PipelineStageFlags2::RAY_TRACING_SHADER_KHR,
+            Self::Task => vk::PipelineStageFlags2::TASK_SHADER_EXT,
+            Self::Mesh => vk::PipelineStageFlags2::MESH_SHADER_EXT,
             Self::Any => vk::PipelineStageFlags2::ALL_COMMANDS,
         }
     }

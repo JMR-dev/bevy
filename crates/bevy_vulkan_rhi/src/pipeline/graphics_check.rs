@@ -6,6 +6,7 @@ use alloc::collections::BTreeSet;
 use ash::vk;
 
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
+use super::mesh::check_mesh;
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, VertexInput};
@@ -33,6 +34,10 @@ pub struct GraphicsLimits {
     pub max_tessellation_patch_size: u32,
     /// `maxViewports`.
     pub max_viewports: u32,
+    /// Whether `VK_EXT_mesh_shader`'s `meshShader` is enabled.
+    pub mesh_shader: bool,
+    /// Whether `VK_EXT_mesh_shader`'s `taskShader` is enabled.
+    pub task_shader: bool,
     /// The optional features dynamic states need.
     pub dynamic: DynamicFeatures,
     /// What the device allows of discard rectangles, W scaling and
@@ -45,6 +50,7 @@ impl GraphicsLimits {
     pub fn of(device: &DeviceShared) -> Self {
         let limits = device.limits();
         let enabled = device.enabled_features();
+        let mesh_features = enabled.get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>();
         Self {
             features: enabled.core(),
             multiview: enabled
@@ -56,6 +62,8 @@ impl GraphicsLimits {
             max_vertex_input_attribute_offset: limits.max_vertex_input_attribute_offset,
             max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
             max_viewports: limits.max_viewports,
+            mesh_shader: mesh_features.is_some_and(|f| f.mesh_shader == vk::TRUE),
+            task_shader: mesh_features.is_some_and(|f| f.task_shader == vk::TRUE),
             max_tessellation_patch_size: limits.max_tessellation_patch_size,
             dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
             viewport_extras: ViewportExtraLimits::of(device),
@@ -91,6 +99,7 @@ pub fn check_part_state(
         &limits.viewport_extras,
     )?;
     check_tessellation(state, limits, parts)?;
+    check_mesh(state, limits, parts)?;
     check_features(state, limits)
 }
 
@@ -102,12 +111,14 @@ fn check_stages(
         | vk::ShaderStageFlags::TESSELLATION_CONTROL
         | vk::ShaderStageFlags::TESSELLATION_EVALUATION
         | vk::ShaderStageFlags::GEOMETRY
+        | vk::ShaderStageFlags::TASK_EXT
+        | vk::ShaderStageFlags::MESH_EXT
         | vk::ShaderStageFlags::FRAGMENT;
     let mut seen = vk::ShaderStageFlags::empty();
     for stage in state.stages {
         if stage.stage.as_raw().count_ones() != 1 || !allowed.contains(stage.stage) {
             return Err(PipelineError::Invalid(
-                "graphics stages are vertex, tessellation, geometry and fragment",
+                "graphics stages are vertex, tessellation, geometry, task, mesh and fragment",
             ));
         }
         if seen.contains(stage.stage) {
@@ -117,9 +128,10 @@ fn check_stages(
     }
     let pre_rasterization =
         parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::PRE_RASTERIZATION_SHADERS);
-    if pre_rasterization && !seen.contains(vk::ShaderStageFlags::VERTEX) {
+    let geometry = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::MESH_EXT;
+    if pre_rasterization && !seen.intersects(geometry) {
         return Err(PipelineError::Invalid(
-            "a graphics pipeline needs a vertex stage",
+            "a graphics pipeline needs a vertex or mesh stage",
         ));
     }
     Ok(())

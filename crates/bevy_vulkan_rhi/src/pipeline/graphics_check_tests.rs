@@ -40,6 +40,8 @@ pub(super) fn limits() -> GraphicsLimits {
         max_vertex_input_attribute_offset: 2047,
         max_vertex_input_binding_stride: 2048,
         max_viewports: 16,
+        mesh_shader: false,
+        task_shader: false,
         max_tessellation_patch_size: 0,
         dynamic: Default::default(),
         viewport_extras: Default::default(),

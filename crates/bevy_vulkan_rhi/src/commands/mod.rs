@@ -56,6 +56,10 @@ mod labels;
 #[cfg(test)]
 mod labels_tests;
 mod marker_commands;
+mod mesh_draw;
+mod mesh_rules;
+#[cfg(test)]
+mod mesh_rules_tests;
 mod micromap_commands;
 mod micromap_serial_commands;
 mod ownership;

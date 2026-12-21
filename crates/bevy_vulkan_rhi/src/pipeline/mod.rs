@@ -56,6 +56,15 @@ mod library_parts;
 mod library_parts_tests;
 #[cfg(test)]
 mod library_tests;
+mod mesh;
+#[cfg(test)]
+#[expect(
+    unsafe_code,
+    reason = "records mesh draws, queries and readback copies"
+)]
+mod mesh_device_tests;
+#[cfg(test)]
+mod mesh_tests;
 #[cfg(test)]
 mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]

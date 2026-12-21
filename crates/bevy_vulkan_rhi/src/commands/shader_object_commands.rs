@@ -6,12 +6,14 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::ShaderStageFlags as Stage;
 
+use super::mesh_rules::check_vertex_draw_stages;
 use super::{CommandError, CommandRecorder};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::pipeline::PipelineError;
 use crate::shader_object::rules::{
-    check_draw_stages, check_next_stage, draw_states, missing_stage_feature, required_stages,
+    check_bound_stages, check_draw_stages, check_next_stage, draw_states, missing_stage_feature,
+    required_stages,
 };
 use crate::shader_object::{shader_object_fns, ShaderObject};
 
@@ -84,15 +86,35 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Checks the shader objects bound, if any, may draw vertices.
+    /// Checks the shader objects bound, or else the pipeline bound, may
+    /// draw vertices.
     pub(super) fn check_shader_stages(&self) -> Result<(), CommandError> {
         if !self.shaders.graphics_bound() {
-            return Ok(());
+            return check_vertex_draw_stages(self.pipeline_stages);
         }
+        check_draw_stages(
+            self.shaders.bound,
+            self.shaders.shown,
+            self.required_stages(),
+        )
+        .map_err(CommandError::Invalid)
+    }
+
+    /// The stages a draw would run: the shader objects' bound to a shader,
+    /// once every stage the device has is bound, or else the pipeline's.
+    pub(super) fn drawn_stages(&self) -> Result<Stage, CommandError> {
+        if !self.shaders.graphics_bound() {
+            return Ok(self.pipeline_stages);
+        }
+        check_bound_stages(self.shaders.bound, self.required_stages())
+            .map_err(CommandError::Invalid)?;
+        Ok(self.shaders.shown)
+    }
+
+    /// The stages a draw with shader objects needs bound, null or not.
+    fn required_stages(&self) -> Stage {
         let features = self.device_shared().enabled_features();
-        let required = required_stages(|name| features.is_on(name));
-        check_draw_stages(self.shaders.bound, self.shaders.shown, required)
-            .map_err(CommandError::Invalid)
+        required_stages(|name| features.is_on(name))
     }
 }
 

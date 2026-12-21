@@ -146,6 +146,9 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         transform_feedback: on(feedback.transform_feedback),
         acceleration_structure: on(structures.acceleration_structure),
         micromap: features.is_on("micromap"),
+        mesh_queries: features
+            .get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>()
+            .is_some_and(|f| f.mesh_shader_queries == vk::TRUE),
     }
 }
 

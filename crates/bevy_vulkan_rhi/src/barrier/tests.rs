@@ -290,3 +290,20 @@ fn transform_feedback_writes_data_and_counters_in_its_stage() {
         )
     );
 }
+
+#[test]
+fn task_and_mesh_shaders_have_their_own_stages() {
+    let masks = memory_masks(
+        &[Access::ShaderStorageWrite(Shader::Compute)],
+        &[
+            Access::ShaderStorageRead(Shader::Task),
+            Access::ShaderStorageRead(Shader::Mesh),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        masks.dst_stage,
+        vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT
+    );
+}

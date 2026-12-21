@@ -183,13 +183,32 @@ impl TriangleScene {
             "triangle vertex",
             &spirv_words(vertex_spirv).unwrap(),
         )?;
+        let mut front = vec![ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex)];
+        front.extend_from_slice(extra);
+        let with_vertices = |state: &mut GraphicsState<'_>| {
+            state.vertex_input.bindings = &BINDINGS;
+            state.vertex_input.attributes = &ATTRIBUTES;
+            adjust(state);
+        };
+        self.with_front_desc(test, &front, with_vertices, build)
+    }
+
+    /// What `build` makes from a pipeline description with `front` stages
+    /// before the triangle's fragment shader, no vertex input, and
+    /// `adjust` applied to its default state.
+    pub fn with_front_desc<T>(
+        &self,
+        test: &TestDevice,
+        front: &[ShaderStage<'_>],
+        adjust: impl FnOnce(&mut GraphicsState<'_>),
+        build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
+    ) -> Result<T, VulkanError> {
         let fragment = ShaderModule::new(
             &test.device,
             "triangle.frag",
             &spirv_words(FRAGMENT).unwrap(),
         )?;
-        let mut stages = vec![ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex)];
-        stages.extend_from_slice(extra);
+        let mut stages = front.to_vec();
         stages.push(ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &fragment));
         let colors = [ColorTarget::new(RGBA8)];
         let targets = Targets {
@@ -198,8 +217,6 @@ impl TriangleScene {
             ..Targets::default()
         };
         let mut state = GraphicsState::new(&stages, targets);
-        state.vertex_input.bindings = &BINDINGS;
-        state.vertex_input.attributes = &ATTRIBUTES;
         adjust(&mut state);
         build(&GraphicsPipelineDesc::new("triangle", &self.layout, state))
     }

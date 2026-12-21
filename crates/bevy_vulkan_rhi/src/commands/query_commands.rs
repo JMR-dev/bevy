@@ -182,14 +182,18 @@ fn scope_flags(pool: &QueryPool, precise: bool) -> Result<vk::QueryControlFlags,
             }
             Ok(vk::QueryControlFlags::PRECISE)
         }
-        QueryKind::Occlusion | QueryKind::PipelineStatistics(_) if !precise => {
+        QueryKind::Occlusion
+        | QueryKind::PipelineStatistics(_)
+        | QueryKind::MeshPrimitivesGenerated
+            if !precise =>
+        {
             Ok(vk::QueryControlFlags::empty())
         }
-        QueryKind::PipelineStatistics(_) => {
+        QueryKind::PipelineStatistics(_) | QueryKind::MeshPrimitivesGenerated => {
             Err(QueryError::Invalid("only occlusion queries are precise"))
         }
         _ => Err(QueryError::Invalid(
-            "only occlusion and pipeline statistics queries begin here; stream queries begin with begin_stream_query",
+            "only occlusion, pipeline statistics and mesh primitive queries begin here; stream queries begin with begin_stream_query",
         )),
     }
 }
