@@ -7,12 +7,22 @@ mod layout;
 mod layout_desc;
 #[cfg(test)]
 mod layout_tests;
+#[expect(unsafe_code, reason = "creates and destroys pipeline layouts")]
+mod pipeline_layout;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "submits command lists")]
+mod pipeline_layout_tests;
+mod push_constants;
+#[cfg(test)]
+mod push_constants_tests;
 
 pub use self::features::descriptor_features;
 pub use self::layout::{SetLayout, SetLayoutCache};
 pub use self::layout_desc::{
     check, BindingDesc, DescriptorFeatures, PoolSizes, SetLayoutDesc, SetLayoutKey,
 };
+pub use self::pipeline_layout::PipelineLayout;
+pub use self::push_constants::{check_push, check_ranges};
 
 /// Why a descriptor layout, pool or set operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

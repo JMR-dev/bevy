@@ -6,6 +6,7 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod descriptor_commands;
 mod event;
 #[cfg(test)]
 mod event_tests;

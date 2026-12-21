@@ -70,6 +70,17 @@ impl DeviceShared {
         self.physical_device
     }
 
+    /// The device's core limits.
+    pub fn limits(&self) -> vk::PhysicalDeviceLimits {
+        // SAFETY: the physical device belongs to this device's instance.
+        let properties = unsafe {
+            self.instance
+                .instance
+                .get_physical_device_properties(self.physical_device)
+        };
+        properties.limits
+    }
+
     /// The queue serving `role`, if the request asked for that role.
     pub fn queue(&self, role: QueueRole) -> Option<&Queue> {
         let slot = self.enabled.queues.slot(role)?;
