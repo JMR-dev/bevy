@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generates the extension and feature-struct tables in
+"""Generates the extension, feature-struct and command tables in
 crates/bevy_vulkan_rhi/src/capabilities/generated/ from the Vulkan registry
 that ash 0.38 was built from (Vulkan-Headers v1.3.281).
 
 Reads vk.xml (downloaded, or given with --vk-xml) and checks its SHA-256
-before parsing it. Writes one Rust file per vendor (split when long), a
-feature-struct file and mod.rs, each formatted with rustfmt. With --check it
+before parsing it. Writes one Rust file per vendor (split when long), the
+feature structs, the commands (compiled only for tests, which check the crate
+covers them) and mod.rs, each formatted with rustfmt. With --check it
 writes nothing and exits 1 when the checked-in files differ.
 
 The tables name ash's own constants (ash::khr::swapchain::NAME and the
@@ -74,6 +75,12 @@ class FeatureStruct:
     c_name: str
     members: list[str]
     providers: list[str]
+
+
+@dataclass
+class CommandSet:
+    provider: str
+    commands: list[str]
 
 
 def fetch_vk_xml(path: Path | None) -> bytes:
@@ -155,6 +162,38 @@ def read_feature_structs(root: ET.Element) -> list[FeatureStruct]:
             continue
         structs.append(FeatureStruct(name, bool32_members(element), providers[name]))
     return sorted(structs, key=lambda struct: struct.c_name)
+
+
+def ash_command(command: str) -> str:
+    """vkCmdBindVertexBuffers2EXT -> cmd_bind_vertex_buffers2_ext."""
+    name = command.removeprefix("vk")
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    name = re.sub(r"([A-Z])([A-Z][a-z])", r"\1_\2", name)
+    return name.lower()
+
+
+def required_commands(parent: ET.Element) -> list[str]:
+    """The commands a core version or extension requires, once each."""
+    names = [
+        ash_command(command.get("name"))
+        for require in parent.findall("require")
+        if require.get("api") != "vulkansc"
+        for command in require.findall("command")
+    ]
+    return list(dict.fromkeys(names))
+
+
+def read_command_sets(root: ET.Element) -> list[CommandSet]:
+    sets = []
+    for feature in root.iter("feature"):
+        if "vulkan" in feature.get("api").split(","):
+            provider = f"Provider::Core({version_constant(feature.get('name'))})"
+            sets.append(CommandSet(provider, required_commands(feature)))
+    for extension in sorted(root.iter("extension"), key=lambda e: e.get("name")):
+        if is_vulkan(extension):
+            provider = f"Provider::Extension({ash_module(extension.get('name'))}::NAME)"
+            sets.append(CommandSet(provider, required_commands(extension)))
+    return [found for found in sets if found.commands]
 
 
 def core_feature_members(root: ET.Element) -> list[str]:
@@ -301,7 +340,7 @@ def header(source: str) -> str:
 
 
 def used_names(body: str, names: list[str]) -> list[str]:
-    return [name for name in names if re.search(rf"\b{name}(::|\()", body)]
+    return [name for name in names if re.search(rf"\b{name}(::|\(| \{{)", body)]
 
 
 def table_file(source: str, module: str, item: str, entries: list[str]) -> str:
@@ -342,11 +381,32 @@ def feature_file(entries: list[str]) -> str:
     )
 
 
+def command_entry(found: CommandSet) -> str:
+    commands = ", ".join(f'"{command}"' for command in found.commands)
+    return f"CommandSet {{ provider: {found.provider}, commands: &[{commands}] }},"
+
+
+def command_file(entries: list[str]) -> str:
+    return table_file(
+        "vk.xml commands each version and extension requires",
+        "command_set",
+        "CommandSet",
+        entries,
+    )
+
+
 def mod_file(
-    extension_modules: list[str], feature_modules: list[str], core_members: list[str]
+    extension_modules: list[str],
+    feature_modules: list[str],
+    command_modules: list[str],
+    core_members: list[str],
 ) -> str:
-    modules = sorted(extension_modules + feature_modules)
-    declarations = "".join(f"mod {module};\n" for module in modules)
+    modules = sorted(extension_modules + feature_modules + command_modules)
+    declarations = "".join(
+        ("#[cfg(test)]\n" if module in command_modules else "") + f"mod {module};\n"
+        for module in modules
+    )
+    commands = ", ".join(f"{module}::TABLE" for module in command_modules)
     extensions = ", ".join(f"{module}::TABLE" for module in extension_modules)
     features = ", ".join(f"{module}::TABLE" for module in feature_modules)
     members = ", ".join(f'"{member}"' for member in core_members)
@@ -356,12 +416,16 @@ def mod_file(
         + declarations
         + "\nuse core::mem::size_of;\n\n"
         + "use ash::vk;\n\n"
+        + "#[cfg(test)]\nuse crate::capabilities::command_set::CommandSet;\n"
         + "use crate::capabilities::extension_info::ExtensionInfo;\n"
         + "use crate::capabilities::feature_info::FeatureStructInfo;\n\n"
         + "/// Every Vulkan extension ash 0.38 knows, in parts by vendor.\n"
         + f"pub static EXTENSION_TABLES: &[&[ExtensionInfo]] = &[{extensions}];\n\n"
         + "/// Every struct ash 0.38 can chain into `VkPhysicalDeviceFeatures2`, in parts.\n"
         + f"pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[{features}];\n\n"
+        + "/// Every core and extension command ash 0.38 knows, in parts.\n"
+        + "#[cfg(test)]\n"
+        + f"pub(crate) static COMMAND_TABLES: &[&[CommandSet]] = &[{commands}];\n\n"
         + "/// The `VkBool32` members of `VkPhysicalDeviceFeatures`, in order.\n"
         + f"pub const CORE_FEATURE_MEMBERS: &[&str] = &[{members}];\n\n"
         + "const _: () = assert!(\n"
@@ -414,9 +478,22 @@ def generate(root: ET.Element) -> dict[str, str]:
     structs = read_feature_structs(root)
     feature_files = split_table("features", [feature_entry(s) for s in structs], feature_file)
     files.update(feature_files)
-    core_members = core_feature_members(root)
-    files["mod"] = rustfmt(mod_file(extension_modules, sorted(feature_files), core_members))
-    print(f"{len(extensions)} extensions, {len(structs)} feature structs", file=sys.stderr)
+    sets = read_command_sets(root)
+    command_files = split_table("commands", [command_entry(s) for s in sets], command_file)
+    files.update(command_files)
+    files["mod"] = rustfmt(
+        mod_file(
+            extension_modules,
+            sorted(feature_files),
+            sorted(command_files),
+            core_feature_members(root),
+        )
+    )
+    print(
+        f"{len(extensions)} extensions, {len(structs)} feature structs, "
+        f"{len(sets)} command sets",
+        file=sys.stderr,
+    )
     return {f"{name}.rs": text for name, text in files.items()}
 
 

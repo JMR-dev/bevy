@@ -23,6 +23,8 @@ pub mod capabilities;
 pub mod commands;
 #[expect(unsafe_code, reason = "lists cooperative matrix shapes")]
 pub mod cooperative_matrix;
+#[cfg(test)]
+mod coverage;
 #[expect(unsafe_code, reason = "builds and destroys CUDA modules and functions")]
 pub mod cuda;
 pub mod debug_names;

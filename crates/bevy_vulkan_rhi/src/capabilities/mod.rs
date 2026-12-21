@@ -1,5 +1,7 @@
 //! What a Vulkan implementation offers, and what to ask it for.
 
+#[cfg(test)]
+pub(crate) mod command_set;
 pub mod extension_info;
 pub mod feature_info;
 pub mod feature_set;

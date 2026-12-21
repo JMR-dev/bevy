@@ -8,6 +8,16 @@ mod amd;
 mod amdx;
 mod android;
 mod arm;
+#[cfg(test)]
+mod commands_1;
+#[cfg(test)]
+mod commands_2;
+#[cfg(test)]
+mod commands_3;
+#[cfg(test)]
+mod commands_4;
+#[cfg(test)]
+mod commands_5;
 mod ext_1;
 mod ext_2;
 mod ext_3;
@@ -38,6 +48,8 @@ use core::mem::size_of;
 
 use ash::vk;
 
+#[cfg(test)]
+use crate::capabilities::command_set::CommandSet;
 use crate::capabilities::extension_info::ExtensionInfo;
 use crate::capabilities::feature_info::FeatureStructInfo;
 
@@ -76,6 +88,16 @@ pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[
     features_2::TABLE,
     features_3::TABLE,
     features_4::TABLE,
+];
+
+/// Every core and extension command ash 0.38 knows, in parts.
+#[cfg(test)]
+pub(crate) static COMMAND_TABLES: &[&[CommandSet]] = &[
+    commands_1::TABLE,
+    commands_2::TABLE,
+    commands_3::TABLE,
+    commands_4::TABLE,
+    commands_5::TABLE,
 ];
 
 /// The `VkBool32` members of `VkPhysicalDeviceFeatures`, in order.
