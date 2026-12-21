@@ -102,6 +102,22 @@ impl FeatureSet {
         Some(struct_from_bools(bools))
     }
 
+    /// Whether the feature named `member`, such as `wideLines`, is on in
+    /// the core features or any held struct.
+    pub fn is_on(&self, member: &str) -> bool {
+        let on_in = |names: &[&str], bools: &[vk::Bool32]| {
+            names
+                .iter()
+                .zip(bools)
+                .any(|(name, bool)| *name == member && *bool == vk::TRUE)
+        };
+        on_in(CORE_FEATURE_MEMBERS, &self.core)
+            || self
+                .structs
+                .iter()
+                .any(|(s_type, bools)| on_in(info_for(*s_type).members, bools))
+    }
+
     /// The features enabled here that `supported` lacks, in a stable order.
     pub fn missing_from(&self, supported: &FeatureSet) -> Vec<MissingFeature> {
         let mut missing = missing_members(
@@ -311,5 +327,19 @@ mod tests {
         features.enable(|f: vk::PhysicalDeviceVulkan13Features| f.dynamic_rendering(true));
         features.enable(|f: vk::PhysicalDeviceMeshShaderFeaturesEXT| f.mesh_shader(true));
         assert!(features.conflicts().is_empty());
+    }
+
+    #[test]
+    fn names_each_enabled_feature() {
+        let mut features = FeatureSet::default();
+        features.enable_core(|f| f.wide_lines(true));
+        features.enable(|f: vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT| {
+            f.extended_dynamic_state3_polygon_mode(true)
+        });
+        assert!(features.is_on("wideLines"));
+        assert!(features.is_on("extendedDynamicState3PolygonMode"));
+        assert!(!features.is_on("extendedDynamicState3DepthClampEnable"));
+        assert!(!features.is_on("largePoints"));
+        assert!(!features.is_on("notAFeature"));
     }
 }
