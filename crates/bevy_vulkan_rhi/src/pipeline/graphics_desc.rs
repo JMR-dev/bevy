@@ -9,7 +9,7 @@ use ash::vk;
 use super::{PipelineCache, ShaderStage, ViewportExtras};
 use crate::descriptor::PipelineLayout;
 use crate::render_pass::RenderPass;
-use crate::shading_rate::FragmentShadingRate;
+use crate::shading_rate::{EnumShadingRate, FragmentShadingRate, ShadingRateImageState};
 
 /// Vertex buffers and the attributes read from them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -227,6 +227,10 @@ pub struct GraphicsState<'a> {
     /// The fragment shading rate, unless it is dynamic or one fragment
     /// per pixel.
     pub shading_rate: Option<FragmentShadingRate>,
+    /// An NVIDIA enum shading rate, in place of `shading_rate`.
+    pub shading_rate_enum: Option<EnumShadingRate>,
+    /// How the pipeline reads an NVIDIA shading rate image.
+    pub shading_rate_image: Option<ShadingRateImageState<'a>>,
 }
 
 impl<'a> GraphicsState<'a> {
@@ -246,6 +250,8 @@ impl<'a> GraphicsState<'a> {
             viewport_extras: ViewportExtras::default(),
             tessellation: None,
             shading_rate: None,
+            shading_rate_enum: None,
+            shading_rate_image: None,
         }
     }
 }

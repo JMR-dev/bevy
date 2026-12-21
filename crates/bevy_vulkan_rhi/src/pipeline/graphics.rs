@@ -11,6 +11,9 @@ use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
+use super::shading_rate_state::{
+    chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
+};
 use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
@@ -121,9 +124,15 @@ pub(super) fn create_graphics(
     let arrays = Arrays::new(state, parts);
     let fixed = FixedStates::new(state, &arrays);
     let mut extras = ViewportExtraInfos::new(&state.viewport_extras);
-    let viewport = viewport_state(
-        state,
-        (extras.w_scaling.as_mut(), extras.exclusive.as_mut()),
+    let rate_arrays = RateArrays::new(state);
+    let mut rates = RateInfos::new(state, &rate_arrays);
+    let viewport = chain_viewport_rates(
+        viewport_state(
+            state,
+            (extras.w_scaling.as_mut(), extras.exclusive.as_mut()),
+        ),
+        rates.image.as_mut(),
+        rates.coarse.as_mut(),
     );
     let mut rendering = vk::PipelineRenderingCreateInfo::default()
         .view_mask(state.targets.view_mask)
@@ -161,14 +170,7 @@ pub(super) fn create_graphics(
     if let Some(discard) = extras.discard.as_mut() {
         info = info.push_next(discard);
     }
-    let mut shading_rate = state.shading_rate.map(|rate| {
-        vk::PipelineFragmentShadingRateStateCreateInfoKHR::default()
-            .fragment_size(rate.fragment_size)
-            .combiner_ops(rate.combiner_ops)
-    });
-    if let Some(shading_rate) = shading_rate.as_mut() {
-        info = info.push_next(shading_rate);
-    }
+    info = chain_pipeline_rates(info, rates.fragment.as_mut(), rates.enums.as_mut());
     if let Some(library_info) = library_info.as_mut() {
         info = info.push_next(library_info);
     }

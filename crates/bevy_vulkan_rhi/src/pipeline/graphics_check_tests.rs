@@ -43,6 +43,8 @@ pub(super) fn limits() -> GraphicsLimits {
         mesh_shader: false,
         task_shader: false,
         shading_rate: Default::default(),
+        enum_rates: Default::default(),
+        image_rates: Default::default(),
         max_tessellation_patch_size: 0,
         dynamic: Default::default(),
         viewport_extras: Default::default(),

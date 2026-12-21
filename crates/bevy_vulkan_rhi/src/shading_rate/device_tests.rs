@@ -12,7 +12,7 @@ use super::{
     FragmentShadingRate,
 };
 use crate::barrier::{Access, Contents};
-use crate::commands::{CommandError, CommandPool, QueueTimeline};
+use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
@@ -62,13 +62,16 @@ fn rate_pipeline(
     scene: &TriangleScene,
     adjust: impl FnOnce(&mut GraphicsState<'_>),
 ) -> Result<Arc<Pipeline>, VulkanError> {
-    rate_pipeline_with(test, scene, vk::PipelineCreateFlags2KHR::empty(), adjust)
+    let flags = vk::PipelineCreateFlags2KHR::empty();
+    rate_pipeline_with(test, scene, RATE_FRAGMENT, flags, adjust)
 }
 
-/// Like [`rate_pipeline`], made with `flags`.
-fn rate_pipeline_with(
+/// Like [`rate_pipeline`], with `fragment` as the fragment shader and
+/// made with `flags`.
+pub(super) fn rate_pipeline_with(
     test: &TestDevice,
     scene: &TriangleScene,
+    fragment: &[u8],
     flags: vk::PipelineCreateFlags2KHR,
     adjust: impl FnOnce(&mut GraphicsState<'_>),
 ) -> Result<Arc<Pipeline>, VulkanError> {
@@ -79,13 +82,13 @@ fn rate_pipeline_with(
         state.vertex_input.attributes = &ATTRIBUTES;
         adjust(state);
     };
-    scene.with_fragment_desc(test, &front, RATE_FRAGMENT, with_vertices, |desc| {
+    scene.with_fragment_desc(test, &front, fragment, with_vertices, |desc| {
         Pipeline::graphics(&GraphicsPipelineDesc { flags, ..*desc })
     })
 }
 
 /// The red byte at the target's center, where the triangle is.
-fn center_rate(scene: &TriangleScene) -> u8 {
+pub(super) fn center_rate(scene: &TriangleScene) -> u8 {
     pixel(&scene.pixels(), SIZE / 2, SIZE / 2)[0]
 }
 
@@ -137,9 +140,12 @@ fn lists_the_rates_the_device_offers() {
     test.finish();
 }
 
-/// A single-texel-per-tile attachment image covering the target, filled
-/// with the 2 × 2 rate, and its view.
-fn rate_attachment(test: &TestDevice, texel: vk::Extent2D) -> (Arc<Image>, Arc<ImageView>) {
+/// A shading rate image with a texel per `texel` pixels of the target,
+/// and its view.
+pub(super) fn rate_attachment(
+    test: &TestDevice,
+    texel: vk::Extent2D,
+) -> (Arc<Image>, Arc<ImageView>) {
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     let usage = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR
         | vk::ImageUsageFlags::TRANSFER_DST;
@@ -157,6 +163,45 @@ fn rate_attachment(test: &TestDevice, texel: vk::Extent2D) -> (Arc<Image>, Arc<I
     (image, view)
 }
 
+/// Fills the fresh rate `image` with `value`, ready for rendering to
+/// read.
+///
+/// # Safety
+///
+/// No earlier list touched the image.
+pub(super) unsafe fn fill_rates(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>, value: u8) {
+    let range = [full_range(image)];
+    let rate = vk::ClearColorValue {
+        uint32: [u32::from(value), 0, 0, 0],
+    };
+    let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+    // SAFETY: the image is fresh, and the barriers order the clear
+    // between its discard and rendering's reads.
+    unsafe {
+        recorder
+            .image_barrier_on(
+                image,
+                range[0],
+                &[],
+                &[Access::TransferWrite],
+                Contents::Discard,
+            )
+            .unwrap();
+        recorder
+            .clear_color_image(image, layout, rate, &range)
+            .unwrap();
+        recorder
+            .image_barrier_on(
+                image,
+                range[0],
+                &[Access::TransferWrite],
+                &[Access::FragmentShadingRateAttachment],
+                Contents::Keep,
+            )
+            .unwrap();
+    }
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn an_attachment_sets_the_rate_it_covers() {
@@ -167,7 +212,7 @@ fn an_attachment_sets_the_rate_it_covers() {
     let (image, view) = rate_attachment(&test, limits.max);
     let scene = TriangleScene::new(&test);
     let flags = vk::PipelineCreateFlags2KHR::RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT;
-    let pipeline = rate_pipeline_with(&test, &scene, flags, |state| {
+    let pipeline = rate_pipeline_with(&test, &scene, RATE_FRAGMENT, flags, |state| {
         state.shading_rate = Some(FragmentShadingRate {
             combiner_ops: [Op::KEEP, Op::REPLACE],
             ..FragmentShadingRate::default()
@@ -176,38 +221,13 @@ fn an_attachment_sets_the_rate_it_covers() {
     let pipeline = pipeline.unwrap();
     let mut attachment = shading_rate_attachment(&view, limits.max).unwrap();
     let value = attachment_rate(2, 2).unwrap();
-    let rate = vk::ClearColorValue {
-        uint32: [u32::from(value), 0, 0, 0],
-    };
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "shading rate attachment").unwrap();
     let mut recorder = pool.begin().unwrap();
     // SAFETY: the images are fresh, the barriers order the clear before
     // rendering reads the rates, and the views are retained.
     unsafe {
-        let range = [full_range(&image)];
-        recorder
-            .image_barrier_on(
-                &image,
-                range[0],
-                &[],
-                &[Access::TransferWrite],
-                Contents::Discard,
-            )
-            .unwrap();
-        let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-        recorder
-            .clear_color_image(&image, layout, rate, &range)
-            .unwrap();
-        recorder
-            .image_barrier_on(
-                &image,
-                range[0],
-                &[Access::TransferWrite],
-                &[Access::FragmentShadingRateAttachment],
-                Contents::Keep,
-            )
-            .unwrap();
+        fill_rates(&mut recorder, &image, value);
         recorder.retain(view.clone());
         scene.begin_with(&mut recorder, Some(&mut attachment));
         recorder.bind_pipeline(&pipeline);

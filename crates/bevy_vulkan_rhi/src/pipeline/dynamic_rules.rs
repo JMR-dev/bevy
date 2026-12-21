@@ -29,9 +29,10 @@ const SAMPLE_LOCATIONS: &[&CStr] = &[ash::ext::sample_locations::NAME];
 const DISCARD_RECTANGLES: &[&CStr] = &[ash::ext::discard_rectangles::NAME];
 const W_SCALING: &[&CStr] = &[ash::nv::clip_space_w_scaling::NAME];
 const SHADING_RATE: &[&CStr] = &[ash::khr::fragment_shading_rate::NAME];
+const SHADING_RATE_IMAGE: &[&CStr] = &[ash::nv::shading_rate_image::NAME];
 
 /// Every dynamic state the recorder can set, with what it needs.
-const RULES: [(S, Need); 69] = [
+const RULES: [(S, Need); 71] = [
     (S::VIEWPORT, Need::Core),
     (S::SCISSOR, Need::Core),
     (S::FRAGMENT_SHADING_RATE_KHR, Need::Extension(SHADING_RATE)),
@@ -85,6 +86,14 @@ const RULES: [(S, Need); 69] = [
         Need::Extension(DISCARD_RECTANGLES),
     ),
     (S::VIEWPORT_W_SCALING_NV, Need::Extension(W_SCALING)),
+    (
+        S::VIEWPORT_SHADING_RATE_PALETTE_NV,
+        Need::Extension(SHADING_RATE_IMAGE),
+    ),
+    (
+        S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
+        Need::Extension(SHADING_RATE_IMAGE),
+    ),
     (S::EXCLUSIVE_SCISSOR_NV, Need::Feature("exclusiveScissor")),
     (
         S::EXCLUSIVE_SCISSOR_ENABLE_NV,

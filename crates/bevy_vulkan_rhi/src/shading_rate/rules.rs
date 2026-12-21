@@ -115,7 +115,7 @@ pub fn check_fragment_shading_rate(
 
 /// Checks one combiner op is known, and the rate it combines in, and any
 /// combining beyond keeping or replacing, are available.
-fn check_combiner(
+pub(super) fn check_combiner(
     op: Op,
     rate_enabled: bool,
     rate_feature: &'static str,

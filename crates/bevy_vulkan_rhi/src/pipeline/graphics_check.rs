@@ -7,12 +7,16 @@ use ash::vk;
 
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
 use super::mesh::check_mesh;
+use super::shading_rate_state::check_shading_rates;
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
-use crate::shading_rate::{check_fragment_shading_rate, shading_rate_support, ShadingRateSupport};
+use crate::shading_rate::{
+    enum_rate_support, image_rate_support, shading_rate_support, EnumRateSupport, ImageRateSupport,
+    ShadingRateSupport,
+};
 
 /// The features and limits graphics state is checked against.
 #[derive(Clone, Debug)]
@@ -41,6 +45,10 @@ pub struct GraphicsLimits {
     pub task_shader: bool,
     /// The fragment shading rates enabled and supported.
     pub shading_rate: ShadingRateSupport,
+    /// The NVIDIA enum rates enabled and supported.
+    pub enum_rates: EnumRateSupport,
+    /// What the device enables and supports of NVIDIA shading rate images.
+    pub image_rates: ImageRateSupport,
     /// The optional features dynamic states need.
     pub dynamic: DynamicFeatures,
     /// What the device allows of discard rectangles, W scaling and
@@ -68,6 +76,8 @@ impl GraphicsLimits {
             mesh_shader: mesh_features.is_some_and(|f| f.mesh_shader == vk::TRUE),
             task_shader: mesh_features.is_some_and(|f| f.task_shader == vk::TRUE),
             shading_rate: shading_rate_support(device),
+            enum_rates: enum_rate_support(device),
+            image_rates: image_rate_support(device),
             max_tessellation_patch_size: limits.max_tessellation_patch_size,
             dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
             viewport_extras: ViewportExtraLimits::of(device),
@@ -104,9 +114,7 @@ pub fn check_part_state(
     )?;
     check_tessellation(state, limits, parts)?;
     check_mesh(state, limits, parts)?;
-    if let Some(rate) = &state.shading_rate {
-        check_fragment_shading_rate(rate, &limits.shading_rate)?;
-    }
+    check_shading_rates(state, limits)?;
     check_features(state, limits)
 }
 

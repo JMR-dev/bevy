@@ -62,6 +62,7 @@ mod mesh_rules;
 mod mesh_rules_tests;
 mod micromap_commands;
 mod micromap_serial_commands;
+mod nv_shading_rate_commands;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;

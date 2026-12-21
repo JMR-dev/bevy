@@ -105,6 +105,11 @@ pub struct ExtensionFns {
     pub(crate) mesh_shader: Option<ash::ext::mesh_shader::Device>,
     /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
     pub(crate) fragment_shading_rate: Option<ash::khr::fragment_shading_rate::Device>,
+    /// `VK_NV_shading_rate_image`, whose commands ash offers only raw.
+    pub(crate) shading_rate_image: Option<ash::nv::shading_rate_image::Device>,
+    /// `VK_NV_fragment_shading_rate_enums`, whose command ash offers only
+    /// raw.
+    pub(crate) fragment_shading_rate_enums: Option<ash::nv::fragment_shading_rate_enums::Device>,
 }
 
 impl ExtensionFns {
@@ -231,6 +236,12 @@ impl ExtensionFns {
                 .then(|| ash::ext::mesh_shader::Device::new(&instance.instance, device)),
             fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)
                 .then(|| ash::khr::fragment_shading_rate::Device::new(&instance.instance, device)),
+            shading_rate_image: is_enabled(ash::nv::shading_rate_image::NAME)
+                .then(|| ash::nv::shading_rate_image::Device::new(&instance.instance, device)),
+            fragment_shading_rate_enums: is_enabled(ash::nv::fragment_shading_rate_enums::NAME)
+                .then(|| {
+                    ash::nv::fragment_shading_rate_enums::Device::new(&instance.instance, device)
+                }),
         }
     }
 }
