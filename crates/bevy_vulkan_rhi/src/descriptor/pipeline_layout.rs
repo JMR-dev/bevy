@@ -5,9 +5,9 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::check_pipeline_backings;
 use super::push_constants::check_ranges;
 use super::write_check::BufferLimits;
-use super::SetBacking;
 use super::{DescriptorError, SetLayout};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -99,15 +99,6 @@ fn check(
             max: limits.max_bound_descriptor_sets,
         });
     }
-    if set_layouts
-        .iter()
-        .filter(|layout| layout.desc().backing == SetBacking::Push)
-        .count()
-        > 1
-    {
-        return Err(DescriptorError::Invalid(
-            "a pipeline layout can have only one push descriptor set",
-        ));
-    }
-    Ok(())
+    let backings: Vec<_> = set_layouts.iter().map(|l| l.desc().backing).collect();
+    check_pipeline_backings(&backings)
 }

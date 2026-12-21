@@ -21,6 +21,8 @@ pub struct ExtensionFns {
     pub(crate) maintenance6: Option<ash::khr::maintenance6::Device>,
     /// `VK_KHR_push_descriptor`, for descriptors recorded into command lists.
     pub(crate) push_descriptor: Option<ash::khr::push_descriptor::Device>,
+    /// `VK_EXT_descriptor_buffer`, for descriptors written into buffers.
+    pub(crate) descriptor_buffer: Option<ash::ext::descriptor_buffer::Device>,
 }
 
 impl ExtensionFns {
@@ -47,6 +49,8 @@ impl ExtensionFns {
                 .then(|| ash::khr::maintenance6::Device::new(&instance.instance, device)),
             push_descriptor: is_enabled(ash::khr::push_descriptor::NAME)
                 .then(|| ash::khr::push_descriptor::Device::new(&instance.instance, device)),
+            descriptor_buffer: is_enabled(ash::ext::descriptor_buffer::NAME)
+                .then(|| ash::ext::descriptor_buffer::Device::new(&instance.instance, device)),
         }
     }
 }

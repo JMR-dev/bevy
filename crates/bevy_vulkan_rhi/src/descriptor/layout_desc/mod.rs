@@ -6,9 +6,14 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+pub use self::backing::check_pipeline_backings;
+use self::backing::{check_buffer_backed, check_embedded};
 use super::DescriptorError;
 use crate::sampler::Sampler;
 
+mod backing;
+#[cfg(test)]
+mod backing_tests;
 #[cfg(test)]
 mod tests;
 
@@ -66,7 +71,7 @@ impl BindingDesc {
         }
     }
 
-    pub(super) fn immutable_samplers(&self) -> &[vk::Sampler] {
+    pub(crate) fn immutable_samplers(&self) -> &[vk::Sampler] {
         &self.immutable_samplers
     }
 
@@ -90,6 +95,17 @@ pub enum SetBacking {
     Pool,
     /// Sets recorded into command lists with `VK_KHR_push_descriptor`.
     Push,
+    /// Sets written into descriptor buffers with `VK_EXT_descriptor_buffer`.
+    Buffer,
+    /// Immutable samplers embedded in the layout, bound without a buffer.
+    EmbeddedSamplers,
+}
+
+impl SetBacking {
+    /// Whether sets are bound through descriptor buffers.
+    pub fn uses_buffers(self) -> bool {
+        matches!(self, Self::Buffer | Self::EmbeddedSamplers)
+    }
 }
 
 /// A descriptor set layout.
@@ -118,6 +134,10 @@ pub struct DescriptorFeatures {
     pub max_inline_uniform_block_size: u32,
     /// `maxPushDescriptors`, or 0 without `VK_KHR_push_descriptor`.
     pub max_push_descriptors: u32,
+    /// `descriptorBuffer`, with `VK_EXT_descriptor_buffer` enabled.
+    pub descriptor_buffer: bool,
+    /// `maxEmbeddedImmutableSamplers`, or 0 without descriptor buffers.
+    pub max_embedded_samplers: u32,
 }
 
 /// Descriptor counts a pool needs per set of a layout.
@@ -154,10 +174,15 @@ impl SetLayoutDesc {
 
     /// The layout's create flags, implied by its bindings.
     pub fn create_flags(&self) -> vk::DescriptorSetLayoutCreateFlags {
-        let mut flags = vk::DescriptorSetLayoutCreateFlags::empty();
-        if self.backing == SetBacking::Push {
-            flags |= vk::DescriptorSetLayoutCreateFlags::PUSH_DESCRIPTOR_KHR;
-        }
+        use vk::DescriptorSetLayoutCreateFlags as Flags;
+        let mut flags = match self.backing {
+            SetBacking::Pool => Flags::empty(),
+            SetBacking::Push => Flags::PUSH_DESCRIPTOR_KHR,
+            SetBacking::Buffer => Flags::DESCRIPTOR_BUFFER_EXT,
+            SetBacking::EmbeddedSamplers => {
+                Flags::DESCRIPTOR_BUFFER_EXT | Flags::EMBEDDED_IMMUTABLE_SAMPLERS_EXT
+            }
+        };
         if self.updates_after_bind() {
             flags |= vk::DescriptorSetLayoutCreateFlags::UPDATE_AFTER_BIND_POOL;
         }
@@ -249,10 +274,12 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
             ));
         }
     }
-    if desc.backing == SetBacking::Push {
-        check_push(desc, features)?;
+    match desc.backing {
+        SetBacking::Pool => Ok(()),
+        SetBacking::Push => check_push(desc, features),
+        SetBacking::Buffer => check_buffer_backed(desc, features),
+        SetBacking::EmbeddedSamplers => check_embedded(desc, features),
     }
-    Ok(())
 }
 
 fn check_binding(

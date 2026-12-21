@@ -17,6 +17,7 @@ pub fn descriptor_features(device: &DeviceShared) -> DescriptorFeatures {
         .get::<vk::PhysicalDeviceVulkan13Features>()
         .unwrap_or_default();
     let (max_inline_uniform_block_size, max_push_descriptors) = limits(device);
+    let buffer_properties = descriptor_buffer_properties(device);
     DescriptorFeatures {
         partially_bound: v12.descriptor_binding_partially_bound == vk::TRUE,
         variable_count: v12.descriptor_binding_variable_descriptor_count == vk::TRUE,
@@ -25,6 +26,9 @@ pub fn descriptor_features(device: &DeviceShared) -> DescriptorFeatures {
         inline_uniform_block: v13.inline_uniform_block == vk::TRUE,
         max_inline_uniform_block_size,
         max_push_descriptors,
+        descriptor_buffer: buffer_properties.is_some(),
+        max_embedded_samplers: buffer_properties
+            .map_or(0, |properties| properties.max_embedded_immutable_samplers),
     }
 }
 
@@ -101,4 +105,25 @@ fn limits(device: &DeviceShared) -> (u32, u32) {
         0
     };
     (v13.max_inline_uniform_block_size, max_push)
+}
+
+/// `VK_EXT_descriptor_buffer`'s properties, or `None` unless the extension
+/// and its `descriptorBuffer` feature are on.
+pub(crate) fn descriptor_buffer_properties(
+    device: &DeviceShared,
+) -> Option<vk::PhysicalDeviceDescriptorBufferPropertiesEXT<'static>> {
+    device.descriptor_buffer()?;
+    let mut buffer = vk::PhysicalDeviceDescriptorBufferPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut buffer);
+    // SAFETY: the physical device belongs to the device's instance, and the
+    // struct is only chained when its extension is enabled.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_properties2(device.physical_device, &mut properties);
+    }
+    // The chain is gone once `properties` drops, so the copy holds no link.
+    buffer.p_next = core::ptr::null_mut();
+    Some(buffer)
 }

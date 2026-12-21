@@ -1,5 +1,6 @@
 //! Descriptor set layouts, pipeline layouts, pools and sets.
 
+pub mod buffer;
 mod dynamic_offsets;
 #[cfg(test)]
 mod dynamic_offsets_tests;
@@ -49,7 +50,8 @@ pub use self::dynamic_offsets::DynamicSlot;
 pub use self::features::descriptor_features;
 pub use self::layout::{SetLayout, SetLayoutCache};
 pub use self::layout_desc::{
-    check, BindingDesc, DescriptorFeatures, PoolSizes, SetBacking, SetLayoutDesc, SetLayoutKey,
+    check, check_pipeline_backings, BindingDesc, DescriptorFeatures, PoolSizes, SetBacking,
+    SetLayoutDesc, SetLayoutKey,
 };
 pub use self::pipeline_layout::PipelineLayout;
 pub use self::pool::DescriptorAllocator;

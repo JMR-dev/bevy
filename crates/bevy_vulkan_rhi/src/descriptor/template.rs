@@ -44,8 +44,11 @@ impl DescriptorUpdateTemplate {
         name: &str,
         entries: &[vk::DescriptorUpdateTemplateEntry],
     ) -> Result<Arc<Self>, VulkanError> {
-        if layout.desc().backing == SetBacking::Push {
-            return Err(DescriptorError::Invalid("push layouts take push templates").into());
+        if layout.desc().backing != SetBacking::Pool {
+            return Err(DescriptorError::Invalid(
+                "set templates update pool-backed sets; push layouts take push templates",
+            )
+            .into());
         }
         let info = vk::DescriptorUpdateTemplateCreateInfo::default()
             .template_type(vk::DescriptorUpdateTemplateType::DESCRIPTOR_SET)

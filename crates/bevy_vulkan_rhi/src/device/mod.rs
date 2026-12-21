@@ -100,6 +100,19 @@ impl DeviceShared {
         self.extension_fns.maintenance6.as_ref().filter(|_| feature)
     }
 
+    /// `VK_EXT_descriptor_buffer`'s functions, when it and its
+    /// `descriptorBuffer` feature are on.
+    pub(crate) fn descriptor_buffer(&self) -> Option<&ash::ext::descriptor_buffer::Device> {
+        let feature = self
+            .enabled_features()
+            .get::<vk::PhysicalDeviceDescriptorBufferFeaturesEXT>()
+            .is_some_and(|f| f.descriptor_buffer == vk::TRUE);
+        self.extension_fns
+            .descriptor_buffer
+            .as_ref()
+            .filter(|_| feature)
+    }
+
     /// The queue serving `role`, if the request asked for that role.
     pub fn queue(&self, role: QueueRole) -> Option<&Queue> {
         let slot = self.enabled.queues.slot(role)?;

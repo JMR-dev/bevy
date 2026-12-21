@@ -203,9 +203,9 @@ impl DescriptorAllocator {
 }
 
 fn check_request(layout: &SetLayout, count: Option<u32>) -> Result<(), DescriptorError> {
-    if layout.desc().backing == SetBacking::Push {
+    if layout.desc().backing != SetBacking::Pool {
         return Err(DescriptorError::Invalid(
-            "push descriptor sets are pushed, not allocated",
+            "only pool-backed layouts allocate sets; others are pushed or written into buffers",
         ));
     }
     match (layout.desc().variable_binding().is_some(), count) {

@@ -22,6 +22,7 @@ fn bindless_features() -> DescriptorFeatures {
         inline_uniform_block: true,
         max_inline_uniform_block_size: 256,
         max_push_descriptors: 32,
+        ..DescriptorFeatures::default()
     }
 }
 
