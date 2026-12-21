@@ -35,7 +35,7 @@ impl CommandRecorder<'_> {
             "CONDITIONAL_RENDERING_EXT",
         )?;
         check_args(offset, 4, buffer.size())?;
-        let scope = self.rendering.map(|_| self.rendering_count);
+        let scope = self.rendering_scope();
         self.conditional.begin(scope)?;
         let flags = if inverted {
             vk::ConditionalRenderingFlagsEXT::INVERTED
@@ -57,7 +57,7 @@ impl CommandRecorder<'_> {
     /// Ends conditional rendering, in the rendering scope it began in.
     pub fn end_conditional_rendering(&mut self) -> Result<(), VulkanError> {
         let end = self.conditional_fns()?.cmd_end_conditional_rendering_ext;
-        let scope = self.rendering.map(|_| self.rendering_count);
+        let scope = self.rendering_scope();
         self.conditional.end(scope)?;
         // SAFETY: conditional rendering is active and began in this scope.
         unsafe { end(self.raw()) };
@@ -71,50 +71,5 @@ impl CommandRecorder<'_> {
             .as_ref()
             .map(ash::ext::conditional_rendering::Device::fp)
             .ok_or(CommandError::NeedsExtension("VK_EXT_conditional_rendering"))
-    }
-}
-
-/// Whether conditional rendering is active in a list, and where it began.
-#[derive(Debug, Default)]
-pub(crate) struct ConditionalScope {
-    /// The rendering scope it began in, while active: the rendering
-    /// instance, or `None` outside rendering.
-    active: Option<Option<u32>>,
-}
-
-impl ConditionalScope {
-    /// Conditional rendering begins in `rendering`; it doesn't nest.
-    pub(crate) fn begin(&mut self, rendering: Option<u32>) -> Result<(), CommandError> {
-        if self.active.is_some() {
-            return Err(CommandError::Invalid(
-                "conditional rendering is already active",
-            ));
-        }
-        self.active = Some(rendering);
-        Ok(())
-    }
-
-    /// Conditional rendering ends in `rendering`, the scope it began in.
-    pub(crate) fn end(&mut self, rendering: Option<u32>) -> Result<(), CommandError> {
-        match self.active {
-            None => Err(CommandError::Invalid("conditional rendering isn't active")),
-            Some(began) if began != rendering => Err(CommandError::Invalid(
-                "conditional rendering ends in the rendering scope it began in",
-            )),
-            Some(_) => {
-                self.active = None;
-                Ok(())
-            }
-        }
-    }
-
-    /// Checks a list may end: conditional rendering isn't active.
-    pub(crate) fn check_finished(&self) -> Result<(), CommandError> {
-        match self.active {
-            Some(_) => Err(CommandError::Invalid(
-                "conditional rendering is still active",
-            )),
-            None => Ok(()),
-        }
     }
 }

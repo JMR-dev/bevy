@@ -6,6 +6,9 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod active_scope;
+#[cfg(test)]
+mod active_scope_tests;
 mod conditional;
 mod descriptor_buffer_commands;
 mod descriptor_commands;
@@ -31,6 +34,9 @@ mod dynamic_vendor_tests;
 mod event;
 #[cfg(test)]
 mod event_tests;
+mod feedback_rules;
+#[cfg(test)]
+mod feedback_rules_tests;
 #[cfg(test)]
 pub(crate) mod gate;
 mod image_commands;
@@ -62,6 +68,7 @@ mod shader_object_commands;
 #[cfg(test)]
 mod tests;
 mod timeline;
+mod transform_feedback;
 mod viewport;
 #[cfg(test)]
 mod viewport_tests;
@@ -78,6 +85,7 @@ pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::secondary::SecondaryUsage;
 pub use self::timeline::{QueueTimeline, Submission};
+pub use self::transform_feedback::{FeedbackBuffer, FeedbackCounter};
 pub(crate) use self::viewport::rect_fits;
 use ash::vk;
 
@@ -150,6 +158,19 @@ pub enum CommandError {
     /// The call breaks a Vulkan rule.
     #[error("{0}")]
     Invalid(&'static str),
+    /// Work that doesn't nest, such as transform feedback, is already
+    /// active.
+    #[error("{0} is already active")]
+    AlreadyActive(&'static str),
+    /// Work being ended isn't active.
+    #[error("{0} isn't active")]
+    NotActive(&'static str),
+    /// Work is ending outside the rendering scope it began in.
+    #[error("{0} ends in the rendering scope it began in")]
+    WrongScope(&'static str),
+    /// A list is ending with work still active.
+    #[error("{0} is still active")]
+    StillActive(&'static str),
     /// The call needs a device feature that isn't enabled.
     #[error("this needs {0} enabled")]
     FeatureNotEnabled(&'static str),

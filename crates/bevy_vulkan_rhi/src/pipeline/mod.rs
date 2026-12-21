@@ -64,6 +64,9 @@ mod stage;
 #[cfg(test)]
 mod stage_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records transform feedback captures and draws")]
+mod transform_feedback_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records rendering and readback copies")]
 pub(crate) mod triangle_scene;
 mod viewport_extras;

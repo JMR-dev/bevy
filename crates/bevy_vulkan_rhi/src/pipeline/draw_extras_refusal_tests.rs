@@ -54,7 +54,7 @@ fn refuses_misplaced_arguments_and_scopes() {
         recorder.set_scissors(0, &[area()]).unwrap();
         assert!(matches!(
             refused(recorder.end_conditional_rendering()),
-            CommandError::Invalid(_)
+            CommandError::WrongScope("conditional rendering")
         ));
         assert!(matches!(
             refused(recorder.draw_indirect(&scene.vertices, one)),
@@ -90,7 +90,7 @@ fn refuses_misplaced_arguments_and_scopes() {
     unsafe { recorder.begin_conditional_rendering(&predicate, 0, true) }.unwrap();
     assert!(matches!(
         recorder.finish(),
-        Err(VulkanError::Command(CommandError::Invalid(_)))
+        Err(VulkanError::Command(CommandError::StillActive(_)))
     ));
     test.finish();
 }
@@ -134,6 +134,14 @@ fn refuses_draw_extras_the_device_lacks() {
             (
                 recorder.begin_conditional_rendering(&args, 0, false),
                 "conditionalRendering",
+            ),
+            (
+                recorder.draw_indirect_byte_count((1, 0), (&args, 0), 0, 24),
+                "transformFeedback",
+            ),
+            (
+                recorder.begin_transform_feedback(0, &[]),
+                "transformFeedback",
             ),
         ];
         for (result, feature) in cases {

@@ -70,11 +70,7 @@ impl TriangleScene {
     /// Uploads the triangle and makes a fresh target.
     pub fn new(test: &TestDevice) -> Self {
         let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
-        let vertex_bytes: Vec<u8> = VERTICES
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_ne_bytes())
-            .collect();
+        let vertex_bytes = vertex_bytes();
         let vertices = buffer(
             &allocator,
             "vertices",
@@ -133,8 +129,23 @@ impl TriangleScene {
         adjust: impl FnOnce(&mut GraphicsState<'_>),
         build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
     ) -> Result<T, VulkanError> {
-        let vertex =
-            ShaderModule::new(&test.device, "triangle.vert", &spirv_words(VERTEX).unwrap())?;
+        self.with_vertex_desc(test, VERTEX, adjust, build)
+    }
+
+    /// Like [`Self::with_desc`], with `vertex_spirv` in place of the
+    /// triangle's vertex shader; it reads the same inputs.
+    pub fn with_vertex_desc<T>(
+        &self,
+        test: &TestDevice,
+        vertex_spirv: &[u8],
+        adjust: impl FnOnce(&mut GraphicsState<'_>),
+        build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
+    ) -> Result<T, VulkanError> {
+        let vertex = ShaderModule::new(
+            &test.device,
+            "triangle vertex",
+            &spirv_words(vertex_spirv).unwrap(),
+        )?;
         let fragment = ShaderModule::new(
             &test.device,
             "triangle.frag",
@@ -283,6 +294,15 @@ impl TriangleScene {
         self.readback.map().unwrap().read(0, &mut output).unwrap();
         output
     }
+}
+
+/// The triangle's vertex buffer contents.
+pub(crate) fn vertex_bytes() -> Vec<u8> {
+    VERTICES
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_ne_bytes())
+        .collect()
 }
 
 /// The RGBA bytes of the pixel at (`x`, `y`) in `pixels`.

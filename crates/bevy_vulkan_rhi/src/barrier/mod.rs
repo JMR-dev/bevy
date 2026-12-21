@@ -39,6 +39,13 @@ pub enum Access {
     /// Read as a conditional rendering predicate; needs
     /// `conditionalRendering`.
     ConditionalRenderingRead,
+    /// Written by transform feedback; needs `transformFeedback`.
+    TransformFeedbackWrite,
+    /// A transform feedback counter written when capture ends.
+    TransformFeedbackCounterWrite,
+    /// A transform feedback counter read to resume capture, or by a
+    /// byte-count draw.
+    TransformFeedbackCounterRead,
     /// Read as an index buffer.
     IndexBuffer,
     /// Read as a vertex buffer.
@@ -103,6 +110,24 @@ impl Access {
             Self::ConditionalRenderingRead => (
                 S::CONDITIONAL_RENDERING_EXT,
                 A::CONDITIONAL_RENDERING_READ_EXT,
+                L::GENERAL,
+                false,
+            ),
+            Self::TransformFeedbackWrite => (
+                S::TRANSFORM_FEEDBACK_EXT,
+                A::TRANSFORM_FEEDBACK_WRITE_EXT,
+                L::GENERAL,
+                true,
+            ),
+            Self::TransformFeedbackCounterWrite => (
+                S::TRANSFORM_FEEDBACK_EXT,
+                A::TRANSFORM_FEEDBACK_COUNTER_WRITE_EXT,
+                L::GENERAL,
+                true,
+            ),
+            Self::TransformFeedbackCounterRead => (
+                S::TRANSFORM_FEEDBACK_EXT | S::DRAW_INDIRECT,
+                A::TRANSFORM_FEEDBACK_COUNTER_READ_EXT,
                 L::GENERAL,
                 false,
             ),

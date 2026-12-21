@@ -1,0 +1,281 @@
+//! Device tests for transform feedback: capturing a draw's vertices,
+//! counting them, drawing the capture again, and the refusals.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::triangle_scene::{
+    area, pixel, submit_and_wait, vertex_bytes, viewport, TriangleScene, INSIDE, SIZE,
+};
+use super::Pipeline;
+use crate::barrier::Access;
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandError, CommandPool, CommandRecorder, FeedbackBuffer, QueueTimeline};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::query::{QueryKind, QueryPool};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{support_for, test_device_with, TestDevice};
+
+const CAPTURE: &[u8] = include_bytes!("../test_shaders/capture.vert.spv");
+/// The triangle's vertex stride, which the capture keeps.
+const STRIDE: u32 = 24;
+
+/// A device with transform feedback.
+fn feedback_device(test_name: &'static str) -> Option<TestDevice> {
+    let extensions = [ash::ext::transform_feedback::NAME];
+    support_for(test_name, &extensions, &["transformFeedback"])?;
+    let mut request = DeviceRequest::default();
+    request.extensions.extend(extensions);
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceTransformFeedbackFeaturesEXT| f.transform_feedback(true));
+    test_device_with(test_name, &request)
+}
+
+/// A host-readable buffer of `size` bytes.
+fn readable(test: &TestDevice, name: &str, size: u64, usage: vk::BufferUsageFlags) -> Arc<Buffer> {
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let desc = BufferDesc {
+        name,
+        size,
+        usage,
+        memory: MemoryUsage::Readback,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(&allocator, &desc).unwrap()
+}
+
+/// Where the capture goes, how many bytes it took, and the stream query
+/// counting its primitives.
+struct Capture {
+    vertices: Arc<Buffer>,
+    counter: Arc<Buffer>,
+    queries: Arc<QueryPool>,
+}
+
+impl Capture {
+    fn new(test: &TestDevice) -> Self {
+        let vertices = readable(
+            test,
+            "captured",
+            u64::from(STRIDE * 3),
+            vk::BufferUsageFlags::TRANSFORM_FEEDBACK_BUFFER_EXT
+                | vk::BufferUsageFlags::VERTEX_BUFFER,
+        );
+        let counter = readable(
+            test,
+            "counter",
+            4,
+            vk::BufferUsageFlags::TRANSFORM_FEEDBACK_COUNTER_BUFFER_EXT
+                | vk::BufferUsageFlags::INDIRECT_BUFFER,
+        );
+        let queries = QueryPool::new(
+            &test.device,
+            "stream",
+            QueryKind::TransformFeedbackStream,
+            1,
+        )
+        .unwrap();
+        Self {
+            vertices,
+            counter,
+            queries,
+        }
+    }
+
+    /// Draws the triangle into `scene`'s fresh target with `pipeline`,
+    /// capturing its vertices and counting them on stream 0.
+    ///
+    /// # Safety
+    ///
+    /// `scene`'s target is fresh, and nothing else uses the capture's
+    /// buffers and query until the list finishes.
+    unsafe fn record(
+        &self,
+        recorder: &mut CommandRecorder<'_>,
+        scene: &TriangleScene,
+        pipeline: &Arc<Pipeline>,
+    ) {
+        let whole = FeedbackBuffer {
+            buffer: &self.vertices,
+            offset: 0,
+            size: None,
+        };
+        // SAFETY: the query and buffers are fresh, and the caller vouches
+        // nothing else uses them.
+        unsafe {
+            recorder.reset_queries(&self.queries, 0, 1).unwrap();
+            scene.begin(recorder);
+            bind_triangle(recorder, pipeline, &scene.vertices);
+            recorder
+                .bind_transform_feedback_buffers(0, &[whole])
+                .unwrap();
+            recorder.begin_stream_query(&self.queries, 0, 0).unwrap();
+            recorder.begin_transform_feedback(0, &[None]).unwrap();
+            recorder.draw(3, 1, 0, 0).unwrap();
+            let counter = Some((&self.counter, 0));
+            recorder.end_transform_feedback(0, &[counter]).unwrap();
+            recorder.end_stream_query(&self.queries, 0, 0).unwrap();
+            scene.end_and_copy(recorder);
+        }
+    }
+
+    /// Orders the capture before its reuse as vertices and a draw count,
+    /// and before host reads.
+    fn barrier(&self, recorder: &mut CommandRecorder<'_>) {
+        recorder
+            .buffer_barrier(
+                &self.vertices,
+                &[Access::TransformFeedbackWrite],
+                &[Access::VertexBuffer, Access::HostRead],
+            )
+            .unwrap();
+        recorder
+            .buffer_barrier(
+                &self.counter,
+                &[Access::TransformFeedbackCounterWrite],
+                &[Access::TransformFeedbackCounterRead, Access::HostRead],
+            )
+            .unwrap();
+    }
+}
+
+/// Binds `pipeline` with `vertices` and the whole target's viewport.
+///
+/// # Safety
+///
+/// Rendering is active.
+unsafe fn bind_triangle(
+    recorder: &mut CommandRecorder<'_>,
+    pipeline: &Arc<Pipeline>,
+    vertices: &Arc<Buffer>,
+) {
+    recorder.bind_pipeline(pipeline);
+    recorder.set_viewports(0, &[viewport()]).unwrap();
+    recorder.set_scissors(0, &[area()]).unwrap();
+    recorder.bind_vertex_buffers(0, &[(vertices, 0)]).unwrap();
+}
+
+fn read_bytes(buffer: &Buffer) -> Vec<u8> {
+    let mut bytes = vec![0_u8; buffer.size() as usize];
+    buffer.map().unwrap().read(0, &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn captures_vertices_and_draws_them_again() {
+    let Some(test) = feedback_device("captures_vertices_and_draws_them_again") else {
+        return;
+    };
+    let captured = TriangleScene::new(&test);
+    let redrawn = TriangleScene::new(&test);
+    let capture_pipeline = captured
+        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .unwrap();
+    let pipeline = redrawn.pipeline(&test, |_| {}).unwrap();
+    let capture = Capture::new(&test);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "transform feedback").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: both targets and the capture are fresh, and the barrier
+    // orders the capture before the second draw reads it.
+    unsafe {
+        capture.record(&mut recorder, &captured, &capture_pipeline);
+        capture.barrier(&mut recorder);
+        redrawn.begin(&mut recorder);
+        bind_triangle(&mut recorder, &pipeline, &capture.vertices);
+        recorder
+            .draw_indirect_byte_count((1, 0), (&capture.counter, 0), 0, STRIDE)
+            .unwrap();
+        redrawn.end_and_copy(&mut recorder);
+    }
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+
+    assert_eq!(read_bytes(&capture.vertices), vertex_bytes());
+    assert_eq!(read_bytes(&capture.counter), (STRIDE * 3).to_ne_bytes());
+    // One triangle written, and one needed.
+    let results = capture.queries.results(0, 1).unwrap();
+    assert_eq!(results, vec![Some(vec![1, 1])]);
+    for scene in [&captured, &redrawn] {
+        assert_eq!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);
+    }
+    test.finish();
+}
+
+fn refused(result: Result<(), VulkanError>) -> CommandError {
+    match result {
+        Err(VulkanError::Command(error)) => error,
+        other => panic!("expected a command refusal, got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_misplaced_transform_feedback() {
+    let Some(test) = feedback_device("refuses_misplaced_transform_feedback") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let pipeline = scene
+        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .unwrap();
+    let capture = Capture::new(&test);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "feedback refusals").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let unusable = FeedbackBuffer {
+        buffer: &capture.counter,
+        offset: 0,
+        size: None,
+    };
+    let past_slots = FeedbackBuffer {
+        buffer: &capture.vertices,
+        offset: 0,
+        size: None,
+    };
+    // SAFETY: every refused call records nothing; the target is fresh, no
+    // draw follows the one capture begun, and the list is never ended.
+    unsafe {
+        assert!(matches!(
+            refused(recorder.bind_transform_feedback_buffers(0, &[unusable])),
+            CommandError::MissingUsage(_)
+        ));
+        assert!(matches!(
+            refused(recorder.bind_transform_feedback_buffers(4, &[past_slots])),
+            CommandError::OverLimit { .. }
+        ));
+        assert!(matches!(
+            refused(recorder.begin_transform_feedback(0, &[])),
+            CommandError::OutsideRendering(_)
+        ));
+        scene.begin(&mut recorder);
+        bind_triangle(&mut recorder, &pipeline, &scene.vertices);
+        assert!(matches!(
+            refused(recorder.draw_indirect_byte_count((1, 0), (&capture.counter, 0), 0, 0)),
+            CommandError::Invalid(_)
+        ));
+        recorder.begin_transform_feedback(0, &[]).unwrap();
+        assert!(matches!(
+            refused(recorder.begin_transform_feedback(0, &[])),
+            CommandError::AlreadyActive("transform feedback")
+        ));
+        assert!(matches!(
+            refused(recorder.bind_transform_feedback_buffers(0, &[past_slots])),
+            CommandError::AlreadyActive("transform feedback")
+        ));
+        assert!(matches!(
+            recorder.begin_stream_query(&capture.queries, 0, 4),
+            Err(VulkanError::Command(CommandError::OverLimit { .. }))
+        ));
+    }
+    assert!(matches!(
+        recorder.finish(),
+        Err(VulkanError::Command(CommandError::StillActive(_)))
+    ));
+    test.finish();
+}

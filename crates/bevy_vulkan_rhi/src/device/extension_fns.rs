@@ -69,6 +69,8 @@ pub struct ExtensionFns {
     pub(crate) multi_draw: Option<ash::ext::multi_draw::Device>,
     /// `VK_EXT_conditional_rendering`; ash 0.38 has only its raw functions.
     pub(crate) conditional_rendering: Option<ash::ext::conditional_rendering::Device>,
+    /// `VK_EXT_transform_feedback`; ash 0.38 has only its raw functions.
+    pub(crate) transform_feedback: Option<ash::ext::transform_feedback::Device>,
 }
 
 impl ExtensionFns {
@@ -156,6 +158,8 @@ impl ExtensionFns {
                 .then(|| ash::ext::multi_draw::Device::new(&instance.instance, device)),
             conditional_rendering: is_enabled(ash::ext::conditional_rendering::NAME)
                 .then(|| ash::ext::conditional_rendering::Device::new(&instance.instance, device)),
+            transform_feedback: is_enabled(ash::ext::transform_feedback::NAME)
+                .then(|| ash::ext::transform_feedback::Device::new(&instance.instance, device)),
         }
     }
 }

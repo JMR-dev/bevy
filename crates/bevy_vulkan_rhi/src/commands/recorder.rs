@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use ash::vk;
 
-use super::conditional::ConditionalScope;
+use super::active_scope::ActiveScope;
 use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
@@ -47,7 +47,9 @@ pub struct CommandRecorder<'pool> {
     /// The stages shader objects are bound to.
     pub(super) shaders: BoundShaders,
     /// Whether conditional rendering is active, and where it began.
-    pub(super) conditional: ConditionalScope,
+    pub(super) conditional: ActiveScope,
+    /// Whether transform feedback is active, and where it began.
+    pub(super) feedback: ActiveScope,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -94,7 +96,8 @@ impl<'pool> CommandRecorder<'pool> {
             rendering_count: 0,
             dynamic: DynamicTracker::default(),
             shaders: BoundShaders::default(),
-            conditional: ConditionalScope::default(),
+            conditional: ActiveScope::new("conditional rendering"),
+            feedback: ActiveScope::new("transform feedback"),
             _pool: PhantomData,
         }
     }
@@ -118,6 +121,7 @@ impl<'pool> CommandRecorder<'pool> {
         }
         self.queries.check_finished()?;
         self.conditional.check_finished()?;
+        self.feedback.check_finished()?;
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);
@@ -311,7 +315,8 @@ impl<'pool> CommandRecorder<'pool> {
     /// Ends dynamic rendering.
     ///
     /// # Safety
-    /// Rendering must have begun in this list.
+    /// Rendering must have begun in this list, and transform feedback
+    /// begun inside it must have ended.
     pub unsafe fn end_rendering(&mut self) {
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };

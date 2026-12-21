@@ -168,7 +168,7 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    fn rendering_scope(&self) -> Option<u32> {
+    pub(super) fn rendering_scope(&self) -> Option<u32> {
         self.rendering.map(|_| self.rendering_count)
     }
 }
@@ -189,7 +189,7 @@ fn scope_flags(pool: &QueryPool, precise: bool) -> Result<vk::QueryControlFlags,
             Err(QueryError::Invalid("only occlusion queries are precise"))
         }
         _ => Err(QueryError::Invalid(
-            "only occlusion and pipeline statistics queries begin and end",
+            "only occlusion and pipeline statistics queries begin here; stream queries begin with begin_stream_query",
         )),
     }
 }

@@ -1,7 +1,5 @@
-//! Unit tests for indirect argument layout and the conditional rendering
-//! scope.
+//! Unit tests for indirect argument layout.
 
-use super::conditional::ConditionalScope;
 use super::indirect_rules::{
     check_args, check_counted, check_draws, IndirectDraws, IndirectRules, DRAW, DRAW_INDEXED,
 };
@@ -90,25 +88,4 @@ fn counted_draws_fit_their_most_draws_with_any_count() {
         check_counted(draws(0, 1, 8), DRAW, 64),
         Err(CommandError::Invalid(_))
     ));
-}
-
-#[test]
-fn conditional_rendering_ends_in_the_scope_it_began() {
-    let mut scope = ConditionalScope::default();
-    assert!(scope.check_finished().is_ok());
-    assert!(matches!(scope.end(None), Err(CommandError::Invalid(_))));
-    scope.begin(None).unwrap();
-    assert!(matches!(scope.begin(None), Err(CommandError::Invalid(_))));
-    assert!(matches!(
-        scope.check_finished(),
-        Err(CommandError::Invalid(_))
-    ));
-    assert!(matches!(scope.end(Some(1)), Err(CommandError::Invalid(_))));
-    scope.end(None).unwrap();
-
-    scope.begin(Some(2)).unwrap();
-    assert!(matches!(scope.end(Some(3)), Err(CommandError::Invalid(_))));
-    assert!(matches!(scope.end(None), Err(CommandError::Invalid(_))));
-    scope.end(Some(2)).unwrap();
-    assert!(scope.check_finished().is_ok());
 }

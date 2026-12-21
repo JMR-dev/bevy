@@ -256,3 +256,37 @@ fn conditional_rendering_reads_its_predicate_in_its_own_stage() {
     );
     assert!(!Access::ConditionalRenderingRead.info().writes);
 }
+
+#[test]
+fn transform_feedback_writes_data_and_counters_in_its_stage() {
+    use vk::AccessFlags2 as A;
+    use vk::PipelineStageFlags2 as S;
+    let data = Access::TransformFeedbackWrite.info();
+    assert_eq!(
+        (data.stage, data.access, data.writes),
+        (
+            S::TRANSFORM_FEEDBACK_EXT,
+            A::TRANSFORM_FEEDBACK_WRITE_EXT,
+            true
+        )
+    );
+    let counter = Access::TransformFeedbackCounterWrite.info();
+    assert_eq!(
+        (counter.stage, counter.access, counter.writes),
+        (
+            S::TRANSFORM_FEEDBACK_EXT,
+            A::TRANSFORM_FEEDBACK_COUNTER_WRITE_EXT,
+            true
+        )
+    );
+    // Counters are read to resume capture and by byte-count draws.
+    let read = Access::TransformFeedbackCounterRead.info();
+    assert_eq!(
+        (read.stage, read.access, read.writes),
+        (
+            S::TRANSFORM_FEEDBACK_EXT | S::DRAW_INDIRECT,
+            A::TRANSFORM_FEEDBACK_COUNTER_READ_EXT,
+            false
+        )
+    );
+}
