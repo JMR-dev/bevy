@@ -118,6 +118,12 @@ pub enum Access {
     MicromapSerialWrite,
     /// Rendering reading a fragment shading rate attachment.
     FragmentShadingRateAttachment,
+    /// Preprocessing generated commands reading their input streams,
+    /// sequence count and sequence indices.
+    CommandPreprocessRead,
+    /// Preprocessing generated commands writing the preprocess buffer,
+    /// which execution reads as [`Access::IndirectBuffer`].
+    CommandPreprocessWrite,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -311,6 +317,18 @@ impl Access {
                 L::FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR,
                 false,
             ),
+            Self::CommandPreprocessRead => (
+                S::COMMAND_PREPROCESS_NV,
+                A::COMMAND_PREPROCESS_READ_NV,
+                L::GENERAL,
+                false,
+            ),
+            Self::CommandPreprocessWrite => (
+                S::COMMAND_PREPROCESS_NV,
+                A::COMMAND_PREPROCESS_WRITE_NV,
+                L::GENERAL,
+                true,
+            ),
         };
         AccessInfo {
             stage,
@@ -483,6 +501,8 @@ fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
 
 #[cfg(test)]
 mod accel_tests;
+#[cfg(test)]
+mod generated_tests;
 #[cfg(test)]
 mod micromap_tests;
 #[cfg(test)]

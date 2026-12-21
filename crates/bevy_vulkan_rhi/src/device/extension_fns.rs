@@ -109,6 +109,8 @@ pub struct ExtensionFns {
     pub(crate) cuda_kernel_launch: Option<ash::nv::cuda_kernel_launch::Device>,
     /// `VK_NVX_binary_import`, whose calls ash offers only raw.
     pub(crate) binary_import: Option<ash::nvx::binary_import::Device>,
+    /// `VK_NV_device_generated_commands`, whose calls ash offers only raw.
+    pub(crate) device_generated_commands: Option<ash::nv::device_generated_commands::Device>,
     /// `VK_NV_memory_decompression`.
     pub(crate) memory_decompression: Option<ash::nv::memory_decompression::Device>,
     /// `VK_NV_copy_memory_indirect`.
@@ -250,6 +252,9 @@ impl ExtensionFns {
                 .then(|| ash::nv::cuda_kernel_launch::Device::new(&instance.instance, device)),
             binary_import: is_enabled(ash::nvx::binary_import::NAME)
                 .then(|| ash::nvx::binary_import::Device::new(&instance.instance, device)),
+            device_generated_commands: is_enabled(ash::nv::device_generated_commands::NAME).then(
+                || ash::nv::device_generated_commands::Device::new(&instance.instance, device),
+            ),
             memory_decompression: is_enabled(ash::nv::memory_decompression::NAME)
                 .then(|| ash::nv::memory_decompression::Device::new(&instance.instance, device)),
             copy_memory_indirect: is_enabled(ash::nv::copy_memory_indirect::NAME)
