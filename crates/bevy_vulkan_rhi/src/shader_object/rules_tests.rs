@@ -1,0 +1,258 @@
+//! Unit tests for the shader object rules: which stage may follow which,
+//! linking, the stages a draw needs bound, and the state it needs set.
+
+use ash::vk::DynamicState as S;
+use ash::vk::ShaderStageFlags as Stage;
+
+use ash::vk::ShaderCreateFlagsEXT as F;
+
+use super::rules::{
+    check_create_flags, check_draw_stages, check_link, check_next_stage, draw_states,
+    missing_stage_feature, required_stages, LinkEntry,
+};
+use crate::pipeline::PipelineError;
+
+fn none_on(_: &str) -> bool {
+    false
+}
+
+fn all_on(_: &str) -> bool {
+    true
+}
+
+#[test]
+fn each_stage_names_only_the_stages_that_may_follow_it() {
+    let allowed = [
+        (
+            Stage::VERTEX,
+            Stage::TESSELLATION_CONTROL | Stage::GEOMETRY | Stage::FRAGMENT,
+        ),
+        (Stage::TESSELLATION_CONTROL, Stage::TESSELLATION_EVALUATION),
+        (
+            Stage::TESSELLATION_EVALUATION,
+            Stage::GEOMETRY | Stage::FRAGMENT,
+        ),
+        (Stage::GEOMETRY, Stage::FRAGMENT),
+        (Stage::TASK_EXT, Stage::MESH_EXT),
+        (Stage::MESH_EXT, Stage::FRAGMENT),
+        (Stage::FRAGMENT, Stage::empty()),
+        (Stage::COMPUTE, Stage::empty()),
+    ];
+    for (stage, next) in allowed {
+        assert_eq!(check_next_stage(stage, next), Ok(()), "{stage:?}");
+        assert_eq!(check_next_stage(stage, Stage::empty()), Ok(()), "{stage:?}");
+    }
+    assert!(check_next_stage(Stage::VERTEX, Stage::COMPUTE).is_err());
+    assert!(check_next_stage(Stage::FRAGMENT, Stage::FRAGMENT).is_err());
+    assert!(check_next_stage(Stage::TASK_EXT, Stage::FRAGMENT).is_err());
+}
+
+#[test]
+fn a_shader_object_has_exactly_one_known_stage() {
+    assert!(check_next_stage(Stage::VERTEX | Stage::FRAGMENT, Stage::empty()).is_err());
+    assert!(check_next_stage(Stage::empty(), Stage::empty()).is_err());
+    assert!(check_next_stage(Stage::RAYGEN_KHR, Stage::empty()).is_err());
+}
+
+#[test]
+fn stages_whose_feature_is_off_are_named() {
+    assert_eq!(
+        missing_stage_feature(Stage::VERTEX | Stage::FRAGMENT, none_on),
+        None
+    );
+    assert_eq!(missing_stage_feature(Stage::COMPUTE, none_on), None);
+    let cases = [
+        (Stage::TESSELLATION_CONTROL, "tessellationShader"),
+        (Stage::TESSELLATION_EVALUATION, "tessellationShader"),
+        (Stage::GEOMETRY, "geometryShader"),
+        (Stage::TASK_EXT, "taskShader"),
+        (Stage::MESH_EXT, "meshShader"),
+    ];
+    for (stage, feature) in cases {
+        assert_eq!(
+            missing_stage_feature(Stage::VERTEX | stage, none_on),
+            Some(feature)
+        );
+        assert_eq!(missing_stage_feature(stage, all_on), None);
+    }
+}
+
+fn entry(stage: Stage) -> LinkEntry {
+    LinkEntry {
+        stage,
+        binary: false,
+    }
+}
+
+#[test]
+fn linked_shaders_have_one_graphics_stage_each_and_one_code_type() {
+    let pair = [entry(Stage::VERTEX), entry(Stage::FRAGMENT)];
+    assert_eq!(check_link(&pair), Ok(()));
+    let mesh = [
+        entry(Stage::TASK_EXT),
+        entry(Stage::MESH_EXT),
+        entry(Stage::FRAGMENT),
+    ];
+    assert_eq!(check_link(&mesh), Ok(()));
+
+    let refusals: [&[LinkEntry]; 5] = [
+        &[],
+        &[entry(Stage::VERTEX), entry(Stage::VERTEX)],
+        &[entry(Stage::COMPUTE), entry(Stage::FRAGMENT)],
+        &[entry(Stage::VERTEX), entry(Stage::MESH_EXT)],
+        &[
+            entry(Stage::VERTEX),
+            LinkEntry {
+                stage: Stage::FRAGMENT,
+                binary: true,
+            },
+        ],
+    ];
+    for entries in refusals {
+        assert!(
+            matches!(check_link(entries), Err(PipelineError::Invalid(_))),
+            "{entries:?}"
+        );
+    }
+}
+
+#[test]
+fn draws_need_a_binding_for_every_stage_the_device_enables() {
+    assert_eq!(required_stages(none_on), Stage::VERTEX | Stage::FRAGMENT);
+    assert_eq!(
+        required_stages(all_on),
+        Stage::VERTEX
+            | Stage::TESSELLATION_CONTROL
+            | Stage::TESSELLATION_EVALUATION
+            | Stage::GEOMETRY
+            | Stage::FRAGMENT
+            | Stage::TASK_EXT
+            | Stage::MESH_EXT
+    );
+}
+
+#[test]
+fn draws_need_a_vertex_shader_and_no_mesh_shading() {
+    let required = Stage::VERTEX | Stage::FRAGMENT | Stage::TASK_EXT | Stage::MESH_EXT;
+    let shown = Stage::VERTEX | Stage::FRAGMENT;
+    assert_eq!(check_draw_stages(required, shown, required), Ok(()));
+    // A null fragment shader is allowed.
+    assert_eq!(check_draw_stages(required, Stage::VERTEX, required), Ok(()));
+    assert!(check_draw_stages(shown, shown, required).is_err());
+    assert!(check_draw_stages(required, Stage::FRAGMENT, required).is_err());
+    assert!(check_draw_stages(required, shown | Stage::MESH_EXT, required).is_err());
+}
+
+#[test]
+fn a_draw_needs_the_state_its_bound_stages_read() {
+    let vertex_only = draw_states(Stage::VERTEX, none_on);
+    for state in [
+        S::VIEWPORT_WITH_COUNT,
+        S::SCISSOR_WITH_COUNT,
+        S::RASTERIZER_DISCARD_ENABLE,
+        S::CULL_MODE,
+        S::FRONT_FACE,
+        S::DEPTH_TEST_ENABLE,
+        S::DEPTH_WRITE_ENABLE,
+        S::DEPTH_BIAS_ENABLE,
+        S::STENCIL_TEST_ENABLE,
+        S::POLYGON_MODE_EXT,
+        S::RASTERIZATION_SAMPLES_EXT,
+        S::SAMPLE_MASK_EXT,
+        S::ALPHA_TO_COVERAGE_ENABLE_EXT,
+        S::PRIMITIVE_TOPOLOGY,
+        S::PRIMITIVE_RESTART_ENABLE,
+        S::VERTEX_INPUT_EXT,
+    ] {
+        assert!(vertex_only.contains(&state), "{state:?}");
+    }
+    assert!(!vertex_only.contains(&S::COLOR_BLEND_ENABLE_EXT));
+    assert!(!vertex_only.contains(&S::DEPTH_BOUNDS_TEST_ENABLE));
+
+    let with_fragment = draw_states(Stage::VERTEX | Stage::FRAGMENT, none_on);
+    assert!(with_fragment.contains(&S::COLOR_BLEND_ENABLE_EXT));
+    assert!(with_fragment.contains(&S::COLOR_WRITE_MASK_EXT));
+    assert!(!with_fragment.contains(&S::LOGIC_OP_ENABLE_EXT));
+
+    let mesh = draw_states(Stage::MESH_EXT | Stage::FRAGMENT, none_on);
+    assert!(!mesh.contains(&S::VERTEX_INPUT_EXT));
+    assert!(!mesh.contains(&S::PRIMITIVE_TOPOLOGY));
+}
+
+#[test]
+fn enabled_features_and_tessellation_add_the_state_they_read() {
+    let stages = Stage::VERTEX
+        | Stage::TESSELLATION_CONTROL
+        | Stage::TESSELLATION_EVALUATION
+        | Stage::FRAGMENT;
+    let states = draw_states(stages, all_on);
+    for state in [
+        S::PATCH_CONTROL_POINTS_EXT,
+        S::TESSELLATION_DOMAIN_ORIGIN_EXT,
+        S::DEPTH_BOUNDS_TEST_ENABLE,
+        S::DEPTH_CLAMP_ENABLE_EXT,
+        S::ALPHA_TO_ONE_ENABLE_EXT,
+        S::LOGIC_OP_ENABLE_EXT,
+        S::COLOR_WRITE_ENABLE_EXT,
+    ] {
+        assert!(states.contains(&state), "{state:?}");
+    }
+    let mut sorted = states.clone();
+    sorted.sort_by_key(|state| state.as_raw());
+    sorted.dedup();
+    assert_eq!(sorted.len(), states.len(), "no state is listed twice");
+}
+
+#[test]
+fn create_flags_need_their_stage_and_feature() {
+    let allowed = [
+        (Stage::COMPUTE, F::empty()),
+        (Stage::FRAGMENT, F::ALLOW_VARYING_SUBGROUP_SIZE),
+        (Stage::COMPUTE, F::REQUIRE_FULL_SUBGROUPS | F::DISPATCH_BASE),
+        (
+            Stage::MESH_EXT,
+            F::NO_TASK_SHADER | F::REQUIRE_FULL_SUBGROUPS,
+        ),
+        (Stage::FRAGMENT, F::FRAGMENT_SHADING_RATE_ATTACHMENT),
+        (Stage::FRAGMENT, F::FRAGMENT_DENSITY_MAP_ATTACHMENT),
+    ];
+    for (stage, flags) in allowed {
+        assert_eq!(
+            check_create_flags(stage, flags, all_on),
+            Ok(()),
+            "{flags:?}"
+        );
+    }
+    assert_eq!(
+        check_create_flags(Stage::COMPUTE, F::ALLOW_VARYING_SUBGROUP_SIZE, none_on),
+        Err(PipelineError::FeatureNotEnabled("subgroupSizeControl"))
+    );
+    assert_eq!(
+        check_create_flags(
+            Stage::FRAGMENT,
+            F::FRAGMENT_SHADING_RATE_ATTACHMENT,
+            none_on
+        ),
+        Err(PipelineError::FeatureNotEnabled(
+            "attachmentFragmentShadingRate"
+        ))
+    );
+    let wrong_stage = [
+        (Stage::VERTEX, F::NO_TASK_SHADER),
+        (Stage::FRAGMENT, F::DISPATCH_BASE),
+        (Stage::VERTEX, F::REQUIRE_FULL_SUBGROUPS),
+        (Stage::COMPUTE, F::FRAGMENT_DENSITY_MAP_ATTACHMENT),
+    ];
+    for (stage, flags) in wrong_stage {
+        assert!(
+            matches!(
+                check_create_flags(stage, flags, all_on),
+                Err(PipelineError::Invalid(_))
+            ),
+            "{flags:?}"
+        );
+    }
+    // Linking goes through the linked constructor, not a flag.
+    assert!(check_create_flags(Stage::VERTEX, F::LINK_STAGE, all_on).is_err());
+    assert!(check_create_flags(Stage::VERTEX, F::from_raw(1 << 30), all_on).is_err());
+}

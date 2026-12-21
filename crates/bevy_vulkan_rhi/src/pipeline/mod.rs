@@ -59,7 +59,7 @@ mod stage;
 mod stage_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records rendering and readback copies")]
-mod triangle_scene;
+pub(crate) mod triangle_scene;
 mod viewport_extras;
 #[cfg(test)]
 mod viewport_extras_tests;
@@ -92,6 +92,10 @@ pub enum PipelineError {
     /// The code isn't SPIR-V.
     #[error("invalid SPIR-V: {0}")]
     InvalidSpirv(&'static str),
+    /// The driver can't use a shader binary, from another device or driver
+    /// version; make the shader from SPIR-V instead.
+    #[error("the driver can't use this shader binary")]
+    IncompatibleBinary,
     /// The request needs a device extension that isn't enabled.
     #[error("this needs {0} enabled")]
     NeedsExtension(&'static str),

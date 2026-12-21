@@ -86,3 +86,40 @@ fn vertex_input_also_sets_the_binding_strides() {
     tracker.bind(&[S::VERTEX_INPUT_BINDING_STRIDE]);
     assert!(tracker.check_draw().is_ok());
 }
+
+#[test]
+fn shader_objects_need_their_state_and_forget_none() {
+    let mut tracker = DynamicTracker::default();
+    tracker.set(S::CULL_MODE);
+    tracker.bind_shaders(&[S::CULL_MODE, S::FRONT_FACE]);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateUnset(S::FRONT_FACE))
+    ));
+    tracker.set(S::FRONT_FACE);
+    // Any state may be set with shader objects bound.
+    tracker.set(S::LINE_WIDTH);
+    assert!(tracker.check_draw().is_ok());
+    // Binding other shaders keeps every value.
+    tracker.bind_shaders(&[S::LINE_WIDTH]);
+    assert!(tracker.check_draw().is_ok());
+}
+
+#[test]
+fn a_pipeline_bound_after_shader_objects_forgets_its_static_state() {
+    let mut tracker = DynamicTracker::default();
+    tracker.bind_shaders(&[S::CULL_MODE]);
+    tracker.set(S::CULL_MODE);
+    tracker.bind(&[]);
+    tracker.bind(&[S::CULL_MODE]);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateUnset(S::CULL_MODE))
+    ));
+    tracker.bind(&[]);
+    tracker.set(S::CULL_MODE);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateStatic(S::CULL_MODE))
+    ));
+}

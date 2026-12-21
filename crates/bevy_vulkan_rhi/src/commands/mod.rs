@@ -52,6 +52,7 @@ mod recorder;
 mod secondary;
 #[cfg(test)]
 mod secondary_tests;
+mod shader_object_commands;
 #[cfg(test)]
 mod tests;
 mod timeline;

@@ -11,6 +11,7 @@ use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
 use super::secondary::ListKind;
+use super::shader_object_commands::BoundShaders;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
@@ -42,6 +43,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) rendering_count: u32,
     /// The dynamic state set, checked against the bound pipeline.
     pub(super) dynamic: DynamicTracker,
+    /// The stages shader objects are bound to.
+    pub(super) shaders: BoundShaders,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -87,6 +90,7 @@ impl<'pool> CommandRecorder<'pool> {
             queries: ActiveQueries::default(),
             rendering_count: 0,
             dynamic: DynamicTracker::default(),
+            shaders: BoundShaders::default(),
             _pool: PhantomData,
         }
     }

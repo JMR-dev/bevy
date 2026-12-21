@@ -7,8 +7,9 @@ use crate::error::VulkanError;
 use crate::pipeline::Pipeline;
 
 impl CommandRecorder<'_> {
-    /// Binds `pipeline` at its bind point, and keeps it alive until the
-    /// list's submission completes.
+    /// Binds `pipeline` at its bind point, in place of any shader objects
+    /// bound there, and keeps it alive until the list's submission
+    /// completes.
     pub fn bind_pipeline(&mut self, pipeline: &Arc<Pipeline>) {
         // SAFETY: the pipeline is alive and retained below; binding has no
         // ordering requirements.
@@ -16,6 +17,7 @@ impl CommandRecorder<'_> {
             self.device()
                 .cmd_bind_pipeline(self.raw(), pipeline.bind_point(), pipeline.raw());
         }
+        self.shaders.unbind(pipeline.bind_point());
         if pipeline.bind_point() == ash::vk::PipelineBindPoint::GRAPHICS {
             self.dynamic.bind(pipeline.dynamic_states());
         }

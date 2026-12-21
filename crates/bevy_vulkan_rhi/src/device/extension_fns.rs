@@ -63,6 +63,8 @@ pub struct ExtensionFns {
     pub(crate) dynamic_rendering_local_read: Option<ash::khr::dynamic_rendering_local_read::Device>,
     /// `VK_EXT_device_fault`, for fault reports after a loss.
     pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
+    /// `VK_EXT_shader_object`.
+    pub(crate) shader_object: Option<ash::ext::shader_object::Device>,
 }
 
 impl ExtensionFns {
@@ -144,6 +146,8 @@ impl ExtensionFns {
                 }),
             device_fault: is_enabled(ash::ext::device_fault::NAME)
                 .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
+            shader_object: is_enabled(ash::ext::shader_object::NAME)
+                .then(|| ash::ext::shader_object::Device::new(&instance.instance, device)),
         }
     }
 }

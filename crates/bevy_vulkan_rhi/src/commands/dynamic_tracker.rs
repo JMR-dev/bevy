@@ -1,8 +1,9 @@
 //! Which dynamic state a list has set, checked against the bound graphics
-//! pipeline at each draw, following Vulkan's rules: binding a pipeline
-//! forgets the values of state it makes static, state set after binding
-//! must be dynamic in the pipeline, and a draw needs every dynamic state
-//! the pipeline declares.
+//! pipeline or shader objects at each draw, following Vulkan's rules:
+//! binding a pipeline forgets the values of state it makes static, state
+//! set after binding must be dynamic in the pipeline, and a draw needs
+//! every dynamic state the pipeline declares. Shader objects make all
+//! state dynamic, so binding them forgets nothing.
 
 use alloc::vec::Vec;
 
@@ -10,11 +11,20 @@ use ash::vk::DynamicState;
 
 use super::CommandError;
 
+/// What graphics work a draw would use.
+#[derive(Debug)]
+enum Bound {
+    /// A pipeline with these dynamic states.
+    Pipeline(Vec<DynamicState>),
+    /// Shader objects that read these states.
+    Shaders(Vec<DynamicState>),
+}
+
 /// Dynamic state in one list.
 #[derive(Debug, Default)]
 pub struct DynamicTracker {
-    /// The bound graphics pipeline's dynamic states, once one is bound.
-    pipeline: Option<Vec<DynamicState>>,
+    /// What's bound, once anything is.
+    bound: Option<Bound>,
     /// States whose values are set.
     valid: Vec<DynamicState>,
     /// States set since the last bind.
@@ -25,11 +35,17 @@ pub struct DynamicTracker {
 }
 
 impl DynamicTracker {
+    /// Graphics shader objects that read `needed` states are bound.
+    pub fn bind_shaders(&mut self, needed: &[DynamicState]) {
+        self.since_bind.clear();
+        self.bound = Some(Bound::Shaders(needed.to_vec()));
+    }
+
     /// A graphics pipeline with `dynamic` states is bound.
     pub fn bind(&mut self, dynamic: &[DynamicState]) {
         self.valid.retain(|state| dynamic.contains(state));
         self.since_bind.clear();
-        self.pipeline = Some(dynamic.to_vec());
+        self.bound = Some(Bound::Pipeline(dynamic.to_vec()));
     }
 
     /// `state` is set. Setting the vertex input also gives the binding
@@ -65,21 +81,25 @@ impl DynamicTracker {
 
     /// Checks a draw may run with the state set.
     pub fn check_draw(&self) -> Result<(), CommandError> {
-        let dynamic = self.pipeline.as_ref().ok_or(CommandError::Invalid(
-            "draws need a bound graphics pipeline",
-        ))?;
-        if let Some(state) = dynamic.iter().find(|state| !self.valid.contains(state)) {
+        let (needed, all_dynamic) = match &self.bound {
+            None => {
+                return Err(CommandError::Invalid(
+                    "draws need a bound graphics pipeline or shader objects",
+                ))
+            }
+            Some(Bound::Pipeline(dynamic)) => (dynamic, false),
+            Some(Bound::Shaders(needed)) => (needed, true),
+        };
+        if let Some(state) = needed.iter().find(|state| !self.valid.contains(state)) {
             return Err(CommandError::DynamicStateUnset(*state));
         }
-        if let Some(state) = self
-            .since_bind
-            .iter()
-            .find(|state| !dynamic.contains(state))
+        if !all_dynamic
+            && let Some(state) = self.since_bind.iter().find(|state| !needed.contains(state))
         {
             return Err(CommandError::DynamicStateStatic(*state));
         }
-        let counted = dynamic.contains(&DynamicState::VIEWPORT_WITH_COUNT)
-            && dynamic.contains(&DynamicState::SCISSOR_WITH_COUNT);
+        let counted = needed.contains(&DynamicState::VIEWPORT_WITH_COUNT)
+            && needed.contains(&DynamicState::SCISSOR_WITH_COUNT);
         if counted && self.viewports != self.scissors {
             return Err(CommandError::Invalid(
                 "as many scissors as viewports are set",

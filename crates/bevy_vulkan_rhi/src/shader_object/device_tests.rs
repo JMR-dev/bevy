@@ -1,0 +1,335 @@
+//! Device tests for shader objects: separate and linked shaders that draw,
+//! shaders remade from their binaries, and the refusals.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+use ash::vk::DynamicState as S;
+use ash::vk::ShaderStageFlags as Stage;
+
+use super::{ShaderBinary, ShaderObject, ShaderObjectCode, ShaderObjectDesc};
+use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::pipeline::triangle_scene::{
+    area, pixel, submit_and_wait, viewport, TriangleScene, ATTRIBUTES, BINDINGS, INSIDE, SIZE,
+};
+use crate::pipeline::{spirv_words, PipelineError, VertexInput};
+use crate::queue_selection::QueueRole;
+use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
+
+const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
+const FRAGMENT: &[u8] = include_bytes!("../test_shaders/triangle.frag.spv");
+
+/// The EDS3 features a draw with shader objects sets state through.
+const EDS3_FEATURES: [&str; 6] = [
+    "extendedDynamicState3PolygonMode",
+    "extendedDynamicState3RasterizationSamples",
+    "extendedDynamicState3SampleMask",
+    "extendedDynamicState3AlphaToCoverageEnable",
+    "extendedDynamicState3ColorBlendEnable",
+    "extendedDynamicState3ColorWriteMask",
+];
+
+pub(super) fn shader_object_device(test_name: &'static str) -> Option<TestDevice> {
+    let extensions = [
+        ash::ext::shader_object::NAME,
+        ash::ext::extended_dynamic_state3::NAME,
+        ash::ext::vertex_input_dynamic_state::NAME,
+    ];
+    let mut features = Vec::from(EDS3_FEATURES);
+    features.extend(["shaderObject", "vertexInputDynamicState"]);
+    support_for(test_name, &extensions, &features)?;
+    let mut request = DeviceRequest::default();
+    request.extensions.extend(extensions);
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceShaderObjectFeaturesEXT| f.shader_object(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVertexInputDynamicStateFeaturesEXT| {
+            f.vertex_input_dynamic_state(true)
+        });
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT| {
+            f.extended_dynamic_state3_polygon_mode(true)
+                .extended_dynamic_state3_rasterization_samples(true)
+                .extended_dynamic_state3_sample_mask(true)
+                .extended_dynamic_state3_alpha_to_coverage_enable(true)
+                .extended_dynamic_state3_color_blend_enable(true)
+                .extended_dynamic_state3_color_write_mask(true)
+        });
+    test_device_with(test_name, &request)
+}
+
+/// The triangle's two stages, from SPIR-V, the vertex stage followed by
+/// the fragment stage.
+fn descs<'a>(
+    scene: &'a TriangleScene,
+    vertex: &'a [u32],
+    fragment: &'a [u32],
+) -> [ShaderObjectDesc<'a>; 2] {
+    [
+        ShaderObjectDesc::new(
+            "triangle.vert",
+            Stage::VERTEX,
+            ShaderObjectCode::Spirv(vertex),
+            &scene.layout,
+        )
+        .followed_by(Stage::FRAGMENT),
+        ShaderObjectDesc::new(
+            "triangle.frag",
+            Stage::FRAGMENT,
+            ShaderObjectCode::Spirv(fragment),
+            &scene.layout,
+        ),
+    ]
+}
+
+/// Sets every state the triangle's shaders read.
+fn set_triangle_state(recorder: &mut CommandRecorder<'_>) -> Result<(), VulkanError> {
+    recorder.set_viewports_with_count(&[viewport()])?;
+    recorder.set_scissors_with_count(&[area()])?;
+    recorder.set_rasterizer_discard_enable(false);
+    recorder.set_cull_mode(vk::CullModeFlags::NONE);
+    recorder.set_front_face(vk::FrontFace::COUNTER_CLOCKWISE);
+    recorder.set_depth_test_enable(false);
+    recorder.set_depth_write_enable(false);
+    recorder.set_depth_bias_enable(false);
+    recorder.set_stencil_test_enable(false);
+    recorder.set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    recorder.set_primitive_restart_enable(false);
+    recorder.set_polygon_mode(vk::PolygonMode::FILL)?;
+    recorder.set_rasterization_samples(vk::SampleCountFlags::TYPE_1)?;
+    recorder.set_sample_mask(vk::SampleCountFlags::TYPE_1, &[u32::MAX])?;
+    recorder.set_alpha_to_coverage_enable(false)?;
+    recorder.set_color_blend_enable(0, &[false])?;
+    recorder.set_color_write_mask(0, &[vk::ColorComponentFlags::RGBA])?;
+    recorder.set_vertex_input(&VertexInput {
+        bindings: &BINDINGS,
+        attributes: &ATTRIBUTES,
+    })
+}
+
+/// Draws the triangle with `vertex` and `fragment` bound, and returns the
+/// pixel at the target's center.
+fn draw_center(
+    test: &TestDevice,
+    scene: &TriangleScene,
+    vertex: &Arc<ShaderObject>,
+    fragment: &Arc<ShaderObject>,
+) -> [u8; 4] {
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "shader objects").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh, and every state the shaders read is set
+    // before the draw.
+    unsafe {
+        scene.begin(&mut recorder);
+        recorder
+            .bind_shaders(&[
+                (Stage::VERTEX, Some(vertex)),
+                (Stage::FRAGMENT, Some(fragment)),
+            ])
+            .unwrap();
+        set_triangle_state(&mut recorder).unwrap();
+        recorder
+            .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
+            .unwrap();
+        recorder.draw(3, 1, 0, 0).unwrap();
+        scene.end_and_copy(&mut recorder);
+    }
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+    pixel(&scene.pixels(), SIZE / 2, SIZE / 2)
+}
+
+fn words() -> (Vec<u32>, Vec<u32>) {
+    (spirv_words(VERTEX).unwrap(), spirv_words(FRAGMENT).unwrap())
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn draws_with_separate_and_linked_shader_objects() {
+    let Some(test) = shader_object_device("draws_with_separate_and_linked_shader_objects") else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let separate_scene = TriangleScene::new(&test);
+    let [vertex, fragment] = descs(&separate_scene, &vertex_words, &fragment_words);
+    let vertex = ShaderObject::new(&vertex).unwrap();
+    let fragment = ShaderObject::new(&fragment).unwrap();
+    assert!(!vertex.is_linked());
+    assert_eq!(
+        draw_center(&test, &separate_scene, &vertex, &fragment),
+        INSIDE
+    );
+
+    let linked_scene = TriangleScene::new(&test);
+    let linked =
+        ShaderObject::linked(&descs(&linked_scene, &vertex_words, &fragment_words)).unwrap();
+    assert_eq!(linked.len(), 2);
+    assert!(linked.iter().all(|shader| shader.is_linked()));
+    assert_eq!(linked[1].stage(), Stage::FRAGMENT);
+    assert_eq!(
+        draw_center(&test, &linked_scene, &linked[0], &linked[1]),
+        INSIDE
+    );
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn remakes_shaders_from_their_binaries() {
+    let Some(test) = shader_object_device("remakes_shaders_from_their_binaries") else {
+        return;
+    };
+    assert!(ShaderBinary::compatibility(&test.device).is_some());
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
+    let binaries = [
+        ShaderObject::new(&vertex).unwrap().binary().unwrap(),
+        ShaderObject::new(&fragment).unwrap().binary().unwrap(),
+    ];
+    assert!(binaries.iter().all(|binary| !binary.bytes().is_empty()));
+    let copy = ShaderBinary::from_bytes(binaries[0].bytes());
+    assert_eq!(copy.bytes(), binaries[0].bytes());
+    let vertex = ShaderObject::new(&ShaderObjectDesc {
+        code: ShaderObjectCode::Binary(&copy),
+        ..vertex
+    })
+    .unwrap();
+    let fragment = ShaderObject::new(&ShaderObjectDesc {
+        code: ShaderObjectCode::Binary(&binaries[1]),
+        ..fragment
+    })
+    .unwrap();
+    assert_eq!(draw_center(&test, &scene, &vertex, &fragment), INSIDE);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_draws_missing_state_or_stages() {
+    let Some(test) = shader_object_device("refuses_draws_missing_state_or_stages") else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
+    let vertex = ShaderObject::new(&vertex).unwrap();
+    let fragment = ShaderObject::new(&fragment).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "refusals").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh; nothing is drawn.
+    unsafe {
+        scene.begin(&mut recorder);
+        recorder
+            .bind_shaders(&[(Stage::VERTEX, Some(&vertex))])
+            .unwrap();
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::Invalid(_)))
+        ));
+        recorder
+            .bind_shaders(&[(Stage::FRAGMENT, Some(&fragment))])
+            .unwrap();
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::DynamicStateUnset(
+                S::VIEWPORT_WITH_COUNT
+            )))
+        ));
+        set_triangle_state(&mut recorder).unwrap();
+        recorder.set_color_blend_enable(0, &[false]).unwrap();
+        // A pipeline bound in their place needs its own dynamic state, and
+        // makes the rest static.
+        let pipeline = scene.pipeline(&test, |_| {}).unwrap();
+        recorder.bind_pipeline(&pipeline);
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::DynamicStateUnset(
+                S::VIEWPORT
+            )))
+        ));
+        recorder.set_viewports(0, &[viewport()]).unwrap();
+        recorder.set_scissors(0, &[area()]).unwrap();
+        recorder.set_cull_mode(vk::CullModeFlags::NONE);
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::DynamicStateStatic(
+                S::CULL_MODE
+            )))
+        ));
+        recorder.end_rendering();
+    }
+    recorder.finish().unwrap();
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_shaders_and_binds_that_break_the_rules() {
+    let Some(test) = shader_object_device("refuses_shaders_and_binds_that_break_the_rules") else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
+    let invalid = |result: Result<_, VulkanError>| {
+        matches!(
+            result,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
+        )
+    };
+    assert!(invalid(
+        ShaderObject::new(&fragment.followed_by(Stage::VERTEX)).map(drop)
+    ));
+    assert!(matches!(
+        ShaderObject::new(&vertex.followed_by(Stage::GEOMETRY)),
+        Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
+            "geometryShader"
+        )))
+    ));
+    assert!(invalid(ShaderObject::linked(&[vertex, vertex]).map(drop)));
+    let vertex = ShaderObject::new(&vertex).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "bind refusals").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    assert!(invalid(
+        recorder.bind_shaders(&[(Stage::FRAGMENT, Some(&vertex))])
+    ));
+    assert!(invalid(
+        recorder.bind_shaders(&[(Stage::VERTEX, None), (Stage::VERTEX, None)])
+    ));
+    assert!(matches!(
+        recorder.bind_shaders(&[(Stage::TESSELLATION_CONTROL, None)]),
+        Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
+            "tessellationShader"
+        )))
+    ));
+    recorder.finish().unwrap();
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_shader_objects_the_device_lacks() {
+    let Some(test) = test_device("refuses_shader_objects_the_device_lacks") else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, _] = descs(&scene, &vertex_words, &fragment_words);
+    assert!(matches!(
+        ShaderObject::new(&vertex),
+        Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
+            "shaderObject"
+        )))
+    ));
+    assert!(ShaderBinary::compatibility(&test.device).is_none());
+    test.finish();
+}
