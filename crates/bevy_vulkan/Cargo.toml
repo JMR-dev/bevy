@@ -26,6 +26,7 @@ ash = "0.38"
 naga = { version = "31", features = ["wgsl-in", "spv-out"] }
 raw-window-handle = "0.6"
 thiserror = { version = "2", default-features = false }
+wgpu-types = { version = "31", default-features = false }
 
 [dev-dependencies]
 bevy_a11y = { path = "../bevy_a11y", version = "0.20.0-dev" }
