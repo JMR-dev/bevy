@@ -91,6 +91,15 @@ impl InstanceShared {
         self.debug.is_some()
     }
 
+    /// The layers enabled on the instance.
+    pub fn enabled_layers(&self) -> &'static [&'static CStr] {
+        if self.validation_layer {
+            &[VALIDATION_LAYER]
+        } else {
+            &[]
+        }
+    }
+
     /// Whether the Khronos validation layer is active, with a messenger to report to.
     pub fn validation_enabled(&self) -> bool {
         self.validation_layer && self.debug.is_some()

@@ -1,6 +1,5 @@
 //! Diagnostics: active tools, private data, markers and checkpoints that
-//! locate GPU work after a crash, device fault reports, and the
-//! validation layer's cache.
+//! locate GPU work after a crash, and device fault reports.
 
 #[cfg(test)]
 #[expect(unsafe_code, reason = "attaches private data to handles")]

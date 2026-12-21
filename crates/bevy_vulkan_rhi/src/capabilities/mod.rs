@@ -4,6 +4,8 @@ pub mod extension_info;
 pub mod feature_info;
 pub mod feature_set;
 pub mod generated;
+#[expect(unsafe_code, reason = "enumerates layers' device extensions")]
+mod layer_extensions;
 #[expect(unsafe_code, reason = "queries the driver through ash")]
 pub mod query;
 #[expect(

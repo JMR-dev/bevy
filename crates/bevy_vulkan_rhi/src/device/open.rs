@@ -89,7 +89,12 @@ fn evaluate(
         |_| "<unnamed>".to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    let support = query_device_support(&instance.instance, physical, INSTANCE_API_VERSION)?;
+    let support = query_device_support(
+        &instance.instance,
+        physical,
+        INSTANCE_API_VERSION,
+        instance.enabled_layers(),
+    )?;
     let families = queue_families(instance, physical, surface)?;
     let validated = validate_request(&RequestContext {
         request,

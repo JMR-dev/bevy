@@ -7,6 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use crate::capabilities::feature_set::FeatureSet;
+use crate::capabilities::layer_extensions::{layer_device_extensions, merge_extensions};
 use crate::capabilities::raw_features::RawFeatureChain;
 use crate::capabilities::registry::feature_structs;
 use crate::error::{VkResultExt, VulkanError};
@@ -30,11 +31,13 @@ impl DeviceSupport {
 }
 
 /// Queries `physical`, which must come from `instance`, an instance created
-/// for `instance_api_version`.
+/// for `instance_api_version` with `layers` enabled. The extensions include
+/// those the layers provide.
 pub fn query_device_support(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     instance_api_version: u32,
+    layers: &[&CStr],
 ) -> Result<DeviceSupport, VulkanError> {
     // SAFETY: `physical` was enumerated from `instance`, which is alive.
     let properties = unsafe { instance.get_physical_device_properties(physical) };
@@ -42,11 +45,17 @@ pub fn query_device_support(
     // SAFETY: as above.
     let reported = unsafe { instance.enumerate_device_extension_properties(physical) }
         .during("vkEnumerateDeviceExtensionProperties")?;
-    let extensions: Vec<CString> = reported
+    let mut extensions: Vec<CString> = reported
         .iter()
         .filter_map(|extension| extension.extension_name_as_c_str().ok())
         .map(CStr::to_owned)
         .collect();
+    for layer in layers {
+        merge_extensions(
+            &mut extensions,
+            layer_device_extensions(instance, physical, layer)?,
+        );
+    }
     let names: Vec<&CStr> = extensions.iter().map(CString::as_c_str).collect();
     let features = query_features(instance, physical, api_version, &names);
     Ok(DeviceSupport {
@@ -99,6 +108,21 @@ mod tests {
         assert_eq!(vulkan13.dynamic_rendering, vk::TRUE);
         assert!(support.api_version >= vk::API_VERSION_1_3);
         assert!(!support.extensions.is_empty());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn offers_the_validation_layers_device_extensions() {
+        let Some(test) = test_device("offers_the_validation_layers_device_extensions") else {
+            return;
+        };
+        assert!(test.validation_enabled());
+        let names = test.device.support().extension_names();
+        assert!(
+            names.contains(&ash::ext::validation_cache::NAME),
+            "{names:?}"
+        );
         test.finish();
     }
 }
