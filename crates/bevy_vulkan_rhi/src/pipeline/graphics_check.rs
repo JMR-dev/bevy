@@ -1,0 +1,316 @@
+//! Checks a graphics pipeline's state against Vulkan's rules and the
+//! device's features and limits, before any call. No Vulkan calls.
+
+use alloc::collections::BTreeSet;
+
+use ash::vk;
+
+use super::{GraphicsState, PipelineError, VertexInput};
+use crate::device::DeviceShared;
+use crate::image::aspects;
+
+/// The features and limits graphics state is checked against.
+#[derive(Clone, Copy, Debug)]
+pub struct GraphicsLimits {
+    /// Enabled core features.
+    pub features: vk::PhysicalDeviceFeatures,
+    /// Whether `multiview` is enabled.
+    pub multiview: bool,
+    /// `maxColorAttachments`.
+    pub max_color_attachments: u32,
+    /// `maxVertexInputBindings`.
+    pub max_vertex_input_bindings: u32,
+    /// `maxVertexInputAttributes`.
+    pub max_vertex_input_attributes: u32,
+    /// `maxVertexInputAttributeOffset`.
+    pub max_vertex_input_attribute_offset: u32,
+    /// `maxVertexInputBindingStride`.
+    pub max_vertex_input_binding_stride: u32,
+    /// `maxViewports`.
+    pub max_viewports: u32,
+}
+
+impl GraphicsLimits {
+    /// The device's enabled features and limits.
+    pub fn of(device: &DeviceShared) -> Self {
+        let limits = device.limits();
+        let enabled = device.enabled_features();
+        Self {
+            features: enabled.core(),
+            multiview: enabled
+                .get::<vk::PhysicalDeviceVulkan11Features>()
+                .is_some_and(|f| f.multiview == vk::TRUE),
+            max_color_attachments: limits.max_color_attachments,
+            max_vertex_input_bindings: limits.max_vertex_input_bindings,
+            max_vertex_input_attributes: limits.max_vertex_input_attributes,
+            max_vertex_input_attribute_offset: limits.max_vertex_input_attribute_offset,
+            max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
+            max_viewports: limits.max_viewports,
+        }
+    }
+}
+
+/// Core dynamic states a graphics pipeline may name. Viewport and scissor
+/// counts stay fixed, so the `_WITH_COUNT` states are left out; extension
+/// states arrive with the dynamic-state work.
+const CORE_DYNAMIC_STATES: [vk::DynamicState; 22] = [
+    vk::DynamicState::VIEWPORT,
+    vk::DynamicState::SCISSOR,
+    vk::DynamicState::LINE_WIDTH,
+    vk::DynamicState::DEPTH_BIAS,
+    vk::DynamicState::BLEND_CONSTANTS,
+    vk::DynamicState::DEPTH_BOUNDS,
+    vk::DynamicState::STENCIL_COMPARE_MASK,
+    vk::DynamicState::STENCIL_WRITE_MASK,
+    vk::DynamicState::STENCIL_REFERENCE,
+    vk::DynamicState::CULL_MODE,
+    vk::DynamicState::FRONT_FACE,
+    vk::DynamicState::PRIMITIVE_TOPOLOGY,
+    vk::DynamicState::VERTEX_INPUT_BINDING_STRIDE,
+    vk::DynamicState::DEPTH_TEST_ENABLE,
+    vk::DynamicState::DEPTH_WRITE_ENABLE,
+    vk::DynamicState::DEPTH_COMPARE_OP,
+    vk::DynamicState::DEPTH_BOUNDS_TEST_ENABLE,
+    vk::DynamicState::STENCIL_TEST_ENABLE,
+    vk::DynamicState::STENCIL_OP,
+    vk::DynamicState::RASTERIZER_DISCARD_ENABLE,
+    vk::DynamicState::DEPTH_BIAS_ENABLE,
+    vk::DynamicState::PRIMITIVE_RESTART_ENABLE,
+];
+
+/// Checks `state` against Vulkan's rules and `limits`.
+pub fn check_state(
+    state: &GraphicsState<'_>,
+    limits: &GraphicsLimits,
+) -> Result<(), PipelineError> {
+    check_stages(state)?;
+    check_vertex_input(&state.vertex_input, limits)?;
+    check_multisample(state)?;
+    check_targets(state, limits)?;
+    check_dynamic_states(state.dynamic_states)?;
+    check_features(state, limits)
+}
+
+fn check_stages(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
+    let allowed = vk::ShaderStageFlags::VERTEX
+        | vk::ShaderStageFlags::GEOMETRY
+        | vk::ShaderStageFlags::FRAGMENT;
+    let mut seen = vk::ShaderStageFlags::empty();
+    for stage in state.stages {
+        if stage.stage.as_raw().count_ones() != 1 || !allowed.contains(stage.stage) {
+            return Err(PipelineError::Invalid(
+                "graphics stages are vertex, geometry and fragment; tessellation comes later",
+            ));
+        }
+        if seen.contains(stage.stage) {
+            return Err(PipelineError::Invalid("a stage appears twice"));
+        }
+        seen |= stage.stage;
+    }
+    if !seen.contains(vk::ShaderStageFlags::VERTEX) {
+        return Err(PipelineError::Invalid(
+            "a graphics pipeline needs a vertex stage",
+        ));
+    }
+    Ok(())
+}
+
+fn check_vertex_input(
+    input: &VertexInput<'_>,
+    limits: &GraphicsLimits,
+) -> Result<(), PipelineError> {
+    let mut bindings = BTreeSet::new();
+    for binding in input.bindings {
+        under(
+            binding.binding,
+            limits.max_vertex_input_bindings,
+            "maxVertexInputBindings",
+        )?;
+        at_most(
+            binding.stride,
+            limits.max_vertex_input_binding_stride,
+            "maxVertexInputBindingStride",
+        )?;
+        if !bindings.insert(binding.binding) {
+            return Err(PipelineError::Invalid("a vertex binding appears twice"));
+        }
+    }
+    let mut locations = BTreeSet::new();
+    for attribute in input.attributes {
+        under(
+            attribute.location,
+            limits.max_vertex_input_attributes,
+            "maxVertexInputAttributes",
+        )?;
+        at_most(
+            attribute.offset,
+            limits.max_vertex_input_attribute_offset,
+            "maxVertexInputAttributeOffset",
+        )?;
+        if !bindings.contains(&attribute.binding) {
+            return Err(PipelineError::Invalid(
+                "a vertex attribute names an undeclared binding",
+            ));
+        }
+        if !locations.insert(attribute.location) {
+            return Err(PipelineError::Invalid(
+                "a vertex attribute location appears twice",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_multisample(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
+    let multisample = &state.multisample;
+    if multisample.samples.as_raw().count_ones() != 1 {
+        return Err(PipelineError::Invalid("a pipeline has one sample count"));
+    }
+    if multisample
+        .min_sample_shading
+        .is_some_and(|fraction| !(0.0..=1.0).contains(&fraction))
+    {
+        return Err(PipelineError::Invalid(
+            "minSampleShading is between 0 and 1",
+        ));
+    }
+    Ok(())
+}
+
+fn check_targets(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(), PipelineError> {
+    let targets = &state.targets;
+    let colors = u32::try_from(targets.colors.len()).unwrap_or(u32::MAX);
+    at_most(colors, limits.max_color_attachments, "maxColorAttachments")?;
+    at_most(
+        state.viewport_count.max(1),
+        limits.max_viewports,
+        "maxViewports",
+    )?;
+    if state.viewport_count == 0 {
+        return Err(PipelineError::Invalid(
+            "a pipeline uses at least one viewport",
+        ));
+    }
+    let undefined = vk::Format::UNDEFINED;
+    if targets.depth_format != undefined
+        && !aspects(targets.depth_format).contains(vk::ImageAspectFlags::DEPTH)
+    {
+        return Err(PipelineError::Invalid(
+            "the depth format has no depth aspect",
+        ));
+    }
+    if targets.stencil_format != undefined
+        && !aspects(targets.stencil_format).contains(vk::ImageAspectFlags::STENCIL)
+    {
+        return Err(PipelineError::Invalid(
+            "the stencil format has no stencil aspect",
+        ));
+    }
+    let both = targets.depth_format != undefined && targets.stencil_format != undefined;
+    if both && targets.depth_format != targets.stencil_format {
+        return Err(PipelineError::Invalid(
+            "depth and stencil formats, when both set, are the same",
+        ));
+    }
+    Ok(())
+}
+
+fn check_dynamic_states(states: &[vk::DynamicState]) -> Result<(), PipelineError> {
+    match states
+        .iter()
+        .find(|state| !CORE_DYNAMIC_STATES.contains(state))
+    {
+        Some(_) => Err(PipelineError::Invalid(
+            "dynamic states are core states other than the viewport and scissor counts",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The first feature `state` needs that `limits` lacks.
+fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(), PipelineError> {
+    let features = &limits.features;
+    let raster = &state.rasterization;
+    let colors = state.targets.colors;
+    let independent = colors
+        .windows(2)
+        .any(|pair| (pair[0].blend, pair[0].write_mask) != (pair[1].blend, pair[1].write_mask));
+    let needs = [
+        (
+            state
+                .stages
+                .iter()
+                .any(|s| s.stage == vk::ShaderStageFlags::GEOMETRY),
+            features.geometry_shader,
+            "geometryShader",
+        ),
+        (
+            raster.polygon_mode != vk::PolygonMode::FILL,
+            features.fill_mode_non_solid,
+            "fillModeNonSolid",
+        ),
+        (raster.depth_clamp, features.depth_clamp, "depthClamp"),
+        (
+            raster.depth_bias.is_some_and(|bias| bias.clamp != 0.0),
+            features.depth_bias_clamp,
+            "depthBiasClamp",
+        ),
+        (raster.line_width != 1.0, features.wide_lines, "wideLines"),
+        (
+            state.multisample.min_sample_shading.is_some(),
+            features.sample_rate_shading,
+            "sampleRateShading",
+        ),
+        (
+            state.multisample.alpha_to_one,
+            features.alpha_to_one,
+            "alphaToOne",
+        ),
+        (
+            state.depth_stencil.depth_bounds.is_some(),
+            features.depth_bounds,
+            "depthBounds",
+        ),
+        (
+            state.targets.logic_op.is_some(),
+            features.logic_op,
+            "logicOp",
+        ),
+        (independent, features.independent_blend, "independentBlend"),
+        (
+            state.viewport_count > 1,
+            features.multi_viewport,
+            "multiViewport",
+        ),
+        (
+            state.targets.view_mask != 0,
+            u32::from(limits.multiview),
+            "multiview",
+        ),
+    ];
+    match needs
+        .iter()
+        .find(|(needed, enabled, _)| *needed && *enabled != vk::TRUE)
+    {
+        Some(&(_, _, feature)) => Err(PipelineError::FeatureNotEnabled(feature)),
+        None => Ok(()),
+    }
+}
+
+/// Checks an index or location is below a count limit.
+fn under(value: u32, max: u32, what: &'static str) -> Result<(), PipelineError> {
+    if value < max {
+        Ok(())
+    } else {
+        Err(PipelineError::Limit { what, value, max })
+    }
+}
+
+/// Checks a size is within a limit.
+fn at_most(value: u32, max: u32, what: &'static str) -> Result<(), PipelineError> {
+    if value <= max {
+        Ok(())
+    } else {
+        Err(PipelineError::Limit { what, value, max })
+    }
+}

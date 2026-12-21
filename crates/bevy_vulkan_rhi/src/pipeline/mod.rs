@@ -15,6 +15,15 @@ mod compute_tests;
 pub mod envelope;
 #[cfg(test)]
 mod envelope_tests;
+#[expect(unsafe_code, reason = "creates graphics pipelines")]
+mod graphics;
+mod graphics_check;
+#[cfg(test)]
+mod graphics_check_tests;
+mod graphics_desc;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records rendering, draws and copies")]
+mod graphics_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
@@ -26,6 +35,11 @@ mod stage_tests;
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
 pub use self::envelope::{CacheIdentity, EnvelopeError};
+pub use self::graphics_check::GraphicsLimits;
+pub use self::graphics_desc::{
+    Blend, BlendComponent, ColorTarget, DepthBias, DepthStencil, GraphicsPipelineDesc,
+    GraphicsState, Multisample, Primitive, Rasterization, Targets, VertexInput,
+};
 pub use self::object::Pipeline;
 pub use self::shader::ShaderModule;
 pub use self::stage::{
@@ -48,6 +62,16 @@ pub enum PipelineError {
     /// compile it.
     #[error("the pipeline needs compiling, which the request ruled out")]
     CompileRequired,
+    /// A value is over a device limit.
+    #[error("{value} is over {what} ({max})")]
+    Limit {
+        /// The limit.
+        what: &'static str,
+        /// The value asked for.
+        value: u32,
+        /// The device's limit.
+        max: u32,
+    },
     /// The description breaks a Vulkan rule.
     #[error("{0}")]
     Invalid(&'static str),

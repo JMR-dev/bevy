@@ -14,7 +14,8 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use self::format::{aspects, image_format_properties};
+pub(crate) use self::format::aspects;
+use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
 pub use self::view::{ImageView, ImageViewDesc};
 use crate::error::{VkResultExt, VulkanError};

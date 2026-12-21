@@ -1,0 +1,341 @@
+//! Unit tests for graphics pipeline checks.
+
+use ash::vk;
+
+use super::graphics_check::{check_state, GraphicsLimits};
+use super::{
+    Blend, BlendComponent, ColorTarget, DepthBias, GraphicsState, PipelineError, ShaderStage,
+    Targets,
+};
+
+const VERTEX: vk::ShaderStageFlags = vk::ShaderStageFlags::VERTEX;
+const FRAGMENT: vk::ShaderStageFlags = vk::ShaderStageFlags::FRAGMENT;
+const COLOR: [ColorTarget; 1] = [ColorTarget {
+    format: vk::Format::R8G8B8A8_UNORM,
+    blend: None,
+    write_mask: vk::ColorComponentFlags::RGBA,
+}];
+
+fn stages() -> [ShaderStage<'static>; 2] {
+    [
+        ShaderStage::inline(VERTEX, &[]),
+        ShaderStage::inline(FRAGMENT, &[]),
+    ]
+}
+
+fn targets() -> Targets<'static> {
+    Targets {
+        colors: &COLOR,
+        ..Targets::default()
+    }
+}
+
+fn limits() -> GraphicsLimits {
+    GraphicsLimits {
+        features: vk::PhysicalDeviceFeatures::default(),
+        multiview: false,
+        max_color_attachments: 8,
+        max_vertex_input_bindings: 16,
+        max_vertex_input_attributes: 16,
+        max_vertex_input_attribute_offset: 2047,
+        max_vertex_input_binding_stride: 2048,
+        max_viewports: 16,
+    }
+}
+
+fn refused(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> PipelineError {
+    check_state(state, limits).expect_err("the state should be refused")
+}
+
+#[test]
+fn defaults_pass() {
+    let stages = stages();
+    assert_eq!(
+        check_state(&GraphicsState::new(&stages, targets()), &limits()),
+        Ok(())
+    );
+}
+
+#[test]
+fn stages_need_one_vertex_shader_and_no_repeats() {
+    let fragment_only = [ShaderStage::inline(FRAGMENT, &[])];
+    assert!(matches!(
+        refused(&GraphicsState::new(&fragment_only, targets()), &limits()),
+        PipelineError::Invalid(_)
+    ));
+    let twice = [
+        ShaderStage::inline(VERTEX, &[]),
+        ShaderStage::inline(VERTEX, &[]),
+    ];
+    assert!(matches!(
+        refused(&GraphicsState::new(&twice, targets()), &limits()),
+        PipelineError::Invalid(_)
+    ));
+    let compute = [
+        ShaderStage::inline(VERTEX, &[]),
+        ShaderStage::inline(vk::ShaderStageFlags::COMPUTE, &[]),
+    ];
+    assert!(matches!(
+        refused(&GraphicsState::new(&compute, targets()), &limits()),
+        PipelineError::Invalid(_)
+    ));
+    let tessellation = [
+        ShaderStage::inline(VERTEX, &[]),
+        ShaderStage::inline(vk::ShaderStageFlags::TESSELLATION_CONTROL, &[]),
+    ];
+    assert!(matches!(
+        refused(&GraphicsState::new(&tessellation, targets()), &limits()),
+        PipelineError::Invalid(_)
+    ));
+}
+
+#[test]
+fn geometry_shaders_need_their_feature() {
+    let with_geometry = [
+        ShaderStage::inline(VERTEX, &[]),
+        ShaderStage::inline(vk::ShaderStageFlags::GEOMETRY, &[]),
+    ];
+    let state = GraphicsState::new(&with_geometry, targets());
+    assert_eq!(
+        refused(&state, &limits()),
+        PipelineError::FeatureNotEnabled("geometryShader")
+    );
+    let mut enabled = limits();
+    enabled.features.geometry_shader = vk::TRUE;
+    assert_eq!(check_state(&state, &enabled), Ok(()));
+}
+
+#[test]
+fn vertex_attributes_name_declared_bindings_once() {
+    let stages = stages();
+    let bindings = [vk::VertexInputBindingDescription {
+        binding: 0,
+        stride: 16,
+        input_rate: vk::VertexInputRate::VERTEX,
+    }];
+    let attribute = |location, binding, offset| vk::VertexInputAttributeDescription {
+        location,
+        binding,
+        format: vk::Format::R32G32B32A32_SFLOAT,
+        offset,
+    };
+    let mut state = GraphicsState::new(&stages, targets());
+    let good = [attribute(0, 0, 0), attribute(1, 0, 0)];
+    state.vertex_input.bindings = &bindings;
+    state.vertex_input.attributes = &good;
+    assert_eq!(check_state(&state, &limits()), Ok(()));
+
+    let cases: [&[vk::VertexInputAttributeDescription]; 3] = [
+        &[attribute(0, 1, 0)],
+        &[attribute(0, 0, 0), attribute(0, 0, 4)],
+        &[attribute(16, 0, 0)],
+    ];
+    for attributes in cases {
+        state.vertex_input.attributes = attributes;
+        assert!(
+            matches!(
+                refused(&state, &limits()),
+                PipelineError::Invalid(_) | PipelineError::Limit { .. }
+            ),
+            "{attributes:?}"
+        );
+    }
+    let doubled = [bindings[0], bindings[0]];
+    state.vertex_input = super::VertexInput {
+        bindings: &doubled,
+        attributes: &good,
+    };
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Invalid(_)
+    ));
+    let wide = [vk::VertexInputBindingDescription {
+        stride: 4096,
+        ..bindings[0]
+    }];
+    state.vertex_input.bindings = &wide;
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Limit {
+            what: "maxVertexInputBindingStride",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn optional_states_need_their_features() {
+    let stages = stages();
+    let base = GraphicsState::new(&stages, targets());
+    let mut cases: Vec<(&str, GraphicsState<'_>)> = Vec::new();
+    let mut state = base;
+    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
+    cases.push(("fillModeNonSolid", state));
+    state = base;
+    state.rasterization.depth_clamp = true;
+    cases.push(("depthClamp", state));
+    state = base;
+    state.rasterization.depth_bias = Some(DepthBias {
+        constant: 1.0,
+        clamp: 0.5,
+        slope: 0.0,
+    });
+    cases.push(("depthBiasClamp", state));
+    state = base;
+    state.rasterization.line_width = 2.0;
+    cases.push(("wideLines", state));
+    state = base;
+    state.multisample.min_sample_shading = Some(0.5);
+    cases.push(("sampleRateShading", state));
+    state = base;
+    state.multisample.alpha_to_one = true;
+    cases.push(("alphaToOne", state));
+    state = base;
+    state.depth_stencil.depth_bounds = Some((0.0, 1.0));
+    cases.push(("depthBounds", state));
+    state = base;
+    state.targets.logic_op = Some(vk::LogicOp::XOR);
+    cases.push(("logicOp", state));
+    state = base;
+    state.viewport_count = 2;
+    cases.push(("multiViewport", state));
+    state = base;
+    state.targets.view_mask = 0b11;
+    cases.push(("multiview", state));
+    for (feature, state) in cases {
+        assert_eq!(
+            refused(&state, &limits()),
+            PipelineError::FeatureNotEnabled(feature)
+        );
+    }
+}
+
+#[test]
+fn every_feature_enabled_accepts_the_optional_states() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
+    state.rasterization.line_width = 2.0;
+    state.multisample.min_sample_shading = Some(0.5);
+    state.viewport_count = 2;
+    state.targets.view_mask = 1;
+    let mut enabled = limits();
+    enabled.features = vk::PhysicalDeviceFeatures::default()
+        .fill_mode_non_solid(true)
+        .wide_lines(true)
+        .sample_rate_shading(true)
+        .multi_viewport(true);
+    enabled.multiview = true;
+    assert_eq!(check_state(&state, &enabled), Ok(()));
+}
+
+#[test]
+fn different_blends_per_target_need_independent_blend() {
+    let stages = stages();
+    let add = BlendComponent {
+        src: vk::BlendFactor::ONE,
+        dst: vk::BlendFactor::ONE,
+        op: vk::BlendOp::ADD,
+    };
+    let blended = ColorTarget {
+        blend: Some(Blend {
+            color: add,
+            alpha: add,
+        }),
+        ..COLOR[0]
+    };
+    let colors = [COLOR[0], blended];
+    let state = GraphicsState::new(
+        &stages,
+        Targets {
+            colors: &colors,
+            ..Targets::default()
+        },
+    );
+    assert_eq!(
+        refused(&state, &limits()),
+        PipelineError::FeatureNotEnabled("independentBlend")
+    );
+    let same = [blended, blended];
+    let state = GraphicsState::new(
+        &stages,
+        Targets {
+            colors: &same,
+            ..Targets::default()
+        },
+    );
+    assert_eq!(check_state(&state, &limits()), Ok(()));
+}
+
+#[test]
+fn multisample_needs_one_sample_count_and_a_shading_fraction() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    state.multisample.samples = vk::SampleCountFlags::TYPE_4 | vk::SampleCountFlags::TYPE_8;
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Invalid(_)
+    ));
+    state.multisample.samples = vk::SampleCountFlags::TYPE_4;
+    state.multisample.min_sample_shading = Some(1.5);
+    let mut enabled = limits();
+    enabled.features.sample_rate_shading = vk::TRUE;
+    assert!(matches!(
+        refused(&state, &enabled),
+        PipelineError::Invalid(_)
+    ));
+}
+
+#[test]
+fn dynamic_states_are_core_and_keep_viewport_counts_fixed() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    let core = [
+        vk::DynamicState::DEPTH_BIAS,
+        vk::DynamicState::CULL_MODE,
+        vk::DynamicState::VIEWPORT,
+    ];
+    state.dynamic_states = &core;
+    assert_eq!(check_state(&state, &limits()), Ok(()));
+    let outside = [
+        vk::DynamicState::VIEWPORT_WITH_COUNT,
+        vk::DynamicState::POLYGON_MODE_EXT,
+    ];
+    for refused_state in &outside {
+        state.dynamic_states = core::slice::from_ref(refused_state);
+        assert!(
+            matches!(refused(&state, &limits()), PipelineError::Invalid(_)),
+            "{refused_state:?}"
+        );
+    }
+}
+
+#[test]
+fn attachment_formats_match_their_aspects() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    state.targets.depth_format = vk::Format::D24_UNORM_S8_UINT;
+    state.targets.stencil_format = vk::Format::D24_UNORM_S8_UINT;
+    assert_eq!(check_state(&state, &limits()), Ok(()));
+    state.targets.stencil_format = vk::Format::S8_UINT;
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Invalid(_)
+    ));
+    state.targets.stencil_format = vk::Format::UNDEFINED;
+    state.targets.depth_format = vk::Format::R8G8B8A8_UNORM;
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Invalid(_)
+    ));
+    state.targets.depth_format = vk::Format::UNDEFINED;
+    let many = [COLOR[0]; 9];
+    state.targets.colors = &many;
+    assert!(matches!(
+        refused(&state, &limits()),
+        PipelineError::Limit {
+            what: "maxColorAttachments",
+            ..
+        }
+    ));
+}

@@ -7,6 +7,7 @@
 )]
 
 mod descriptor_commands;
+mod draw;
 mod event;
 #[cfg(test)]
 mod event_tests;
@@ -35,6 +36,9 @@ mod secondary_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;
+mod viewport;
+#[cfg(test)]
+mod viewport_tests;
 
 pub use self::event::{Event, EventDependency};
 pub use self::index::{rendering_area_granularity, IndexType};
@@ -111,6 +115,15 @@ pub enum CommandError {
     /// An offset or size breaks an alignment rule.
     #[error("misaligned: {0}")]
     Misaligned(&'static str),
+    /// The call breaks a Vulkan rule.
+    #[error("{0}")]
+    Invalid(&'static str),
+    /// The call needs a device feature that isn't enabled.
+    #[error("this needs {0} enabled")]
+    FeatureNotEnabled(&'static str),
+    /// A command was recorded outside dynamic rendering, where it must be.
+    #[error("{0} are recorded inside dynamic rendering")]
+    OutsideRendering(&'static str),
     /// A command was recorded inside dynamic rendering, where it isn't allowed.
     #[error("{0} are recorded outside dynamic rendering")]
     InsideRendering(&'static str),
