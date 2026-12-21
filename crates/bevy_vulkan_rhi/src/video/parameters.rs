@@ -12,6 +12,7 @@ use super::session::VideoSession;
 use super::VideoCodec;
 use crate::commands::CommandError;
 use crate::error::{VkResultExt, VulkanError};
+use crate::non_empty::non_empty;
 
 /// The parameter sets a session's parameters start with, and room for
 /// more.
@@ -66,9 +67,7 @@ impl VideoSessionParameters {
         let info = vk::VideoSessionParametersCreateInfoKHR::default().video_session(session.raw());
         let raw = match session.profile().codec {
             VideoCodec::DecodeH264 { .. } => {
-                let add = vk::VideoDecodeH264SessionParametersAddInfoKHR::default()
-                    .std_sp_ss(sps)
-                    .std_pp_ss(pps);
+                let add = decode_h264_sets(sps, pps);
                 let mut codec = vk::VideoDecodeH264SessionParametersCreateInfoKHR::default()
                     .max_std_sps_count(max_sps)
                     .max_std_pps_count(max_pps)
@@ -76,9 +75,7 @@ impl VideoSessionParameters {
                 create(session, fns, &info.push_next(&mut codec))?
             }
             VideoCodec::EncodeH264 { .. } => {
-                let add = vk::VideoEncodeH264SessionParametersAddInfoKHR::default()
-                    .std_sp_ss(sps)
-                    .std_pp_ss(pps);
+                let add = encode_h264_sets(sps, pps);
                 let mut codec = vk::VideoEncodeH264SessionParametersCreateInfoKHR::default()
                     .max_std_sps_count(max_sps)
                     .max_std_pps_count(max_pps)
@@ -159,6 +156,36 @@ impl VideoSessionParameters {
         bytes.truncate(size);
         Ok(bytes)
     }
+}
+
+/// The H.264 sets decode parameters start with; either list may be empty.
+fn decode_h264_sets<'a>(
+    sps: &'a [StdVideoH264SequenceParameterSet],
+    pps: &'a [StdVideoH264PictureParameterSet],
+) -> vk::VideoDecodeH264SessionParametersAddInfoKHR<'a> {
+    let mut add = vk::VideoDecodeH264SessionParametersAddInfoKHR::default();
+    if let Some(sps) = non_empty(sps) {
+        add = add.std_sp_ss(sps);
+    }
+    if let Some(pps) = non_empty(pps) {
+        add = add.std_pp_ss(pps);
+    }
+    add
+}
+
+/// The H.264 sets encode parameters start with; either list may be empty.
+fn encode_h264_sets<'a>(
+    sps: &'a [StdVideoH264SequenceParameterSet],
+    pps: &'a [StdVideoH264PictureParameterSet],
+) -> vk::VideoEncodeH264SessionParametersAddInfoKHR<'a> {
+    let mut add = vk::VideoEncodeH264SessionParametersAddInfoKHR::default();
+    if let Some(sps) = non_empty(sps) {
+        add = add.std_sp_ss(sps);
+    }
+    if let Some(pps) = non_empty(pps) {
+        add = add.std_pp_ss(pps);
+    }
+    add
 }
 
 fn create(

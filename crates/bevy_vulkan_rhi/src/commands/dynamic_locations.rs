@@ -12,6 +12,7 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::{extension_properties, sample_location_grid};
 use crate::error::VulkanError;
+use crate::non_empty::non_empty;
 
 /// Custom sample locations for each pixel of a grid.
 #[derive(Clone, Copy, Debug)]
@@ -82,8 +83,10 @@ impl CommandRecorder<'_> {
         self.require_local_read()?;
         let max = self.device_shared().limits().max_color_attachments;
         check_indices(locations, max, "maxColorAttachments")?;
-        let info =
-            vk::RenderingAttachmentLocationInfoKHR::default().color_attachment_locations(locations);
+        let mut info = vk::RenderingAttachmentLocationInfoKHR::default();
+        if let Some(locations) = non_empty(locations) {
+            info = info.color_attachment_locations(locations);
+        }
         let functions = self.local_read_fns()?;
         // SAFETY: inside rendering, with the feature on and the locations
         // checked.
@@ -111,8 +114,10 @@ impl CommandRecorder<'_> {
             .chain(indices.stencil)
             .collect();
         check_indices(&all, max, "maxPerStageDescriptorInputAttachments")?;
-        let mut info = vk::RenderingInputAttachmentIndexInfoKHR::default()
-            .color_attachment_input_indices(indices.colors);
+        let mut info = vk::RenderingInputAttachmentIndexInfoKHR::default();
+        if let Some(colors) = non_empty(indices.colors) {
+            info = info.color_attachment_input_indices(colors);
+        }
         if let Some(depth) = indices.depth.as_ref() {
             info = info.depth_input_attachment_index(depth);
         }

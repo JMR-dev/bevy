@@ -9,6 +9,7 @@ use ash::vk;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
+use crate::non_empty::non_empty;
 use crate::query::QueryKind;
 use crate::video::capabilities::encode_fns;
 use crate::video::rules::{check_bitstream, Bitstream};
@@ -33,22 +34,21 @@ pub(super) fn raw_layers(
 }
 
 /// `rate_control` as Vulkan takes it, with its `layers` from
-/// [`raw_layers`].
+/// [`raw_layers`], or a null `pLayers` when there are none.
 pub(super) fn raw_rate_control<'a>(
     rate_control: &VideoRateControl<'_>,
     layers: &'a [vk::VideoEncodeRateControlLayerInfoKHR<'static>],
 ) -> vk::VideoEncodeRateControlInfoKHR<'a> {
-    let info = vk::VideoEncodeRateControlInfoKHR::default()
+    let mut info = vk::VideoEncodeRateControlInfoKHR::default()
         .rate_control_mode(rate_control.mode)
         .virtual_buffer_size_in_ms(rate_control.virtual_buffer_size_ms)
         .initial_virtual_buffer_size_in_ms(rate_control.initial_virtual_buffer_size_ms);
-    // An empty slice's pointer is dangling, not null, and NVIDIA's driver
-    // reads through a non-null `pLayers` whatever the count.
-    if layers.is_empty() {
-        info
-    } else {
-        info.layers(layers)
+    // A null `pLayers` when there are none; see "Empty arrays are null"
+    // in `device/workarounds.rs`.
+    if let Some(layers) = non_empty(layers) {
+        info = info.layers(layers);
     }
+    info
 }
 
 /// The session as an encode session, or an error.
@@ -165,4 +165,44 @@ fn check_encode(session: &VideoSession, encode: &VideoEncode<'_>) -> Result<(), 
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use ash::vk;
+
+    use super::{raw_layers, raw_rate_control};
+    use crate::video::{VideoRateControl, VideoRateLayer};
+
+    fn rate_control(layers: &[VideoRateLayer]) -> VideoRateControl<'_> {
+        VideoRateControl {
+            mode: vk::VideoEncodeRateControlModeFlagsKHR::CBR,
+            layers,
+            virtual_buffer_size_ms: 1000,
+            initial_virtual_buffer_size_ms: 500,
+        }
+    }
+
+    #[test]
+    fn no_layers_reach_the_driver_as_a_null_pointer() {
+        let rate = rate_control(&[]);
+        let layers = raw_layers(&rate);
+        let raw = raw_rate_control(&rate, &layers);
+        assert_eq!(raw.layer_count, 0);
+        assert!(raw.p_layers.is_null());
+    }
+
+    #[test]
+    fn layers_reach_the_driver_with_their_count() {
+        let layer = [VideoRateLayer {
+            average_bitrate: 1_000_000,
+            max_bitrate: 1_000_000,
+            frame_rate: (30, 1),
+        }];
+        let rate = rate_control(&layer);
+        let layers = raw_layers(&rate);
+        let raw = raw_rate_control(&rate, &layers);
+        assert_eq!(raw.layer_count, 1);
+        assert_eq!(raw.p_layers, layers.as_ptr());
+    }
 }

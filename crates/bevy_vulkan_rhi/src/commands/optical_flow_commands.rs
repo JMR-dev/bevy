@@ -6,6 +6,7 @@ use ash::vk;
 
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
+use crate::non_empty::non_empty;
 use crate::optical_flow::rules::check_execute;
 use crate::optical_flow::session::optical_flow_fns;
 use crate::optical_flow::OpticalFlowSession;
@@ -39,7 +40,10 @@ impl CommandRecorder<'_> {
             .into());
         }
         check_execute(regions, session.flags(), session.max_regions())?;
-        let info = vk::OpticalFlowExecuteInfoNV::default().regions(regions);
+        let mut info = vk::OpticalFlowExecuteInfoNV::default();
+        if let Some(regions) = non_empty(regions) {
+            info = info.regions(regions);
+        }
         // SAFETY: the extension is on, the queue and regions are checked,
         // and the caller vouches for the bound images.
         unsafe { (fns.cmd_optical_flow_execute_nv)(self.raw(), session.raw(), &info) };

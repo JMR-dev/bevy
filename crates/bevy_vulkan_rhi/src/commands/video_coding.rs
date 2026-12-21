@@ -10,6 +10,7 @@ use ash::vk;
 use super::video_encode::{encode_session, raw_layers, raw_rate_control};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
+use crate::non_empty::non_empty;
 use crate::video::capabilities::video_fns;
 use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::rules::{check_slots, SlotUse};
@@ -70,8 +71,10 @@ impl CommandRecorder<'_> {
         let mut raw_rate = rate_control.map(|rate| raw_rate_control(rate, &layers));
         let mut info = vk::VideoBeginCodingInfoKHR::default()
             .video_session(session.raw())
-            .video_session_parameters(raw_parameters)
-            .reference_slots(&raw_slots);
+            .video_session_parameters(raw_parameters);
+        if let Some(raw_slots) = non_empty(&raw_slots) {
+            info = info.reference_slots(raw_slots);
+        }
         if let Some(raw_rate) = raw_rate.as_mut() {
             info = info.push_next(raw_rate);
         }

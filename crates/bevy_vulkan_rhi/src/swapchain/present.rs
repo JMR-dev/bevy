@@ -7,6 +7,7 @@ use super::{
     Acquire, AcquiredImage, PresentOptions, Swapchain, SwapchainError, ACQUIRE_TIMEOUT_NS,
 };
 use crate::error::{VkResultExt, VulkanError};
+use crate::non_empty::non_empty;
 
 impl Swapchain {
     /// Acquires the next image, signaling `image_available` when it is
@@ -78,7 +79,7 @@ impl Swapchain {
         let fences = [fence];
         let modes = [options.mode.unwrap_or_default()];
         let present_ids = [options.id.unwrap_or(0)];
-        let regions = [vk::PresentRegionKHR::default().rectangles(options.changed.unwrap_or(&[]))];
+        let regions = [present_region(options.changed)];
         let mut fence_info = vk::SwapchainPresentFenceInfoEXT::default().fences(&fences);
         let mut mode_info = vk::SwapchainPresentModeInfoEXT::default().present_modes(&modes);
         let mut id_info = vk::PresentIdKHR::default().present_ids(&present_ids);
@@ -181,5 +182,15 @@ impl Swapchain {
         // still signals it.
         unsafe { self.device.device.reset_fences(&[fence]) }.during("vkResetFences")?;
         Ok(fence)
+    }
+}
+
+/// The changed region of a present, from `changed`; `None` or no
+/// rectangles means the whole image changed.
+fn present_region(changed: Option<&[vk::RectLayerKHR]>) -> vk::PresentRegionKHR<'_> {
+    let region = vk::PresentRegionKHR::default();
+    match changed.and_then(non_empty) {
+        Some(rectangles) => region.rectangles(rectangles),
+        None => region,
     }
 }

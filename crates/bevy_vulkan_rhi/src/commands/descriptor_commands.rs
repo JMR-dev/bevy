@@ -12,6 +12,7 @@ use crate::descriptor::{
     SetLayout,
 };
 use crate::error::VulkanError;
+use crate::non_empty::non_empty;
 
 impl CommandRecorder<'_> {
     /// Sets `bytes` of push constants at `offset` for `stages` of pipelines
@@ -84,12 +85,14 @@ impl CommandRecorder<'_> {
             return Err(DescriptorError::Invalid("name at least one stage").into());
         }
         let raw = check_bind(layout, first_set, sets, dynamic_offsets)?;
-        let info = vk::BindDescriptorSetsInfoKHR::default()
+        let mut info = vk::BindDescriptorSetsInfoKHR::default()
             .stage_flags(stages)
             .layout(layout.raw())
             .first_set(first_set)
-            .descriptor_sets(&raw)
-            .dynamic_offsets(dynamic_offsets);
+            .descriptor_sets(&raw);
+        if let Some(dynamic_offsets) = non_empty(dynamic_offsets) {
+            info = info.dynamic_offsets(dynamic_offsets);
+        }
         // SAFETY: as for `bind_descriptor_sets`, with the extension and its
         // feature enabled.
         unsafe { fns.cmd_bind_descriptor_sets2(self.raw(), &info) };
