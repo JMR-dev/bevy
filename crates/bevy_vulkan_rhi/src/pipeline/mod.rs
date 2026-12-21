@@ -102,7 +102,7 @@ pub use self::identifier::ShaderModuleIdentifier;
 pub use self::library::{LinkDesc, PipelineLibrary};
 pub use self::library_parts::ALL_PARTS;
 pub use self::object::Pipeline;
-pub use self::ray_tracing::RayTracingPipelineDesc;
+pub use self::ray_tracing::{Deferral, RayTracingPipelineDesc};
 pub use self::shader::ShaderModule;
 pub use self::stage::{
     check_spirv, spirv_words, split_flags, ShaderCode, ShaderStage, Specialization,

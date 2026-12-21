@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::object::functions;
-use super::rules::{check_address, check_index_type};
+use super::rules::{build_flag_features, check_address, check_index_type};
 use super::{AccelError, Geometry, Level, Triangles};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -31,6 +31,7 @@ pub fn build_sizes(
     geometries: &[Geometry<'_>],
 ) -> Result<BuildSizes, VulkanError> {
     let fns = functions(device)?;
+    check_build_flags(device, flags)?;
     let (raw, ranges) = raw_geometries(geometries)?;
     let info = build_info(level, flags, &raw);
     let counts: Vec<u32> = ranges.iter().map(|range| range.primitive_count).collect();
@@ -49,6 +50,21 @@ pub fn build_sizes(
         build_scratch: sizes.build_scratch_size,
         update_scratch: sizes.update_scratch_size,
     })
+}
+
+/// Checks the device enables the features build `flags` need.
+fn check_build_flags(
+    device: &DeviceShared,
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+) -> Result<(), AccelError> {
+    let features = device.enabled_features();
+    match build_flag_features(flags)
+        .into_iter()
+        .find(|name| !features.is_on(name))
+    {
+        Some(missing) => Err(AccelError::FeatureNotEnabled(missing)),
+        None => Ok(()),
+    }
 }
 
 /// A build's info, without its mode, structures or scratch.

@@ -9,6 +9,7 @@ use ash::vk;
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::stage::{RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, ShaderStage};
+use crate::deferred::DeferredOperation;
 use crate::descriptor::PipelineLayout;
 use crate::error::{VkResultExt, VulkanError};
 use crate::ray_tracing::{
@@ -34,6 +35,18 @@ pub struct RayTracingPipelineDesc<'a> {
     pub cache: Option<&'a PipelineCache>,
     /// Create flags.
     pub flags: vk::PipelineCreateFlags2KHR,
+    /// A deferred operation to compile on, if any.
+    pub deferred: Option<Deferral<'a>>,
+}
+
+/// A deferred operation a pipeline compiles on, joined on up to `threads`
+/// threads, the calling one included, before creation returns.
+#[derive(Clone, Copy, Debug)]
+pub struct Deferral<'a> {
+    /// The operation, which must not be in use.
+    pub operation: &'a DeferredOperation,
+    /// The most threads to join on.
+    pub threads: usize,
 }
 
 impl Pipeline {
@@ -75,11 +88,19 @@ impl Pipeline {
         let cache = desc
             .cache
             .map_or(vk::PipelineCache::null(), PipelineCache::raw);
-        // SAFETY: the infos and everything they point to outlive the call;
-        // the groups were checked against the stages, and the layout and
-        // modules belong to this device.
-        let result = unsafe {
-            fns.create_ray_tracing_pipelines(vk::DeferredOperationKHR::null(), cache, &[info], None)
+        let operation = desc
+            .deferred
+            .map_or(vk::DeferredOperationKHR::null(), |deferred| {
+                deferred.operation.raw()
+            });
+        // SAFETY: the infos and everything they point to outlive the call
+        // and any deferred work, which `complete` finishes before they
+        // drop; the groups were checked against the stages, and the layout
+        // and modules belong to this device.
+        let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &[info], None) };
+        let result = match desc.deferred {
+            Some(deferred) => deferred.operation.complete(result, deferred.threads),
+            None => result,
         };
         let group_count = u32::try_from(groups.len()).unwrap_or(u32::MAX);
         let traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);

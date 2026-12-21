@@ -8,18 +8,31 @@ mod error;
 mod extent;
 #[cfg(test)]
 mod extent_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records deferred, direct and indirect traces")]
+mod extras_device_tests;
 mod groups;
 #[cfg(test)]
 mod groups_tests;
+mod indirect;
+#[cfg(test)]
+mod indirect_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records ray queries")]
+mod position_fetch_tests;
 mod sbt;
 #[cfg(test)]
 mod sbt_tests;
 mod support;
 mod table;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes descriptor sets and records traces")]
+mod test_pipeline;
 
 pub use self::error::RayTracingError;
 pub use self::extent::{check_extent, TraceLimits};
 pub use self::groups::{check_groups, check_recursion, ShaderGroup};
+pub use self::indirect::{indirect2_arguments, INDIRECT2_SIZE};
 pub use self::sbt::{SbtGroups, SbtLayout, SbtLimits, SbtRegion, SbtRegionKind};
 pub(crate) use self::support::functions;
 pub use self::support::{ray_tracing_limits, RayTracingLimits};

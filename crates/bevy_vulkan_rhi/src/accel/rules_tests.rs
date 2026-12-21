@@ -1,8 +1,9 @@
 use ash::vk;
 
 use super::rules::{
-    check_address, check_compaction, check_index_type, check_scratch, check_shapes, check_update,
-    instance, instance_bytes, AccelError, AccelLimits, BuiltState, Level, Shape,
+    build_flag_features, check_address, check_compaction, check_index_type, check_scratch,
+    check_shapes, check_update, instance, instance_bytes, AccelError, AccelLimits, BuiltState,
+    Level, Shape,
 };
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
@@ -267,5 +268,14 @@ fn instance_fields_fit_their_bits() {
             value: 1 << 24,
             max: (1 << 24) - 1,
         })
+    );
+}
+
+#[test]
+fn names_the_features_build_flags_need() {
+    assert!(build_flag_features(Flags::PREFER_FAST_TRACE | Flags::ALLOW_UPDATE).is_empty());
+    assert_eq!(
+        build_flag_features(Flags::ALLOW_DATA_ACCESS),
+        ["rayTracingPositionFetch"]
     );
 }

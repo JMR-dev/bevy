@@ -156,7 +156,15 @@ impl Scene {
     /// The triangle's bottom level and a top level holding one instance of
     /// it, built and ready to trace.
     pub(crate) fn build(&self) -> (Arc<AccelerationStructure>, Arc<AccelerationStructure>) {
-        let bottom = self.structure(Level::Bottom, BUILD, self.triangle());
+        self.build_with(BUILD)
+    }
+
+    /// The same, with the bottom level built with `bottom_flags`.
+    pub(crate) fn build_with(
+        &self,
+        bottom_flags: vk::BuildAccelerationStructureFlagsKHR,
+    ) -> (Arc<AccelerationStructure>, Arc<AccelerationStructure>) {
+        let bottom = self.structure(Level::Bottom, bottom_flags, self.triangle());
         let top = self.structure(Level::Top, BUILD, self.instance_geometry());
         self.place(&bottom, 0.0);
         let (triangle, instances) = ([self.triangle()], [self.instance_geometry()]);
@@ -169,7 +177,7 @@ impl Scene {
                     .build_acceleration_structure(&BuildDesc {
                         destination: &bottom,
                         mode: BuildMode::Build,
-                        flags: BUILD,
+                        flags: bottom_flags,
                         geometries: &triangle,
                         scratch,
                         bottom_levels: &[],
@@ -242,6 +250,17 @@ impl Tracer {
         scene: &Scene,
         top: &Arc<AccelerationStructure>,
     ) -> Result<Self, VulkanError> {
+        Self::with_shader(test, scene, top, RAY_QUERY)
+    }
+
+    /// A tracer running the compute shader `spirv`, which reads the scene
+    /// at binding 0 and writes four results at binding 1.
+    pub(crate) fn with_shader(
+        test: &TestDevice,
+        scene: &Scene,
+        top: &Arc<AccelerationStructure>,
+        spirv: &[u8],
+    ) -> Result<Self, VulkanError> {
         let layouts = SetLayoutCache::new(&test.device);
         let set_layout = layouts
             .get(&SetLayoutDesc {
@@ -279,7 +298,7 @@ impl Tracer {
             ])
         }?;
         let module =
-            ShaderModule::new(&test.device, "trace", &spirv_words(RAY_QUERY).unwrap()).unwrap();
+            ShaderModule::new(&test.device, "trace", &spirv_words(spirv).unwrap()).unwrap();
         let desc = ComputePipelineDesc::new("trace", &layout, ShaderStage::new(COMPUTE, &module));
         let pipeline = Pipeline::compute(&desc).unwrap();
         Ok(Self {

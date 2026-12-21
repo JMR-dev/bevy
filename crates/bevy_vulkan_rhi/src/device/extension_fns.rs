@@ -95,6 +95,10 @@ pub struct ExtensionFns {
     pub(crate) acceleration_structure: Option<ash::khr::acceleration_structure::Device>,
     /// `VK_KHR_ray_tracing_pipeline`.
     pub(crate) ray_tracing_pipeline: Option<ash::khr::ray_tracing_pipeline::Device>,
+    /// `VK_KHR_deferred_host_operations`.
+    pub(crate) deferred_host_operations: Option<ash::khr::deferred_host_operations::Device>,
+    /// `VK_KHR_ray_tracing_maintenance1`.
+    pub(crate) ray_tracing_maintenance1: Option<ash::khr::ray_tracing_maintenance1::Device>,
 }
 
 impl ExtensionFns {
@@ -209,6 +213,12 @@ impl ExtensionFns {
                 .then(|| ash::khr::acceleration_structure::Device::new(&instance.instance, device)),
             ray_tracing_pipeline: is_enabled(ash::khr::ray_tracing_pipeline::NAME)
                 .then(|| ash::khr::ray_tracing_pipeline::Device::new(&instance.instance, device)),
+            deferred_host_operations: is_enabled(ash::khr::deferred_host_operations::NAME).then(
+                || ash::khr::deferred_host_operations::Device::new(&instance.instance, device),
+            ),
+            ray_tracing_maintenance1: is_enabled(ash::khr::ray_tracing_maintenance1::NAME).then(
+                || ash::khr::ray_tracing_maintenance1::Device::new(&instance.instance, device),
+            ),
         }
     }
 }

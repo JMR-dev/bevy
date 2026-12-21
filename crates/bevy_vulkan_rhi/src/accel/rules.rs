@@ -11,6 +11,9 @@ pub enum AccelError {
     /// `accelerationStructure` isn't enabled.
     #[error("VK_KHR_acceleration_structure isn't enabled")]
     NotEnabled,
+    /// A flag needs a feature that isn't enabled.
+    #[error("{0} isn't enabled")]
+    FeatureNotEnabled(&'static str),
     /// The description breaks a rule.
     #[error("{0}")]
     Invalid(&'static str),
@@ -232,6 +235,19 @@ pub fn check_address(what: &'static str, address: u64, alignment: u64) -> Result
             alignment,
         })
     }
+}
+
+/// The features build `flags` need, in a fixed order.
+pub fn build_flag_features(flags: vk::BuildAccelerationStructureFlagsKHR) -> Vec<&'static str> {
+    let needs = [(
+        vk::BuildAccelerationStructureFlagsKHR::ALLOW_DATA_ACCESS,
+        "rayTracingPositionFetch",
+    )];
+    needs
+        .iter()
+        .filter(|(bits, _)| flags.intersects(*bits))
+        .map(|&(_, feature)| feature)
+        .collect()
 }
 
 /// Packs one instance of the bottom level at `reference`, transformed by

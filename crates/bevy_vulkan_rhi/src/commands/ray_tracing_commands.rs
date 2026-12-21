@@ -2,11 +2,20 @@
 
 use alloc::sync::Arc;
 
+use ash::vk;
+
+use super::indirect_rules::check_args;
+use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
+use crate::buffer::Buffer;
 use crate::error::VulkanError;
 use crate::ray_tracing::{
-    check_extent, functions, ray_tracing_limits, ShaderBindingTable, TraceLimits,
+    check_extent, functions, ray_tracing_limits, RayTracingError, ShaderBindingTable, TraceLimits,
+    INDIRECT2_SIZE,
 };
+
+/// Bytes of `VkTraceRaysIndirectCommandKHR`: a width, height and depth.
+const INDIRECT_SIZE: u64 = 12;
 
 impl CommandRecorder<'_> {
     /// Launches `extent` rays through `table`'s ray generation record.
@@ -53,6 +62,93 @@ impl CommandRecorder<'_> {
         }
         self.retain(table.clone());
         Ok(())
+    }
+
+    /// Launches the rays a `VkTraceRaysIndirectCommandKHR` at `offset` in
+    /// `buffer` counts, through `table`; needs
+    /// `rayTracingPipelineTraceRaysIndirect`.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::trace_rays`], with the command written, ordered
+    /// before the trace as [`crate::barrier::Access::IndirectBuffer`], and
+    /// within the limits `trace_rays` checks.
+    pub unsafe fn trace_rays_indirect(
+        &mut self,
+        table: &Arc<ShaderBindingTable>,
+        (buffer, offset): (&Arc<Buffer>, u64),
+    ) -> Result<(), VulkanError> {
+        let address = self.check_indirect_trace(
+            "rayTracingPipelineTraceRaysIndirect",
+            (buffer, offset),
+            INDIRECT_SIZE,
+        )?;
+        let fns = functions(self.device_shared())?;
+        let [raygen, miss, hit, callable] = table.regions()?;
+        // SAFETY: the argument's place and usage were checked; the caller
+        // vouches for its contents, the bound state and the ordering.
+        unsafe {
+            fns.cmd_trace_rays_indirect(self.raw(), &raygen, &miss, &hit, &callable, address);
+        }
+        self.retain(table.clone());
+        self.track_buffer(buffer);
+        Ok(())
+    }
+
+    /// Launches rays as the `VkTraceRaysIndirectCommand2KHR` at `offset` in
+    /// `buffer` says, regions and all; needs
+    /// `rayTracingPipelineTraceRaysIndirect2`.
+    /// [`indirect2_arguments`](crate::ray_tracing::indirect2_arguments)
+    /// writes one.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::trace_rays_indirect`], with the command's regions
+    /// lying in `table`.
+    pub unsafe fn trace_rays_indirect2(
+        &mut self,
+        table: &Arc<ShaderBindingTable>,
+        (buffer, offset): (&Arc<Buffer>, u64),
+    ) -> Result<(), VulkanError> {
+        let address = self.check_indirect_trace(
+            "rayTracingPipelineTraceRaysIndirect2",
+            (buffer, offset),
+            INDIRECT2_SIZE as u64,
+        )?;
+        let fns = self
+            .device_shared()
+            .extension_fns
+            .ray_tracing_maintenance1
+            .as_ref()
+            .ok_or(RayTracingError::NotEnabled)?;
+        // SAFETY: the argument's place and usage were checked; the caller
+        // vouches for its contents, the bound state and the ordering.
+        unsafe { fns.cmd_trace_rays_indirect2(self.raw(), address) };
+        self.retain(table.clone());
+        self.track_buffer(buffer);
+        Ok(())
+    }
+
+    /// Checks an indirect trace's feature and argument, returning the
+    /// argument's address.
+    fn check_indirect_trace(
+        &self,
+        feature: &'static str,
+        (buffer, offset): (&Buffer, u64),
+        size: u64,
+    ) -> Result<vk::DeviceAddress, VulkanError> {
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("ray traces").into());
+        }
+        functions(self.device_shared())?;
+        self.require_feature(feature)?;
+        require_usage(
+            buffer,
+            vk::BufferUsageFlags::INDIRECT_BUFFER,
+            "INDIRECT_BUFFER",
+        )?;
+        check_args(offset, size, buffer.size())?;
+        Ok(buffer.device_address()? + offset)
     }
 
     /// Sets the stack size of a bound pipeline made with a dynamic stack
