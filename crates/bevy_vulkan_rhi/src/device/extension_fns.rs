@@ -103,6 +103,14 @@ pub struct ExtensionFns {
     pub(crate) opacity_micromap: Option<ash::ext::opacity_micromap::Device>,
     /// `VK_EXT_mesh_shader`.
     pub(crate) mesh_shader: Option<ash::ext::mesh_shader::Device>,
+    /// `VK_NVX_image_view_handle`, whose calls ash offers only raw.
+    pub(crate) image_view_handle: Option<ash::nvx::image_view_handle::Device>,
+    /// `VK_NV_cuda_kernel_launch` (provisional).
+    pub(crate) cuda_kernel_launch: Option<ash::nv::cuda_kernel_launch::Device>,
+    /// `VK_NVX_binary_import`, whose calls ash offers only raw.
+    pub(crate) binary_import: Option<ash::nvx::binary_import::Device>,
+    /// `VK_NV_copy_memory_indirect`.
+    pub(crate) copy_memory_indirect: Option<ash::nv::copy_memory_indirect::Device>,
     /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
     pub(crate) fragment_shading_rate: Option<ash::khr::fragment_shading_rate::Device>,
     /// `VK_NV_shading_rate_image`, whose commands ash offers only raw.
@@ -234,6 +242,14 @@ impl ExtensionFns {
                 .then(|| ash::ext::opacity_micromap::Device::new(&instance.instance, device)),
             mesh_shader: is_enabled(ash::ext::mesh_shader::NAME)
                 .then(|| ash::ext::mesh_shader::Device::new(&instance.instance, device)),
+            image_view_handle: is_enabled(ash::nvx::image_view_handle::NAME)
+                .then(|| ash::nvx::image_view_handle::Device::new(&instance.instance, device)),
+            cuda_kernel_launch: is_enabled(ash::nv::cuda_kernel_launch::NAME)
+                .then(|| ash::nv::cuda_kernel_launch::Device::new(&instance.instance, device)),
+            binary_import: is_enabled(ash::nvx::binary_import::NAME)
+                .then(|| ash::nvx::binary_import::Device::new(&instance.instance, device)),
+            copy_memory_indirect: is_enabled(ash::nv::copy_memory_indirect::NAME)
+                .then(|| ash::nv::copy_memory_indirect::Device::new(&instance.instance, device)),
             fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)
                 .then(|| ash::khr::fragment_shading_rate::Device::new(&instance.instance, device)),
             shading_rate_image: is_enabled(ash::nv::shading_rate_image::NAME)

@@ -98,6 +98,21 @@ impl DeviceShared {
         self.physical_device
     }
 
+    /// What queues of `family` can do; empty for a family the device
+    /// doesn't have.
+    pub fn queue_family_flags(&self, family: u32) -> vk::QueueFlags {
+        // SAFETY: the physical device belongs to this instance.
+        let families = unsafe {
+            self.instance
+                .instance
+                .get_physical_device_queue_family_properties(self.physical_device)
+        };
+        let index = usize::try_from(family).unwrap_or(usize::MAX);
+        families
+            .get(index)
+            .map_or(vk::QueueFlags::empty(), |properties| properties.queue_flags)
+    }
+
     /// The device's core properties.
     pub fn properties(&self) -> &vk::PhysicalDeviceProperties {
         &self.properties

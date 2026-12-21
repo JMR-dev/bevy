@@ -1,0 +1,268 @@
+//! Device tests for NVIDIA's indirect memory copies: copy commands read
+//! from a buffer, copying memory to memory and memory to an image.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::CommandError;
+use crate::barrier::{Access, Contents};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::image::{full_range, Image, ImageDesc};
+use crate::memory::{Lifetime, MemoryUsage};
+use crate::test_fixture::{address, read, Fixture};
+use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
+
+const COPY: u32 = 24;
+const COPY_TO_IMAGE: u32 = 56;
+const SIDE: u32 = 4;
+const TEXELS: usize = 16;
+
+/// A device with indirect copies and buffer addresses, or `None` when the
+/// GPU lacks them.
+fn copy_device(test_name: &'static str) -> Option<TestDevice> {
+    let extension = ash::nv::copy_memory_indirect::NAME;
+    support_for(test_name, &[extension], &["indirectCopy"])?;
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    let features = &mut request.features;
+    features.enable(|f: vk::PhysicalDeviceCopyMemoryIndirectFeaturesNV| f.indirect_copy(true));
+    features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.buffer_device_address(true));
+    test_device_with(test_name, &request)
+}
+
+/// The bytes of a `VkCopyMemoryIndirectCommandNV`.
+fn copy_command(src: u64, dst: u64, size: u64) -> Vec<u8> {
+    [src, dst, size]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+/// The bytes of a `VkCopyMemoryToImageIndirectCommandNV` filling the
+/// first layer of a `SIDE` × `SIDE` image from `src`.
+fn image_command(src: u64) -> Vec<u8> {
+    let aspect = vk::ImageAspectFlags::COLOR.as_raw();
+    // Row length and height, the subresource, the offset, the extent.
+    let words = [0, 0, aspect, 0, 0, 1, 0, 0, 0, SIDE, SIDE, 1];
+    let mut bytes = src.to_le_bytes().to_vec();
+    bytes.extend(words.iter().flat_map(|word: &u32| word.to_le_bytes()));
+    bytes
+}
+
+fn sequence() -> Vec<u8> {
+    (1..=u8::try_from(TEXELS * 4).unwrap()).collect()
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn copies_memory_through_commands_in_a_buffer() {
+    let Some(test) = copy_device("copies_memory_through_commands_in_a_buffer") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let source = fixture.buffer(
+        &sequence(),
+        vk::BufferUsageFlags::empty(),
+        MemoryUsage::Upload,
+    );
+    let target = fixture.buffer(
+        &[0; 64],
+        vk::BufferUsageFlags::empty(),
+        MemoryUsage::Readback,
+    );
+    let command = copy_command(address(&source) + 8, address(&target) + 4, 16);
+    let commands = fixture.buffer(
+        &command,
+        vk::BufferUsageFlags::INDIRECT_BUFFER,
+        MemoryUsage::Upload,
+    );
+    fixture.run(|recorder| {
+        // SAFETY: the command's ranges lie inside `source` and `target`,
+        // which outlive the wait below.
+        unsafe { recorder.copy_memory_indirect(&commands, 0, 1, COPY) }.unwrap();
+        recorder
+            .memory_barrier(&[Access::TransferWrite], &[Access::HostRead])
+            .unwrap();
+    });
+    let copied = read(&target);
+    assert_eq!(copied[..4], [0; 4]);
+    assert_eq!(copied[4..20], sequence()[8..24]);
+    assert_eq!(copied[20..], [0; 44]);
+    drop((source, target, commands, fixture));
+    test.finish();
+}
+
+/// An image the copies fill, read back through a buffer.
+fn copy_target(fixture: &Fixture) -> Arc<Image> {
+    let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC;
+    let desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: SIDE,
+            height: SIDE,
+            depth: 1,
+        },
+        ..ImageDesc::new("indirect copy", vk::Format::R8G8B8A8_UINT, usage)
+    };
+    Image::new(&fixture.allocator, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn copies_memory_into_an_image() {
+    let Some(test) = copy_device("copies_memory_into_an_image") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = copy_target(&fixture);
+    let source = fixture.buffer(
+        &sequence(),
+        vk::BufferUsageFlags::empty(),
+        MemoryUsage::Upload,
+    );
+    let command = image_command(address(&source));
+    let commands = fixture.buffer(
+        &command,
+        vk::BufferUsageFlags::INDIRECT_BUFFER,
+        MemoryUsage::Upload,
+    );
+    let readback = fixture.buffer(
+        &[0; 64],
+        vk::BufferUsageFlags::TRANSFER_DST,
+        MemoryUsage::Readback,
+    );
+    let target = [vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        mip_level: 0,
+        base_array_layer: 0,
+        layer_count: 1,
+    }];
+    let range = full_range(&image);
+    let region = vk::BufferImageCopy {
+        image_subresource: target[0],
+        image_extent: image.extent(),
+        ..Default::default()
+    };
+    fixture.run(|recorder| {
+        let write = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+        // SAFETY: the barriers order the copy into the image before the
+        // copy out of it, and the command reads only `source`.
+        unsafe {
+            recorder
+                .image_barrier_on(
+                    &image,
+                    range,
+                    &[],
+                    &[Access::TransferWrite],
+                    Contents::Discard,
+                )
+                .unwrap();
+            recorder
+                .copy_memory_to_image_indirect(&commands, 0, COPY_TO_IMAGE, &image, write, &target)
+                .unwrap();
+            recorder
+                .image_barrier_on(
+                    &image,
+                    range,
+                    &[Access::TransferWrite],
+                    &[Access::TransferRead],
+                    Contents::Keep,
+                )
+                .unwrap();
+            let read_layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            recorder
+                .copy_image_to_buffer(&image, read_layout, &readback, &[region])
+                .unwrap();
+        }
+        recorder
+            .buffer_barrier(&readback, &[Access::TransferWrite], &[Access::HostRead])
+            .unwrap();
+    });
+    assert_eq!(read(&readback), sequence());
+    drop((image, source, commands, readback, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_copies_the_rules_forbid() {
+    let Some(test) = copy_device("refuses_copies_the_rules_forbid") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = copy_target(&fixture);
+    let commands = fixture.buffer(
+        &[0; 64],
+        vk::BufferUsageFlags::INDIRECT_BUFFER,
+        MemoryUsage::Upload,
+    );
+    let target = [vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        layer_count: 1,
+        ..Default::default()
+    }];
+    fixture.run(|recorder| {
+        // SAFETY: each call is refused before recording.
+        unsafe {
+            let misaligned = recorder.copy_memory_indirect(&commands, 2, 1, COPY);
+            let short_stride = recorder.copy_memory_indirect(&commands, 0, 2, 20);
+            let past_end = recorder.copy_memory_indirect(&commands, 48, 1, COPY);
+            let reading = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+            let wrong_layout = recorder.copy_memory_to_image_indirect(
+                &commands,
+                0,
+                COPY_TO_IMAGE,
+                &image,
+                reading,
+                &target,
+            );
+            for refused in [misaligned, short_stride] {
+                assert!(matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::Misaligned(_)))
+                ));
+            }
+            assert!(matches!(
+                past_end,
+                Err(VulkanError::Command(CommandError::OutOfRange { .. }))
+            ));
+            assert!(matches!(
+                wrong_layout,
+                Err(VulkanError::Command(CommandError::Invalid(_)))
+            ));
+        }
+    });
+    drop((image, commands, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn indirect_copies_need_the_extension() {
+    let Some(test) = test_device("indirect_copies_need_the_extension") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let desc = BufferDesc {
+        name: "indirect copy",
+        size: 64,
+        usage: vk::BufferUsageFlags::INDIRECT_BUFFER,
+        memory: MemoryUsage::Upload,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    let commands = Buffer::new(&fixture.allocator, &desc).unwrap();
+    fixture.run(|recorder| {
+        // SAFETY: refused before recording.
+        let refused = unsafe { recorder.copy_memory_indirect(&commands, 0, 1, COPY) };
+        assert!(matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::NeedsExtension(_)))
+        ));
+    });
+    drop((commands, fixture));
+    test.finish();
+}

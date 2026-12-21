@@ -52,6 +52,7 @@ mod index_tests;
 mod indirect_rules;
 #[cfg(test)]
 mod indirect_rules_tests;
+mod kernel_commands;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
@@ -62,6 +63,13 @@ mod mesh_rules;
 mod mesh_rules_tests;
 mod micromap_commands;
 mod micromap_serial_commands;
+mod nv_copy_commands;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records indirect copies and image barriers")]
+mod nv_copy_device_tests;
+mod nv_copy_rules;
+#[cfg(test)]
+mod nv_copy_rules_tests;
 mod nv_shading_rate_commands;
 mod ownership;
 #[cfg(test)]

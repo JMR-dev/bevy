@@ -134,18 +134,9 @@ unsafe fn queue_bind(
 
 /// Whether queues of `family` can bind sparse memory.
 fn can_bind_sparse(device: &DeviceShared, family: u32) -> bool {
-    // SAFETY: the physical device belongs to this instance.
-    let families = unsafe {
-        device
-            .instance
-            .instance
-            .get_physical_device_queue_family_properties(device.physical_device())
-    };
-    families.get(family as usize).is_some_and(|properties| {
-        properties
-            .queue_flags
-            .contains(vk::QueueFlags::SPARSE_BINDING)
-    })
+    device
+        .queue_family_flags(family)
+        .contains(vk::QueueFlags::SPARSE_BINDING)
 }
 
 /// Checks every bind and turns it into Vulkan's form; each resource keeps

@@ -10,6 +10,9 @@ pub mod format;
 mod host_copy;
 #[cfg(test)]
 mod host_copy_tests;
+mod nvx_handle;
+#[cfg(test)]
+mod nvx_handle_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -115,6 +118,9 @@ pub enum ImageError {
     /// An import's plane layouts don't fit its modifier.
     #[error(transparent)]
     Planes(#[from] PlaneError),
+    /// A request breaks a Vulkan rule.
+    #[error("{0}")]
+    Invalid(&'static str),
 }
 
 /// An image and its memory: one block, or sparse blocks. The image is

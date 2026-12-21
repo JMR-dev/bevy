@@ -1,0 +1,87 @@
+//! Unit tests for the indirect memory copy checks.
+
+use core::mem::size_of;
+
+use ash::vk;
+
+use super::nv_copy_rules::{
+    check_copy_commands, check_copy_queue, check_image_targets, ImageBounds, COPY_MEMORY,
+    COPY_MEMORY_TO_IMAGE,
+};
+use super::CommandError;
+
+#[test]
+fn command_sizes_match_vulkans_structs() {
+    assert_eq!(
+        size_of::<vk::CopyMemoryIndirectCommandNV>(),
+        COPY_MEMORY as usize
+    );
+    assert_eq!(
+        size_of::<vk::CopyMemoryToImageIndirectCommandNV>(),
+        COPY_MEMORY_TO_IMAGE as usize
+    );
+}
+
+#[test]
+fn commands_start_on_four_bytes_and_strides_hold_a_command() {
+    assert!(check_copy_commands(256, COPY_MEMORY, COPY_MEMORY).is_ok());
+    assert!(check_copy_commands(256, 32, COPY_MEMORY).is_ok());
+    for (address, stride) in [(258, COPY_MEMORY), (256, 26), (256, 20)] {
+        assert!(matches!(
+            check_copy_commands(address, stride, COPY_MEMORY),
+            Err(CommandError::Misaligned(_))
+        ));
+    }
+}
+
+#[test]
+fn copies_record_on_the_queues_the_device_names() {
+    let supported = vk::QueueFlags::COMPUTE | vk::QueueFlags::TRANSFER;
+    assert!(check_copy_queue(
+        supported,
+        vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE
+    )
+    .is_ok());
+    assert!(matches!(
+        check_copy_queue(supported, vk::QueueFlags::GRAPHICS),
+        Err(CommandError::Invalid(_))
+    ));
+}
+
+const BOUNDS: ImageBounds = ImageBounds {
+    mip_levels: 2,
+    array_layers: 3,
+    aspects: vk::ImageAspectFlags::COLOR,
+};
+
+fn layers(mip_level: u32, base_array_layer: u32, layer_count: u32) -> vk::ImageSubresourceLayers {
+    vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        mip_level,
+        base_array_layer,
+        layer_count,
+    }
+}
+
+#[test]
+fn image_targets_sit_inside_the_image_in_a_writable_layout() {
+    let inside = [layers(0, 0, 3), layers(1, 2, 1)];
+    let dst = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+    assert!(check_image_targets(&inside, dst, &BOUNDS).is_ok());
+    assert!(check_image_targets(&inside, vk::ImageLayout::GENERAL, &BOUNDS).is_ok());
+    assert!(matches!(
+        check_image_targets(&inside, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, &BOUNDS),
+        Err(CommandError::Invalid(_))
+    ));
+    let depth = vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::DEPTH,
+        ..layers(0, 0, 1)
+    };
+    for outside in [layers(2, 0, 1), layers(0, 2, 2), layers(0, 0, 0), depth] {
+        assert!(matches!(
+            check_image_targets(&[outside], dst, &BOUNDS),
+            Err(CommandError::Invalid(_))
+        ));
+    }
+    assert!(check_image_targets(&[], dst, &BOUNDS).is_err());
+}

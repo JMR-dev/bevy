@@ -21,6 +21,10 @@ pub mod buffer;
 pub mod buffer_view;
 pub mod capabilities;
 pub mod commands;
+#[expect(unsafe_code, reason = "lists cooperative matrix shapes")]
+pub mod cooperative_matrix;
+#[expect(unsafe_code, reason = "builds and destroys CUDA modules and functions")]
+pub mod cuda;
 pub mod debug_names;
 pub mod deferred;
 pub mod descriptor;
@@ -63,6 +67,8 @@ pub mod surface_config;
 pub mod surface_modes;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod swapchain;
+#[cfg(test)]
+mod test_fixture;
 #[cfg(test)]
 mod test_support;
 mod two_call;

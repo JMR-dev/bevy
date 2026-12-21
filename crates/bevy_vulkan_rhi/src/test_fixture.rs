@@ -1,0 +1,69 @@
+//! A small device-test fixture: an allocator, a graphics queue timeline,
+//! buffers that start with given bytes and have GPU addresses, and
+//! single-list runs that wait for completion.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::triangle_scene::submit_and_wait;
+use crate::queue_selection::QueueRole;
+use crate::test_support::TestDevice;
+
+pub(crate) struct Fixture {
+    pub allocator: Arc<MemoryAllocator>,
+    pub timeline: Arc<QueueTimeline>,
+}
+
+impl Fixture {
+    pub fn new(test: &TestDevice) -> Self {
+        Self {
+            allocator: MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap(),
+            timeline: QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap(),
+        }
+    }
+
+    /// A buffer of `bytes`, with an address, that `memory` places.
+    pub fn buffer(
+        &self,
+        bytes: &[u8],
+        usage: vk::BufferUsageFlags,
+        memory: MemoryUsage,
+    ) -> Arc<Buffer> {
+        let desc = BufferDesc {
+            name: "fixture",
+            size: bytes.len() as u64,
+            usage: usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            memory,
+            lifetime: Lifetime::General,
+            priority: None,
+        };
+        let buffer = Buffer::new(&self.allocator, &desc).unwrap();
+        buffer.map().unwrap().write(0, bytes).unwrap();
+        buffer
+    }
+
+    /// Records `body` into one list and waits for it.
+    pub fn run(&self, body: impl FnOnce(&mut CommandRecorder<'_>)) {
+        let mut pool = CommandPool::new(&self.timeline, "fixture").unwrap();
+        let mut recorder = pool.begin().unwrap();
+        body(&mut recorder);
+        submit_and_wait(&self.timeline, recorder.finish().unwrap());
+    }
+}
+
+/// The buffer's GPU address.
+pub(crate) fn address(buffer: &Buffer) -> vk::DeviceAddress {
+    buffer.device_address().unwrap()
+}
+
+/// Every byte of a host-visible buffer.
+pub(crate) fn read(buffer: &Buffer) -> Vec<u8> {
+    let mut bytes = alloc::vec![0; usize::try_from(buffer.size()).unwrap()];
+    buffer.map().unwrap().read(0, &mut bytes).unwrap();
+    bytes
+}
