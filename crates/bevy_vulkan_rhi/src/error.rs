@@ -65,6 +65,9 @@ pub enum VulkanError {
     /// A swapchain description or image operation was refused.
     #[error(transparent)]
     Swapchain(#[from] crate::swapchain::SwapchainError),
+    /// A display operation was refused.
+    #[error(transparent)]
+    Display(#[from] crate::display::DisplayError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

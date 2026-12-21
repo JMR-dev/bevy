@@ -26,6 +26,8 @@ pub mod device;
 pub mod device_request;
 pub mod device_selection;
 pub mod diagnostics;
+#[expect(unsafe_code, reason = "Vulkan FFI through ash")]
+pub mod display;
 pub mod error;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod frame;
@@ -49,4 +51,11 @@ pub mod surface_modes;
 pub mod swapchain;
 #[cfg(test)]
 mod test_support;
+mod two_call;
+#[cfg(test)]
+#[expect(
+    unsafe_code,
+    reason = "fills the array a two-call enumeration hands out"
+)]
+mod two_call_tests;
 pub mod validation;

@@ -18,6 +18,11 @@ raw-window-handle = { version = "0.6", features = ["std"] }
 thiserror = { version = "2", default-features = false, features = ["std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Lists RandR outputs for the Xlib display lookup test; already in the
+# lockfile through winit.
+x11-dl = "2.21"
+
 [lints]
 workspace = true
 

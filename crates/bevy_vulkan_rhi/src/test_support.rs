@@ -7,8 +7,10 @@ use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::capabilities::query::DeviceSupport;
+use crate::capabilities::resolver::ResolveError;
 use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
 use crate::instance::{InstanceOptions, InstanceShared};
 use crate::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
 
@@ -101,6 +103,16 @@ pub(crate) fn test_device_with(
     test_name: &'static str,
     request: &DeviceRequest,
 ) -> Option<TestDevice> {
+    test_device_on(test_name, &[], request)
+}
+
+/// Like [`test_device_with`], on an instance that also enables
+/// `instance_extensions`; skips when the loader doesn't offer one.
+pub(crate) fn test_device_on(
+    test_name: &'static str,
+    instance_extensions: &[&'static CStr],
+    request: &DeviceRequest,
+) -> Option<TestDevice> {
     let slot = DEVICE_SLOTS
         .acquire(SLOT_TIMEOUT)
         .unwrap_or_else(|_| panic!("{test_name}: no device slot within {SLOT_TIMEOUT:?}"));
@@ -109,8 +121,13 @@ pub(crate) fn test_device_with(
         display: None,
         validation_log: log.clone(),
         validation_extras: extras_from_env(),
+        extensions: instance_extensions.to_vec(),
     })
     .and_then(|instance| Ok((DeviceShared::new(&instance, request, None)?, instance)));
+    if let Err(VulkanError::InstanceExtensions(ResolveError::Unavailable(name))) = &opened {
+        skip(test_name, &format_args!("no {}", name.to_string_lossy()));
+        return None;
+    }
     match opened {
         Ok((device, instance)) => Some(TestDevice {
             device,

@@ -64,16 +64,14 @@ pub fn choose_instance_extensions(
         available: input.available,
         api_version: INSTANCE_API_VERSION,
         instance_extensions: &[],
-        platforms: &surface_platforms(input.surface),
+        platforms: &allowed_platforms(input.surface.iter().chain(input.requested)),
     })
 }
 
-/// The platforms of the window system's surface extensions, which are allowed.
-fn surface_platforms(surface: &[&CStr]) -> Vec<Platform> {
-    surface
-        .iter()
-        .filter_map(|name| extension(name)?.platform)
-        .collect()
+/// The platforms allowed: those of the window system's surface extensions
+/// and of extensions the caller names outright.
+fn allowed_platforms<'a>(named: impl Iterator<Item = &'a &'a CStr>) -> Vec<Platform> {
+    named.filter_map(|name| extension(name)?.platform).collect()
 }
 
 #[cfg(test)]
@@ -170,6 +168,25 @@ mod tests {
         let chosen = choose(&input);
         assert!(chosen.contains(&ash::ext::debug_utils::NAME));
         assert!(chosen.contains(&ash::ext::layer_settings::NAME));
+    }
+
+    #[test]
+    fn a_requested_platform_extension_is_allowed_without_a_window() {
+        let requested = [ash::ext::acquire_xlib_display::NAME];
+        let mut available = everything();
+        available.extend([
+            ash::ext::acquire_xlib_display::NAME,
+            ash::ext::direct_mode_display::NAME,
+            ash::khr::display::NAME,
+        ]);
+        let input = InstanceExtensionInput {
+            requested: &requested,
+            available: &available,
+            ..InstanceExtensionInput::default()
+        };
+        let chosen = choose(&input);
+        assert!(chosen.contains(&ash::ext::acquire_xlib_display::NAME));
+        assert!(chosen.contains(&ash::ext::direct_mode_display::NAME));
     }
 
     #[test]

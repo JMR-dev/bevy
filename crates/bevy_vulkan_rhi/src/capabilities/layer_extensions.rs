@@ -8,10 +8,8 @@ use core::ffi::CStr;
 
 use ash::vk;
 
-use crate::error::{VkResultExt, VulkanError};
-
-/// How many times to re-ask when the list grows between the two calls.
-const ATTEMPTS: usize = 4;
+use crate::error::VulkanError;
+use crate::two_call::enumerate;
 
 /// The device extensions `layer` provides for `physical`.
 pub(crate) fn layer_device_extensions(
@@ -19,48 +17,17 @@ pub(crate) fn layer_device_extensions(
     physical: vk::PhysicalDevice,
     layer: &CStr,
 ) -> Result<Vec<CString>, VulkanError> {
-    let enumerate = instance.fp_v1_0().enumerate_device_extension_properties;
-    for _ in 0..ATTEMPTS {
-        let mut count = 0_u32;
+    let list = instance.fp_v1_0().enumerate_device_extension_properties;
+    let properties = enumerate("vkEnumerateDeviceExtensionProperties", |count, array| {
         // SAFETY: `physical` came from `instance`, `layer` is NUL-terminated,
-        // and a null array asks for the count.
-        unsafe {
-            enumerate(
-                physical,
-                layer.as_ptr(),
-                &raw mut count,
-                core::ptr::null_mut(),
-            )
-        }
-        .result()
-        .during("vkEnumerateDeviceExtensionProperties")?;
-        let mut properties = alloc::vec![vk::ExtensionProperties::default(); count as usize];
-        // SAFETY: as above; the array holds `count` entries.
-        let result = unsafe {
-            enumerate(
-                physical,
-                layer.as_ptr(),
-                &raw mut count,
-                properties.as_mut_ptr(),
-            )
-        };
-        if result == vk::Result::INCOMPLETE {
-            continue;
-        }
-        result
-            .result()
-            .during("vkEnumerateDeviceExtensionProperties")?;
-        properties.truncate(count as usize);
-        return Ok(properties
-            .iter()
-            .filter_map(|extension| extension.extension_name_as_c_str().ok())
-            .map(CStr::to_owned)
-            .collect());
-    }
-    Err(VulkanError::Call {
-        call: "vkEnumerateDeviceExtensionProperties",
-        result: vk::Result::INCOMPLETE,
-    })
+        // and `array` is null or holds `count` entries.
+        unsafe { list(physical, layer.as_ptr(), count, array) }
+    })?;
+    Ok(properties
+        .iter()
+        .filter_map(|extension: &vk::ExtensionProperties| extension.extension_name_as_c_str().ok())
+        .map(CStr::to_owned)
+        .collect())
 }
 
 /// Appends the names in `more` that `into` lacks, in order.

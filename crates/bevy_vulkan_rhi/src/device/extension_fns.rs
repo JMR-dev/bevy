@@ -79,6 +79,8 @@ pub struct ExtensionFns {
     pub(crate) present_wait: Option<ash::khr::present_wait::Device>,
     /// `VK_NV_low_latency2`.
     pub(crate) low_latency2: Option<ash::nv::low_latency2::Device>,
+    /// `VK_EXT_display_control`.
+    pub(crate) display_control: Option<ash::ext::display_control::Device>,
 }
 
 impl ExtensionFns {
@@ -176,6 +178,8 @@ impl ExtensionFns {
                 .then(|| ash::khr::present_wait::Device::new(&instance.instance, device)),
             low_latency2: is_enabled(ash::nv::low_latency2::NAME)
                 .then(|| ash::nv::low_latency2::Device::new(&instance.instance, device)),
+            display_control: is_enabled(ash::ext::display_control::NAME)
+                .then(|| ash::ext::display_control::Device::new(&instance.instance, device)),
         }
     }
 }

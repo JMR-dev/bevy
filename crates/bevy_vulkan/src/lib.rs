@@ -171,6 +171,7 @@ impl Plugin for VulkanPlugin {
             display: Some(display),
             validation_log: self.validation_log.clone(),
             validation_extras: validation_extras_from_env(),
+            extensions: Vec::new(),
         };
         match InstanceShared::new(options) {
             Ok(instance) => {

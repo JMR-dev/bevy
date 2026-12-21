@@ -29,6 +29,9 @@ pub struct InstanceOptions {
     pub validation_log: Arc<ValidationLog>,
     /// Opt-in checks beyond core and synchronization validation.
     pub validation_extras: ValidationExtras,
+    /// Instance extensions the caller requires, such as `VK_KHR_display`;
+    /// their dependencies are added.
+    pub extensions: Vec<&'static CStr>,
 }
 
 /// Owns the loader entry, the instance and the debug messenger. Destroyed last.
@@ -60,7 +63,8 @@ impl InstanceShared {
     pub fn new(options: InstanceOptions) -> Result<Arc<Self>, VulkanError> {
         let mut loader = lock_loader();
         let entry = loaded_entry(&mut loader)?;
-        let (debug_setup, extensions) = instance_setup(&entry, options.display)?;
+        let (debug_setup, extensions) =
+            instance_setup(&entry, options.display, &options.extensions)?;
         let log = options.validation_log;
         let settings = if debug_setup.layer_settings {
             layer_bool_settings(true, options.validation_extras)
@@ -241,6 +245,7 @@ fn surface_extensions(
 fn instance_setup(
     entry: &ash::Entry,
     display: Option<RawDisplayHandle>,
+    requested: &[&'static CStr],
 ) -> Result<(DebugSetup, Vec<&'static CStr>), VulkanError> {
     let validation_layer = wants_validation_layer(entry)?;
     let owned = available_extensions(entry, validation_layer)?;
@@ -249,7 +254,7 @@ fn instance_setup(
     let surface = surface_extensions(display)?;
     let resolved = choose_instance_extensions(&InstanceExtensionInput {
         surface: &surface,
-        requested: &[],
+        requested,
         available: &available,
         debug_utils: debug_setup.debug_utils,
         layer_settings: debug_setup.layer_settings,
