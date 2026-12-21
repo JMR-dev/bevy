@@ -9,6 +9,7 @@ use ash::vk;
 use super::PipelineError;
 use crate::commands::rect_fits;
 use crate::device::{extension_properties, DeviceShared};
+use crate::non_empty::non_empty;
 
 /// Optional per-viewport state from vendor extensions; all off by default.
 #[derive(Clone, Copy, Debug, Default)]
@@ -122,9 +123,12 @@ impl<'a> ViewportExtraInfos<'a> {
     pub(super) fn new(extras: &ViewportExtras<'a>) -> Self {
         Self {
             discard: extras.discard_rectangles.map(|(mode, rectangles)| {
-                vk::PipelineDiscardRectangleStateCreateInfoEXT::default()
-                    .discard_rectangle_mode(mode)
-                    .discard_rectangles(rectangles)
+                let info = vk::PipelineDiscardRectangleStateCreateInfoEXT::default()
+                    .discard_rectangle_mode(mode);
+                match non_empty(rectangles) {
+                    Some(rectangles) => info.discard_rectangles(rectangles),
+                    None => info,
+                }
             }),
             w_scaling: extras.w_scalings.map(|scalings| {
                 vk::PipelineViewportWScalingStateCreateInfoNV::default()
@@ -132,8 +136,11 @@ impl<'a> ViewportExtraInfos<'a> {
                     .viewport_w_scalings(scalings)
             }),
             exclusive: extras.exclusive_scissors.map(|scissors| {
-                vk::PipelineViewportExclusiveScissorStateCreateInfoNV::default()
-                    .exclusive_scissors(scissors)
+                let info = vk::PipelineViewportExclusiveScissorStateCreateInfoNV::default();
+                match non_empty(scissors) {
+                    Some(scissors) => info.exclusive_scissors(scissors),
+                    None => info,
+                }
             }),
         }
     }

@@ -1,4 +1,47 @@
-//! Driver bugs the backend works around, decided once per device.
+//! Driver bugs the backend works around.
+//!
+//! Most are decided once per device, as the flags of [`Workarounds`].
+//! The two below are always on, for every vendor and driver version,
+//! because what they do is also correct by the spec. Each names the
+//! driver that needs it and how to check whether it still does.
+//!
+//! # Empty arrays are null
+//!
+//! NVIDIA 620.85.02 on Linux segfaults in `libnvidia-glcore` inside
+//! `vkCmdControlVideoCodingKHR` when the chained
+//! `VkVideoEncodeRateControlInfoKHR` has `layerCount` 0 and a non-null
+//! `pLayers`, seen with `RESET | ENCODE_RATE_CONTROL` and rate control
+//! disabled on an H.264 encode session. The spec only constrains
+//! `pLayers` when `layerCount` isn't 0
+//! (`VUID-VkVideoEncodeRateControlInfoKHR-pLayers-parameter`), so the
+//! driver must not read it. ash's slice setters pass an empty slice's
+//! dangling pointer, so the crate sets an optional array only when it
+//! has entries, through `non_empty` in `src/non_empty.rs`. The crash site
+//! is `raw_rate_control` in `commands/video_encode.rs`; the same guard
+//! covers the other extension arrays that may be empty (video reference
+//! slots, H.264 parameter sets, optical flow regions and others).
+//!
+//! There is no device test for it, since the crash would kill the test
+//! binary. Recheck with the standalone C reproducer filed with the NVIDIA
+//! report (kept outside this repository): it crashes with a non-null
+//! `pLayers` while the bug is present and runs cleanly with a null one.
+//!
+//! # Encode feedback is read as 32-bit words
+//!
+//! NVIDIA 620.85.02 on Linux writes `VK_QUERY_TYPE_VIDEO_ENCODE_FEEDBACK_KHR`
+//! values as 32-bit words even when `vkGetQueryPoolResults` is given
+//! `VK_QUERY_RESULT_64_BIT`: an encode at offset 0 that wrote 297 bytes
+//! reads back as `[0x129_0000_0000, 0, 1]` instead of `[0, 0x129, 1]`.
+//! The status lands right; the values before it are packed in pairs.
+//! `QueryPool::results` in `query/pool.rs` reads every status-reporting
+//! query as 32-bit words and widens them with `widen_status_words` in
+//! `query/kind.rs`. That is exact while offsets and sizes in the
+//! bitstream buffer fit in 32 bits, that is, for buffers under 4 GiB.
+//!
+//! Recheck with the ignored device test
+//! `video::encode_feedback_canary::canary_nvidia_encode_feedback_64bit`,
+//! which passes either way and prints
+//! `CANARY nvidia-encode-feedback-64bit: present` or `fixed`.
 
 use ash::vk;
 

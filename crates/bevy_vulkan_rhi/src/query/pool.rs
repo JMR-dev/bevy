@@ -108,10 +108,8 @@ impl QueryPool {
         let values = self.kind.values();
         let words = (values + 1) * count as usize;
         if self.kind.reports_status() {
-            // NVIDIA 620.85.02 writes encode feedback values as 32-bit
-            // words even when asked for 64; 32-bit reads are right
-            // everywhere, and the values are offsets and sizes within one
-            // bitstream buffer.
+            // Read as 32-bit words on every driver; see "Encode feedback
+            // is read as 32-bit words" in `device/workarounds.rs`.
             let mut raw = vec![0_u32; words];
             self.read(
                 first,

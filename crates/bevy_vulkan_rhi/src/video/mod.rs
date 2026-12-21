@@ -15,9 +15,15 @@ mod device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records encodes in device tests")]
 mod encode_device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "reads raw encode feedback words")]
+mod encode_feedback_canary;
 pub(crate) mod encode_rules;
 #[cfg(test)]
 mod encode_rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records uploads and encodes for device tests")]
+mod encode_test_support;
 mod encode_types;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "zeroes std-video structs for device tests")]

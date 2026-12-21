@@ -50,6 +50,7 @@ pub mod instance;
 pub mod instance_extensions;
 pub mod memory;
 pub mod micromap;
+mod non_empty;
 pub mod optical_flow;
 pub mod pipeline;
 pub mod query;
