@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::recorder::{check_range, require_usage, CommandRecorder};
-use super::viewport::{check_scissors, check_viewports, ViewportLimits};
 use super::CommandError;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -16,6 +15,78 @@ impl CommandRecorder<'_> {
     /// and keeps them alive until the list's submission completes.
     pub fn bind_vertex_buffers(
         &mut self,
+        first: u32,
+        buffers: &[(&Arc<Buffer>, u64)],
+    ) -> Result<(), VulkanError> {
+        self.check_vertex_buffers(first, buffers)?;
+        let raw: Vec<_> = buffers.iter().map(|(buffer, _)| buffer.raw()).collect();
+        let offsets: Vec<_> = buffers.iter().map(|&(_, offset)| offset).collect();
+        // SAFETY: usage and offsets were checked; the buffers are tracked below.
+        unsafe {
+            self.device()
+                .cmd_bind_vertex_buffers(self.raw(), first, &raw, &offsets);
+        }
+        for &(buffer, _) in buffers {
+            self.track_buffer(buffer);
+        }
+        Ok(())
+    }
+
+    /// Binds `buffers`, each at an offset with a stride, for pipelines
+    /// whose binding strides are dynamic. Strides are at most
+    /// `maxVertexInputBindingStride`.
+    pub fn bind_vertex_buffers_with_strides(
+        &mut self,
+        first: u32,
+        buffers: &[(&Arc<Buffer>, u64, u64)],
+    ) -> Result<(), VulkanError> {
+        let pairs: Vec<_> = buffers
+            .iter()
+            .map(|&(buffer, offset, _)| (buffer, offset))
+            .collect();
+        self.check_vertex_buffers(first, &pairs)?;
+        let max = self
+            .device_shared()
+            .limits()
+            .max_vertex_input_binding_stride;
+        if let Some(&(_, _, stride)) = buffers
+            .iter()
+            .find(|&&(_, _, stride)| stride > u64::from(max))
+        {
+            return Err(CommandError::OverLimit {
+                what: "maxVertexInputBindingStride",
+                value: u32::try_from(stride).unwrap_or(u32::MAX),
+                max,
+            }
+            .into());
+        }
+        let raw: Vec<_> = buffers.iter().map(|(buffer, _, _)| buffer.raw()).collect();
+        let offsets: Vec<_> = buffers.iter().map(|&(_, offset, _)| offset).collect();
+        let strides: Vec<_> = buffers.iter().map(|&(_, _, stride)| stride).collect();
+        // SAFETY: usage, offsets and strides were checked; the buffers are
+        // tracked below.
+        unsafe {
+            self.device().cmd_bind_vertex_buffers2(
+                self.raw(),
+                first,
+                &raw,
+                &offsets,
+                None,
+                Some(&strides),
+            );
+        }
+        for &(buffer, _, _) in buffers {
+            self.track_buffer(buffer);
+        }
+        self.dynamic
+            .set(vk::DynamicState::VERTEX_INPUT_BINDING_STRIDE);
+        Ok(())
+    }
+
+    /// Checks bindings from `first` fit the device, and each buffer takes
+    /// vertex reads at its offset.
+    fn check_vertex_buffers(
+        &self,
         first: u32,
         buffers: &[(&Arc<Buffer>, u64)],
     ) -> Result<(), VulkanError> {
@@ -33,65 +104,6 @@ impl CommandRecorder<'_> {
         for &(buffer, offset) in buffers {
             require_usage(buffer, vk::BufferUsageFlags::VERTEX_BUFFER, "VERTEX_BUFFER")?;
             check_range(buffer, offset, 1)?;
-        }
-        let raw: Vec<_> = buffers.iter().map(|(buffer, _)| buffer.raw()).collect();
-        let offsets: Vec<_> = buffers.iter().map(|&(_, offset)| offset).collect();
-        // SAFETY: usage and offsets were checked; the buffers are tracked below.
-        unsafe {
-            self.device()
-                .cmd_bind_vertex_buffers(self.raw(), first, &raw, &offsets);
-        }
-        for &(buffer, _) in buffers {
-            self.track_buffer(buffer);
-        }
-        Ok(())
-    }
-
-    /// Sets viewports from slot `first`, checked against the device's limits.
-    pub fn set_viewports(
-        &mut self,
-        first: u32,
-        viewports: &[vk::Viewport],
-    ) -> Result<(), VulkanError> {
-        check_viewports(first, viewports, &ViewportLimits::of(self.device_shared()))?;
-        // SAFETY: the viewports were checked.
-        unsafe { self.device().cmd_set_viewport(self.raw(), first, viewports) };
-        Ok(())
-    }
-
-    /// Sets scissors from slot `first`, checked against the device's limits.
-    pub fn set_scissors(&mut self, first: u32, scissors: &[vk::Rect2D]) -> Result<(), VulkanError> {
-        check_scissors(first, scissors, &ViewportLimits::of(self.device_shared()))?;
-        // SAFETY: the scissors were checked.
-        unsafe { self.device().cmd_set_scissor(self.raw(), first, scissors) };
-        Ok(())
-    }
-
-    /// Sets the blend constant color.
-    pub fn set_blend_constants(&mut self, constants: [f32; 4]) {
-        // SAFETY: any constants are valid.
-        unsafe {
-            self.device()
-                .cmd_set_blend_constants(self.raw(), &constants);
-        }
-    }
-
-    /// Sets the stencil reference for `faces`, which names at least one face.
-    pub fn set_stencil_reference(
-        &mut self,
-        faces: vk::StencilFaceFlags,
-        reference: u32,
-    ) -> Result<(), VulkanError> {
-        if faces.is_empty() || !vk::StencilFaceFlags::FRONT_AND_BACK.contains(faces) {
-            return Err(CommandError::Invalid(
-                "stencil references are set for the front face, the back face or both",
-            )
-            .into());
-        }
-        // SAFETY: the face mask was checked.
-        unsafe {
-            self.device()
-                .cmd_set_stencil_reference(self.raw(), faces, reference);
         }
         Ok(())
     }
@@ -154,10 +166,12 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
+    /// Checks a draw is inside rendering with every dynamic state the
+    /// bound pipeline needs.
     fn require_rendering(&self) -> Result<(), CommandError> {
-        match self.rendering {
-            Some(_) => Ok(()),
-            None => Err(CommandError::OutsideRendering("draws")),
+        if self.rendering.is_none() {
+            return Err(CommandError::OutsideRendering("draws"));
         }
+        self.dynamic.check_draw()
     }
 }

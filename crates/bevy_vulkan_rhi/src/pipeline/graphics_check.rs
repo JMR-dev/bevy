@@ -5,6 +5,7 @@ use alloc::collections::BTreeSet;
 
 use ash::vk;
 
+use super::dynamic_rules::{check_dynamic_states, dynamic_features, DynamicFeatures};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
@@ -28,6 +29,8 @@ pub struct GraphicsLimits {
     pub max_vertex_input_binding_stride: u32,
     /// `maxViewports`.
     pub max_viewports: u32,
+    /// The optional features dynamic states need.
+    pub dynamic: DynamicFeatures,
 }
 
 impl GraphicsLimits {
@@ -46,37 +49,10 @@ impl GraphicsLimits {
             max_vertex_input_attribute_offset: limits.max_vertex_input_attribute_offset,
             max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
             max_viewports: limits.max_viewports,
+            dynamic: dynamic_features(enabled),
         }
     }
 }
-
-/// Core dynamic states a graphics pipeline may name. Viewport and scissor
-/// counts stay fixed, so the `_WITH_COUNT` states are left out; extension
-/// states arrive with the dynamic-state work.
-const CORE_DYNAMIC_STATES: [vk::DynamicState; 22] = [
-    vk::DynamicState::VIEWPORT,
-    vk::DynamicState::SCISSOR,
-    vk::DynamicState::LINE_WIDTH,
-    vk::DynamicState::DEPTH_BIAS,
-    vk::DynamicState::BLEND_CONSTANTS,
-    vk::DynamicState::DEPTH_BOUNDS,
-    vk::DynamicState::STENCIL_COMPARE_MASK,
-    vk::DynamicState::STENCIL_WRITE_MASK,
-    vk::DynamicState::STENCIL_REFERENCE,
-    vk::DynamicState::CULL_MODE,
-    vk::DynamicState::FRONT_FACE,
-    vk::DynamicState::PRIMITIVE_TOPOLOGY,
-    vk::DynamicState::VERTEX_INPUT_BINDING_STRIDE,
-    vk::DynamicState::DEPTH_TEST_ENABLE,
-    vk::DynamicState::DEPTH_WRITE_ENABLE,
-    vk::DynamicState::DEPTH_COMPARE_OP,
-    vk::DynamicState::DEPTH_BOUNDS_TEST_ENABLE,
-    vk::DynamicState::STENCIL_TEST_ENABLE,
-    vk::DynamicState::STENCIL_OP,
-    vk::DynamicState::RASTERIZER_DISCARD_ENABLE,
-    vk::DynamicState::DEPTH_BIAS_ENABLE,
-    vk::DynamicState::PRIMITIVE_RESTART_ENABLE,
-];
 
 /// Checks `state` against Vulkan's rules and `limits`.
 pub fn check_state(
@@ -87,7 +63,7 @@ pub fn check_state(
     check_vertex_input(&state.vertex_input, limits)?;
     check_multisample(state)?;
     check_targets(state, limits)?;
-    check_dynamic_states(state.dynamic_states)?;
+    check_dynamic_states(state.dynamic_states, &limits.dynamic)?;
     check_features(state, limits)
 }
 
@@ -115,7 +91,7 @@ fn check_stages(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
     Ok(())
 }
 
-fn check_vertex_input(
+pub(crate) fn check_vertex_input(
     input: &VertexInput<'_>,
     limits: &GraphicsLimits,
 ) -> Result<(), PipelineError> {
@@ -213,18 +189,6 @@ fn check_targets(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(
         ));
     }
     Ok(())
-}
-
-fn check_dynamic_states(states: &[vk::DynamicState]) -> Result<(), PipelineError> {
-    match states
-        .iter()
-        .find(|state| !CORE_DYNAMIC_STATES.contains(state))
-    {
-        Some(_) => Err(PipelineError::Invalid(
-            "dynamic states are core states other than the viewport and scissor counts",
-        )),
-        None => Ok(()),
-    }
 }
 
 /// The first feature `state` needs that `limits` lacks.

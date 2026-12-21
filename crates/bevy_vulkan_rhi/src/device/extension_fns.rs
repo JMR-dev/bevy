@@ -30,6 +30,12 @@ pub struct ExtensionFns {
     pub(crate) buffer_marker: Option<ash::amd::buffer_marker::Device>,
     /// `VK_NV_device_diagnostic_checkpoints`, for checkpoints read after a loss.
     pub(crate) checkpoints: Option<ash::nv::device_diagnostic_checkpoints::Device>,
+    /// `VK_EXT_extended_dynamic_state2`, for logic op and patch control points.
+    pub(crate) extended_dynamic_state2: Option<ash::ext::extended_dynamic_state2::Device>,
+    /// `VK_EXT_vertex_input_dynamic_state`.
+    pub(crate) vertex_input_dynamic_state: Option<ash::ext::vertex_input_dynamic_state::Device>,
+    /// `VK_EXT_color_write_enable`.
+    pub(crate) color_write_enable: Option<ash::ext::color_write_enable::Device>,
     /// `VK_EXT_device_fault`, for fault reports after a loss.
     pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
 }
@@ -66,6 +72,15 @@ impl ExtensionFns {
             checkpoints: is_enabled(ash::nv::device_diagnostic_checkpoints::NAME).then(|| {
                 ash::nv::device_diagnostic_checkpoints::Device::new(&instance.instance, device)
             }),
+            extended_dynamic_state2: is_enabled(ash::ext::extended_dynamic_state2::NAME).then(
+                || ash::ext::extended_dynamic_state2::Device::new(&instance.instance, device),
+            ),
+            vertex_input_dynamic_state: is_enabled(ash::ext::vertex_input_dynamic_state::NAME)
+                .then(|| {
+                    ash::ext::vertex_input_dynamic_state::Device::new(&instance.instance, device)
+                }),
+            color_write_enable: is_enabled(ash::ext::color_write_enable::NAME)
+                .then(|| ash::ext::color_write_enable::Device::new(&instance.instance, device)),
             device_fault: is_enabled(ash::ext::device_fault::NAME)
                 .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
         }

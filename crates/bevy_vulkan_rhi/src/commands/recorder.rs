@@ -7,6 +7,7 @@ use core::marker::PhantomData;
 
 use ash::vk;
 
+use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
 use super::secondary::ListKind;
@@ -39,6 +40,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) queries: ActiveQueries,
     /// How many times rendering has begun, naming the instance in progress.
     pub(super) rendering_count: u32,
+    /// The dynamic state set, checked against the bound pipeline.
+    pub(super) dynamic: DynamicTracker,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -83,6 +86,7 @@ impl<'pool> CommandRecorder<'pool> {
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),
             rendering_count: 0,
+            dynamic: DynamicTracker::default(),
             _pool: PhantomData,
         }
     }

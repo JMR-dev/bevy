@@ -77,7 +77,7 @@ impl Pipeline {
             device,
             result,
             "vkCreateComputePipelines",
-            vk::PipelineBindPoint::COMPUTE,
+            (vk::PipelineBindPoint::COMPUTE, Vec::new()),
             desc.layout,
         )?;
         // SAFETY: the pipeline was just made on this device.

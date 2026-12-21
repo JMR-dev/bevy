@@ -9,6 +9,12 @@
 mod descriptor_buffer_commands;
 mod descriptor_commands;
 mod draw;
+mod dynamic_1_3;
+mod dynamic_core;
+mod dynamic_ext;
+mod dynamic_tracker;
+#[cfg(test)]
+mod dynamic_tracker_tests;
 mod event;
 #[cfg(test)]
 mod event_tests;
@@ -43,6 +49,7 @@ mod viewport;
 #[cfg(test)]
 mod viewport_tests;
 
+pub use self::dynamic_1_3::StencilOps;
 pub use self::event::{Event, EventDependency};
 pub use self::index::{rendering_area_granularity, IndexType};
 pub use self::ownership::QueueTransfer;
@@ -127,6 +134,13 @@ pub enum CommandError {
     /// A command was recorded outside dynamic rendering, where it must be.
     #[error("{0} are recorded inside dynamic rendering")]
     OutsideRendering(&'static str),
+    /// A draw needs dynamic state the bound pipeline declares but the list
+    /// hasn't set.
+    #[error("the bound pipeline's dynamic state {0:?} isn't set")]
+    DynamicStateUnset(vk::DynamicState),
+    /// State was set after binding a pipeline that makes it static.
+    #[error("{0:?} was set, but the bound pipeline makes it static")]
+    DynamicStateStatic(vk::DynamicState),
     /// A command was recorded inside dynamic rendering, where it isn't allowed.
     #[error("{0} are recorded outside dynamic rendering")]
     InsideRendering(&'static str),

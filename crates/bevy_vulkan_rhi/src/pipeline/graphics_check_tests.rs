@@ -40,6 +40,7 @@ fn limits() -> GraphicsLimits {
         max_vertex_input_attribute_offset: 2047,
         max_vertex_input_binding_stride: 2048,
         max_viewports: 16,
+        dynamic: Default::default(),
     }
 }
 
@@ -284,30 +285,6 @@ fn multisample_needs_one_sample_count_and_a_shading_fraction() {
         refused(&state, &enabled),
         PipelineError::Invalid(_)
     ));
-}
-
-#[test]
-fn dynamic_states_are_core_and_keep_viewport_counts_fixed() {
-    let stages = stages();
-    let mut state = GraphicsState::new(&stages, targets());
-    let core = [
-        vk::DynamicState::DEPTH_BIAS,
-        vk::DynamicState::CULL_MODE,
-        vk::DynamicState::VIEWPORT,
-    ];
-    state.dynamic_states = &core;
-    assert_eq!(check_state(&state, &limits()), Ok(()));
-    let outside = [
-        vk::DynamicState::VIEWPORT_WITH_COUNT,
-        vk::DynamicState::POLYGON_MODE_EXT,
-    ];
-    for refused_state in &outside {
-        state.dynamic_states = core::slice::from_ref(refused_state);
-        assert!(
-            matches!(refused(&state, &limits()), PipelineError::Invalid(_)),
-            "{refused_state:?}"
-        );
-    }
 }
 
 #[test]

@@ -1,0 +1,82 @@
+//! Unit tests for which dynamic states a pipeline may declare.
+
+use ash::vk::DynamicState as S;
+
+use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
+use super::PipelineError;
+
+fn all() -> DynamicFeatures {
+    DynamicFeatures {
+        logic_op: true,
+        patch_control_points: true,
+        vertex_input: true,
+        color_write: true,
+    }
+}
+
+#[test]
+fn core_states_need_no_feature() {
+    let core = [S::DEPTH_BIAS, S::CULL_MODE, S::STENCIL_OP, S::VIEWPORT];
+    assert_eq!(
+        check_dynamic_states(&core, &DynamicFeatures::default()),
+        Ok(())
+    );
+}
+
+#[test]
+fn extension_states_need_their_features() {
+    let none = DynamicFeatures::default();
+    let cases = [
+        (S::LOGIC_OP_EXT, "extendedDynamicState2LogicOp"),
+        (
+            S::PATCH_CONTROL_POINTS_EXT,
+            "extendedDynamicState2PatchControlPoints",
+        ),
+        (S::VERTEX_INPUT_EXT, "vertexInputDynamicState"),
+        (S::COLOR_WRITE_ENABLE_EXT, "colorWriteEnable"),
+    ];
+    for (state, feature) in cases {
+        assert_eq!(
+            check_dynamic_states(&[state], &none),
+            Err(PipelineError::FeatureNotEnabled(feature))
+        );
+        assert_eq!(check_dynamic_states(&[state], &all()), Ok(()));
+    }
+}
+
+#[test]
+fn unwrapped_states_are_refused() {
+    assert!(matches!(
+        check_dynamic_states(&[S::POLYGON_MODE_EXT], &all()),
+        Err(PipelineError::Invalid(_))
+    ));
+}
+
+#[test]
+fn counted_viewports_replace_fixed_ones_and_come_with_counted_scissors() {
+    let counted = [S::VIEWPORT_WITH_COUNT, S::SCISSOR_WITH_COUNT];
+    assert_eq!(check_dynamic_states(&counted, &all()), Ok(()));
+    for states in [
+        &[S::VIEWPORT_WITH_COUNT][..],
+        &[S::VIEWPORT_WITH_COUNT, S::SCISSOR_WITH_COUNT, S::VIEWPORT],
+        &[S::VIEWPORT_WITH_COUNT, S::SCISSOR_WITH_COUNT, S::SCISSOR],
+    ] {
+        assert!(
+            matches!(
+                check_dynamic_states(states, &all()),
+                Err(PipelineError::Invalid(_))
+            ),
+            "{states:?}"
+        );
+    }
+}
+
+#[test]
+fn vertex_input_replaces_dynamic_binding_strides() {
+    let both = [S::VERTEX_INPUT_EXT, S::VERTEX_INPUT_BINDING_STRIDE];
+    assert!(matches!(
+        check_dynamic_states(&both, &all()),
+        Err(PipelineError::Invalid(_))
+    ));
+    assert!(check_dynamic_states(&both[..1], &all()).is_ok());
+}

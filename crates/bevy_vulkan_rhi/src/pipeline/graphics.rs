@@ -25,7 +25,13 @@ struct Arrays {
 
 impl Arrays {
     fn new(state: &GraphicsState<'_>) -> Self {
-        let mut dynamic_states = vec![vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+        // Fixed-count viewports and scissors are always dynamic, unless the
+        // state makes their counts dynamic too.
+        let mut dynamic_states = if counted_viewports(state) {
+            Vec::new()
+        } else {
+            vec![vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]
+        };
         for dynamic in state.dynamic_states {
             if !dynamic_states.contains(dynamic) {
                 dynamic_states.push(*dynamic);
@@ -66,9 +72,15 @@ impl Pipeline {
         let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
             .topology(state.primitive.topology)
             .primitive_restart_enable(state.primitive.restart);
+        // Counted viewports and scissors leave their counts to recording.
+        let count = if counted_viewports(state) {
+            0
+        } else {
+            state.viewport_count
+        };
         let viewport = vk::PipelineViewportStateCreateInfo {
-            viewport_count: state.viewport_count,
-            scissor_count: state.viewport_count,
+            viewport_count: count,
+            scissor_count: count,
             ..Default::default()
         };
         let rasterization = rasterization(&state.rasterization);
@@ -114,7 +126,10 @@ impl Pipeline {
             device,
             result,
             "vkCreateGraphicsPipelines",
-            vk::PipelineBindPoint::GRAPHICS,
+            (
+                vk::PipelineBindPoint::GRAPHICS,
+                arrays.dynamic_states.clone(),
+            ),
             desc.layout,
         )?;
         // SAFETY: the pipeline was just made on this device.
@@ -179,4 +194,11 @@ fn blend_attachment(target: &ColorTarget) -> vk::PipelineColorBlendAttachmentSta
             .alpha_blend_op(blend.alpha.op),
         None => attachment,
     }
+}
+
+/// Whether `state` sets viewport and scissor counts while recording.
+fn counted_viewports(state: &GraphicsState<'_>) -> bool {
+    state
+        .dynamic_states
+        .contains(&vk::DynamicState::VIEWPORT_WITH_COUNT)
 }

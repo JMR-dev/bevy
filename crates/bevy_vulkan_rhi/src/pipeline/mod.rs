@@ -12,6 +12,12 @@ mod compute;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records dispatches")]
 pub(crate) mod compute_tests;
+mod dynamic_rules;
+#[cfg(test)]
+mod dynamic_rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records draws with dynamic state")]
+mod dynamic_state_tests;
 pub mod envelope;
 #[cfg(test)]
 mod envelope_tests;
@@ -31,10 +37,15 @@ mod shader;
 mod stage;
 #[cfg(test)]
 mod stage_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records rendering and readback copies")]
+mod triangle_scene;
 
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
+pub(crate) use self::dynamic_rules::dynamic_features;
 pub use self::envelope::{CacheIdentity, EnvelopeError};
+pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;
 pub use self::graphics_desc::{
     Blend, BlendComponent, ColorTarget, DepthBias, DepthStencil, GraphicsPipelineDesc,

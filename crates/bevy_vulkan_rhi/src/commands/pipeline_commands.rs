@@ -16,6 +16,9 @@ impl CommandRecorder<'_> {
             self.device()
                 .cmd_bind_pipeline(self.raw(), pipeline.bind_point(), pipeline.raw());
         }
+        if pipeline.bind_point() == ash::vk::PipelineBindPoint::GRAPHICS {
+            self.dynamic.bind(pipeline.dynamic_states());
+        }
         self.retain(pipeline.clone());
     }
 

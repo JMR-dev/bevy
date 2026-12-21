@@ -16,6 +16,9 @@ use crate::error::{VkResultExt, VulkanError};
 pub struct Pipeline {
     raw: vk::Pipeline,
     bind_point: vk::PipelineBindPoint,
+    /// The states set while recording rather than at creation; empty for
+    /// compute pipelines.
+    dynamic_states: Vec<vk::DynamicState>,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -29,6 +32,11 @@ impl Pipeline {
     /// Where the pipeline binds.
     pub fn bind_point(&self) -> vk::PipelineBindPoint {
         self.bind_point
+    }
+
+    /// The states set while recording rather than at creation.
+    pub fn dynamic_states(&self) -> &[vk::DynamicState] {
+        &self.dynamic_states
     }
 
     /// The layout it was made with.
@@ -86,7 +94,7 @@ pub(super) fn take_one(
     device: &Arc<DeviceShared>,
     result: Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
     call: &'static str,
-    bind_point: vk::PipelineBindPoint,
+    (bind_point, dynamic_states): (vk::PipelineBindPoint, Vec<vk::DynamicState>),
     layout: &Arc<PipelineLayout>,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let raw = match result {
@@ -108,6 +116,7 @@ pub(super) fn take_one(
     Ok(Arc::new(Pipeline {
         raw,
         bind_point,
+        dynamic_states,
         layout: layout.clone(),
         device: device.clone(),
     }))
