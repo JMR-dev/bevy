@@ -6,12 +6,7 @@ use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
 use super::PipelineError;
 
 fn all() -> DynamicFeatures {
-    DynamicFeatures {
-        logic_op: true,
-        patch_control_points: true,
-        vertex_input: true,
-        color_write: true,
-    }
+    DynamicFeatures::all()
 }
 
 #[test]
@@ -34,6 +29,11 @@ fn extension_states_need_their_features() {
         ),
         (S::VERTEX_INPUT_EXT, "vertexInputDynamicState"),
         (S::COLOR_WRITE_ENABLE_EXT, "colorWriteEnable"),
+        (S::POLYGON_MODE_EXT, "extendedDynamicState3PolygonMode"),
+        (
+            S::COVERAGE_REDUCTION_MODE_NV,
+            "extendedDynamicState3CoverageReductionMode",
+        ),
     ];
     for (state, feature) in cases {
         assert_eq!(
@@ -47,7 +47,7 @@ fn extension_states_need_their_features() {
 #[test]
 fn unwrapped_states_are_refused() {
     assert!(matches!(
-        check_dynamic_states(&[S::POLYGON_MODE_EXT], &all()),
+        check_dynamic_states(&[S::RAY_TRACING_PIPELINE_STACK_SIZE_KHR], &all()),
         Err(PipelineError::Invalid(_))
     ));
 }
@@ -79,4 +79,14 @@ fn vertex_input_replaces_dynamic_binding_strides() {
         Err(PipelineError::Invalid(_))
     ));
     assert!(check_dynamic_states(&both[..1], &all()).is_ok());
+}
+
+#[test]
+fn line_stipple_needs_a_line_rasterization_extension() {
+    let none = DynamicFeatures::default();
+    assert!(matches!(
+        check_dynamic_states(&[S::LINE_STIPPLE_KHR], &none),
+        Err(PipelineError::Invalid(_))
+    ));
+    assert_eq!(check_dynamic_states(&[S::LINE_STIPPLE_KHR], &all()), Ok(()));
 }

@@ -1,5 +1,8 @@
-//! Which dynamic states a graphics pipeline may declare, and the features
-//! each needs. No Vulkan calls.
+//! Which dynamic states a graphics pipeline may declare, and the feature or
+//! extension each needs. No Vulkan calls.
+
+use alloc::vec::Vec;
+use core::ffi::CStr;
 
 use ash::vk;
 use ash::vk::DynamicState as S;
@@ -7,68 +10,23 @@ use ash::vk::DynamicState as S;
 use super::PipelineError;
 use crate::capabilities::feature_set::FeatureSet;
 
-/// The optional features dynamic states depend on, as enabled.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DynamicFeatures {
-    /// `extendedDynamicState2LogicOp`.
-    pub logic_op: bool,
-    /// `extendedDynamicState2PatchControlPoints`.
-    pub patch_control_points: bool,
-    /// `vertexInputDynamicState`.
-    pub vertex_input: bool,
-    /// `colorWriteEnable`.
-    pub color_write: bool,
-}
-
-/// The dynamic-state features `enabled` turns on.
-pub fn dynamic_features(enabled: &FeatureSet) -> DynamicFeatures {
-    let on = |flag: vk::Bool32| flag == vk::TRUE;
-    let eds2 = enabled.get::<vk::PhysicalDeviceExtendedDynamicState2FeaturesEXT>();
-    DynamicFeatures {
-        logic_op: eds2.is_some_and(|f| on(f.extended_dynamic_state2_logic_op)),
-        patch_control_points: eds2
-            .is_some_and(|f| on(f.extended_dynamic_state2_patch_control_points)),
-        vertex_input: enabled
-            .get::<vk::PhysicalDeviceVertexInputDynamicStateFeaturesEXT>()
-            .is_some_and(|f| on(f.vertex_input_dynamic_state)),
-        color_write: enabled
-            .get::<vk::PhysicalDeviceColorWriteEnableFeaturesEXT>()
-            .is_some_and(|f| on(f.color_write_enable)),
-    }
-}
-
 /// What a dynamic state needs beyond Vulkan 1.3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Need {
     Core,
-    LogicOp,
-    PatchControlPoints,
-    VertexInput,
-    ColorWrite,
+    /// A feature, by its Vulkan member name.
+    Feature(&'static str),
+    /// Any one of these extensions.
+    Extension(&'static [&'static CStr]),
 }
 
-impl Need {
-    fn met_by(self, features: &DynamicFeatures) -> Result<(), PipelineError> {
-        let (enabled, name) = match self {
-            Self::Core => return Ok(()),
-            Self::LogicOp => (features.logic_op, "extendedDynamicState2LogicOp"),
-            Self::PatchControlPoints => (
-                features.patch_control_points,
-                "extendedDynamicState2PatchControlPoints",
-            ),
-            Self::VertexInput => (features.vertex_input, "vertexInputDynamicState"),
-            Self::ColorWrite => (features.color_write, "colorWriteEnable"),
-        };
-        if enabled {
-            Ok(())
-        } else {
-            Err(PipelineError::FeatureNotEnabled(name))
-        }
-    }
-}
+const LINE_RASTERIZATION: &[&CStr] = &[
+    ash::khr::line_rasterization::NAME,
+    ash::ext::line_rasterization::NAME,
+];
 
 /// Every dynamic state the recorder can set, with what it needs.
-const RULES: [(vk::DynamicState, Need); 28] = [
+const RULES: [(S, Need); 60] = [
     (S::VIEWPORT, Need::Core),
     (S::SCISSOR, Need::Core),
     (S::LINE_WIDTH, Need::Core),
@@ -93,15 +51,204 @@ const RULES: [(vk::DynamicState, Need); 28] = [
     (S::RASTERIZER_DISCARD_ENABLE, Need::Core),
     (S::DEPTH_BIAS_ENABLE, Need::Core),
     (S::PRIMITIVE_RESTART_ENABLE, Need::Core),
-    (S::LOGIC_OP_EXT, Need::LogicOp),
-    (S::PATCH_CONTROL_POINTS_EXT, Need::PatchControlPoints),
-    (S::VERTEX_INPUT_EXT, Need::VertexInput),
-    (S::COLOR_WRITE_ENABLE_EXT, Need::ColorWrite),
+    (
+        S::LOGIC_OP_EXT,
+        Need::Feature("extendedDynamicState2LogicOp"),
+    ),
+    (
+        S::PATCH_CONTROL_POINTS_EXT,
+        Need::Feature("extendedDynamicState2PatchControlPoints"),
+    ),
+    (
+        S::VERTEX_INPUT_EXT,
+        Need::Feature("vertexInputDynamicState"),
+    ),
+    (S::COLOR_WRITE_ENABLE_EXT, Need::Feature("colorWriteEnable")),
+    (S::LINE_STIPPLE_KHR, Need::Extension(LINE_RASTERIZATION)),
+    (
+        S::TESSELLATION_DOMAIN_ORIGIN_EXT,
+        Need::Feature("extendedDynamicState3TessellationDomainOrigin"),
+    ),
+    (
+        S::DEPTH_CLAMP_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3DepthClampEnable"),
+    ),
+    (
+        S::POLYGON_MODE_EXT,
+        Need::Feature("extendedDynamicState3PolygonMode"),
+    ),
+    (
+        S::RASTERIZATION_SAMPLES_EXT,
+        Need::Feature("extendedDynamicState3RasterizationSamples"),
+    ),
+    (
+        S::SAMPLE_MASK_EXT,
+        Need::Feature("extendedDynamicState3SampleMask"),
+    ),
+    (
+        S::ALPHA_TO_COVERAGE_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3AlphaToCoverageEnable"),
+    ),
+    (
+        S::ALPHA_TO_ONE_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3AlphaToOneEnable"),
+    ),
+    (
+        S::LOGIC_OP_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3LogicOpEnable"),
+    ),
+    (
+        S::COLOR_BLEND_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3ColorBlendEnable"),
+    ),
+    (
+        S::COLOR_BLEND_EQUATION_EXT,
+        Need::Feature("extendedDynamicState3ColorBlendEquation"),
+    ),
+    (
+        S::COLOR_WRITE_MASK_EXT,
+        Need::Feature("extendedDynamicState3ColorWriteMask"),
+    ),
+    (
+        S::RASTERIZATION_STREAM_EXT,
+        Need::Feature("extendedDynamicState3RasterizationStream"),
+    ),
+    (
+        S::CONSERVATIVE_RASTERIZATION_MODE_EXT,
+        Need::Feature("extendedDynamicState3ConservativeRasterizationMode"),
+    ),
+    (
+        S::EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT,
+        Need::Feature("extendedDynamicState3ExtraPrimitiveOverestimationSize"),
+    ),
+    (
+        S::DEPTH_CLIP_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3DepthClipEnable"),
+    ),
+    (
+        S::SAMPLE_LOCATIONS_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3SampleLocationsEnable"),
+    ),
+    (
+        S::COLOR_BLEND_ADVANCED_EXT,
+        Need::Feature("extendedDynamicState3ColorBlendAdvanced"),
+    ),
+    (
+        S::PROVOKING_VERTEX_MODE_EXT,
+        Need::Feature("extendedDynamicState3ProvokingVertexMode"),
+    ),
+    (
+        S::LINE_RASTERIZATION_MODE_EXT,
+        Need::Feature("extendedDynamicState3LineRasterizationMode"),
+    ),
+    (
+        S::LINE_STIPPLE_ENABLE_EXT,
+        Need::Feature("extendedDynamicState3LineStippleEnable"),
+    ),
+    (
+        S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
+        Need::Feature("extendedDynamicState3DepthClipNegativeOneToOne"),
+    ),
+    (
+        S::VIEWPORT_W_SCALING_ENABLE_NV,
+        Need::Feature("extendedDynamicState3ViewportWScalingEnable"),
+    ),
+    (
+        S::VIEWPORT_SWIZZLE_NV,
+        Need::Feature("extendedDynamicState3ViewportSwizzle"),
+    ),
+    (
+        S::COVERAGE_TO_COLOR_ENABLE_NV,
+        Need::Feature("extendedDynamicState3CoverageToColorEnable"),
+    ),
+    (
+        S::COVERAGE_TO_COLOR_LOCATION_NV,
+        Need::Feature("extendedDynamicState3CoverageToColorLocation"),
+    ),
+    (
+        S::COVERAGE_MODULATION_MODE_NV,
+        Need::Feature("extendedDynamicState3CoverageModulationMode"),
+    ),
+    (
+        S::COVERAGE_MODULATION_TABLE_ENABLE_NV,
+        Need::Feature("extendedDynamicState3CoverageModulationTableEnable"),
+    ),
+    (
+        S::COVERAGE_MODULATION_TABLE_NV,
+        Need::Feature("extendedDynamicState3CoverageModulationTable"),
+    ),
+    (
+        S::COVERAGE_REDUCTION_MODE_NV,
+        Need::Feature("extendedDynamicState3CoverageReductionMode"),
+    ),
+    (
+        S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
+        Need::Feature("extendedDynamicState3RepresentativeFragmentTestEnable"),
+    ),
+    (
+        S::SHADING_RATE_IMAGE_ENABLE_NV,
+        Need::Feature("extendedDynamicState3ShadingRateImageEnable"),
+    ),
 ];
 
+/// The features and extensions the rules name that a device has on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DynamicFeatures {
+    features: Vec<&'static str>,
+    extensions: Vec<&'static CStr>,
+}
+
+impl DynamicFeatures {
+    /// Those of the rules' needs that `enabled` features and `extensions`
+    /// meet.
+    pub fn of(enabled: &FeatureSet, extensions: &[&CStr]) -> Self {
+        let mut on = Self::default();
+        for (_, need) in RULES {
+            match need {
+                Need::Core => {}
+                Need::Feature(name) => {
+                    if enabled.is_on(name) {
+                        on.features.push(name);
+                    }
+                }
+                Need::Extension(names) => on
+                    .extensions
+                    .extend(names.iter().filter(|name| extensions.contains(name))),
+            }
+        }
+        on
+    }
+
+    /// Every need met, for tests of the rules themselves.
+    #[cfg(test)]
+    pub fn all() -> Self {
+        let mut on = Self::default();
+        for (_, need) in RULES {
+            match need {
+                Need::Core => {}
+                Need::Feature(name) => on.features.push(name),
+                Need::Extension(names) => on.extensions.extend(names),
+            }
+        }
+        on
+    }
+
+    fn meets(&self, need: Need) -> Result<(), PipelineError> {
+        match need {
+            Need::Core => Ok(()),
+            Need::Feature(name) if self.features.contains(&name) => Ok(()),
+            Need::Feature(name) => Err(PipelineError::FeatureNotEnabled(name)),
+            Need::Extension(names) if names.iter().any(|n| self.extensions.contains(n)) => Ok(()),
+            Need::Extension(_) => Err(PipelineError::Invalid(
+                "that dynamic state needs an extension the device doesn't have on",
+            )),
+        }
+    }
+}
+
 /// Checks a pipeline may declare `states`: each is one the recorder can
-/// set, its features are on, and counted viewports and scissors replace
-/// fixed ones together.
+/// set, its feature or extension is on, and pairs Vulkan forbids are
+/// absent.
 pub fn check_dynamic_states(
     states: &[vk::DynamicState],
     features: &DynamicFeatures,
@@ -114,8 +261,12 @@ pub fn check_dynamic_states(
                 .ok_or(PipelineError::Invalid(
                     "the recorder can't set that dynamic state yet",
                 ))?;
-        need.met_by(features)?;
+        features.meets(*need)?;
     }
+    check_pairs(states)
+}
+
+fn check_pairs(states: &[vk::DynamicState]) -> Result<(), PipelineError> {
     let has = |state| states.contains(&state);
     let counted = (has(S::VIEWPORT_WITH_COUNT), has(S::SCISSOR_WITH_COUNT));
     if counted.0 != counted.1 {

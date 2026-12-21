@@ -3,6 +3,7 @@
 mod extension_fns;
 mod maintain;
 mod open;
+mod properties;
 mod queue;
 mod workarounds;
 
@@ -17,6 +18,7 @@ use tracing::error;
 
 pub use self::extension_fns::ExtensionFns;
 pub use self::open::ADAPTER_NAME_ENV;
+pub(crate) use self::properties::extension_properties;
 pub use self::queue::Queue;
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;

@@ -5,13 +5,13 @@ use alloc::collections::BTreeSet;
 
 use ash::vk;
 
-use super::dynamic_rules::{check_dynamic_states, dynamic_features, DynamicFeatures};
+use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
 
 /// The features and limits graphics state is checked against.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct GraphicsLimits {
     /// Enabled core features.
     pub features: vk::PhysicalDeviceFeatures,
@@ -49,7 +49,7 @@ impl GraphicsLimits {
             max_vertex_input_attribute_offset: limits.max_vertex_input_attribute_offset,
             max_vertex_input_binding_stride: limits.max_vertex_input_binding_stride,
             max_viewports: limits.max_viewports,
-            dynamic: dynamic_features(enabled),
+            dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
         }
     }
 }

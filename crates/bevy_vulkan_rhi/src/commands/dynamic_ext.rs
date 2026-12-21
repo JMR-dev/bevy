@@ -11,14 +11,12 @@ use ash::vk::DynamicState as S;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::pipeline::{check_vertex_input, dynamic_features, GraphicsLimits, VertexInput};
+use crate::pipeline::{check_vertex_input, GraphicsLimits, VertexInput};
 
 impl CommandRecorder<'_> {
     /// Sets the logic op. Needs `extendedDynamicState2LogicOp`.
     pub fn set_logic_op(&mut self, op: vk::LogicOp) -> Result<(), VulkanError> {
-        if !dynamic_features(self.device_shared().enabled_features()).logic_op {
-            return Err(CommandError::FeatureNotEnabled("extendedDynamicState2LogicOp").into());
-        }
+        self.require_feature("extendedDynamicState2LogicOp")?;
         let functions = self.eds2()?;
         // SAFETY: the extension and feature are on.
         unsafe { functions.cmd_set_logic_op(self.raw(), op) };
@@ -30,12 +28,8 @@ impl CommandRecorder<'_> {
     /// `maxTessellationPatchSize`. Needs
     /// `extendedDynamicState2PatchControlPoints`.
     pub fn set_patch_control_points(&mut self, points: u32) -> Result<(), VulkanError> {
+        self.require_feature("extendedDynamicState2PatchControlPoints")?;
         let device = self.device_shared();
-        if !dynamic_features(device.enabled_features()).patch_control_points {
-            return Err(
-                CommandError::FeatureNotEnabled("extendedDynamicState2PatchControlPoints").into(),
-            );
-        }
         let max = device.limits().max_tessellation_patch_size;
         if points == 0 || points > max {
             return Err(CommandError::OverLimit {
@@ -56,10 +50,8 @@ impl CommandRecorder<'_> {
     /// would be. Every binding advances once per vertex or instance; step
     /// divisors aren't wrapped yet. Also sets the binding strides.
     pub fn set_vertex_input(&mut self, input: &VertexInput<'_>) -> Result<(), VulkanError> {
+        self.require_feature("vertexInputDynamicState")?;
         let device = self.device_shared();
-        if !dynamic_features(device.enabled_features()).vertex_input {
-            return Err(CommandError::FeatureNotEnabled("vertexInputDynamicState").into());
-        }
         check_vertex_input(input, &GraphicsLimits::of(device))?;
         let bindings: Vec<_> = input
             .bindings
@@ -100,10 +92,8 @@ impl CommandRecorder<'_> {
     /// Turns writes to each color attachment on or off, one entry per
     /// attachment. Needs `colorWriteEnable`.
     pub fn set_color_write_enable(&mut self, enables: &[bool]) -> Result<(), VulkanError> {
+        self.require_feature("colorWriteEnable")?;
         let device = self.device_shared();
-        if !dynamic_features(device.enabled_features()).color_write {
-            return Err(CommandError::FeatureNotEnabled("colorWriteEnable").into());
-        }
         let max = device.limits().max_color_attachments;
         let count = u32::try_from(enables.len()).unwrap_or(u32::MAX);
         if count == 0 || count > max {
@@ -119,7 +109,7 @@ impl CommandRecorder<'_> {
             .extension_fns
             .color_write_enable
             .as_ref()
-            .ok_or(CommandError::FeatureNotEnabled("VK_EXT_color_write_enable"))?
+            .ok_or(CommandError::NeedsExtension("VK_EXT_color_write_enable"))?
             .fp()
             .cmd_set_color_write_enable_ext;
         // SAFETY: the extension and feature are on, and `raw` holds `count`
@@ -127,6 +117,15 @@ impl CommandRecorder<'_> {
         unsafe { set(self.raw(), count, raw.as_ptr()) };
         self.dynamic.set(S::COLOR_WRITE_ENABLE_EXT);
         Ok(())
+    }
+
+    /// Checks the feature named , such as , is on.
+    pub(super) fn require_feature(&self, name: &'static str) -> Result<(), CommandError> {
+        if self.device_shared().enabled_features().is_on(name) {
+            Ok(())
+        } else {
+            Err(CommandError::FeatureNotEnabled(name))
+        }
     }
 
     fn eds2(&self) -> Result<&ash::ext::extended_dynamic_state2::Device, CommandError> {

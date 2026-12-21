@@ -6,6 +6,7 @@ use core::ffi::CStr;
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::capabilities::query::DeviceSupport;
 use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::instance::{InstanceOptions, InstanceShared};
@@ -149,14 +150,16 @@ pub(crate) fn test_device_offering(
 /// Whether the default test device offers `extension`, or `None` when there
 /// is no device.
 pub(crate) fn offers(test_name: &'static str, extension: &CStr) -> Option<bool> {
+    let support = probe_support(test_name)?;
+    Some(support.extension_names().contains(&extension))
+}
+
+/// What the default test device offers, or `None` when there is no device.
+pub(crate) fn probe_support(test_name: &'static str) -> Option<DeviceSupport> {
     let probe = test_device(test_name)?;
-    let offered = probe
-        .device
-        .support()
-        .extension_names()
-        .contains(&extension);
+    let support = probe.device.support().clone();
     probe.finish();
-    Some(offered)
+    Some(support)
 }
 
 /// Prints a machine-readable line saying `test_name` didn't run, and why.

@@ -10,7 +10,13 @@ mod descriptor_buffer_commands;
 mod descriptor_commands;
 mod draw;
 mod dynamic_1_3;
+mod dynamic_bias_stipple;
 mod dynamic_core;
+mod dynamic_eds3;
+mod dynamic_eds3_blend;
+mod dynamic_eds3_coverage;
+#[cfg(test)]
+mod dynamic_eds3_tests;
 mod dynamic_ext;
 mod dynamic_tracker;
 #[cfg(test)]
@@ -50,6 +56,8 @@ mod viewport;
 mod viewport_tests;
 
 pub use self::dynamic_1_3::StencilOps;
+pub use self::dynamic_bias_stipple::DepthBias2;
+pub(crate) use self::dynamic_bias_stipple::LineStippleFns;
 pub use self::event::{Event, EventDependency};
 pub use self::index::{rendering_area_granularity, IndexType};
 pub use self::ownership::QueueTransfer;

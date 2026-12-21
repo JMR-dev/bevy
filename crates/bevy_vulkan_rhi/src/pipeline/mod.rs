@@ -12,6 +12,9 @@ mod compute;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records dispatches")]
 pub(crate) mod compute_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records draws with extended dynamic state")]
+mod dynamic_eds3_tests;
 mod dynamic_rules;
 #[cfg(test)]
 mod dynamic_rules_tests;
@@ -43,7 +46,6 @@ mod triangle_scene;
 
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
-pub(crate) use self::dynamic_rules::dynamic_features;
 pub use self::envelope::{CacheIdentity, EnvelopeError};
 pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;

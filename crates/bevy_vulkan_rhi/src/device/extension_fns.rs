@@ -2,6 +2,7 @@
 
 use core::ffi::CStr;
 
+use crate::commands::LineStippleFns;
 use crate::instance::InstanceShared;
 use crate::query::CalibrationFns;
 
@@ -36,6 +37,12 @@ pub struct ExtensionFns {
     pub(crate) vertex_input_dynamic_state: Option<ash::ext::vertex_input_dynamic_state::Device>,
     /// `VK_EXT_color_write_enable`.
     pub(crate) color_write_enable: Option<ash::ext::color_write_enable::Device>,
+    /// `VK_EXT_extended_dynamic_state3`.
+    pub(crate) extended_dynamic_state3: Option<ash::ext::extended_dynamic_state3::Device>,
+    /// `VK_KHR_line_rasterization` or its EXT original, for line stipple.
+    pub(crate) line_stipple: Option<LineStippleFns>,
+    /// `VK_EXT_depth_bias_control`.
+    pub(crate) depth_bias_control: Option<ash::ext::depth_bias_control::Device>,
     /// `VK_EXT_device_fault`, for fault reports after a loss.
     pub(crate) device_fault: Option<ash::ext::device_fault::Device>,
 }
@@ -81,6 +88,12 @@ impl ExtensionFns {
                 }),
             color_write_enable: is_enabled(ash::ext::color_write_enable::NAME)
                 .then(|| ash::ext::color_write_enable::Device::new(&instance.instance, device)),
+            extended_dynamic_state3: is_enabled(ash::ext::extended_dynamic_state3::NAME).then(
+                || ash::ext::extended_dynamic_state3::Device::new(&instance.instance, device),
+            ),
+            line_stipple: LineStippleFns::load(instance, device, enabled),
+            depth_bias_control: is_enabled(ash::ext::depth_bias_control::NAME)
+                .then(|| ash::ext::depth_bias_control::Device::new(&instance.instance, device)),
             device_fault: is_enabled(ash::ext::device_fault::NAME)
                 .then(|| ash::ext::device_fault::Device::new(&instance.instance, device)),
         }
