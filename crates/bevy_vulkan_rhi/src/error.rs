@@ -56,6 +56,9 @@ pub enum VulkanError {
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),
+    /// A diagnostics operation was refused.
+    #[error(transparent)]
+    Diagnostics(#[from] crate::diagnostics::DiagnosticsError),
     /// A query operation was refused.
     #[error(transparent)]
     Query(#[from] crate::query::QueryError),

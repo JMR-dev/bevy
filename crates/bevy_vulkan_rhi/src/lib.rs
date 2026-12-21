@@ -25,6 +25,7 @@ pub mod descriptor;
 pub mod device;
 pub mod device_request;
 pub mod device_selection;
+pub mod diagnostics;
 pub mod error;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod frame;
