@@ -56,7 +56,7 @@ impl Pipeline {
             return Err(PipelineError::Invalid("a compute pipeline's stage is COMPUTE").into());
         }
         let device = desc.layout.device();
-        let mut flags = check_flags(device, desc.flags)?;
+        let mut flags = check_flags(device, desc.layout, desc.flags)?;
         let stages = core::slice::from_ref(&desc.stage);
         let mut raw_stages = RawStages::new(stages, device.maintenance5().is_some())?;
         let stage_infos = raw_stages.infos();

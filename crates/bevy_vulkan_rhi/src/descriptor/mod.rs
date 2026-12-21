@@ -48,7 +48,7 @@ mod write_check_tests;
 pub(crate) use self::dynamic_offsets::check_dynamic_offsets;
 pub use self::dynamic_offsets::DynamicSlot;
 pub use self::features::descriptor_features;
-pub use self::layout::{SetLayout, SetLayoutCache};
+pub use self::layout::{BufferLayout, SetLayout, SetLayoutCache};
 pub use self::layout_desc::{
     check, check_pipeline_backings, BindingDesc, DescriptorFeatures, PoolSizes, SetBacking,
     SetLayoutDesc, SetLayoutKey,

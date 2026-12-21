@@ -6,6 +6,7 @@
     reason = "records, submits and waits through Vulkan calls"
 )]
 
+mod descriptor_buffer_commands;
 mod descriptor_commands;
 mod draw;
 mod event;

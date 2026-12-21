@@ -9,6 +9,7 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::descriptor::{
     check_dynamic_offsets, check_push, same_layout, DescriptorError, DescriptorSet, PipelineLayout,
+    SetLayout,
 };
 use crate::error::VulkanError;
 
@@ -115,16 +116,7 @@ fn check_bind(
     sets: &[&Arc<DescriptorSet>],
     dynamic_offsets: &[u32],
 ) -> Result<Vec<vk::DescriptorSet>, DescriptorError> {
-    let first = first_set as usize;
-    let expected = layout
-        .set_layouts()
-        .get(first..first.saturating_add(sets.len()))
-        .ok_or(DescriptorError::Invalid(
-            "the sets run past the pipeline layout's sets",
-        ))?;
-    if sets.is_empty() {
-        return Err(DescriptorError::Invalid("bind at least one set"));
-    }
+    let expected = layouts_from(layout, first_set, sets.len())?;
     if sets
         .iter()
         .zip(expected)
@@ -137,4 +129,23 @@ fn check_bind(
     let slots: Vec<_> = sets.iter().flat_map(|set| set.dynamic_slots()).collect();
     check_dynamic_offsets(&slots, dynamic_offsets, layout.buffer_limits())?;
     Ok(sets.iter().map(|set| set.raw()).collect())
+}
+
+/// The `count` set layouts of `layout` from `first_set`, which must be at
+/// least one and within the layout.
+pub(super) fn layouts_from(
+    layout: &PipelineLayout,
+    first_set: u32,
+    count: usize,
+) -> Result<&[Arc<SetLayout>], DescriptorError> {
+    if count == 0 {
+        return Err(DescriptorError::Invalid("bind at least one set"));
+    }
+    let first = first_set as usize;
+    layout
+        .set_layouts()
+        .get(first..first.saturating_add(count))
+        .ok_or(DescriptorError::Invalid(
+            "the sets run past the pipeline layout's sets",
+        ))
 }

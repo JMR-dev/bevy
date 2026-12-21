@@ -66,6 +66,14 @@ impl PipelineLayout {
         &self.set_layouts
     }
 
+    /// Whether the sets live in descriptor buffers, so pipelines using the
+    /// layout are made for them.
+    pub fn uses_descriptor_buffers(&self) -> bool {
+        self.set_layouts
+            .iter()
+            .any(|layout| layout.desc().backing.uses_buffers())
+    }
+
     /// The device limits buffer descriptors pushed through this layout meet.
     pub fn buffer_limits(&self) -> &BufferLimits {
         &self.limits

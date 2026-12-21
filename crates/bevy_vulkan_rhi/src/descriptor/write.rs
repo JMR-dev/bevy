@@ -100,7 +100,7 @@ pub enum DescriptorWrite<'a> {
 
 impl DescriptorWrite<'_> {
     /// The binding, first element or byte, element or byte count, and kind.
-    fn target(&self) -> (u32, u32, usize, WriteKind) {
+    pub(crate) fn target(&self) -> (u32, u32, usize, WriteKind) {
         match *self {
             Self::Buffers {
                 binding,

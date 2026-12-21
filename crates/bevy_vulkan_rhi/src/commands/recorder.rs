@@ -13,6 +13,7 @@ use super::secondary::ListKind;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
+use crate::descriptor::buffer::DescriptorHeap;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 
@@ -31,6 +32,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) kind: ListKind,
     /// The flags of the dynamic rendering in progress, if any.
     pub(super) rendering: Option<vk::RenderingFlags>,
+    /// The descriptor heaps bound now, in binding order.
+    pub(super) descriptor_heaps: Vec<Arc<DescriptorHeap>>,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -72,6 +75,7 @@ impl<'pool> CommandRecorder<'pool> {
             labels: LabelDepth::default(),
             kind,
             rendering: None,
+            descriptor_heaps: Vec::new(),
             _pool: PhantomData,
         }
     }

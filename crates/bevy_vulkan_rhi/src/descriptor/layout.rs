@@ -8,7 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use ash::vk;
 
 use super::{
-    check, descriptor_features, DescriptorError, DescriptorFeatures, SetLayoutDesc, SetLayoutKey,
+    check, descriptor_features, DescriptorError, DescriptorFeatures, SetBacking, SetLayoutDesc,
+    SetLayoutKey,
 };
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -19,7 +20,27 @@ pub struct SetLayout {
     raw: vk::DescriptorSetLayout,
     desc: SetLayoutDesc,
     max_variable_count: u32,
+    buffer_layout: Option<BufferLayout>,
     device: Arc<DeviceShared>,
+}
+
+/// Where a buffer-backed layout's bindings sit in a descriptor buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BufferLayout {
+    /// Bytes a set takes.
+    pub size: u64,
+    /// Each binding's offset, by binding number.
+    pub offsets: Vec<(u32, u64)>,
+}
+
+impl BufferLayout {
+    /// The offset of `binding`, if the layout has it.
+    pub fn offset(&self, binding: u32) -> Option<u64> {
+        self.offsets
+            .iter()
+            .find(|(number, _)| *number == binding)
+            .map(|(_, offset)| *offset)
+    }
 }
 
 impl SetLayout {
@@ -31,6 +52,12 @@ impl SetLayout {
     /// The description the layout was made from.
     pub fn desc(&self) -> &SetLayoutDesc {
         &self.desc
+    }
+
+    /// Where sets of a buffer-backed layout put their bindings, or `None`
+    /// for other backings.
+    pub fn buffer_layout(&self) -> Option<&BufferLayout> {
+        self.buffer_layout.as_ref()
     }
 
     pub(super) fn device(&self) -> &Arc<DeviceShared> {
@@ -65,10 +92,14 @@ impl SetLayout {
         // device's support query; its pointers outlive the call.
         let raw = unsafe { device.raw().create_descriptor_set_layout(&info, None) }
             .during("vkCreateDescriptorSetLayout")?;
+        let buffer_layout = (desc.backing == SetBacking::Buffer)
+            .then(|| buffer_layout(device, raw, desc))
+            .flatten();
         Ok(Self {
             raw,
             desc: desc.clone(),
             max_variable_count,
+            buffer_layout,
             device: device.clone(),
         })
     }
@@ -84,6 +115,29 @@ impl Drop for SetLayout {
                 .destroy_descriptor_set_layout(self.raw, None);
         }
     }
+}
+
+/// Asks the driver where a buffer-backed layout's bindings go. `None` when
+/// descriptor buffers are off, which the layout check already refused.
+fn buffer_layout(
+    device: &DeviceShared,
+    raw: vk::DescriptorSetLayout,
+    desc: &SetLayoutDesc,
+) -> Option<BufferLayout> {
+    let functions = device.descriptor_buffer()?;
+    // SAFETY: the layout was just made with the descriptor buffer flag.
+    let size = unsafe { functions.get_descriptor_set_layout_size(raw) };
+    let offsets = desc
+        .bindings
+        .iter()
+        .map(|binding| {
+            // SAFETY: as above; the binding is in the layout.
+            let offset =
+                unsafe { functions.get_descriptor_set_layout_binding_offset(raw, binding.binding) };
+            (binding.binding, offset)
+        })
+        .collect();
+    Some(BufferLayout { size, offsets })
 }
 
 fn raw_binding(binding: &super::BindingDesc) -> vk::DescriptorSetLayoutBinding<'_> {

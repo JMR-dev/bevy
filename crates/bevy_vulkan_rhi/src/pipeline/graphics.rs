@@ -56,7 +56,7 @@ impl Pipeline {
         let device = desc.layout.device();
         let state = &desc.state;
         check_state(state, &GraphicsLimits::of(device))?;
-        let mut flags = check_flags(device, desc.flags)?;
+        let mut flags = check_flags(device, desc.layout, desc.flags)?;
         let mut raw_stages = RawStages::new(state.stages, device.maintenance5().is_some())?;
         let stage_infos = raw_stages.infos();
         let arrays = Arrays::new(state);

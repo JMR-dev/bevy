@@ -52,11 +52,17 @@ pub(super) struct CheckedFlags {
     pub extended: Option<vk::PipelineCreateFlags2CreateInfoKHR<'static>>,
 }
 
-/// Checks `flags` need nothing the device lacks, and splits them.
+/// Checks `flags` need nothing the device lacks, adds the descriptor
+/// buffer flag when `layout`'s sets live in descriptor buffers, and
+/// splits them.
 pub(super) fn check_flags(
     device: &DeviceShared,
-    flags: vk::PipelineCreateFlags2KHR,
+    layout: &PipelineLayout,
+    mut flags: vk::PipelineCreateFlags2KHR,
 ) -> Result<CheckedFlags, PipelineError> {
+    if layout.uses_descriptor_buffers() {
+        flags |= vk::PipelineCreateFlags2KHR::DESCRIPTOR_BUFFER_EXT;
+    }
     let no_compile = vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED
         | vk::PipelineCreateFlags2KHR::EARLY_RETURN_ON_FAILURE;
     let cache_control = device
