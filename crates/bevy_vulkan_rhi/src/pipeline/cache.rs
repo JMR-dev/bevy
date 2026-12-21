@@ -1,0 +1,221 @@
+//! Pipeline caches, saved to and loaded from a path the caller chooses.
+//! Files are wrapped in an envelope checked before the driver reads them,
+//! and written atomically, readable only by their owner.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use ash::vk;
+
+use super::envelope::{self, CacheIdentity, EnvelopeError};
+use crate::device::DeviceShared;
+use crate::error::{VkResultExt, VulkanError};
+
+/// What happened to the file when a cache was loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadOutcome {
+    /// The file's contents seeded the cache.
+    Loaded,
+    /// There was no file; the cache starts empty.
+    Missing,
+    /// The file was refused; the cache starts empty.
+    Discarded(EnvelopeError),
+    /// The file couldn't be read; the cache starts empty.
+    Unreadable(io::ErrorKind),
+}
+
+/// Why a pipeline cache operation failed.
+#[derive(Debug, thiserror::Error)]
+pub enum PipelineCacheError {
+    /// Saving the cache failed.
+    #[error("couldn't save the pipeline cache to {path}: {source}")]
+    Save {
+        /// The destination.
+        path: PathBuf,
+        /// What failed.
+        source: io::Error,
+    },
+    /// A cache was asked to merge into itself.
+    #[error("a pipeline cache can't merge into itself")]
+    MergeIntoSelf,
+}
+
+/// A pipeline cache.
+#[derive(Debug)]
+pub struct PipelineCache {
+    raw: vk::PipelineCache,
+    identity: CacheIdentity,
+    device: Arc<DeviceShared>,
+}
+
+impl PipelineCache {
+    /// A cache seeded with `initial_data`, which the driver checks; pass
+    /// only data this device produced, or nothing.
+    pub fn new(
+        device: &Arc<DeviceShared>,
+        name: &str,
+        initial_data: &[u8],
+    ) -> Result<Arc<Self>, VulkanError> {
+        let info = vk::PipelineCacheCreateInfo::default().initial_data(initial_data);
+        // SAFETY: the info outlives the call.
+        let raw = unsafe { device.raw().create_pipeline_cache(&info, None) }
+            .during("vkCreatePipelineCache")?;
+        let cache = Self {
+            raw,
+            identity: identity(device),
+            device: device.clone(),
+        };
+        // SAFETY: the cache was just made on this device.
+        unsafe { device.set_object_name(raw, name) }?;
+        Ok(Arc::new(cache))
+    }
+
+    /// A cache seeded from `path` if the file is there, at most `max_size`
+    /// bytes, whole, and made by this device and driver. Otherwise the
+    /// cache starts empty and the reason is logged and returned.
+    pub fn load(
+        device: &Arc<DeviceShared>,
+        name: &str,
+        path: &Path,
+        max_size: usize,
+    ) -> Result<(Arc<Self>, LoadOutcome), VulkanError> {
+        let file = match read_capped(path, max_size) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Self::new(device, name, &[])?, LoadOutcome::Missing));
+            }
+            Err(error) => {
+                tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
+                let outcome = match error.kind() {
+                    io::ErrorKind::FileTooLarge => LoadOutcome::Discarded(EnvelopeError::TooLarge),
+                    kind => LoadOutcome::Unreadable(kind),
+                };
+                return Ok((Self::new(device, name, &[])?, outcome));
+            }
+        };
+        match envelope::unwrap(&identity(device), &file, max_size) {
+            Ok(payload) => Ok((Self::new(device, name, payload)?, LoadOutcome::Loaded)),
+            Err(error) => {
+                tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
+                Ok((Self::new(device, name, &[])?, LoadOutcome::Discarded(error)))
+            }
+        }
+    }
+
+    /// The raw handle.
+    pub fn raw(&self) -> vk::PipelineCache {
+        self.raw
+    }
+
+    /// The driver's cache data.
+    pub fn data(&self) -> Result<Vec<u8>, VulkanError> {
+        // SAFETY: the cache is alive; the driver synchronizes cache access.
+        unsafe { self.device.raw().get_pipeline_cache_data(self.raw) }
+            .during("vkGetPipelineCacheData")
+    }
+
+    /// Writes the cache to `path` in its envelope: to a new file beside it
+    /// readable only by its owner, synced, then renamed over `path`.
+    pub fn save(&self, path: &Path) -> Result<(), VulkanError> {
+        let file = envelope::wrap(&self.identity, &self.data()?);
+        write_atomically(path, &file).map_err(|source| PipelineCacheError::Save {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Ok(())
+    }
+
+    /// Merges `sources` into this cache.
+    pub fn merge(&self, sources: &[&PipelineCache]) -> Result<(), VulkanError> {
+        if sources.iter().any(|source| source.raw == self.raw) {
+            return Err(PipelineCacheError::MergeIntoSelf.into());
+        }
+        let raw: Vec<_> = sources.iter().map(|source| source.raw).collect();
+        // SAFETY: the caches are alive and distinct from the destination.
+        unsafe { self.device.raw().merge_pipeline_caches(self.raw, &raw) }
+            .during("vkMergePipelineCaches")
+    }
+}
+
+impl Drop for PipelineCache {
+    fn drop(&mut self) {
+        // SAFETY: the last `Arc` is gone; pipeline creation borrows caches
+        // only for the call.
+        unsafe { self.device.raw().destroy_pipeline_cache(self.raw, None) };
+    }
+}
+
+fn identity(device: &DeviceShared) -> CacheIdentity {
+    let properties = device.properties();
+    CacheIdentity {
+        vendor_id: properties.vendor_id,
+        device_id: properties.device_id,
+        driver_version: properties.driver_version,
+        pipeline_cache_uuid: properties.pipeline_cache_uuid,
+    }
+}
+
+/// Reads `path`, refusing files over `max_size` before and while reading.
+fn read_capped(path: &Path, max_size: usize) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let too_large = || io::Error::from(io::ErrorKind::FileTooLarge);
+    let length = usize::try_from(file.metadata()?.len()).map_err(|_| too_large())?;
+    if length > max_size {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(length);
+    let limit = u64::try_from(max_size)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() > max_size {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// Writes `bytes` to a new file beside `path`, syncs it, and renames it
+/// over `path`. Creating the file exclusively means an existing file or
+/// link at the temporary name is never followed or overwritten.
+fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(format!(".tmp-{}", std::process::id()));
+    let temporary = PathBuf::from(temporary);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // Failing here leaves nothing of ours to clean up.
+    let mut file = options.open(&temporary)?;
+    let finished = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temporary, path));
+    if let Err(error) = finished {
+        if let Err(cleanup) = fs::remove_file(&temporary) {
+            tracing::warn!("couldn't remove {}: {cleanup}", temporary.display());
+        }
+        return Err(error);
+    }
+    sync_parent(path)
+}
+
+/// Syncs the directory holding `path`, so the rename survives a crash.
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}

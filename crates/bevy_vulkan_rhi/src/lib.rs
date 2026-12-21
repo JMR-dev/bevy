@@ -33,6 +33,7 @@ pub mod image;
 pub mod instance;
 pub mod instance_extensions;
 pub mod memory;
+pub mod pipeline;
 pub mod queue_selection;
 pub mod sampler;
 pub mod staging;

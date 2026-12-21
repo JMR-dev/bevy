@@ -8,6 +8,7 @@ use crate::descriptor::DescriptorError;
 use crate::device_selection::DeviceSelectionError;
 use crate::image::ImageError;
 use crate::memory::MemoryError;
+use crate::pipeline::PipelineCacheError;
 use crate::sampler::SamplerError;
 use crate::staging::StagingError;
 
@@ -40,6 +41,9 @@ pub enum VulkanError {
     /// A descriptor layout, pool or set operation failed.
     #[error(transparent)]
     Descriptor(#[from] DescriptorError),
+    /// A pipeline cache couldn't be saved or merged.
+    #[error(transparent)]
+    PipelineCache(#[from] PipelineCacheError),
     /// A sampler or YCbCr conversion can't be created.
     #[error(transparent)]
     Sampler(#[from] SamplerError),
