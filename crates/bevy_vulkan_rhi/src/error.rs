@@ -56,6 +56,9 @@ pub enum VulkanError {
     /// A memory allocation or host access failed.
     #[error(transparent)]
     Memory(#[from] MemoryError),
+    /// A query operation was refused.
+    #[error(transparent)]
+    Query(#[from] crate::query::QueryError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

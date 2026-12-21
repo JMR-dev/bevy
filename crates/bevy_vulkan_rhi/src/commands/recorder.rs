@@ -16,6 +16,7 @@ use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
+use crate::query::ActiveQueries;
 
 /// Largest `vkCmdUpdateBuffer` payload the spec allows.
 const MAX_UPDATE_SIZE: usize = 65536;
@@ -34,6 +35,10 @@ pub struct CommandRecorder<'pool> {
     pub(super) rendering: Option<vk::RenderingFlags>,
     /// The descriptor heaps bound now, in binding order.
     pub(super) descriptor_heaps: Vec<Arc<DescriptorHeap>>,
+    /// The queries begun and not yet ended.
+    pub(super) queries: ActiveQueries,
+    /// How many times rendering has begun, naming the instance in progress.
+    pub(super) rendering_count: u32,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -76,6 +81,8 @@ impl<'pool> CommandRecorder<'pool> {
             kind,
             rendering: None,
             descriptor_heaps: Vec::new(),
+            queries: ActiveQueries::default(),
+            rendering_count: 0,
             _pool: PhantomData,
         }
     }
@@ -97,6 +104,7 @@ impl<'pool> CommandRecorder<'pool> {
         if open > 0 {
             return Err(CommandError::LabelsOpen(open).into());
         }
+        self.queries.check_finished()?;
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);
@@ -284,6 +292,7 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
         self.rendering = Some(info.flags);
+        self.rendering_count = self.rendering_count.wrapping_add(1);
     }
 
     /// Ends dynamic rendering.
@@ -294,6 +303,10 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };
         self.rendering = None;
+    }
+
+    pub(super) fn pool_timestamps(&self) -> Option<crate::query::TimestampClock> {
+        self.pool.timestamps
     }
 
     pub(super) fn family(&self) -> u32 {

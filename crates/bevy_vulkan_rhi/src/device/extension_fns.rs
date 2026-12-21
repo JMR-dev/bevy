@@ -3,6 +3,7 @@
 use core::ffi::CStr;
 
 use crate::instance::InstanceShared;
+use crate::query::CalibrationFns;
 
 /// Loaded device-level functions of enabled extensions; `None` when an
 /// extension isn't enabled. Later slices add a field per wrapped extension.
@@ -23,6 +24,8 @@ pub struct ExtensionFns {
     pub(crate) push_descriptor: Option<ash::khr::push_descriptor::Device>,
     /// `VK_EXT_descriptor_buffer`, for descriptors written into buffers.
     pub(crate) descriptor_buffer: Option<ash::ext::descriptor_buffer::Device>,
+    /// `VK_KHR_calibrated_timestamps` or its EXT original.
+    pub(crate) calibration: Option<CalibrationFns>,
 }
 
 impl ExtensionFns {
@@ -51,6 +54,7 @@ impl ExtensionFns {
                 .then(|| ash::khr::push_descriptor::Device::new(&instance.instance, device)),
             descriptor_buffer: is_enabled(ash::ext::descriptor_buffer::NAME)
                 .then(|| ash::ext::descriptor_buffer::Device::new(&instance.instance, device)),
+            calibration: CalibrationFns::load(instance, device, enabled),
         }
     }
 }

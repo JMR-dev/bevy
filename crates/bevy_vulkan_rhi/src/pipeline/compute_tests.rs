@@ -15,8 +15,8 @@ use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
 use crate::descriptor::SetBacking;
 use crate::descriptor::{
-    BindingDesc, BufferBinding, DescriptorAllocator, DescriptorWrite, PipelineLayout,
-    SetLayoutCache, SetLayoutDesc,
+    BindingDesc, BufferBinding, DescriptorAllocator, DescriptorSet, DescriptorWrite,
+    PipelineLayout, SetLayoutCache, SetLayoutDesc,
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -24,11 +24,15 @@ use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device, test_device_offering, TestDevice};
 
-const SCALE: &[u8] = include_bytes!("../test_shaders/scale.comp.spv");
-const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
-const VALUES: u32 = 256;
+pub(crate) const SCALE: &[u8] = include_bytes!("../test_shaders/scale.comp.spv");
+pub(crate) const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
+pub(crate) const VALUES: u32 = 256;
 
-fn storage(allocator: &Arc<MemoryAllocator>, name: &str, memory: MemoryUsage) -> Arc<Buffer> {
+pub(crate) fn storage(
+    allocator: &Arc<MemoryAllocator>,
+    name: &str,
+    memory: MemoryUsage,
+) -> Arc<Buffer> {
     let size = u64::from(VALUES) * 4;
     let desc = BufferDesc {
         name,
@@ -42,7 +46,7 @@ fn storage(allocator: &Arc<MemoryAllocator>, name: &str, memory: MemoryUsage) ->
 }
 
 /// The scale shader's pipeline layout: two storage buffers and a `uint`.
-fn scale_layout(test: &TestDevice) -> (SetLayoutCache, Arc<PipelineLayout>) {
+pub(crate) fn scale_layout(test: &TestDevice) -> (SetLayoutCache, Arc<PipelineLayout>) {
     let layouts = SetLayoutCache::new(&test.device);
     let set = layouts
         .get(&SetLayoutDesc {
@@ -62,26 +66,18 @@ fn scale_layout(test: &TestDevice) -> (SetLayoutCache, Arc<PipelineLayout>) {
     (layouts, layout)
 }
 
-#[test]
-#[ignore = "requires a Vulkan 1.3 device"]
-fn dispatches_a_shader_reading_through_descriptors() {
-    let Some(test) = test_device("dispatches_a_shader_reading_through_descriptors") else {
-        return;
-    };
-    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
-    let source = storage(&allocator, "source", MemoryUsage::Upload);
-    let destination = storage(&allocator, "destination", MemoryUsage::Readback);
-    let input: Vec<u8> = (0..VALUES).flat_map(u32::to_ne_bytes).collect();
-    source.map().unwrap().write(0, &input).unwrap();
-
-    let (layouts, layout) = scale_layout(&test);
-    let descriptors = DescriptorAllocator::new(&test.device);
+/// A set of the scale layout that reads `source` and writes `destination`.
+pub(crate) fn scale_set(
+    descriptors: &DescriptorAllocator,
+    layout: &PipelineLayout,
+    (source, destination): (&Arc<Buffer>, &Arc<Buffer>),
+) -> Arc<DescriptorSet> {
     let set = descriptors
         .allocate(&layout.set_layouts()[0], "scale")
         .unwrap();
     let (src, dst) = (
-        [BufferBinding::whole(&source)],
-        [BufferBinding::whole(&destination)],
+        [BufferBinding::whole(source)],
+        [BufferBinding::whole(destination)],
     );
     // SAFETY: the set is new, so no submission uses it.
     unsafe {
@@ -99,6 +95,24 @@ fn dispatches_a_shader_reading_through_descriptors() {
         ])
     }
     .unwrap();
+    set
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn dispatches_a_shader_reading_through_descriptors() {
+    let Some(test) = test_device("dispatches_a_shader_reading_through_descriptors") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let source = storage(&allocator, "source", MemoryUsage::Upload);
+    let destination = storage(&allocator, "destination", MemoryUsage::Readback);
+    let input: Vec<u8> = (0..VALUES).flat_map(u32::to_ne_bytes).collect();
+    source.map().unwrap().write(0, &input).unwrap();
+
+    let (layouts, layout) = scale_layout(&test);
+    let descriptors = DescriptorAllocator::new(&test.device);
+    let set = scale_set(&descriptors, &layout, (&source, &destination));
     let module = ShaderModule::new(&test.device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
     let constants = Specialization::default().u32(0, 7);
     let stage = ShaderStage {

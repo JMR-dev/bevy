@@ -30,6 +30,7 @@ mod ownership_tests;
 mod pipeline_commands;
 mod pool;
 mod push_descriptors;
+mod query_commands;
 mod recorder;
 mod secondary;
 #[cfg(test)]

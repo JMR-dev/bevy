@@ -10,6 +10,7 @@ use super::secondary::ListKind;
 use super::{CommandError, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::query::{timestamp_clock, TimestampClock};
 
 /// The `VkCommandPool`, shared with every list recorded from it so the pool
 /// outlives them; the last one to go destroys it.
@@ -20,6 +21,8 @@ pub(super) struct PoolShared {
     pub timeline_semaphore: vk::Semaphore,
     /// The queue family the pool records for.
     pub family: u32,
+    /// How the family counts time, when it has timestamps.
+    pub timestamps: Option<TimestampClock>,
     pub device: Arc<DeviceShared>,
 }
 
@@ -60,6 +63,7 @@ impl CommandPool {
             raw,
             timeline_semaphore: timeline.semaphore(),
             family: timeline.queue().slot().family,
+            timestamps: timestamp_clock(device, timeline.queue().slot().family),
             device: device.clone(),
         });
         // SAFETY: the pool belongs to this device.
@@ -72,6 +76,12 @@ impl CommandPool {
             used_secondary: Vec::new(),
             timeline: timeline.clone(),
         })
+    }
+
+    /// How timestamps recorded from this pool count time, or `None` when
+    /// its queue family has no timestamps.
+    pub fn timestamp_clock(&self) -> Option<TimestampClock> {
+        self.shared.timestamps
     }
 
     /// Starts recording a one-time-submit command list.

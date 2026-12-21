@@ -11,7 +11,7 @@ mod cache_tests;
 mod compute;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records dispatches")]
-mod compute_tests;
+pub(crate) mod compute_tests;
 pub mod envelope;
 #[cfg(test)]
 mod envelope_tests;

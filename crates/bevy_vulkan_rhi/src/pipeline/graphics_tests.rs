@@ -14,11 +14,13 @@ use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandError, CommandPool, CommandRecorder, IndexType, QueueTimeline};
 use crate::descriptor::PipelineLayout;
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device, TestDevice};
+use crate::test_support::{test_device, test_device_with, TestDevice};
 
 const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
 const FRAGMENT: &[u8] = include_bytes!("../test_shaders/triangle.frag.spv");
@@ -108,10 +110,10 @@ fn triangle_pipeline(
 ///
 /// # Safety
 ///
-/// `image` is fresh, and `view` covers it.
+/// `image` is fresh, `view` covers it, and no other list uses `occlusion`.
 unsafe fn record_triangle(
     recorder: &mut CommandRecorder<'_>,
-    pipeline: &Arc<Pipeline>,
+    (pipeline, occlusion): (&Arc<Pipeline>, &Arc<QueryPool>),
     (image, view): (&Arc<Image>, &Arc<ImageView>),
     (vertices, indices, readback): (&Arc<Buffer>, &Arc<Buffer>, &Arc<Buffer>),
 ) {
@@ -167,7 +169,9 @@ unsafe fn record_triangle(
             recorder.draw(3, 1, 0, 0),
             Err(VulkanError::Command(CommandError::OutsideRendering(_)))
         ));
+        recorder.reset_queries(occlusion, 0, 1).unwrap();
         recorder.begin_rendering(&info);
+        assert!(recorder.reset_queries(occlusion, 0, 1).is_err());
         assert!(matches!(
             recorder.dispatch(1, 1, 1),
             Err(VulkanError::Command(CommandError::InsideRendering(_)))
@@ -186,7 +190,9 @@ unsafe fn record_triangle(
         recorder
             .bind_index_buffer(indices, 0, None, IndexType::U16)
             .unwrap();
+        recorder.begin_query(occlusion, 0, true).unwrap();
         recorder.draw_indexed(3, 1, 0, 0, 0).unwrap();
+        recorder.end_query(occlusion, 0).unwrap();
         recorder.end_rendering();
         let after = [Access::TransferRead];
         recorder
@@ -215,9 +221,15 @@ unsafe fn record_triangle(
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn draws_an_indexed_triangle_and_reads_it_back() {
-    let Some(test) = test_device("draws_an_indexed_triangle_and_reads_it_back") else {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable_core(|f| f.occlusion_query_precise(true));
+    let Some(test) = test_device_with("draws_an_indexed_triangle_and_reads_it_back", &request)
+    else {
         return;
     };
+    let occlusion = QueryPool::new(&test.device, "occlusion", QueryKind::Occlusion, 1).unwrap();
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     let vertex_bytes: Vec<u8> = VERTICES
         .iter()
@@ -278,7 +290,7 @@ fn draws_an_indexed_triangle_and_reads_it_back() {
     unsafe {
         record_triangle(
             &mut recorder,
-            &pipeline,
+            (&pipeline, &occlusion),
             (&image, &view),
             (&vertices, &indices, &readback),
         );
@@ -300,8 +312,19 @@ fn draws_an_indexed_triangle_and_reads_it_back() {
         "inside the triangle"
     );
     assert_eq!(pixel(0, 0), [0, 0, 0, 0], "outside the triangle");
+    // With one sample per pixel, a precise count is the pixels drawn.
+    let covered = output
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] != 0)
+        .count();
+    let samples = occlusion.results(0, 1).unwrap()[0].clone().unwrap()[0];
+    assert_eq!(samples, covered as u64);
     timeline.maintain(usize::MAX);
-    drop((pool, timeline, readback, image, layout, allocator));
+    drop((
+        pool, timeline, occlusion, readback, image, layout, allocator,
+    ));
     test.finish();
 }
 

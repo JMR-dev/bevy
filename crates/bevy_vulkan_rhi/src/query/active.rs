@@ -1,0 +1,82 @@
+//! The queries active in one command list, so begin and end pair up as
+//! Vulkan requires.
+
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::QueryError;
+
+/// One query in one pool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryId {
+    /// The pool.
+    pub pool: vk::QueryPool,
+    /// The query's index in the pool.
+    pub query: u32,
+}
+
+/// Where a query began: inside the numbered rendering instance of the list,
+/// or outside rendering when `None`.
+type Scope = Option<u32>;
+
+#[derive(Clone, Copy, Debug)]
+struct Active {
+    id: QueryId,
+    kind: vk::QueryType,
+    scope: Scope,
+}
+
+/// The queries begun and not yet ended in one list.
+#[derive(Debug, Default)]
+pub struct ActiveQueries {
+    active: Vec<Active>,
+}
+
+impl ActiveQueries {
+    /// Records that `id`, of type `kind`, begins in `scope`. At most one
+    /// query of each type is active at a time.
+    pub fn begin(
+        &mut self,
+        id: QueryId,
+        kind: vk::QueryType,
+        scope: Scope,
+    ) -> Result<(), QueryError> {
+        if self.active.iter().any(|query| query.kind == kind) {
+            return Err(QueryError::Invalid(
+                "a query of this type is already active",
+            ));
+        }
+        self.active.push(Active { id, kind, scope });
+        Ok(())
+    }
+
+    /// Records that `id` ends in `scope`, which must be where it began.
+    pub fn end(&mut self, id: QueryId, scope: Scope) -> Result<(), QueryError> {
+        let index = self
+            .active
+            .iter()
+            .position(|query| query.id == id)
+            .ok_or(QueryError::Invalid("the query isn't active in this list"))?;
+        if self.active[index].scope != scope {
+            return Err(QueryError::Invalid(
+                "a query ends in the rendering instance, or outside rendering, where it began",
+            ));
+        }
+        self.active.swap_remove(index);
+        Ok(())
+    }
+
+    /// How many queries are active.
+    pub fn count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// Refuses to finish a list with queries still active.
+    pub fn check_finished(&self) -> Result<(), QueryError> {
+        match self.count() {
+            0 => Ok(()),
+            count => Err(QueryError::StillActive(count)),
+        }
+    }
+}
