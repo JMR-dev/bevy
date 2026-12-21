@@ -62,6 +62,10 @@ fn orders_work_split_by_an_event() {
     let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
     assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
     assert!(event.is_set().unwrap());
+    // The wait above is all Vulkan needs. Validation layer 1.4.363 can still
+    // hold the event as in use just after it, which an idle device rules out.
+    // SAFETY: no other thread uses the device.
+    unsafe { test.device.raw().device_wait_idle() }.unwrap();
     event.reset().unwrap();
     assert!(!event.is_set().unwrap());
     event.set().unwrap();
