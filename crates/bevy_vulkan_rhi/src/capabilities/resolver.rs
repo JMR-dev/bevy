@@ -79,7 +79,7 @@ pub fn resolve_extensions(
         if info.kind != request.kind {
             return Err(ResolveError::WrongKind(info.name));
         }
-        if in_core(info, request.api_version) {
+        if in_core(info, request) {
             resolved.in_core.push(info.name);
             continue;
         }
@@ -101,7 +101,17 @@ fn known(name: &CStr) -> Result<&'static ExtensionInfo, ResolveError> {
     extension(name).ok_or_else(|| ResolveError::Unknown(name.into()))
 }
 
-fn in_core(info: &ExtensionInfo, api_version: u32) -> bool {
+/// Whether core provides `info`, so it needn't be enabled. An extension
+/// requested by name that the device offers is enabled anyway: some
+/// promotions left features and commands behind, such as
+/// `VK_EXT_extended_dynamic_state2`'s logic op and patch control points.
+fn in_core(info: &ExtensionInfo, request: &ResolveRequest<'_>) -> bool {
+    let named_and_offered =
+        request.requested.contains(&info.name) && request.available.contains(&info.name);
+    promoted(info, request.api_version) && !named_and_offered
+}
+
+fn promoted(info: &ExtensionInfo, api_version: u32) -> bool {
     matches!(info.promoted_to, Some(Replacement::Core(version)) if api_version >= version)
 }
 
@@ -158,7 +168,7 @@ fn plan_extension(
     if info.kind != request.kind {
         return request.instance_extensions.contains(&name).then(Vec::new);
     }
-    if enabled.contains(&name) || in_core(info, request.api_version) {
+    if enabled.contains(&name) || promoted(info, request.api_version) {
         return Some(Vec::new());
     }
     check_enableable(info, request).ok()?;
@@ -214,12 +224,23 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_extensions_promoted_to_the_api_version() {
+    fn leaves_promoted_extensions_the_device_lacks_to_core() {
         let names = [ash::khr::dynamic_rendering::NAME];
         let resolved =
             resolve_extensions(&device_request(&names, &[], vk::API_VERSION_1_3)).unwrap();
         assert!(resolved.enabled.is_empty());
         assert_eq!(resolved.in_core, names);
+    }
+
+    #[test]
+    fn enables_promoted_extensions_requested_by_name_when_offered() {
+        // Vulkan 1.3 promoted VK_EXT_extended_dynamic_state2 but left its
+        // logic op and patch control point features behind.
+        let names = [ash::ext::extended_dynamic_state2::NAME];
+        let resolved =
+            resolve_extensions(&device_request(&names, &names, vk::API_VERSION_1_3)).unwrap();
+        assert_eq!(resolved.enabled, names);
+        assert!(resolved.in_core.is_empty());
     }
 
     #[test]
