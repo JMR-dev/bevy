@@ -1,0 +1,181 @@
+//! Unit tests for the video profile, session and coding scope rules.
+
+use ash::vk;
+use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
+
+use super::rules::{check_profile, check_session, check_slots, session_memory_usage, SlotUse};
+use super::{VideoCapabilities, VideoCodec, VideoProfile, VideoSessionDesc};
+use crate::commands::CommandError;
+use crate::memory::MemoryUsage;
+
+use vk::VideoChromaSubsamplingFlagsKHR as Chroma;
+use vk::VideoComponentBitDepthFlagsKHR as Depth;
+
+fn extent(width: u32, height: u32) -> vk::Extent2D {
+    vk::Extent2D { width, height }
+}
+
+fn profile() -> VideoProfile {
+    VideoProfile::new(VideoCodec::DecodeH264 {
+        profile_idc: HIGH,
+        picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE,
+    })
+}
+
+fn capabilities() -> VideoCapabilities {
+    VideoCapabilities {
+        flags: vk::VideoCapabilityFlagsKHR::empty(),
+        min_bitstream_buffer_offset_alignment: 256,
+        min_bitstream_buffer_size_alignment: 256,
+        picture_access_granularity: extent(16, 16),
+        min_coded_extent: extent(48, 16),
+        max_coded_extent: extent(4096, 4096),
+        max_dpb_slots: 17,
+        max_active_reference_pictures: 16,
+        std_header_version: vk::ExtensionProperties::default(),
+        decode_flags: vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE,
+        encode_flags: vk::VideoEncodeCapabilityFlagsKHR::empty(),
+    }
+}
+
+fn desc() -> VideoSessionDesc<'static> {
+    VideoSessionDesc {
+        name: "decode",
+        profile: profile(),
+        flags: vk::VideoSessionCreateFlagsKHR::empty(),
+        picture_format: vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        max_coded_extent: extent(64, 64),
+        reference_picture_format: vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        max_dpb_slots: 2,
+        max_active_reference_pictures: 1,
+    }
+}
+
+fn invalid<T>(result: Result<T, CommandError>) -> bool {
+    matches!(result, Err(CommandError::Invalid(_)))
+}
+
+#[test]
+fn profiles_name_one_subsampling_and_one_depth_each() {
+    assert!(check_profile(&profile()).is_ok());
+    let two_samplings = VideoProfile {
+        chroma_subsampling: Chroma::TYPE_420 | Chroma::TYPE_422,
+        ..profile()
+    };
+    let no_luma = VideoProfile {
+        luma_bit_depth: Depth::empty(),
+        ..profile()
+    };
+    let two_chroma = VideoProfile {
+        chroma_bit_depth: Depth::TYPE_8 | Depth::TYPE_10,
+        ..profile()
+    };
+    for bad in [two_samplings, no_luma, two_chroma] {
+        assert!(invalid(check_profile(&bad)), "{bad:?}");
+    }
+    let monochrome = VideoProfile {
+        chroma_subsampling: Chroma::MONOCHROME,
+        chroma_bit_depth: Depth::empty(),
+        ..profile()
+    };
+    assert!(check_profile(&monochrome).is_ok());
+}
+
+#[test]
+fn sessions_fit_the_profile_capabilities() {
+    let caps = capabilities();
+    assert!(check_session(&desc(), &caps).is_ok());
+    for coded in [extent(32, 64), extent(64, 8), extent(8192, 64)] {
+        let bad = VideoSessionDesc {
+            max_coded_extent: coded,
+            ..desc()
+        };
+        assert!(invalid(check_session(&bad, &caps)), "{coded:?}");
+    }
+    let slots = VideoSessionDesc {
+        max_dpb_slots: 18,
+        ..desc()
+    };
+    let active = VideoSessionDesc {
+        max_active_reference_pictures: 17,
+        ..desc()
+    };
+    for bad in [slots, active] {
+        assert!(matches!(
+            check_session(&bad, &caps),
+            Err(CommandError::OverLimit { .. })
+        ));
+    }
+}
+
+#[test]
+fn references_need_slots_and_a_format() {
+    let caps = capabilities();
+    let lopsided = VideoSessionDesc {
+        max_active_reference_pictures: 0,
+        ..desc()
+    };
+    assert!(invalid(check_session(&lopsided, &caps)));
+    let formatless = VideoSessionDesc {
+        reference_picture_format: vk::Format::UNDEFINED,
+        ..desc()
+    };
+    assert!(invalid(check_session(&formatless, &caps)));
+    let none = VideoSessionDesc {
+        max_dpb_slots: 0,
+        max_active_reference_pictures: 0,
+        reference_picture_format: vk::Format::UNDEFINED,
+        ..desc()
+    };
+    assert!(check_session(&none, &caps).is_ok());
+}
+
+#[test]
+fn coding_scopes_use_distinct_slots_inside_the_session() {
+    let min = extent(48, 16);
+    let max = extent(64, 64);
+    let slot = |index, coded| SlotUse { index, coded };
+    let good = [slot(-1, Some(max)), slot(0, Some(min)), slot(1, None)];
+    assert!(check_slots(&good, 2, min, max).is_ok());
+    let past_end = [slot(2, None)];
+    let repeated = [slot(0, None), slot(0, None)];
+    let large = [slot(-1, Some(extent(80, 64)))];
+    let small = [slot(-1, Some(extent(32, 16)))];
+    for bad in [&past_end[..], &repeated, &large, &small] {
+        assert!(invalid(check_slots(bad, 2, min, max)), "{bad:?}");
+    }
+    let unset = [slot(-1, Some(max)), slot(-1, Some(max))];
+    assert!(check_slots(&unset, 2, min, max).is_ok());
+}
+
+#[test]
+fn session_memory_goes_where_its_binding_allows() {
+    use vk::MemoryPropertyFlags as P;
+    // NVIDIA's types: none, device local, host coherent, host cached,
+    // and device local and host visible.
+    let types = [
+        P::empty(),
+        P::DEVICE_LOCAL,
+        P::HOST_VISIBLE | P::HOST_COHERENT,
+        P::HOST_VISIBLE | P::HOST_COHERENT | P::HOST_CACHED,
+        P::DEVICE_LOCAL | P::HOST_VISIBLE | P::HOST_COHERENT,
+    ];
+    assert_eq!(
+        session_memory_usage(0b0_0010, &types),
+        Some(MemoryUsage::DeviceLocal)
+    );
+    assert_eq!(
+        session_memory_usage(0b1_1010, &types),
+        Some(MemoryUsage::DeviceLocal)
+    );
+    assert_eq!(
+        session_memory_usage(0b0_1000, &types),
+        Some(MemoryUsage::Readback)
+    );
+    assert_eq!(
+        session_memory_usage(0b0_0100, &types),
+        Some(MemoryUsage::Upload)
+    );
+    assert_eq!(session_memory_usage(0b0_0001, &types), None);
+    assert_eq!(session_memory_usage(1 << 9, &types), None);
+}

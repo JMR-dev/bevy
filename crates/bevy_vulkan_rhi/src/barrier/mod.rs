@@ -181,3 +181,5 @@ mod micromap_tests;
 mod optical_flow_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod video_tests;

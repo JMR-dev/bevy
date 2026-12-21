@@ -186,7 +186,8 @@ fn dedicated_to(
 ) -> Option<vk::MemoryDedicatedAllocateInfo<'static>> {
     let info = vk::MemoryDedicatedAllocateInfo::default();
     match (target, external) {
-        (_, RawExternal::ImportHost { .. }) | (MemoryTarget::Sparse { .. }, _) => None,
+        (_, RawExternal::ImportHost { .. })
+        | (MemoryTarget::Sparse { .. } | MemoryTarget::VideoSession, _) => None,
         (MemoryTarget::Buffer(buffer), _) => Some(info.buffer(buffer)),
         (MemoryTarget::Image(image), _) => Some(info.image(image)),
     }

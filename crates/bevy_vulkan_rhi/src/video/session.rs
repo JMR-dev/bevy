@@ -1,0 +1,271 @@
+//! Video sessions: made for one profile and queue family, with every
+//! memory binding allocated and bound before the session is returned.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::capabilities::{video_capabilities, video_fns, video_formats, video_operations};
+use super::profile::{codec_infos, profile_infos};
+use super::rules::{check_session, session_memory_usage};
+use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
+use crate::commands::{CommandError, QueueTimeline};
+use crate::device::DeviceShared;
+use crate::error::{VkResultExt, VulkanError};
+use crate::memory::{
+    AllocationRequest, DedicatedRequirements, Lifetime, MemoryAllocator, MemoryBlock, MemoryError,
+    MemoryTarget,
+};
+use crate::two_call::enumerate;
+
+/// A video session, which owns the memory bound to it.
+#[derive(Debug)]
+pub struct VideoSession {
+    raw: vk::VideoSessionKHR,
+    profile: VideoProfile,
+    family: u32,
+    max_dpb_slots: u32,
+    min_coded_extent: vk::Extent2D,
+    max_coded_extent: vk::Extent2D,
+    _memory: Vec<MemoryBlock>,
+    device: Arc<DeviceShared>,
+}
+
+impl VideoSession {
+    /// Makes a session for `timeline`'s queue family after checking
+    /// `desc` against the profile's capabilities and formats, then
+    /// allocates and binds all of its memory from `allocator`.
+    pub fn new(
+        allocator: &Arc<MemoryAllocator>,
+        timeline: &QueueTimeline,
+        desc: &VideoSessionDesc<'_>,
+    ) -> Result<Arc<Self>, VulkanError> {
+        let device = allocator.device();
+        let fns = video_fns(device)?;
+        let caps = video_capabilities(device, &desc.profile)?;
+        check_session(desc, &caps)?;
+        let family = timeline.queue().slot().family;
+        check_family(device, family, &desc.profile)?;
+        check_formats(device, desc)?;
+        let raw = create(device, fns, desc, &caps, family)?;
+        let memory = match bind_memory(allocator, fns, raw, desc.name) {
+            Ok(memory) => memory,
+            Err(error) => {
+                // SAFETY: the session was just made and nothing uses it.
+                unsafe {
+                    (fns.destroy_video_session_khr)(device.raw().handle(), raw, core::ptr::null());
+                };
+                return Err(error);
+            }
+        };
+        let session = Arc::new(Self {
+            raw,
+            profile: desc.profile,
+            family,
+            max_dpb_slots: desc.max_dpb_slots,
+            min_coded_extent: caps.min_coded_extent,
+            max_coded_extent: desc.max_coded_extent,
+            _memory: memory,
+            device: device.clone(),
+        });
+        // SAFETY: the session was just made on this device.
+        unsafe { device.set_object_name(raw, desc.name) }?;
+        Ok(session)
+    }
+
+    /// The `VkVideoSessionKHR`.
+    pub fn raw(&self) -> vk::VideoSessionKHR {
+        self.raw
+    }
+
+    /// The profile it codes.
+    pub fn profile(&self) -> VideoProfile {
+        self.profile
+    }
+
+    /// The queue family it was made for.
+    pub fn family(&self) -> u32 {
+        self.family
+    }
+
+    /// Its DPB slot count.
+    pub fn max_dpb_slots(&self) -> u32 {
+        self.max_dpb_slots
+    }
+
+    /// The smallest and largest coded extents its pictures may have.
+    pub fn coded_extents(&self) -> (vk::Extent2D, vk::Extent2D) {
+        (self.min_coded_extent, self.max_coded_extent)
+    }
+
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+}
+
+impl Drop for VideoSession {
+    fn drop(&mut self) {
+        if let Ok(fns) = video_fns(&self.device) {
+            // SAFETY: the last `Arc` is gone, and parameters and command
+            // lists retain their session, so nothing uses it. Its memory
+            // is freed after this, when the blocks drop.
+            unsafe {
+                (fns.destroy_video_session_khr)(
+                    self.device.raw().handle(),
+                    self.raw,
+                    core::ptr::null(),
+                );
+            }
+        }
+    }
+}
+
+/// Checks the family's queues perform the profile's codec operation.
+fn check_family(
+    device: &DeviceShared,
+    family: u32,
+    profile: &VideoProfile,
+) -> Result<(), CommandError> {
+    if video_operations(device, family).contains(profile.codec.operation()) {
+        Ok(())
+    } else {
+        Err(CommandError::Invalid(
+            "sessions are made for a queue family that codes their profile",
+        ))
+    }
+}
+
+/// Checks the picture and reference formats are ones the profile takes
+/// for those uses.
+fn check_formats(device: &DeviceShared, desc: &VideoSessionDesc<'_>) -> Result<(), VulkanError> {
+    let (picture_usage, reference_usage) = if desc.profile.codec.is_decode() {
+        (
+            vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR,
+            vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR,
+        )
+    } else {
+        (
+            vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR,
+            vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR,
+        )
+    };
+    let mut uses = alloc::vec![(picture_usage, desc.picture_format)];
+    if desc.max_active_reference_pictures > 0 {
+        uses.push((reference_usage, desc.reference_picture_format));
+    }
+    for (usage, format) in uses {
+        let listed = video_formats(device, &[desc.profile], usage)?;
+        if !listed.iter().any(|entry| entry.format == format) {
+            return Err(CommandError::Invalid(
+                "session formats are ones the profile takes for their use",
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn create(
+    device: &DeviceShared,
+    fns: &ash::khr::video_queue::DeviceFn,
+    desc: &VideoSessionDesc<'_>,
+    caps: &VideoCapabilities,
+    family: u32,
+) -> Result<vk::VideoSessionKHR, VulkanError> {
+    let profiles = [desc.profile];
+    let mut codecs = codec_infos(&profiles);
+    let infos = profile_infos(&profiles, &mut codecs);
+    let info = vk::VideoSessionCreateInfoKHR::default()
+        .queue_family_index(family)
+        .flags(desc.flags)
+        .video_profile(&infos[0])
+        .picture_format(desc.picture_format)
+        .max_coded_extent(desc.max_coded_extent)
+        .reference_picture_format(desc.reference_picture_format)
+        .max_dpb_slots(desc.max_dpb_slots)
+        .max_active_reference_pictures(desc.max_active_reference_pictures)
+        .std_header_version(&caps.std_header_version);
+    let mut raw = vk::VideoSessionKHR::null();
+    // SAFETY: the extensions are on and `info` is checked against the
+    // profile's capabilities, formats and the queue family.
+    unsafe {
+        (fns.create_video_session_khr)(device.raw().handle(), &info, core::ptr::null(), &mut raw)
+    }
+    .result()
+    .during("vkCreateVideoSessionKHR")?;
+    Ok(raw)
+}
+
+/// The property flags of each of the device's memory types, in order.
+fn memory_type_flags(device: &DeviceShared) -> Vec<vk::MemoryPropertyFlags> {
+    // SAFETY: the physical device belongs to the device's instance.
+    let properties = unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_memory_properties(device.physical_device())
+    };
+    properties
+        .memory_types_as_slice()
+        .iter()
+        .map(|memory_type| memory_type.property_flags)
+        .collect()
+}
+
+/// Allocates memory for each of the session's bindings, where the
+/// binding's memory types allow, and binds it all.
+fn bind_memory(
+    allocator: &Arc<MemoryAllocator>,
+    fns: &ash::khr::video_queue::DeviceFn,
+    session: vk::VideoSessionKHR,
+    name: &str,
+) -> Result<Vec<MemoryBlock>, VulkanError> {
+    let device = allocator.device().raw().handle();
+    let get = fns.get_video_session_memory_requirements_khr;
+    let requirements = enumerate(
+        "vkGetVideoSessionMemoryRequirementsKHR",
+        |count, entries: *mut vk::VideoSessionMemoryRequirementsKHR<'static>| {
+            // SAFETY: the session is alive, and `entries` is null or holds
+            // `count` entries.
+            unsafe { get(device, session, count, entries) }
+        },
+    )?;
+    let types = memory_type_flags(allocator.device());
+    let mut blocks = Vec::with_capacity(requirements.len());
+    for requirement in &requirements {
+        let allowed = requirement.memory_requirements.memory_type_bits;
+        // The weakest kind of memory the choice falls back to.
+        let fallback = MemoryError::NoMemoryType(vk::MemoryPropertyFlags::HOST_VISIBLE);
+        let usage = session_memory_usage(allowed, &types).ok_or(fallback)?;
+        let request = AllocationRequest {
+            name,
+            requirements: requirement.memory_requirements,
+            dedicated: DedicatedRequirements::default(),
+            usage,
+            lifetime: Lifetime::General,
+            priority: None,
+            target: MemoryTarget::VideoSession,
+            device_address: false,
+        };
+        blocks.push(allocator.allocate(&request)?);
+    }
+    let binds: Vec<_> = requirements
+        .iter()
+        .zip(&blocks)
+        .map(|(requirement, block)| {
+            vk::BindVideoSessionMemoryInfoKHR::default()
+                .memory_bind_index(requirement.memory_bind_index)
+                .memory(block.memory())
+                .memory_offset(block.offset())
+                .memory_size(requirement.memory_requirements.size)
+        })
+        .collect();
+    let count = u32::try_from(binds.len()).unwrap_or(u32::MAX);
+    // SAFETY: each binding gets memory allocated to its requirements, and
+    // the session is bound once, before any use.
+    unsafe { (fns.bind_video_session_memory_khr)(device, session, count, binds.as_ptr()) }
+        .result()
+        .during("vkBindVideoSessionMemoryKHR")?;
+    Ok(blocks)
+}

@@ -55,6 +55,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) conditional: ActiveScope,
     /// Whether transform feedback is active, and where it began.
     pub(super) feedback: ActiveScope,
+    /// Whether a video coding scope is active.
+    pub(super) video: ActiveScope,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -105,6 +107,7 @@ impl<'pool> CommandRecorder<'pool> {
             pipeline_stages: vk::ShaderStageFlags::empty(),
             conditional: ActiveScope::new("conditional rendering"),
             feedback: ActiveScope::new("transform feedback"),
+            video: ActiveScope::new("video coding"),
             _pool: PhantomData,
         }
     }
@@ -129,6 +132,7 @@ impl<'pool> CommandRecorder<'pool> {
         self.queries.check_finished()?;
         self.conditional.check_finished()?;
         self.feedback.check_finished()?;
+        self.video.check_finished()?;
         if self.subpass.is_some() {
             return Err(RenderPassError::Invalid("the render pass hasn't ended").into());
         }

@@ -120,6 +120,8 @@ pub struct ExtensionFns {
     pub(crate) copy_memory_indirect: Option<ash::nv::copy_memory_indirect::Device>,
     /// `VK_NV_optical_flow`, whose calls ash offers only raw.
     pub(crate) optical_flow: Option<ash::nv::optical_flow::Device>,
+    /// `VK_KHR_video_queue`, whose calls ash offers only raw.
+    pub(crate) video_queue: Option<ash::khr::video_queue::Device>,
     /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
     pub(crate) fragment_shading_rate: Option<ash::khr::fragment_shading_rate::Device>,
     /// `VK_NV_shading_rate_image`, whose commands ash offers only raw.
@@ -272,6 +274,8 @@ impl ExtensionFns {
                 .then(|| ash::nv::copy_memory_indirect::Device::new(&instance.instance, device)),
             optical_flow: is_enabled(ash::nv::optical_flow::NAME)
                 .then(|| ash::nv::optical_flow::Device::new(&instance.instance, device)),
+            video_queue: is_enabled(ash::khr::video_queue::NAME)
+                .then(|| ash::khr::video_queue::Device::new(&instance.instance, device)),
             fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)
                 .then(|| ash::khr::fragment_shading_rate::Device::new(&instance.instance, device)),
             shading_rate_image: is_enabled(ash::nv::shading_rate_image::NAME)

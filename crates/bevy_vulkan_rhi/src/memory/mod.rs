@@ -112,6 +112,8 @@ pub(crate) enum MemoryTarget {
     /// Pages for sparse resources, never dedicated to one of them; linear
     /// when the pages are for buffers.
     Sparse { linear: bool },
+    /// A video session's memory binding, which a session binds itself.
+    VideoSession,
 }
 
 impl MemoryTarget {
@@ -119,7 +121,7 @@ impl MemoryTarget {
     fn is_linear(self) -> bool {
         match self {
             Self::Buffer(_) => true,
-            Self::Image(_) => false,
+            Self::Image(_) | Self::VideoSession => false,
             Self::Sparse { linear } => linear,
         }
     }
@@ -257,7 +259,9 @@ impl MemoryAllocator {
             Placement::Dedicated => match request.target {
                 MemoryTarget::Buffer(buffer) => AllocationScheme::DedicatedBuffer(buffer),
                 MemoryTarget::Image(image) => AllocationScheme::DedicatedImage(image),
-                MemoryTarget::Sparse { .. } => AllocationScheme::GpuAllocatorManaged,
+                MemoryTarget::Sparse { .. } | MemoryTarget::VideoSession => {
+                    AllocationScheme::GpuAllocatorManaged
+                }
             },
             Placement::Suballocated => AllocationScheme::GpuAllocatorManaged,
         };

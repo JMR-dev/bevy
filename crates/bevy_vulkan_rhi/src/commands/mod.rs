@@ -100,6 +100,7 @@ mod shading_rate_commands;
 mod tests;
 mod timeline;
 mod transform_feedback;
+mod video_coding;
 mod viewport;
 #[cfg(test)]
 mod viewport_tests;

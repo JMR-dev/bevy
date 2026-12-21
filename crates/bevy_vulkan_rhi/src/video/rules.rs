@@ -1,0 +1,146 @@
+//! Rules for video profiles, sessions and coding scopes. No Vulkan calls.
+
+use alloc::vec::Vec;
+
+use ash::vk;
+
+use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
+use crate::commands::CommandError;
+use crate::memory::MemoryUsage;
+
+fn one_bit(raw: u32) -> bool {
+    raw.count_ones() == 1
+}
+
+/// Checks a profile names one chroma subsampling and one bit depth for
+/// each component it has.
+pub(crate) fn check_profile(profile: &VideoProfile) -> Result<(), CommandError> {
+    let monochrome = profile.chroma_subsampling == vk::VideoChromaSubsamplingFlagsKHR::MONOCHROME;
+    let chroma_ok = monochrome || one_bit(profile.chroma_bit_depth.as_raw());
+    if !one_bit(profile.chroma_subsampling.as_raw())
+        || !one_bit(profile.luma_bit_depth.as_raw())
+        || !chroma_ok
+    {
+        return Err(CommandError::Invalid(
+            "profiles name one chroma subsampling and one depth per component",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `extent` lies between `min` and `max` in both dimensions.
+fn within(extent: vk::Extent2D, min: vk::Extent2D, max: vk::Extent2D) -> bool {
+    (min.width..=max.width).contains(&extent.width)
+        && (min.height..=max.height).contains(&extent.height)
+}
+
+/// Checks a session against its profile's capabilities. Formats and the
+/// queue family are checked against the device apart.
+pub(crate) fn check_session(
+    desc: &VideoSessionDesc<'_>,
+    caps: &VideoCapabilities,
+) -> Result<(), CommandError> {
+    if !within(
+        desc.max_coded_extent,
+        caps.min_coded_extent,
+        caps.max_coded_extent,
+    ) {
+        return Err(CommandError::Invalid(
+            "the coded extent is within the profile's range",
+        ));
+    }
+    let limits = [
+        ("maxDpbSlots", desc.max_dpb_slots, caps.max_dpb_slots),
+        (
+            "maxActiveReferencePictures",
+            desc.max_active_reference_pictures,
+            caps.max_active_reference_pictures,
+        ),
+    ];
+    for (what, value, max) in limits {
+        if value > max {
+            return Err(CommandError::OverLimit { what, value, max });
+        }
+    }
+    check_references(desc)
+}
+
+fn check_references(desc: &VideoSessionDesc<'_>) -> Result<(), CommandError> {
+    let slots = desc.max_dpb_slots > 0;
+    let references = desc.max_active_reference_pictures > 0;
+    if slots != references {
+        return Err(CommandError::Invalid(
+            "DPB slots and active references are both 0 or neither",
+        ));
+    }
+    let formatted = desc.reference_picture_format != vk::Format::UNDEFINED;
+    if references && !formatted {
+        return Err(CommandError::Invalid(
+            "sessions with references name their format",
+        ));
+    }
+    Ok(())
+}
+
+/// How a coding scope uses one DPB slot: its index (-1 for one not yet
+/// active) and its picture's coded extent, if it names a picture.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlotUse {
+    pub index: i32,
+    pub coded: Option<vk::Extent2D>,
+}
+
+/// Checks a scope's slots: active ones inside the session's `max_slots`
+/// and named once, pictures between `min` and the session's `max`.
+pub(crate) fn check_slots(
+    slots: &[SlotUse],
+    max_slots: u32,
+    min: vk::Extent2D,
+    max: vk::Extent2D,
+) -> Result<(), CommandError> {
+    let active = slots
+        .iter()
+        .filter_map(|slot| u32::try_from(slot.index).ok());
+    let mut seen = Vec::new();
+    for index in active {
+        if index >= max_slots || seen.contains(&index) {
+            return Err(CommandError::Invalid(
+                "active slots are the session's, each named once",
+            ));
+        }
+        seen.push(index);
+    }
+    let pictures = slots.iter().filter_map(|slot| slot.coded);
+    if pictures.into_iter().any(|coded| !within(coded, min, max)) {
+        return Err(CommandError::Invalid(
+            "pictures are within the session's coded extents",
+        ));
+    }
+    Ok(())
+}
+
+/// Where a session memory binding goes: device-local memory if a type
+/// it allows is, else cached host memory, else any host-visible memory.
+/// `allowed` is the binding's memory type bits, `types` the flags of the
+/// device's memory types. `None` when no allowed type fits any of those.
+pub(crate) fn session_memory_usage(
+    allowed: u32,
+    types: &[vk::MemoryPropertyFlags],
+) -> Option<MemoryUsage> {
+    use vk::MemoryPropertyFlags as P;
+    let allowed_flags: Vec<P> = types
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| index < 32 && allowed & (1 << index) != 0)
+        .map(|(_, &flags)| flags)
+        .collect();
+    let preferences = [
+        (P::DEVICE_LOCAL, MemoryUsage::DeviceLocal),
+        (P::HOST_VISIBLE | P::HOST_CACHED, MemoryUsage::Readback),
+        (P::HOST_VISIBLE, MemoryUsage::Upload),
+    ];
+    preferences
+        .into_iter()
+        .find(|&(wanted, _)| allowed_flags.iter().any(|flags| flags.contains(wanted)))
+        .map(|(_, usage)| usage)
+}

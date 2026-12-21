@@ -124,6 +124,10 @@ pub enum Access {
     OpticalFlowRead,
     /// Optical flow writing its flow vector and cost images.
     OpticalFlowWrite,
+    /// Video decoding reading and writing DPB pictures.
+    VideoDecodeDpb,
+    /// Video encoding reading and writing DPB pictures.
+    VideoEncodeDpb,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -339,6 +343,18 @@ impl Access {
                 S::OPTICAL_FLOW_NV,
                 A::OPTICAL_FLOW_WRITE_NV,
                 L::GENERAL,
+                true,
+            ),
+            Self::VideoDecodeDpb => (
+                S::VIDEO_DECODE_KHR,
+                A::VIDEO_DECODE_READ_KHR | A::VIDEO_DECODE_WRITE_KHR,
+                L::VIDEO_DECODE_DPB_KHR,
+                true,
+            ),
+            Self::VideoEncodeDpb => (
+                S::VIDEO_ENCODE_KHR,
+                A::VIDEO_ENCODE_READ_KHR | A::VIDEO_ENCODE_WRITE_KHR,
+                L::VIDEO_ENCODE_DPB_KHR,
                 true,
             ),
         };

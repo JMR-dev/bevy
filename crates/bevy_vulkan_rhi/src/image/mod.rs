@@ -36,6 +36,8 @@ use crate::memory::{
     MemoryUsage,
 };
 use crate::sparse::{Backing, SparseMemory};
+use crate::video::profile::{codec_infos, profile_infos};
+use crate::video::VideoProfile;
 
 /// How to create an [`Image`]. Images are optimally tiled and device local.
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +69,9 @@ pub struct ImageDesc<'a> {
     /// How an optical flow session uses the image, if one does: see
     /// [`crate::optical_flow::optical_flow_formats`].
     pub optical_flow_usage: vk::OpticalFlowUsageFlagsNV,
+    /// The video profiles the image is for, as a picture or DPB slot;
+    /// empty for images video doesn't use.
+    pub video_profiles: &'a [VideoProfile],
 }
 
 impl<'a> ImageDesc<'a> {
@@ -91,6 +96,7 @@ impl<'a> ImageDesc<'a> {
             lifetime: Lifetime::General,
             priority: None,
             optical_flow_usage: vk::OpticalFlowUsageFlagsNV::empty(),
+            video_profiles: &[],
         }
     }
 }
@@ -238,6 +244,9 @@ impl Image {
         let mut external_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(external);
         let mut modifier_list = vk::ImageDrmFormatModifierListCreateInfoEXT::default();
         let mut explicit = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default();
+        let mut codecs = codec_infos(desc.video_profiles);
+        let profiles = profile_infos(desc.video_profiles, &mut codecs);
+        let mut profile_list = vk::VideoProfileListInfoKHR::default().profiles(&profiles);
         let mut optical_flow =
             vk::OpticalFlowImageFormatInfoNV::default().usage(desc.optical_flow_usage);
         let mut info = vk::ImageCreateInfo::default()
@@ -272,6 +281,9 @@ impl Image {
         }
         if !external.is_empty() {
             info = info.push_next(&mut external_info);
+        }
+        if !profiles.is_empty() {
+            info = info.push_next(&mut profile_list);
         }
         if !desc.optical_flow_usage.is_empty() {
             info = info.push_next(&mut optical_flow);
