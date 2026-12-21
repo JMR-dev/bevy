@@ -20,6 +20,7 @@ pub mod pipeline;
 pub mod pipeline_builder;
 #[cfg(test)]
 mod pipeline_builder_tests;
+pub mod present_timing;
 pub mod render;
 pub mod resources;
 pub mod shader;
@@ -131,6 +132,7 @@ impl Plugin for VulkanPlugin {
         sub_app
             .insert_resource(TriangleShaderId(shader_id))
             .insert_resource(requested_present_mode())
+            .insert_resource(present_timing::PresentTimingRequested::from_env())
             .init_resource::<FrameTimer>()
             .add_systems(
                 ExtractSchedule,

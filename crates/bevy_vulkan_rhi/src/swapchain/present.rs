@@ -3,7 +3,9 @@
 
 use ash::vk;
 
-use super::{Acquire, AcquiredImage, Swapchain, SwapchainError, ACQUIRE_TIMEOUT_NS};
+use super::{
+    Acquire, AcquiredImage, PresentOptions, Swapchain, SwapchainError, ACQUIRE_TIMEOUT_NS,
+};
 use crate::error::{VkResultExt, VulkanError};
 
 impl Swapchain {
@@ -52,22 +54,21 @@ impl Swapchain {
 
     /// Presents `image`. Returns `true` when the swapchain should be rebuilt.
     pub fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
-        self.present_with(image, None)
+        self.present_with(image, &PresentOptions::default())
     }
 
-    /// Presents `image`, switching to `mode` from this present on when one
-    /// is given; it must be one of the description's switchable modes.
-    /// Returns `true` when the swapchain should be rebuilt.
+    /// Presents `image` with `options`. Returns `true` when the swapchain
+    /// should be rebuilt.
     pub fn present_with(
         &self,
         image: &AcquiredImage,
-        mode: Option<vk::PresentModeKHR>,
+        options: &PresentOptions<'_>,
     ) -> Result<bool, VulkanError> {
-        if mode.is_some_and(|mode| !self.switchable_modes.contains(&mode)) {
-            return Err(SwapchainError::Invalid(
-                "a present switches only to one of the swapchain's switchable modes",
-            )
-            .into());
+        self.check_options(options)?;
+        // Held through the present, so IDs stay in order across threads.
+        let mut ids = self.present_ids();
+        if let Some(id) = options.id {
+            ids.check_next(id)?;
         }
         self.acquired().present(image.index)?;
         let fence = self.reset_present_fence(image.index)?;
@@ -75,9 +76,13 @@ impl Swapchain {
         let swapchains = [self.handle];
         let indices = [image.index];
         let fences = [fence];
-        let modes = [mode.unwrap_or_default()];
+        let modes = [options.mode.unwrap_or_default()];
+        let present_ids = [options.id.unwrap_or(0)];
+        let regions = [vk::PresentRegionKHR::default().rectangles(options.changed.unwrap_or(&[]))];
         let mut fence_info = vk::SwapchainPresentFenceInfoEXT::default().fences(&fences);
         let mut mode_info = vk::SwapchainPresentModeInfoEXT::default().present_modes(&modes);
+        let mut id_info = vk::PresentIdKHR::default().present_ids(&present_ids);
+        let mut region_info = vk::PresentRegionsKHR::default().regions(&regions);
         let mut present_info = vk::PresentInfoKHR::default()
             .wait_semaphores(&wait)
             .swapchains(&swapchains)
@@ -85,14 +90,24 @@ impl Swapchain {
         if fence != vk::Fence::null() {
             present_info = present_info.push_next(&mut fence_info);
         }
-        if mode.is_some() {
+        if options.mode.is_some() {
             present_info = present_info.push_next(&mut mode_info);
+        }
+        if options.id.is_some() {
+            present_info = present_info.push_next(&mut id_info);
+        }
+        if options.changed.is_some() {
+            present_info = present_info.push_next(&mut region_info);
         }
         let queue = self.device.graphics_queue().lock();
         // SAFETY: the image was acquired from this swapchain and not yet given
         // back, rendering into it was submitted with `render_finished` as a
-        // signal, the fence is unsignaled, and the queue is locked.
+        // signal, the fence is unsignaled, the options were checked, and the
+        // queue is locked.
         let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
+        if let Some(id) = options.id {
+            ids.record(id);
+        }
         match result {
             Ok(suboptimal) => Ok(suboptimal),
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(true),

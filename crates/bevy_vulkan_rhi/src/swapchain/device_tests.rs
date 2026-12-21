@@ -7,7 +7,10 @@ use core::time::Duration;
 
 use ash::vk;
 
-use super::{Acquire, AcquiredImage, Swapchain, SwapchainDesc, SwapchainError};
+use super::{
+    Acquire, AcquiredImage, LatencySleepMode, PresentOptions, Swapchain, SwapchainDesc,
+    SwapchainError,
+};
 use crate::commands::{CommandPool, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -179,13 +182,56 @@ fn presents_to_a_headless_surface() {
         let image = draw_frame(&test, &timeline, &swapchain).unwrap();
         swapchain.present(&image).unwrap();
     }
-    assert!(matches!(
-        swapchain.present_with(
-            &draw_frame(&test, &timeline, &swapchain).unwrap(),
-            Some(vk::PresentModeKHR::FIFO)
+    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    let changed = [vk::RectLayerKHR::default()];
+    let refusals = [
+        (
+            PresentOptions {
+                mode: Some(vk::PresentModeKHR::FIFO),
+                ..PresentOptions::default()
+            },
+            "switch",
         ),
-        Err(VulkanError::Swapchain(SwapchainError::Invalid(_)))
+        (
+            PresentOptions {
+                id: Some(1),
+                ..PresentOptions::default()
+            },
+            "presentId",
+        ),
+        (
+            PresentOptions {
+                changed: Some(&changed),
+                ..PresentOptions::default()
+            },
+            "VK_KHR_incremental_present",
+        ),
+    ];
+    for (options, what) in refusals {
+        let refused = swapchain.present_with(&held, &options);
+        let named = match refused {
+            Err(VulkanError::Swapchain(SwapchainError::Invalid(_))) => "switch",
+            Err(VulkanError::Swapchain(
+                SwapchainError::FeatureNotEnabled(name) | SwapchainError::NeedsExtension(name),
+            )) => name,
+            other => panic!("{what}: expected a refusal, got {other:?}"),
+        };
+        assert_eq!(named, what);
+    }
+    assert!(matches!(
+        swapchain.wait_for_present(1, 0),
+        Err(VulkanError::Swapchain(SwapchainError::FeatureNotEnabled(
+            "presentWait"
+        )))
     ));
+    assert!(matches!(
+        swapchain.set_latency_sleep_mode(&LatencySleepMode::default()),
+        Err(VulkanError::Swapchain(SwapchainError::NeedsExtension(
+            "VK_NV_low_latency2"
+        )))
+    ));
+    // The refusals left the image acquired, so it can still be presented.
+    swapchain.present(&held).unwrap();
     drop(swapchain);
     test.finish();
 }
@@ -230,7 +276,11 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         .take(2 * support.compatible_modes.len())
     {
         let image = draw_frame(&test, &timeline, &swapchain).unwrap();
-        swapchain.present_with(&image, Some(mode)).unwrap();
+        let options = PresentOptions {
+            mode: Some(mode),
+            ..PresentOptions::default()
+        };
+        swapchain.present_with(&image, &options).unwrap();
     }
     let held = draw_frame(&test, &timeline, &swapchain).unwrap();
     // SAFETY: the frame's submission waited on the acquire and finished.

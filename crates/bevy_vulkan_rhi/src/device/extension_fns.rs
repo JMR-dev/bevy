@@ -75,6 +75,10 @@ pub struct ExtensionFns {
     pub(crate) swapchain_maintenance1: Option<ash::ext::swapchain_maintenance1::Device>,
     /// `VK_EXT_hdr_metadata`.
     pub(crate) hdr_metadata: Option<ash::ext::hdr_metadata::Device>,
+    /// `VK_KHR_present_wait`.
+    pub(crate) present_wait: Option<ash::khr::present_wait::Device>,
+    /// `VK_NV_low_latency2`.
+    pub(crate) low_latency2: Option<ash::nv::low_latency2::Device>,
 }
 
 impl ExtensionFns {
@@ -168,6 +172,10 @@ impl ExtensionFns {
                 .then(|| ash::ext::swapchain_maintenance1::Device::new(&instance.instance, device)),
             hdr_metadata: is_enabled(ash::ext::hdr_metadata::NAME)
                 .then(|| ash::ext::hdr_metadata::Device::new(&instance.instance, device)),
+            present_wait: is_enabled(ash::khr::present_wait::NAME)
+                .then(|| ash::khr::present_wait::Device::new(&instance.instance, device)),
+            low_latency2: is_enabled(ash::nv::low_latency2::NAME)
+                .then(|| ash::nv::low_latency2::Device::new(&instance.instance, device)),
         }
     }
 }

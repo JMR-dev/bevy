@@ -48,6 +48,9 @@ pub struct SwapchainDesc<'a> {
     /// Allocate each image's memory when it is first acquired. Needs
     /// `swapchainMaintenance1`.
     pub deferred_allocation: bool,
+    /// Make the swapchain ready for NVIDIA low latency mode. Needs
+    /// `VK_NV_low_latency2`.
+    pub low_latency: bool,
 }
 
 impl Default for SwapchainDesc<'_> {
@@ -61,6 +64,7 @@ impl Default for SwapchainDesc<'_> {
             composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
             scaling: vk::PresentScalingFlagsEXT::empty(),
             deferred_allocation: false,
+            low_latency: false,
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct SurfaceOffer<'a> {
     pub scaling: vk::PresentScalingFlagsEXT,
     /// Whether `swapchainMaintenance1` is enabled.
     pub maintenance1: bool,
+    /// Whether `VK_NV_low_latency2` is enabled.
+    pub low_latency: bool,
 }
 
 impl SwapchainDesc<'_> {
@@ -98,6 +104,9 @@ pub fn check_desc(
 ) -> Result<(), SwapchainError> {
     if desc.needs_maintenance1() && !offer.maintenance1 {
         return Err(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"));
+    }
+    if desc.low_latency && !offer.low_latency {
+        return Err(SwapchainError::NeedsExtension("VK_NV_low_latency2"));
     }
     if !offer.usage.contains(desc.usage) {
         return Err(SwapchainError::Unsupported("image usage"));

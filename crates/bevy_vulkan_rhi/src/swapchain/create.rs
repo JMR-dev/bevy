@@ -9,6 +9,7 @@ use ash::vk;
 use tracing::info;
 
 use super::rules::{check_desc, choose_image_count_for, AcquiredImages, SurfaceOffer};
+use super::timing_rules::PresentIds;
 use super::{Swapchain, SwapchainDesc, SwapchainError};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -65,6 +66,8 @@ impl Swapchain {
             format: chosen.format,
             extent: chosen.extent,
             present_mode: chosen.mode,
+            low_latency: desc.low_latency,
+            present_ids: Mutex::new(PresentIds::default()),
         };
         // On failure, `swapchain`'s Drop releases whatever was created so far.
         swapchain.create_per_image_objects(maintenance1(device))?;
@@ -139,6 +142,7 @@ fn choose(
         compatible_modes: &compatible_modes,
         scaling,
         maintenance1: maintenance1(device),
+        low_latency: device.extension_fns.low_latency2.is_some(),
     };
     check_desc(desc, format, mode, &offer)?;
     let image_count = image_count(device, surface, caps, desc.switchable_modes)?;
@@ -183,6 +187,7 @@ fn create_raw(
         vk::SwapchainPresentModesCreateInfoEXT::default().present_modes(desc.switchable_modes);
     let mut scaling =
         vk::SwapchainPresentScalingCreateInfoEXT::default().scaling_behavior(desc.scaling);
+    let mut latency = vk::SwapchainLatencyCreateInfoNV::default().latency_mode_enable(true);
     let flags = if desc.deferred_allocation {
         vk::SwapchainCreateFlagsKHR::DEFERRED_MEMORY_ALLOCATION_EXT
     } else {
@@ -208,6 +213,9 @@ fn create_raw(
     }
     if !desc.scaling.is_empty() {
         info = info.push_next(&mut scaling);
+    }
+    if desc.low_latency {
+        info = info.push_next(&mut latency);
     }
     // SAFETY: the surface and device are alive, and every parameter was
     // checked against the surface's reported support.

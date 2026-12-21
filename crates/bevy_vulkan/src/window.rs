@@ -9,16 +9,18 @@ use bevy_log::{error, info};
 use bevy_window::RawHandleWrapper;
 
 use crate::pipeline::TrianglePipeline;
+use crate::present_timing::{
+    low_latency_enabled, open_device, PresentTiming, PresentTimingRequested,
+};
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
 use bevy_vulkan_rhi::device::DeviceShared;
-use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::frame::FrameSync;
 use bevy_vulkan_rhi::instance::InstanceShared;
 use bevy_vulkan_rhi::surface::{WindowOwner, WindowSurface};
 use bevy_vulkan_rhi::surface_config::surface_extent_changed;
-use bevy_vulkan_rhi::swapchain::Swapchain;
+use bevy_vulkan_rhi::swapchain::{Swapchain, SwapchainDesc};
 
 /// Rebuild reason while the surface has no area (minimized on X11).
 const ZERO_AREA: &str = "surface has no area";
@@ -56,6 +58,8 @@ pub struct VulkanWindowState {
     pub built_for_size: (u32, u32),
     /// Why the swapchain must be rebuilt, if it must; set by setup, acquire or present.
     pub rebuild_reason: Option<&'static str>,
+    /// Present IDs, waits and low latency, when asked for and offered.
+    pub timing: Option<PresentTiming>,
     surface: Arc<WindowSurface>,
 }
 
@@ -64,6 +68,7 @@ pub fn create_window_states(
     mut commands: Commands,
     instance: Option<Res<VulkanInstance>>,
     device: Option<Res<VulkanDevice>>,
+    timing: Res<PresentTimingRequested>,
     windows: Query<
         (Entity, &ExtractedVulkanWindow),
         (Without<VulkanWindowState>, Without<VulkanWindowFailed>),
@@ -74,7 +79,14 @@ pub fn create_window_states(
     };
     let mut device = device.map(|device| device.0.clone());
     for (entity, window) in &windows {
-        match create_window_state(&instance.0, &mut device, &mut commands, &window.handle) {
+        let created = create_window_state(
+            &instance.0,
+            &mut device,
+            &mut commands,
+            &window.handle,
+            *timing,
+        );
+        match created {
             Ok(state) => {
                 commands.entity(entity).insert(state);
             }
@@ -91,6 +103,7 @@ fn create_window_state(
     device: &mut Option<Arc<DeviceShared>>,
     commands: &mut Commands,
     handle: &RawHandleWrapper,
+    timing: PresentTimingRequested,
 ) -> Result<VulkanWindowState, VulkanError> {
     let owner: WindowOwner = Box::new(handle.clone());
     // SAFETY: `handle` comes from a live Bevy window, and the cloned `RawHandleWrapper`
@@ -111,8 +124,7 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created =
-                DeviceShared::new(instance, &DeviceRequest::default(), Some(surface.raw()))?;
+            let created = open_device(instance, surface.raw(), timing)?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());
@@ -125,6 +137,7 @@ fn create_window_state(
         swapchain: None,
         built_for_size: (0, 0),
         rebuild_reason: Some("new window"),
+        timing: PresentTiming::new(&device)?,
         surface,
     })
 }
@@ -147,15 +160,29 @@ pub fn prepare_swapchains(
             info!("Building swapchain for window {entity}: {reason}");
         }
         let old = state.swapchain.take();
-        let rebuilt = Swapchain::new(
+        if let (Some(timing), Some(old)) = (&state.timing, &old) {
+            timing.report(old);
+        }
+        let desc = SwapchainDesc {
+            present_mode: present_mode.0,
+            low_latency: low_latency_enabled(&device.0),
+            ..SwapchainDesc::default()
+        };
+        let rebuilt = Swapchain::with_desc(
             &device.0,
             &state.surface,
             window.physical_size,
-            present_mode.0,
+            &desc,
             old.as_ref(),
         );
         // The retired swapchain may only be destroyed after the new one is created from it.
         drop(old);
+        let rebuilt = rebuilt.and_then(|swapchain| {
+            if let (Some(timing), Some(swapchain)) = (&state.timing, &swapchain) {
+                timing.configure(swapchain)?;
+            }
+            Ok(swapchain)
+        });
         match rebuilt {
             Ok(swapchain) => {
                 // A minimized X11 window keeps its size but reports a zero extent,

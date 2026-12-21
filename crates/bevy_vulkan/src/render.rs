@@ -134,6 +134,7 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
         pipeline: Some(pipeline),
         swapchain: Some(swapchain),
         frames,
+        timing,
         ..
     } = state
     else {
@@ -141,6 +142,10 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     };
     let Some(ticket) = frames.begin()? else {
         return Ok(());
+    };
+    let present_id = match timing {
+        Some(timing) => Some(timing.begin_frame(swapchain)?),
+        None => None,
     };
     let slot = frames.slot(&ticket);
     let (image, suboptimal) = match swapchain.acquire(slot.image_available)? {
@@ -160,9 +165,19 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
         pipeline: pipeline.pipeline,
     };
     record_frame(device.raw(), slot, &target)?;
+    let timed = timing.as_ref().zip(present_id);
+    if let Some((timing, id)) = timed {
+        timing.mark(swapchain, id, ash::vk::LatencyMarkerNV::RENDERSUBMIT_START)?;
+    }
     submit_frame(device, slot, &ticket, frames.timeline, &image)?;
     frames.mark_submitted(&ticket);
-    let present_wants_rebuild = swapchain.present(&image)?;
+    let present_wants_rebuild = match timed {
+        Some((timing, id)) => {
+            timing.mark(swapchain, id, ash::vk::LatencyMarkerNV::RENDERSUBMIT_END)?;
+            timing.present(swapchain, &image, id)?
+        }
+        None => swapchain.present(&image)?,
+    };
     if suboptimal {
         state.rebuild_reason = Some("acquire: suboptimal");
     } else if present_wants_rebuild {

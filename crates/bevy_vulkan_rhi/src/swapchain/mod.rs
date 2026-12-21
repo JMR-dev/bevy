@@ -7,6 +7,10 @@ mod present;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
+mod timing;
+mod timing_rules;
+#[cfg(test)]
+mod timing_rules_tests;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -17,6 +21,8 @@ use tracing::error;
 
 use self::rules::AcquiredImages;
 pub use self::rules::{SwapchainDesc, SwapchainError};
+pub use self::timing::LatencySleepMode;
+use self::timing_rules::PresentIds;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::surface::WindowSurface;
@@ -53,6 +59,24 @@ pub struct Swapchain {
     pub extent: vk::Extent2D,
     /// The present mode it was made with.
     pub present_mode: vk::PresentModeKHR,
+    /// Whether it was made ready for NVIDIA low latency mode.
+    low_latency: bool,
+    /// The present IDs used so far.
+    present_ids: Mutex<PresentIds>,
+}
+
+/// What a present carries beyond its image.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PresentOptions<'a> {
+    /// A mode to switch to from this present on; one of the description's
+    /// switchable modes.
+    pub mode: Option<vk::PresentModeKHR>,
+    /// An ID to wait for with [`Swapchain::wait_for_present`], above every
+    /// earlier one. Needs `presentId`.
+    pub id: Option<u64>,
+    /// The parts of the image that changed, as a hint; `None` for all of
+    /// it. Needs `VK_KHR_incremental_present`.
+    pub changed: Option<&'a [vk::RectLayerKHR]>,
 }
 
 /// An acquired image, ready to render into.

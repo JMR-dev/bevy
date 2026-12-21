@@ -24,6 +24,7 @@ fn offer() -> SurfaceOffer<'static> {
         compatible_modes: &[vk::PresentModeKHR::FIFO, vk::PresentModeKHR::MAILBOX],
         scaling: vk::PresentScalingFlagsEXT::ONE_TO_ONE,
         maintenance1: true,
+        low_latency: true,
     }
 }
 
@@ -125,6 +126,24 @@ fn maintenance1_choices_need_the_feature() {
             Err(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"))
         ));
     }
+}
+
+#[test]
+fn low_latency_needs_the_extension() {
+    let desc = SwapchainDesc {
+        low_latency: true,
+        ..SwapchainDesc::default()
+    };
+    let fifo = vk::PresentModeKHR::FIFO;
+    assert!(check_desc(&desc, SRGB, fifo, &offer()).is_ok());
+    let without = SurfaceOffer {
+        low_latency: false,
+        ..offer()
+    };
+    assert!(matches!(
+        check_desc(&desc, SRGB, fifo, &without),
+        Err(SwapchainError::NeedsExtension("VK_NV_low_latency2"))
+    ));
 }
 
 #[test]
