@@ -55,6 +55,11 @@ impl PipelineLayout {
         self.raw
     }
 
+    /// The device the layout belongs to.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// The set layouts, by set number.
     pub fn set_layouts(&self) -> &[Arc<SetLayout>] {
         &self.set_layouts

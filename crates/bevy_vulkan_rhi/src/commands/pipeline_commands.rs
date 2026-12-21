@@ -1,0 +1,51 @@
+//! Binding pipelines and dispatching compute work.
+
+use alloc::sync::Arc;
+
+use super::{CommandError, CommandRecorder};
+use crate::error::VulkanError;
+use crate::pipeline::Pipeline;
+
+impl CommandRecorder<'_> {
+    /// Binds `pipeline` at its bind point, and keeps it alive until the
+    /// list's submission completes.
+    pub fn bind_pipeline(&mut self, pipeline: &Arc<Pipeline>) {
+        // SAFETY: the pipeline is alive and retained below; binding has no
+        // ordering requirements.
+        unsafe {
+            self.device()
+                .cmd_bind_pipeline(self.raw(), pipeline.bind_point(), pipeline.raw());
+        }
+        self.retain(pipeline.clone());
+    }
+
+    /// Dispatches `x` × `y` × `z` workgroups of the bound compute pipeline.
+    /// Counts over the device's limits, and dispatching inside rendering,
+    /// are refused before recording.
+    ///
+    /// # Safety
+    ///
+    /// A compute pipeline is bound, with the descriptor sets and push
+    /// constants it reads, and barriers order its accesses against other
+    /// work.
+    pub unsafe fn dispatch(&mut self, x: u32, y: u32, z: u32) -> Result<(), VulkanError> {
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("dispatches").into());
+        }
+        let max = self.device_shared().limits().max_compute_work_group_count;
+        for (value, max) in [x, y, z].into_iter().zip(max) {
+            if value > max {
+                return Err(CommandError::OverLimit {
+                    what: "maxComputeWorkGroupCount",
+                    value,
+                    max,
+                }
+                .into());
+            }
+        }
+        // SAFETY: counts are within limits and outside rendering; the caller
+        // vouches for the bound state and synchronization.
+        unsafe { self.device().cmd_dispatch(self.raw(), x, y, z) };
+        Ok(())
+    }
+}

@@ -25,6 +25,7 @@ mod labels_tests;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;
+mod pipeline_commands;
 mod pool;
 mod push_descriptors;
 mod recorder;
@@ -110,6 +111,19 @@ pub enum CommandError {
     /// An offset or size breaks an alignment rule.
     #[error("misaligned: {0}")]
     Misaligned(&'static str),
+    /// A command was recorded inside dynamic rendering, where it isn't allowed.
+    #[error("{0} are recorded outside dynamic rendering")]
+    InsideRendering(&'static str),
+    /// A count is over a device limit.
+    #[error("{value} is over {what} ({max})")]
+    OverLimit {
+        /// The limit.
+        what: &'static str,
+        /// The value asked for.
+        value: u32,
+        /// The device's limit.
+        max: u32,
+    },
     /// The accesses don't form a barrier.
     #[error(transparent)]
     Barrier(#[from] BarrierError),
