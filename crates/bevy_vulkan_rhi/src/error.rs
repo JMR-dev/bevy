@@ -71,6 +71,9 @@ pub enum VulkanError {
     /// An external handle operation was refused.
     #[error(transparent)]
     External(#[from] crate::external::ExternalError),
+    /// Device-group work was refused.
+    #[error(transparent)]
+    DeviceGroup(#[from] crate::device_group::DeviceGroupError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

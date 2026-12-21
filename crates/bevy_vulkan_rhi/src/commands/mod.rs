@@ -12,6 +12,7 @@ mod active_scope_tests;
 mod conditional;
 mod descriptor_buffer_commands;
 mod descriptor_commands;
+mod device_group_commands;
 mod draw;
 mod draw_indirect;
 mod draw_multi;
