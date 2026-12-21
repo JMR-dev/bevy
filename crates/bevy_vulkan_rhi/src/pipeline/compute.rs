@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::object::{check_flags, take_one};
-use super::stage::RawStages;
+use super::stage::{RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, ShaderStage};
 use crate::descriptor::PipelineLayout;
 use crate::error::VulkanError;
@@ -58,7 +58,7 @@ impl Pipeline {
         let device = desc.layout.device();
         let mut flags = check_flags(device, desc.layout, desc.flags)?;
         let stages = core::slice::from_ref(&desc.stage);
-        let mut raw_stages = RawStages::new(stages, device.maintenance5().is_some())?;
+        let mut raw_stages = RawStages::new(stages, &StageSupport::of(device, flags.all))?;
         let stage_infos = raw_stages.infos();
         let mut info = vk::ComputePipelineCreateInfo::default()
             .flags(flags.legacy)
@@ -77,7 +77,7 @@ impl Pipeline {
             device,
             result,
             "vkCreateComputePipelines",
-            (vk::PipelineBindPoint::COMPUTE, Vec::new()),
+            (vk::PipelineBindPoint::COMPUTE, Vec::new(), flags.all),
             desc.layout,
         )?;
         // SAFETY: the pipeline was just made on this device.

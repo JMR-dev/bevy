@@ -41,6 +41,11 @@ impl ShaderModule {
     pub fn raw(&self) -> vk::ShaderModule {
         self.raw
     }
+
+    /// The device it was made on.
+    pub(super) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
 }
 
 impl Drop for ShaderModule {

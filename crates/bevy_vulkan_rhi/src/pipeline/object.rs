@@ -19,6 +19,7 @@ pub struct Pipeline {
     /// The states set while recording rather than at creation; empty for
     /// compute pipelines.
     dynamic_states: Vec<vk::DynamicState>,
+    flags: vk::PipelineCreateFlags2KHR,
     layout: Arc<PipelineLayout>,
     device: Arc<DeviceShared>,
 }
@@ -37,6 +38,11 @@ impl Pipeline {
     /// The states set while recording rather than at creation.
     pub fn dynamic_states(&self) -> &[vk::DynamicState] {
         &self.dynamic_states
+    }
+
+    /// The flags it was made with, including any the RHI added.
+    pub fn flags(&self) -> vk::PipelineCreateFlags2KHR {
+        self.flags
     }
 
     /// The layout it was made with.
@@ -58,6 +64,28 @@ pub(super) struct CheckedFlags {
     pub legacy: vk::PipelineCreateFlags,
     /// The full flags, to chain when any bit is past 32.
     pub extended: Option<vk::PipelineCreateFlags2CreateInfoKHR<'static>>,
+    /// The full flags.
+    pub all: vk::PipelineCreateFlags2KHR,
+}
+
+/// The features `flags` need, in a fixed order.
+pub(super) fn flag_features(flags: vk::PipelineCreateFlags2KHR) -> Vec<&'static str> {
+    use vk::PipelineCreateFlags2KHR as F;
+    let needs = [
+        (
+            F::FAIL_ON_PIPELINE_COMPILE_REQUIRED | F::EARLY_RETURN_ON_FAILURE,
+            "pipelineCreationCacheControl",
+        ),
+        (
+            F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
+            "pipelineExecutableInfo",
+        ),
+    ];
+    needs
+        .iter()
+        .filter(|(bits, _)| flags.intersects(*bits))
+        .map(|&(_, feature)| feature)
+        .collect()
 }
 
 /// Checks `flags` need nothing the device lacks, adds the descriptor
@@ -71,21 +99,21 @@ pub(super) fn check_flags(
     if layout.uses_descriptor_buffers() {
         flags |= vk::PipelineCreateFlags2KHR::DESCRIPTOR_BUFFER_EXT;
     }
-    let no_compile = vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED
-        | vk::PipelineCreateFlags2KHR::EARLY_RETURN_ON_FAILURE;
-    let cache_control = device
-        .enabled_features()
-        .get::<vk::PhysicalDeviceVulkan13Features>()
-        .is_some_and(|f| f.pipeline_creation_cache_control == vk::TRUE);
-    if flags.intersects(no_compile) && !cache_control {
-        return Err(PipelineError::FeatureNotEnabled(
-            "pipelineCreationCacheControl",
-        ));
+    let features = device.enabled_features();
+    if let Some(missing) = flag_features(flags)
+        .into_iter()
+        .find(|name| !features.is_on(name))
+    {
+        return Err(PipelineError::FeatureNotEnabled(missing));
     }
     let (legacy, extended) = split_flags(flags, device.maintenance5().is_some())?;
     let extended =
         extended.map(|flags| vk::PipelineCreateFlags2CreateInfoKHR::default().flags(flags));
-    Ok(CheckedFlags { legacy, extended })
+    Ok(CheckedFlags {
+        legacy,
+        extended,
+        all: flags,
+    })
 }
 
 /// The one pipeline a creation call made, or its error. On an error,
@@ -94,7 +122,11 @@ pub(super) fn take_one(
     device: &Arc<DeviceShared>,
     result: Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>,
     call: &'static str,
-    (bind_point, dynamic_states): (vk::PipelineBindPoint, Vec<vk::DynamicState>),
+    (bind_point, dynamic_states, flags): (
+        vk::PipelineBindPoint,
+        Vec<vk::DynamicState>,
+        vk::PipelineCreateFlags2KHR,
+    ),
     layout: &Arc<PipelineLayout>,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let raw = match result {
@@ -117,6 +149,7 @@ pub(super) fn take_one(
         raw,
         bind_point,
         dynamic_states,
+        flags,
         layout: layout.clone(),
         device: device.clone(),
     }))

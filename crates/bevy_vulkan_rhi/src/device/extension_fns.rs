@@ -43,6 +43,11 @@ pub struct ExtensionFns {
     pub(crate) line_stipple: Option<LineStippleFns>,
     /// `VK_EXT_depth_bias_control`.
     pub(crate) depth_bias_control: Option<ash::ext::depth_bias_control::Device>,
+    /// `VK_KHR_pipeline_executable_properties`.
+    pub(crate) pipeline_executable_properties:
+        Option<ash::khr::pipeline_executable_properties::Device>,
+    /// `VK_EXT_shader_module_identifier`.
+    pub(crate) shader_module_identifier: Option<ash::ext::shader_module_identifier::Device>,
     /// `VK_EXT_sample_locations`.
     pub(crate) sample_locations: Option<ash::ext::sample_locations::Device>,
     /// `VK_EXT_discard_rectangles`.
@@ -107,6 +112,15 @@ impl ExtensionFns {
             line_stipple: LineStippleFns::load(instance, device, enabled),
             depth_bias_control: is_enabled(ash::ext::depth_bias_control::NAME)
                 .then(|| ash::ext::depth_bias_control::Device::new(&instance.instance, device)),
+            pipeline_executable_properties: is_enabled(
+                ash::khr::pipeline_executable_properties::NAME,
+            )
+            .then(|| {
+                ash::khr::pipeline_executable_properties::Device::new(&instance.instance, device)
+            }),
+            shader_module_identifier: is_enabled(ash::ext::shader_module_identifier::NAME).then(
+                || ash::ext::shader_module_identifier::Device::new(&instance.instance, device),
+            ),
             sample_locations: is_enabled(ash::ext::sample_locations::NAME)
                 .then(|| ash::ext::sample_locations::Device::new(&instance.instance, device)),
             discard_rectangles: is_enabled(ash::ext::discard_rectangles::NAME)

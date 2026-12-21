@@ -7,7 +7,7 @@ use ash::vk;
 
 use super::graphics_check::{check_state, GraphicsLimits};
 use super::object::{check_flags, take_one};
-use super::stage::RawStages;
+use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
@@ -64,7 +64,7 @@ impl Pipeline {
         let state = &desc.state;
         check_state(state, &GraphicsLimits::of(device))?;
         let mut flags = check_flags(device, desc.layout, desc.flags)?;
-        let mut raw_stages = RawStages::new(state.stages, device.maintenance5().is_some())?;
+        let mut raw_stages = RawStages::new(state.stages, &StageSupport::of(device, flags.all))?;
         let stage_infos = raw_stages.infos();
         let arrays = Arrays::new(state);
         let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
@@ -127,6 +127,7 @@ impl Pipeline {
             (
                 vk::PipelineBindPoint::GRAPHICS,
                 arrays.dynamic_states.clone(),
+                flags.all,
             ),
             desc.layout,
         )?;

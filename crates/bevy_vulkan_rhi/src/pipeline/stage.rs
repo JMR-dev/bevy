@@ -7,7 +7,8 @@ use core::ffi::CStr;
 
 use ash::vk;
 
-use super::{PipelineError, ShaderModule};
+use super::{PipelineError, ShaderModule, ShaderModuleIdentifier};
+use crate::device::DeviceShared;
 
 const SPIRV_MAGIC: u32 = 0x0723_0203;
 /// Words in a SPIR-V module header.
@@ -145,6 +146,45 @@ pub enum ShaderCode<'a> {
     /// SPIR-V words given straight to the pipeline, which needs
     /// `VK_KHR_maintenance5`.
     Words(&'a [u32]),
+    /// A module the driver may already have compiled, named by its
+    /// identifier. Needs `shaderModuleIdentifier` and
+    /// `FAIL_ON_PIPELINE_COMPILE_REQUIRED`.
+    Identifier(&'a ShaderModuleIdentifier),
+}
+
+/// What the device allows for stage code, and the pipeline's flags.
+pub(super) struct StageSupport {
+    pub maintenance5: bool,
+    pub module_identifier: bool,
+    pub flags: vk::PipelineCreateFlags2KHR,
+}
+
+impl StageSupport {
+    pub fn of(device: &DeviceShared, flags: vk::PipelineCreateFlags2KHR) -> Self {
+        Self {
+            maintenance5: device.maintenance5().is_some(),
+            module_identifier: device.enabled_features().is_on("shaderModuleIdentifier"),
+            flags,
+        }
+    }
+}
+
+/// Checks a pipeline whose stages name code by identifier asks to fail
+/// rather than compile, as Vulkan requires.
+pub(super) fn check_identifier_stages(
+    stages: &[ShaderStage<'_>],
+    flags: vk::PipelineCreateFlags2KHR,
+) -> Result<(), PipelineError> {
+    let by_identifier = stages
+        .iter()
+        .any(|stage| matches!(stage.code, ShaderCode::Identifier(_)));
+    let fails = flags.contains(vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED);
+    if by_identifier && !fails {
+        return Err(PipelineError::Invalid(
+            "stages named by identifier need FAIL_ON_PIPELINE_COMPILE_REQUIRED",
+        ));
+    }
+    Ok(())
 }
 
 /// One shader stage of a pipeline.
@@ -187,14 +227,20 @@ impl<'a> ShaderStage<'a> {
 pub(super) struct RawStages<'a> {
     specializations: Vec<vk::SpecializationInfo<'a>>,
     inline_code: Vec<vk::ShaderModuleCreateInfo<'a>>,
+    identifiers: Vec<vk::PipelineShaderStageModuleIdentifierCreateInfoEXT<'a>>,
     stages: &'a [ShaderStage<'a>],
 }
 
 impl<'a> RawStages<'a> {
     /// Checks `stages` and gathers what their infos point to.
-    pub fn new(stages: &'a [ShaderStage<'a>], maintenance5: bool) -> Result<Self, PipelineError> {
+    pub fn new(
+        stages: &'a [ShaderStage<'a>],
+        support: &StageSupport,
+    ) -> Result<Self, PipelineError> {
+        check_identifier_stages(stages, support.flags)?;
         let mut specializations = Vec::new();
         let mut inline_code = Vec::new();
+        let mut identifiers = Vec::new();
         for stage in stages {
             if let Some(constants) = stage.specialization {
                 specializations.push(
@@ -203,17 +249,30 @@ impl<'a> RawStages<'a> {
                         .data(constants.data()),
                 );
             }
-            if let ShaderCode::Words(words) = stage.code {
-                if !maintenance5 {
-                    return Err(PipelineError::NeedsExtension("VK_KHR_maintenance5"));
+            match stage.code {
+                ShaderCode::Module(_) => {}
+                ShaderCode::Words(words) => {
+                    if !support.maintenance5 {
+                        return Err(PipelineError::NeedsExtension("VK_KHR_maintenance5"));
+                    }
+                    check_spirv(words)?;
+                    inline_code.push(vk::ShaderModuleCreateInfo::default().code(words));
                 }
-                check_spirv(words)?;
-                inline_code.push(vk::ShaderModuleCreateInfo::default().code(words));
+                ShaderCode::Identifier(identifier) => {
+                    if !support.module_identifier {
+                        return Err(PipelineError::FeatureNotEnabled("shaderModuleIdentifier"));
+                    }
+                    identifiers.push(
+                        vk::PipelineShaderStageModuleIdentifierCreateInfoEXT::default()
+                            .identifier(identifier.bytes()),
+                    );
+                }
             }
         }
         Ok(Self {
             specializations,
             inline_code,
+            identifiers,
             stages,
         })
     }
@@ -222,6 +281,7 @@ impl<'a> RawStages<'a> {
     pub fn infos(&mut self) -> Vec<vk::PipelineShaderStageCreateInfo<'_>> {
         let mut specializations = self.specializations.iter();
         let mut inline_code = self.inline_code.iter_mut();
+        let mut identifiers = self.identifiers.iter_mut();
         let mut infos = Vec::with_capacity(self.stages.len());
         for stage in self.stages {
             let mut info = vk::PipelineShaderStageCreateInfo::default()
@@ -237,6 +297,10 @@ impl<'a> RawStages<'a> {
                 ShaderCode::Words(_) => match inline_code.next() {
                     Some(code) => info.push_next(code),
                     None => unreachable!("one module info is gathered per inline stage"),
+                },
+                ShaderCode::Identifier(_) => match identifiers.next() {
+                    Some(identifier) => info.push_next(identifier),
+                    None => unreachable!("one identifier info is gathered per stage"),
                 },
             };
             infos.push(info);

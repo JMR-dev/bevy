@@ -26,6 +26,8 @@ mod dynamic_vendor_tests;
 pub mod envelope;
 #[cfg(test)]
 mod envelope_tests;
+#[expect(unsafe_code, reason = "reads what drivers compiled pipelines into")]
+mod executable;
 #[expect(unsafe_code, reason = "creates graphics pipelines")]
 mod graphics;
 mod graphics_check;
@@ -35,6 +37,12 @@ mod graphics_desc;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records rendering, draws and copies")]
 mod graphics_tests;
+#[expect(unsafe_code, reason = "asks drivers for shader module identifiers")]
+mod identifier;
+#[cfg(test)]
+mod introspection_device_tests;
+#[cfg(test)]
+mod introspection_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
@@ -52,12 +60,16 @@ mod viewport_extras_tests;
 pub use self::cache::{LoadOutcome, PipelineCache, PipelineCacheError};
 pub use self::compute::ComputePipelineDesc;
 pub use self::envelope::{CacheIdentity, EnvelopeError};
+pub use self::executable::{
+    ExecutableStatistic, InternalRepresentation, PipelineExecutable, StatisticValue,
+};
 pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;
 pub use self::graphics_desc::{
     Blend, BlendComponent, ColorTarget, DepthBias, DepthStencil, GraphicsPipelineDesc,
     GraphicsState, Multisample, Primitive, Rasterization, Targets, VertexInput,
 };
+pub use self::identifier::ShaderModuleIdentifier;
 pub use self::object::Pipeline;
 pub use self::shader::ShaderModule;
 pub use self::stage::{
