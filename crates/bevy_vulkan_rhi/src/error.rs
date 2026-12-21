@@ -92,6 +92,9 @@ pub enum VulkanError {
     /// An opacity micromap, build or attachment was refused.
     #[error(transparent)]
     Micromap(#[from] crate::micromap::MicromapError),
+    /// A fragment shading rate broke a rule.
+    #[error(transparent)]
+    ShadingRate(#[from] crate::shading_rate::ShadingRateError),
     /// A window or display handle was unavailable.
     #[error("window handle unavailable: {0}")]
     Handle(#[from] raw_window_handle::HandleError),

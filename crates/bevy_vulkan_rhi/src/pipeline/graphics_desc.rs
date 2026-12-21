@@ -9,6 +9,7 @@ use ash::vk;
 use super::{PipelineCache, ShaderStage, ViewportExtras};
 use crate::descriptor::PipelineLayout;
 use crate::render_pass::RenderPass;
+use crate::shading_rate::FragmentShadingRate;
 
 /// Vertex buffers and the attributes read from them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -223,6 +224,9 @@ pub struct GraphicsState<'a> {
     pub viewport_extras: ViewportExtras<'a>,
     /// Tessellation state, for pipelines with tessellation stages.
     pub tessellation: Option<Tessellation>,
+    /// The fragment shading rate, unless it is dynamic or one fragment
+    /// per pixel.
+    pub shading_rate: Option<FragmentShadingRate>,
 }
 
 impl<'a> GraphicsState<'a> {
@@ -241,6 +245,7 @@ impl<'a> GraphicsState<'a> {
             dynamic_states: &[],
             viewport_extras: ViewportExtras::default(),
             tessellation: None,
+            shading_rate: None,
         }
     }
 }

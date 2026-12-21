@@ -116,6 +116,8 @@ pub enum Access {
     MicromapSerialRead,
     /// Serializing a micromap into memory.
     MicromapSerialWrite,
+    /// Rendering reading a fragment shading rate attachment.
+    FragmentShadingRateAttachment,
 }
 
 /// What an [`Access`] means to Vulkan.
@@ -303,6 +305,12 @@ impl Access {
             Self::MicromapSerialWrite => {
                 (S::MICROMAP_BUILD_EXT, A::TRANSFER_WRITE, L::GENERAL, true)
             }
+            Self::FragmentShadingRateAttachment => (
+                S::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
+                A::FRAGMENT_SHADING_RATE_ATTACHMENT_READ_KHR,
+                L::FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR,
+                false,
+            ),
         };
         AccessInfo {
             stage,

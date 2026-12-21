@@ -184,6 +184,10 @@ pub(super) fn flag_features(flags: vk::PipelineCreateFlags2KHR) -> Vec<&'static 
             "rayTracingPipelineShaderGroupHandleCaptureReplay",
         ),
         (F::RAY_TRACING_OPACITY_MICROMAP_EXT, "micromap"),
+        (
+            F::RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT,
+            "attachmentFragmentShadingRate",
+        ),
     ];
     needs
         .iter()

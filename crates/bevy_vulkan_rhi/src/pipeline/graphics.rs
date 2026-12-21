@@ -161,6 +161,14 @@ pub(super) fn create_graphics(
     if let Some(discard) = extras.discard.as_mut() {
         info = info.push_next(discard);
     }
+    let mut shading_rate = state.shading_rate.map(|rate| {
+        vk::PipelineFragmentShadingRateStateCreateInfoKHR::default()
+            .fragment_size(rate.fragment_size)
+            .combiner_ops(rate.combiner_ops)
+    });
+    if let Some(shading_rate) = shading_rate.as_mut() {
+        info = info.push_next(shading_rate);
+    }
     if let Some(library_info) = library_info.as_mut() {
         info = info.push_next(library_info);
     }

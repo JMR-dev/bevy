@@ -103,6 +103,8 @@ pub struct ExtensionFns {
     pub(crate) opacity_micromap: Option<ash::ext::opacity_micromap::Device>,
     /// `VK_EXT_mesh_shader`.
     pub(crate) mesh_shader: Option<ash::ext::mesh_shader::Device>,
+    /// `VK_KHR_fragment_shading_rate`, whose commands ash offers only raw.
+    pub(crate) fragment_shading_rate: Option<ash::khr::fragment_shading_rate::Device>,
 }
 
 impl ExtensionFns {
@@ -227,6 +229,8 @@ impl ExtensionFns {
                 .then(|| ash::ext::opacity_micromap::Device::new(&instance.instance, device)),
             mesh_shader: is_enabled(ash::ext::mesh_shader::NAME)
                 .then(|| ash::ext::mesh_shader::Device::new(&instance.instance, device)),
+            fragment_shading_rate: is_enabled(ash::khr::fragment_shading_rate::NAME)
+                .then(|| ash::khr::fragment_shading_rate::Device::new(&instance.instance, device)),
         }
     }
 }

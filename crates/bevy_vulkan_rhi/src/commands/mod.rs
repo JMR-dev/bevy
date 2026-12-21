@@ -76,6 +76,7 @@ mod secondary;
 #[cfg(test)]
 mod secondary_tests;
 mod shader_object_commands;
+mod shading_rate_commands;
 #[cfg(test)]
 mod tests;
 mod timeline;

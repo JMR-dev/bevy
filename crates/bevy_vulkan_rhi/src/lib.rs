@@ -52,6 +52,7 @@ pub mod ray_tracing;
 pub mod render_pass;
 pub mod sampler;
 pub mod shader_object;
+pub mod shading_rate;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod sparse;
 pub mod staging;

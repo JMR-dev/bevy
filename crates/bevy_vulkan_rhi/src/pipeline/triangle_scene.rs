@@ -203,10 +203,23 @@ impl TriangleScene {
         adjust: impl FnOnce(&mut GraphicsState<'_>),
         build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
     ) -> Result<T, VulkanError> {
+        self.with_fragment_desc(test, front, FRAGMENT, adjust, build)
+    }
+
+    /// Like [`Self::with_front_desc`], with `fragment_spirv` in place of
+    /// the triangle's fragment shader; it reads the same input.
+    pub fn with_fragment_desc<T>(
+        &self,
+        test: &TestDevice,
+        front: &[ShaderStage<'_>],
+        fragment_spirv: &[u8],
+        adjust: impl FnOnce(&mut GraphicsState<'_>),
+        build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
+    ) -> Result<T, VulkanError> {
         let fragment = ShaderModule::new(
             &test.device,
-            "triangle.frag",
-            &spirv_words(FRAGMENT).unwrap(),
+            "triangle fragment",
+            &spirv_words(fragment_spirv).unwrap(),
         )?;
         let mut stages = front.to_vec();
         stages.push(ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &fragment));
@@ -228,6 +241,22 @@ impl TriangleScene {
     ///
     /// The target is fresh: no earlier list touched it.
     pub unsafe fn begin(&self, recorder: &mut CommandRecorder<'_>) {
+        let none: Option<&mut vk::RenderingFragmentShadingRateAttachmentInfoKHR<'_>> = None;
+        // SAFETY: as for this function.
+        unsafe { self.begin_with(recorder, none) };
+    }
+
+    /// Like [`Self::begin`], with `next` chained onto the rendering info.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::begin`], with anything `next` names ready for
+    /// rendering and retained by the caller.
+    pub unsafe fn begin_with<T: vk::ExtendsRenderingInfo + ?Sized>(
+        &self,
+        recorder: &mut CommandRecorder<'_>,
+        next: Option<&mut T>,
+    ) {
         let clear = vk::ClearValue {
             color: vk::ClearColorValue { float32: [0.0; 4] },
         };
@@ -237,11 +266,14 @@ impl TriangleScene {
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
             .clear_value(clear)];
-        let info = vk::RenderingInfo::default()
+        let mut info = vk::RenderingInfo::default()
             .render_area(area())
             .layer_count(1)
             .view_mask(self.view_mask())
             .color_attachments(&attachment);
+        if let Some(next) = next {
+            info = info.push_next(next);
+        }
         // SAFETY: the target is fresh, so discarding its contents is safe;
         // the view is retained.
         unsafe {

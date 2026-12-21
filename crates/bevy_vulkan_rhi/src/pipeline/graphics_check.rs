@@ -12,6 +12,7 @@ use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
+use crate::shading_rate::{check_fragment_shading_rate, shading_rate_support, ShadingRateSupport};
 
 /// The features and limits graphics state is checked against.
 #[derive(Clone, Debug)]
@@ -38,6 +39,8 @@ pub struct GraphicsLimits {
     pub mesh_shader: bool,
     /// Whether `VK_EXT_mesh_shader`'s `taskShader` is enabled.
     pub task_shader: bool,
+    /// The fragment shading rates enabled and supported.
+    pub shading_rate: ShadingRateSupport,
     /// The optional features dynamic states need.
     pub dynamic: DynamicFeatures,
     /// What the device allows of discard rectangles, W scaling and
@@ -64,6 +67,7 @@ impl GraphicsLimits {
             max_viewports: limits.max_viewports,
             mesh_shader: mesh_features.is_some_and(|f| f.mesh_shader == vk::TRUE),
             task_shader: mesh_features.is_some_and(|f| f.task_shader == vk::TRUE),
+            shading_rate: shading_rate_support(device),
             max_tessellation_patch_size: limits.max_tessellation_patch_size,
             dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
             viewport_extras: ViewportExtraLimits::of(device),
@@ -100,6 +104,9 @@ pub fn check_part_state(
     )?;
     check_tessellation(state, limits, parts)?;
     check_mesh(state, limits, parts)?;
+    if let Some(rate) = &state.shading_rate {
+        check_fragment_shading_rate(rate, &limits.shading_rate)?;
+    }
     check_features(state, limits)
 }
 

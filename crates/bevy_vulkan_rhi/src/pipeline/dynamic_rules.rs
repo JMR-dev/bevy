@@ -28,11 +28,13 @@ const LINE_RASTERIZATION: &[&CStr] = &[
 const SAMPLE_LOCATIONS: &[&CStr] = &[ash::ext::sample_locations::NAME];
 const DISCARD_RECTANGLES: &[&CStr] = &[ash::ext::discard_rectangles::NAME];
 const W_SCALING: &[&CStr] = &[ash::nv::clip_space_w_scaling::NAME];
+const SHADING_RATE: &[&CStr] = &[ash::khr::fragment_shading_rate::NAME];
 
 /// Every dynamic state the recorder can set, with what it needs.
-const RULES: [(S, Need); 68] = [
+const RULES: [(S, Need); 69] = [
     (S::VIEWPORT, Need::Core),
     (S::SCISSOR, Need::Core),
+    (S::FRAGMENT_SHADING_RATE_KHR, Need::Extension(SHADING_RATE)),
     (S::LINE_WIDTH, Need::Core),
     (S::DEPTH_BIAS, Need::Core),
     (S::BLEND_CONSTANTS, Need::Core),

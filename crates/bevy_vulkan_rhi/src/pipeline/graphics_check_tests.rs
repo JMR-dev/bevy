@@ -42,6 +42,7 @@ pub(super) fn limits() -> GraphicsLimits {
         max_viewports: 16,
         mesh_shader: false,
         task_shader: false,
+        shading_rate: Default::default(),
         max_tessellation_patch_size: 0,
         dynamic: Default::default(),
         viewport_extras: Default::default(),
