@@ -292,6 +292,10 @@ impl<'pool> CommandRecorder<'pool> {
         self.rendering = None;
     }
 
+    pub(super) fn family(&self) -> u32 {
+        self.pool.family
+    }
+
     pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
         self.pool.timeline_semaphore
     }

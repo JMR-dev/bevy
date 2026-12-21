@@ -18,6 +18,9 @@ mod image_transfer_tests;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
+mod ownership;
+#[cfg(test)]
+mod ownership_tests;
 mod pool;
 mod recorder;
 mod secondary;
@@ -28,6 +31,7 @@ mod tests;
 mod timeline;
 
 pub use self::event::{Event, EventDependency};
+pub use self::ownership::QueueTransfer;
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::secondary::SecondaryUsage;
@@ -63,6 +67,9 @@ pub enum CommandError {
         /// The missing feature.
         feature: &'static str,
     },
+    /// A release or acquire was recorded on the wrong queue family.
+    #[error("releases record on the source family and acquires on the destination")]
+    WrongQueueFamily,
     /// A secondary list was submitted, or a primary list executed.
     #[error("primary lists are submitted and secondary lists executed, not the reverse")]
     WrongLevel,

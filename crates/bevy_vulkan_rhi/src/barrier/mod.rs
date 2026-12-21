@@ -256,6 +256,27 @@ pub fn image_masks(
     }))
 }
 
+/// Masks and layouts for moving a resource between queue families. Unlike
+/// [`image_masks`], these always exist: the release and acquire barriers are
+/// needed even between reads. Buffers ignore the layouts.
+pub fn ownership_masks(
+    before: &[Access],
+    after: &[Access],
+    contents: Contents,
+) -> Result<ImageMasks, BarrierError> {
+    check_set(before)?;
+    check_set(after)?;
+    let old_layout = match contents {
+        Contents::Keep => common_layout(before)?,
+        Contents::Discard => vk::ImageLayout::UNDEFINED,
+    };
+    Ok(ImageMasks {
+        masks: masks(before, after, true),
+        old_layout,
+        new_layout: common_layout(after)?,
+    })
+}
+
 /// Whether `set` writes; fails when a write shares the set.
 fn check_set(set: &[Access]) -> Result<bool, BarrierError> {
     let writes = set.iter().any(|access| access.info().writes);
@@ -312,192 +333,4 @@ fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use ash::vk;
-
-    use super::*;
-
-    const FRAGMENT: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::FRAGMENT_SHADER;
-    const COMPUTE: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::COMPUTE_SHADER;
-
-    #[test]
-    fn read_after_write_makes_the_write_visible() {
-        let masks = memory_masks(&[Access::TransferWrite], &[Access::VertexBuffer])
-            .unwrap()
-            .unwrap();
-        assert_eq!(masks.src_stage, vk::PipelineStageFlags2::ALL_TRANSFER);
-        assert_eq!(masks.src_access, vk::AccessFlags2::TRANSFER_WRITE);
-        assert_eq!(
-            masks.dst_stage,
-            vk::PipelineStageFlags2::VERTEX_ATTRIBUTE_INPUT
-        );
-        assert_eq!(masks.dst_access, vk::AccessFlags2::VERTEX_ATTRIBUTE_READ);
-    }
-
-    #[test]
-    fn write_after_read_needs_only_an_execution_dependency() {
-        let masks = memory_masks(
-            &[Access::ShaderSampledRead(Shader::Fragment)],
-            &[Access::TransferWrite],
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(masks.src_stage, FRAGMENT);
-        assert_eq!(masks.src_access, vk::AccessFlags2::NONE);
-        assert_eq!(masks.dst_stage, vk::PipelineStageFlags2::ALL_TRANSFER);
-        assert_eq!(masks.dst_access, vk::AccessFlags2::NONE);
-    }
-
-    #[test]
-    fn read_after_read_needs_no_barrier() {
-        let before = [Access::VertexBuffer, Access::IndexBuffer];
-        let after = [Access::ShaderStorageRead(Shader::Compute)];
-        assert_eq!(memory_masks(&before, &after), Ok(None));
-    }
-
-    #[test]
-    fn several_readers_merge_their_stages() {
-        let after = [
-            Access::ShaderStorageRead(Shader::Compute),
-            Access::IndirectBuffer,
-        ];
-        let masks = memory_masks(&[Access::ShaderStorageWrite(Shader::Compute)], &after)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            masks.dst_stage,
-            COMPUTE | vk::PipelineStageFlags2::DRAW_INDIRECT
-        );
-        assert_eq!(
-            masks.dst_access,
-            vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::INDIRECT_COMMAND_READ
-        );
-    }
-
-    #[test]
-    fn nothing_before_waits_for_nothing() {
-        let masks = memory_masks(&[], &[Access::TransferWrite]).unwrap();
-        assert_eq!(masks, None);
-        let image = image_masks(&[], &[Access::TransferWrite], Contents::Discard)
-            .unwrap()
-            .unwrap();
-        assert_eq!(image.masks.src_stage, vk::PipelineStageFlags2::NONE);
-        assert_eq!(image.old_layout, vk::ImageLayout::UNDEFINED);
-        assert_eq!(image.new_layout, vk::ImageLayout::TRANSFER_DST_OPTIMAL);
-    }
-
-    #[test]
-    fn a_write_must_be_the_only_access() {
-        let mixed = [Access::TransferWrite, Access::VertexBuffer];
-        assert_eq!(
-            memory_masks(&mixed, &[Access::VertexBuffer]),
-            Err(BarrierError::WriteWithOtherAccesses)
-        );
-        assert_eq!(
-            memory_masks(&[Access::VertexBuffer], &mixed),
-            Err(BarrierError::WriteWithOtherAccesses)
-        );
-    }
-
-    #[test]
-    fn layout_changes_make_the_transition_visible() {
-        let before = [Access::ColorAttachmentWrite];
-        let after = [Access::ShaderSampledRead(Shader::Fragment)];
-        let image = image_masks(&before, &after, Contents::Keep)
-            .unwrap()
-            .unwrap();
-        assert_eq!(image.old_layout, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
-        assert_eq!(image.new_layout, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-        assert_eq!(
-            image.masks.src_access,
-            vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
-        );
-        assert_eq!(
-            image.masks.dst_access,
-            vk::AccessFlags2::SHADER_SAMPLED_READ
-        );
-    }
-
-    #[test]
-    fn a_layout_change_after_reads_still_makes_its_write_visible() {
-        let before = [Access::ShaderSampledRead(Shader::Fragment)];
-        let after = [Access::TransferWrite];
-        let image = image_masks(&before, &after, Contents::Keep)
-            .unwrap()
-            .unwrap();
-        assert_eq!(image.masks.src_access, vk::AccessFlags2::NONE);
-        assert_eq!(image.masks.dst_access, vk::AccessFlags2::TRANSFER_WRITE);
-        assert_eq!(image.old_layout, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-    }
-
-    #[test]
-    fn reads_in_one_layout_need_no_image_barrier() {
-        let before = [Access::ShaderSampledRead(Shader::Fragment)];
-        let after = [Access::ShaderSampledRead(Shader::Compute)];
-        assert_eq!(image_masks(&before, &after, Contents::Keep), Ok(None));
-    }
-
-    #[test]
-    fn accesses_in_one_set_must_share_a_layout() {
-        let before = [
-            Access::ShaderSampledRead(Shader::Fragment),
-            Access::TransferRead,
-        ];
-        assert_eq!(
-            image_masks(&before, &[Access::TransferWrite], Contents::Keep),
-            Err(BarrierError::LayoutMismatch)
-        );
-    }
-
-    #[test]
-    fn present_and_discard_map_to_their_layouts() {
-        let image = image_masks(
-            &[Access::ColorAttachmentWrite],
-            &[Access::Present],
-            Contents::Keep,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(image.new_layout, vk::ImageLayout::PRESENT_SRC_KHR);
-        assert_eq!(image.masks.dst_stage, vk::PipelineStageFlags2::NONE);
-        assert_eq!(image.masks.dst_access, vk::AccessFlags2::NONE);
-
-        let image = image_masks(
-            &[Access::Present],
-            &[Access::ColorAttachmentWrite],
-            Contents::Discard,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(image.old_layout, vk::ImageLayout::UNDEFINED);
-        assert_eq!(
-            image.masks.dst_access,
-            vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
-        );
-    }
-
-    #[test]
-    fn host_accesses_use_the_host_stage() {
-        let masks = memory_masks(&[Access::TransferWrite], &[Access::HostRead])
-            .unwrap()
-            .unwrap();
-        assert_eq!(masks.dst_stage, vk::PipelineStageFlags2::HOST);
-        assert_eq!(masks.dst_access, vk::AccessFlags2::HOST_READ);
-    }
-
-    #[test]
-    fn depth_accesses_cover_both_test_stages() {
-        let tests = vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
-            | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS;
-        let info = Access::DepthStencilAttachmentWrite.info();
-        assert_eq!(info.stage, tests);
-        assert_eq!(
-            info.layout,
-            vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-        );
-        assert_eq!(
-            Access::DepthStencilAttachmentRead.info().layout,
-            vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
-        );
-    }
-}
+mod tests;

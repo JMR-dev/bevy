@@ -18,6 +18,8 @@ pub(super) struct PoolShared {
     pub raw: vk::CommandPool,
     /// The timeline this pool's lists must be submitted on.
     pub timeline_semaphore: vk::Semaphore,
+    /// The queue family the pool records for.
+    pub family: u32,
     pub device: Arc<DeviceShared>,
 }
 
@@ -57,6 +59,7 @@ impl CommandPool {
         let shared = Arc::new(PoolShared {
             raw,
             timeline_semaphore: timeline.semaphore(),
+            family: timeline.queue().slot().family,
             device: device.clone(),
         });
         // SAFETY: the pool belongs to this device.
