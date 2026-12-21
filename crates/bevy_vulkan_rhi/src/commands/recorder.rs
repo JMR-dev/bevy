@@ -7,6 +7,7 @@ use core::marker::PhantomData;
 
 use ash::vk;
 
+use super::labels::LabelDepth;
 use super::pool::PoolShared;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
@@ -25,6 +26,7 @@ pub struct CommandRecorder<'pool> {
     pool: Arc<PoolShared>,
     buffers: Vec<Arc<Buffer>>,
     retained: Vec<Arc<dyn Any + Send + Sync>>,
+    pub(super) labels: LabelDepth,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -62,6 +64,7 @@ impl<'pool> CommandRecorder<'pool> {
             pool: pool.clone(),
             buffers: Vec::new(),
             retained: Vec::new(),
+            labels: LabelDepth::default(),
             _pool: PhantomData,
         }
     }
@@ -79,6 +82,10 @@ impl<'pool> CommandRecorder<'pool> {
 
     /// Ends recording.
     pub fn finish(mut self) -> Result<CommandList, VulkanError> {
+        let open = self.labels.count();
+        if open > 0 {
+            return Err(CommandError::LabelsOpen(open).into());
+        }
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);

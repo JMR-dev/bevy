@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use ash::vk;
 use tracing::error;
 
+use super::labels::LabelDepth;
 use super::recorder::CommandList;
 use super::CommandError;
 use crate::device::{DeviceShared, Queue};
@@ -41,6 +42,7 @@ pub struct QueueTimeline {
     role: QueueRole,
     semaphore: vk::Semaphore,
     state: Mutex<State>,
+    pub(super) labels: LabelDepth,
     device: Arc<DeviceShared>,
 }
 
@@ -74,6 +76,7 @@ impl QueueTimeline {
         let timeline = Arc::new(Self {
             role,
             semaphore,
+            labels: LabelDepth::default(),
             state: Mutex::new(State {
                 last_submitted: 0,
                 pending: VecDeque::new(),

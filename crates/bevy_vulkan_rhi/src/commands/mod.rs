@@ -12,6 +12,9 @@ mod image_commands;
 mod image_transfer;
 #[cfg(test)]
 mod image_transfer_tests;
+mod labels;
+#[cfg(test)]
+mod labels_tests;
 mod pool;
 mod recorder;
 #[cfg(test)]
@@ -52,6 +55,12 @@ pub enum CommandError {
         /// The missing feature.
         feature: &'static str,
     },
+    /// A label was ended with none open.
+    #[error("no debug label is open")]
+    NoOpenLabel,
+    /// A list was finished with labels still open.
+    #[error("{0} debug labels are still open")]
+    LabelsOpen(u32),
     /// An image's sample count doesn't suit the command.
     #[error("wrong sample count: {0}")]
     SampleCount(&'static str),
