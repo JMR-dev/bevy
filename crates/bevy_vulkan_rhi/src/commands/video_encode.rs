@@ -11,7 +11,7 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::query::QueryKind;
 use crate::video::capabilities::encode_fns;
-use crate::video::encode_rules::{check_bitstream, Bitstream};
+use crate::video::rules::{check_bitstream, Bitstream};
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
 /// The raw layers of `rate_control`, which [`raw_rate_control`] points

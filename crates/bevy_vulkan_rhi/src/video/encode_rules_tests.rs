@@ -1,9 +1,9 @@
-//! Unit tests for the rate control, quality level and bitstream rules.
+//! Unit tests for the rate control and quality level rules.
 
 use ash::vk;
 use vk::VideoEncodeRateControlModeFlagsKHR as Mode;
 
-use super::encode_rules::{check_bitstream, check_control, Bitstream};
+use super::encode_rules::check_control;
 use super::{VideoCodingControl, VideoEncodeLimits, VideoRateControl, VideoRateLayer};
 use crate::commands::CommandError;
 
@@ -146,27 +146,4 @@ fn quality_levels_are_below_the_device_count() {
         check_control(&level(3), &limits),
         Err(CommandError::OverLimit { .. })
     ));
-}
-
-#[test]
-fn bitstreams_are_aligned_ranges_of_their_buffer() {
-    let range = |offset, size| Bitstream {
-        offset,
-        range: size,
-        buffer_size: 4096,
-        offset_alignment: 256,
-        size_alignment: 256,
-    };
-    assert!(check_bitstream(&range(0, 4096)).is_ok());
-    assert!(check_bitstream(&range(256, 1024)).is_ok());
-    for bad in [
-        range(100, 1024),
-        range(0, 1000),
-        range(4096, 0),
-        range(3840, 512),
-        range(0, 0),
-    ] {
-        assert!(invalid(check_bitstream(&bad)), "{bad:?}");
-    }
-    assert_eq!(vk::VideoEncodeRateControlModeFlagsKHR::DEFAULT.as_raw(), 0);
 }

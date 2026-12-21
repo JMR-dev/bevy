@@ -4,7 +4,8 @@ use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
 use super::rules::{
-    check_profile, check_session, check_slots, check_video_buffer, session_memory_usage, SlotUse,
+    check_bitstream, check_profile, check_session, check_slots, check_video_buffer,
+    session_memory_usage, Bitstream, SlotUse,
 };
 use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
@@ -215,5 +216,27 @@ fn video_buffers_name_a_profile_for_each_operation_they_serve() {
             ),
             "{usage:?}"
         );
+    }
+}
+
+#[test]
+fn bitstreams_are_aligned_ranges_of_their_buffer() {
+    let range = |offset, size| Bitstream {
+        offset,
+        range: size,
+        buffer_size: 4096,
+        offset_alignment: 256,
+        size_alignment: 256,
+    };
+    assert!(check_bitstream(&range(0, 4096)).is_ok());
+    assert!(check_bitstream(&range(256, 1024)).is_ok());
+    for bad in [
+        range(100, 1024),
+        range(0, 1000),
+        range(4096, 0),
+        range(3840, 512),
+        range(0, 0),
+    ] {
+        assert!(invalid(check_bitstream(&bad)), "{bad:?}");
     }
 }

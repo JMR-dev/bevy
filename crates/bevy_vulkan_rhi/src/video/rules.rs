@@ -164,3 +164,31 @@ pub(crate) fn session_memory_usage(
         .find(|&(wanted, _)| allowed_flags.iter().any(|flags| flags.contains(wanted)))
         .map(|(_, usage)| usage)
 }
+
+/// Where a decode reads or an encode writes its bitstream, and the alignments the profile
+/// asks for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bitstream {
+    pub offset: u64,
+    pub range: u64,
+    pub buffer_size: u64,
+    pub offset_alignment: u64,
+    pub size_alignment: u64,
+}
+
+/// Checks a bitstream range is non-empty, aligned and inside its buffer.
+pub(crate) fn check_bitstream(bitstream: &Bitstream) -> Result<(), CommandError> {
+    let aligned = |value: u64, alignment: u64| alignment == 0 || value.is_multiple_of(alignment);
+    let fits = bitstream.offset < bitstream.buffer_size
+        && bitstream.range <= bitstream.buffer_size - bitstream.offset.min(bitstream.buffer_size);
+    if bitstream.range == 0
+        || !fits
+        || !aligned(bitstream.offset, bitstream.offset_alignment)
+        || !aligned(bitstream.range, bitstream.size_alignment)
+    {
+        return Err(CommandError::Invalid(
+            "bitstreams are aligned, non-empty ranges of their buffer",
+        ));
+    }
+    Ok(())
+}
