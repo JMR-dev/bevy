@@ -13,6 +13,8 @@ pub struct ExtensionFns {
     pub(crate) debug_utils: Option<ash::ext::debug_utils::Device>,
     /// `VK_KHR_map_memory2`, used to map raw allocations when enabled.
     pub(crate) map_memory2: Option<ash::khr::map_memory2::Device>,
+    /// `VK_EXT_host_image_copy`, for copies between host memory and images.
+    pub(crate) host_image_copy: Option<ash::ext::host_image_copy::Device>,
 }
 
 impl ExtensionFns {
@@ -31,6 +33,8 @@ impl ExtensionFns {
                 .then(|| ash::ext::debug_utils::Device::new(&instance.instance, device)),
             map_memory2: is_enabled(ash::khr::map_memory2::NAME)
                 .then(|| ash::khr::map_memory2::Device::new(&instance.instance, device)),
+            host_image_copy: is_enabled(ash::ext::host_image_copy::NAME)
+                .then(|| ash::ext::host_image_copy::Device::new(&instance.instance, device)),
         }
     }
 }

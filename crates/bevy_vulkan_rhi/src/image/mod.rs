@@ -3,6 +3,9 @@
 #![expect(unsafe_code, reason = "creates, binds and destroys Vulkan images")]
 
 pub mod format;
+mod host_copy;
+#[cfg(test)]
+mod host_copy_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -12,6 +15,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use self::format::{aspects, image_format_properties};
+pub use self::host_copy::HostImageRegion;
 pub use self::view::{ImageView, ImageViewDesc};
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
@@ -84,6 +88,13 @@ pub enum ImageError {
         /// What the device doesn't support.
         reason: &'static str,
     },
+    /// Host copies need `VK_EXT_host_image_copy` and its `hostImageCopy`
+    /// feature enabled.
+    #[error("host image copies need VK_EXT_host_image_copy and hostImageCopy")]
+    HostCopyNotEnabled,
+    /// The image wasn't created with a usage the operation needs.
+    #[error("the image lacks the {0} usage")]
+    MissingUsage(&'static str),
 }
 
 /// An optimally tiled image and its memory. The image is destroyed before its
