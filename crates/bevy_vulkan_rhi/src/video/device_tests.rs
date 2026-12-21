@@ -232,6 +232,8 @@ fn refuses_sessions_and_scopes_the_rules_forbid() {
     let Some(test) = video_device("refuses_sessions_and_scopes_the_rules_forbid") else {
         return;
     };
+    let output = vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR;
+    assert!(invalid(video_formats(&test.device, &[], output)));
     let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
     let desc = session_desc(&test, &caps);
     let fixture = decode_fixture(&test);

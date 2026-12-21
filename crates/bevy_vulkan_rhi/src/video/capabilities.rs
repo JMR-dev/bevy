@@ -187,6 +187,9 @@ pub fn video_formats(
     profiles: &[VideoProfile],
     usage: vk::ImageUsageFlags,
 ) -> Result<Vec<VideoFormat>, VulkanError> {
+    if profiles.is_empty() {
+        return Err(CommandError::Invalid("formats are asked for at least one profile").into());
+    }
     for profile in profiles {
         check_codec(device, profile)?;
     }
