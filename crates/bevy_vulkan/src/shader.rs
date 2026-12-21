@@ -1,29 +1,55 @@
 //! `VkShaderModule` creation behind Bevy's [`ShaderCache`].
 
+use alloc::ffi::CString;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use std::time::Instant;
 
-use ash::vk;
 use bevy_asset::AssetId;
 use bevy_ecs::resource::Resource;
 use bevy_log::info;
 use bevy_shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ValidateShader};
 
-use crate::shader_translation::{spirv_bytes_to_words, wgsl_to_spirv};
 use bevy_vulkan_rhi::device::DeviceShared;
+use bevy_vulkan_rhi::pipeline::ShaderModule;
 
-/// A compiled shader module that destroys itself when dropped.
-pub struct VulkanShaderModule {
+use crate::adapter::naga_capabilities;
+use crate::entry_point::{choose_entry_point, EntryPointError};
+use crate::shader_translation::{spirv_bytes_to_words, wgsl_to_spirv, EntryPoint};
+
+/// What the shader cache compiles for: the device and what its shaders may use.
+pub struct ShaderContext {
     device: Arc<DeviceShared>,
-    /// The Vulkan handle.
-    pub module: vk::ShaderModule,
+    capabilities: naga::valid::Capabilities,
 }
 
-impl Drop for VulkanShaderModule {
-    fn drop(&mut self) {
-        // SAFETY: pipelines built from this module do not need it after creation,
-        // and nothing else holds the handle.
-        unsafe { self.device.raw().destroy_shader_module(self.module, None) };
+impl ShaderContext {
+    /// Shaders for `device`, validated against its enabled features.
+    pub fn new(device: &Arc<DeviceShared>) -> Self {
+        Self {
+            device: device.clone(),
+            capabilities: naga_capabilities(device.enabled_features()),
+        }
+    }
+}
+
+/// A shader module, and the entry points naga found in it.
+pub struct CompiledShader {
+    /// The module.
+    pub module: Arc<ShaderModule>,
+    /// Entry points, or empty for SPIR-V given directly, whose entry
+    /// points must then be named.
+    entry_points: Vec<EntryPoint>,
+}
+
+impl CompiledShader {
+    /// The entry point for `stage`, chosen by [`choose_entry_point`].
+    pub fn entry_point(
+        &self,
+        stage: naga::ShaderStage,
+        requested: Option<&str>,
+    ) -> Result<CString, EntryPointError> {
+        choose_entry_point(&self.entry_points, stage, requested)
     }
 }
 
@@ -31,7 +57,7 @@ impl Drop for VulkanShaderModule {
 #[derive(Resource)]
 pub struct VulkanShaderCache {
     /// The cache itself.
-    pub cache: ShaderCache<VulkanShaderModule, Arc<DeviceShared>>,
+    pub cache: ShaderCache<CompiledShader, ShaderContext>,
     /// Set when the cache is new and must be filled from every loaded shader.
     pub needs_full_reload: bool,
     /// Set when a shader used by a pipeline changed, so pipelines must be rebuilt.
@@ -42,7 +68,7 @@ impl VulkanShaderCache {
     /// Creates an empty cache that compiles modules on `device`.
     pub fn new(device: &Arc<DeviceShared>) -> Self {
         Self {
-            cache: ShaderCache::new(device.clone(), load_module),
+            cache: ShaderCache::new(ShaderContext::new(device), load_module),
             needs_full_reload: true,
             pipelines_dirty: false,
         }
@@ -63,30 +89,29 @@ impl VulkanShaderCache {
 
 /// The `ShaderCache` hook: translates composed source to SPIR-V and creates the module.
 pub(crate) fn load_module(
-    device: &Arc<DeviceShared>,
+    context: &ShaderContext,
     source: ShaderCacheSource,
     validate: &ValidateShader,
-) -> Result<VulkanShaderModule, ShaderCacheError> {
+) -> Result<CompiledShader, ShaderCacheError> {
     let started = Instant::now();
-    let words = match source {
-        ShaderCacheSource::Wgsl(wgsl) => wgsl_to_spirv(&wgsl, validate)?,
-        ShaderCacheSource::SpirV(bytes) => spirv_bytes_to_words(bytes)?,
+    let (words, entry_points) = match source {
+        ShaderCacheSource::Wgsl(wgsl) => {
+            let translated = wgsl_to_spirv(&wgsl, validate, context.capabilities)?;
+            (translated.words, translated.entry_points)
+        }
+        ShaderCacheSource::SpirV(bytes) => (spirv_bytes_to_words(bytes)?, Vec::new()),
     };
     let translated = started.elapsed();
-
-    let create_info = vk::ShaderModuleCreateInfo::default().code(&words);
-    // SAFETY: `words` is SPIR-V from naga's validated output or a caller-supplied
-    // blob whose magic number was checked.
-    let module = unsafe { device.raw().create_shader_module(&create_info, None) }
-        .map_err(|result| ShaderCacheError::CreateShaderModule(result.to_string()))?;
+    let module = ShaderModule::new(&context.device, "bevy shader", &words)
+        .map_err(|error| ShaderCacheError::CreateShaderModule(error.to_string()))?;
     info!(
         "Shader module: {} words, translated in {:?}, created in {:?}",
         words.len(),
         translated,
         started.elapsed() - translated
     );
-    Ok(VulkanShaderModule {
-        device: device.clone(),
+    Ok(CompiledShader {
         module,
+        entry_points,
     })
 }

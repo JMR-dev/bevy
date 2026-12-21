@@ -14,6 +14,7 @@ extern crate alloc;
 
 pub mod adapter;
 pub mod commands;
+pub mod entry_point;
 pub mod extract;
 pub mod pipeline;
 pub mod render;

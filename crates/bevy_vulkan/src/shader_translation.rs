@@ -5,29 +5,54 @@ use bevy_shader::{ShaderCacheError, ValidateShader};
 /// First word of every SPIR-V module.
 pub const SPIRV_MAGIC: u32 = 0x0723_0203;
 
-/// Parses and validates WGSL with naga, then writes SPIR-V 1.3 for Vulkan 1.3.
+/// A shader entry point naga found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryPoint {
+    /// The stage it runs in.
+    pub stage: naga::ShaderStage,
+    /// Its name.
+    pub name: String,
+}
+
+/// SPIR-V for a WGSL module, and its entry points.
+#[derive(Debug)]
+pub struct Translated {
+    /// The SPIR-V words.
+    pub words: Vec<u32>,
+    /// Every entry point, in source order.
+    pub entry_points: Vec<EntryPoint>,
+}
+
+/// Parses and validates WGSL with naga against `capabilities`, then writes
+/// SPIR-V 1.3 for Vulkan 1.3.
 ///
 /// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code.
 /// naga's static validation always runs, whatever `validate` says.
 pub fn wgsl_to_spirv(
     source: &str,
     validate: &ValidateShader,
-) -> Result<Vec<u32>, ShaderCacheError> {
+    capabilities: naga::valid::Capabilities,
+) -> Result<Translated, ShaderCacheError> {
     let module = naga::front::wgsl::parse_str(source)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
-
-    // The spike accepts every capability. A real backend must derive these from
-    // the device's enabled features, as wgpu does.
-    let info = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .map_err(|error| module_error(error.emit_to_string(source)))?;
-
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+        .validate(&module)
+        .map_err(|error| module_error(error.emit_to_string(source)))?;
     let options = spirv_options(validate);
-    naga::back::spv::write_vec(&module, &info, &options, None)
-        .map_err(|error| module_error(error.to_string()))
+    let words = naga::back::spv::write_vec(&module, &info, &options, None)
+        .map_err(|error| module_error(error.to_string()))?;
+    let entry_points = module
+        .entry_points
+        .iter()
+        .map(|entry| EntryPoint {
+            stage: entry.stage,
+            name: entry.name.clone(),
+        })
+        .collect();
+    Ok(Translated {
+        words,
+        entry_points,
+    })
 }
 
 /// Reinterprets a SPIR-V byte blob as little-endian words and checks its magic number.
@@ -76,6 +101,7 @@ fn module_error(message: String) -> ShaderCacheError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::ALWAYS;
 
     const TRIANGLE: &str = r#"
         @vertex
@@ -90,7 +116,10 @@ mod tests {
         }
     "#;
 
-    fn assert_create_module_error_mentions(result: Result<Vec<u32>, ShaderCacheError>, text: &str) {
+    fn assert_create_module_error_mentions<T: core::fmt::Debug>(
+        result: Result<T, ShaderCacheError>,
+        text: &str,
+    ) {
         match result {
             Err(ShaderCacheError::CreateShaderModule(message)) => {
                 assert!(
@@ -104,19 +133,23 @@ mod tests {
 
     #[test]
     fn valid_wgsl_becomes_spirv() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled).unwrap();
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS)
+            .unwrap()
+            .words;
         assert_eq!(words.first(), Some(&SPIRV_MAGIC));
     }
 
     #[test]
     fn bounds_checked_wgsl_becomes_spirv() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled).unwrap();
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, ALWAYS)
+            .unwrap()
+            .words;
         assert_eq!(words.first(), Some(&SPIRV_MAGIC));
     }
 
     #[test]
     fn parse_error_carries_naga_message() {
-        let result = wgsl_to_spirv("fn broken( {", &ValidateShader::Disabled);
+        let result = wgsl_to_spirv("fn broken( {", &ValidateShader::Disabled, ALWAYS);
         assert_create_module_error_mentions(result, "expected");
     }
 
@@ -124,13 +157,15 @@ mod tests {
     fn validation_error_is_reported() {
         // Parses, but returning a bool from a function declared to return f32 fails validation.
         let source = "fn wrong() -> f32 { return true; }";
-        let result = wgsl_to_spirv(source, &ValidateShader::Disabled);
+        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, ALWAYS);
         assert_create_module_error_mentions(result, "wrong");
     }
 
     #[test]
     fn spirv_bytes_round_trip_to_words() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled).unwrap();
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS)
+            .unwrap()
+            .words;
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         assert_eq!(spirv_bytes_to_words(&bytes).unwrap(), words);
     }
@@ -146,5 +181,33 @@ mod tests {
     fn spirv_bytes_without_magic_are_rejected() {
         let bytes = [0_u8; 8];
         assert_create_module_error_mentions(spirv_bytes_to_words(&bytes), "magic");
+    }
+
+    #[test]
+    fn entry_points_are_reported_by_stage() {
+        let translated = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS).unwrap();
+        let found: Vec<_> = translated
+            .entry_points
+            .iter()
+            .map(|entry| (entry.stage, entry.name.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (naga::ShaderStage::Vertex, "vertex"),
+                (naga::ShaderStage::Fragment, "fragment")
+            ]
+        );
+    }
+
+    #[test]
+    fn capabilities_the_device_lacks_fail_validation() {
+        let source =
+            "enable wgpu_f64; @compute @workgroup_size(1) fn main() { var x: f64 = 1.0lf; }";
+        let missing = wgsl_to_spirv(source, &ValidateShader::Disabled, ALWAYS);
+        assert_create_module_error_mentions(missing, "FLOAT64");
+        let enabled = ALWAYS | naga::valid::Capabilities::FLOAT64;
+        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, enabled);
+        assert!(result.is_ok(), "{result:?}");
     }
 }

@@ -7,7 +7,7 @@ use ash::vk;
 use bevy_shader::{ShaderCacheSource, ValidateShader};
 
 use crate::pipeline::TrianglePipeline;
-use crate::shader::load_module;
+use crate::shader::{load_module, ShaderContext};
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
@@ -32,9 +32,14 @@ fn builds_a_pipeline_headless() {
     let log = instance.validation_log().clone();
     let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
     let source = ShaderCacheSource::Wgsl(TRIANGLE_WGSL.to_string());
-    let module = load_module(&device, source, &ValidateShader::Disabled).expect("shader module");
-    let pipeline =
-        TrianglePipeline::new(&device, module.module, vk::Format::B8G8R8A8_SRGB).expect("pipeline");
+    let module = load_module(
+        &ShaderContext::new(&device),
+        source,
+        &ValidateShader::Disabled,
+    )
+    .expect("shader module");
+    let pipeline = TrianglePipeline::new(&device, module.module.raw(), vk::Format::B8G8R8A8_SRGB)
+        .expect("pipeline");
 
     drop((pipeline, module, device, instance));
     assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());

@@ -110,7 +110,7 @@ fn build_pipeline(
     format: ash::vk::Format,
 ) -> Result<TrianglePipeline, PipelineError> {
     let module = shader_cache.cache.get(TRIANGLE_PIPELINE_ID, shader, &[])?;
-    Ok(TrianglePipeline::new(device, module.module, format)?)
+    Ok(TrianglePipeline::new(device, module.module.raw(), format)?)
 }
 
 /// Acquires, records, submits and presents one frame per ready window.

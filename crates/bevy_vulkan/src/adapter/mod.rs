@@ -5,6 +5,9 @@
 mod binding;
 #[cfg(test)]
 mod binding_tests;
+mod capabilities;
+#[cfg(test)]
+mod capabilities_tests;
 mod format;
 #[cfg(test)]
 mod format_tests;
@@ -16,6 +19,7 @@ mod usage;
 mod usage_tests;
 
 pub use self::binding::{sampler_desc, set_layout_desc, shader_stages};
+pub use self::capabilities::{naga_capabilities, ALWAYS};
 pub use self::format::{index_format, texture_format, vertex_format, DepthFormats};
 pub use self::state::{compare_op, graphics_state, ConvertedState, StateInput};
 pub use self::usage::{buffer_usage, texture_usage};
