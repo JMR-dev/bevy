@@ -26,11 +26,19 @@ mod pool_math_tests;
 mod push_constants;
 #[cfg(test)]
 mod push_constants_tests;
+#[cfg(test)]
+#[expect(
+    unsafe_code,
+    reason = "writes sets, records pushes and submits command lists"
+)]
+mod push_tests;
 #[expect(unsafe_code, reason = "writes and frees descriptor sets")]
 mod set;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes sets and submits command lists")]
 mod set_tests;
+#[expect(unsafe_code, reason = "creates and destroys update templates")]
+mod template;
 mod write;
 mod write_check;
 #[cfg(test)]
@@ -46,7 +54,11 @@ pub use self::layout_desc::{
 pub use self::pipeline_layout::PipelineLayout;
 pub use self::pool::DescriptorAllocator;
 pub use self::push_constants::{check_push, check_ranges};
-pub use self::set::DescriptorSet;
+pub(crate) use self::set::same_layout;
+pub use self::set::{DescriptorSet, SetCopy};
+pub(crate) use self::template::push_set_layout;
+pub use self::template::{DescriptorUpdateTemplate, TemplateTarget};
+pub(crate) use self::write::prepare as prepare_writes;
 pub use self::write::{BufferBinding, DescriptorWrite, ImageBinding};
 pub use self::write_check::BufferLimits;
 

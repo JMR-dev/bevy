@@ -9,8 +9,10 @@ use ash::vk;
 
 use super::dynamic_offsets::DynamicSlot;
 use super::pool::Pool;
+use super::template::{DescriptorUpdateTemplate, TemplateTarget};
 use super::write::{prepare, DescriptorWrite, Held};
-use super::write_check::BufferLimits;
+use super::write_check::{check_entries, check_target, BufferLimits, WriteKind};
+use super::DescriptorError;
 use super::SetLayout;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -60,10 +62,6 @@ impl DescriptorSet {
         &self.layout
     }
 
-    pub(crate) fn limits(&self) -> &BufferLimits {
-        &self.limits
-    }
-
     /// The count of its variable-count binding, or 0 without one.
     pub fn variable_count(&self) -> u32 {
         self.variable_count
@@ -94,6 +92,114 @@ impl DescriptorSet {
             held.insert((entry.binding, entry.element), entry);
         }
         Ok(())
+    }
+
+    /// Updates the set from `data` laid out as `template`'s entries say.
+    ///
+    /// # Safety
+    /// As for [`Self::write`], and `data` must hold valid handles and
+    /// layouts where the entries read them. The set doesn't retain what
+    /// `data` names: the caller keeps those resources alive while the set
+    /// may be used.
+    pub unsafe fn update_with_template(
+        &self,
+        template: &DescriptorUpdateTemplate,
+        data: &[u8],
+    ) -> Result<(), VulkanError> {
+        let TemplateTarget::Set(layout) = template.target() else {
+            return Err(DescriptorError::Invalid(
+                "push templates are recorded, not applied to sets",
+            )
+            .into());
+        };
+        if !same_layout(layout, &self.layout) {
+            return Err(
+                DescriptorError::Invalid("the template was made for another layout").into(),
+            );
+        }
+        check_entries(self.layout.desc(), self.variable_count, template.entries())?;
+        template.check_data(data)?;
+        let _writers = self.held();
+        // SAFETY: the entries fit this set and `data` covers every byte they
+        // read; the caller vouches for the handles and the set's use.
+        unsafe {
+            self.layout
+                .device()
+                .raw()
+                .update_descriptor_set_with_template(
+                    self.raw,
+                    template.raw(),
+                    data.as_ptr().cast(),
+                );
+        }
+        Ok(())
+    }
+
+    /// Copies `copy.count` descriptors from `source` into this set, which
+    /// then holds what they hold.
+    ///
+    /// # Safety
+    /// As for [`Self::write`], for this set.
+    pub unsafe fn copy_from(
+        &self,
+        source: &DescriptorSet,
+        copy: &SetCopy,
+    ) -> Result<(), VulkanError> {
+        let src_desc = source.layout.desc();
+        let kind = src_desc
+            .bindings
+            .iter()
+            .find(|b| b.binding == copy.src_binding)
+            .and_then(|b| WriteKind::of(b.kind))
+            .ok_or(DescriptorError::Invalid(
+                "the source has no such binding of a wrapped type",
+            ))?;
+        let src = check_target(
+            src_desc,
+            source.variable_count,
+            copy.src_binding,
+            copy.src_element,
+            copy.count,
+            kind,
+        )?;
+        let dst = check_target(
+            self.layout.desc(),
+            self.variable_count,
+            copy.dst_binding,
+            copy.dst_element,
+            copy.count,
+            kind,
+        )?;
+        if src.kind != dst.kind {
+            return Err(DescriptorError::Invalid("copies need equal descriptor types").into());
+        }
+        let copied = source.held_range(copy.src_binding, copy.src_element, copy.count);
+        let mut held = self.held();
+        let raw = [vk::CopyDescriptorSet::default()
+            .src_set(source.raw)
+            .src_binding(copy.src_binding)
+            .src_array_element(copy.src_element)
+            .dst_set(self.raw)
+            .dst_binding(copy.dst_binding)
+            .dst_array_element(copy.dst_element)
+            .descriptor_count(copy.count)];
+        // SAFETY: both ranges were checked against their layouts; the caller
+        // vouches neither set is in use.
+        unsafe { self.layout.device().raw().update_descriptor_sets(&[], &raw) };
+        for mut entry in copied {
+            entry.element = entry.element - copy.src_element + copy.dst_element;
+            entry.binding = copy.dst_binding;
+            held.insert((entry.binding, entry.element), entry);
+        }
+        Ok(())
+    }
+
+    fn held_range(&self, binding: u32, first: u32, count: u32) -> Vec<Held> {
+        let end = first.saturating_add(count);
+        self.held()
+            .range((binding, first)..(binding, end))
+            .map(|(_, held)| held.clone())
+            .collect()
     }
 
     /// The buffers read through the set, for host-access tracking.
@@ -141,4 +247,24 @@ impl Drop for DescriptorSet {
             tracing::error!("couldn't free descriptor set: {error}");
         }
     }
+}
+
+/// A copy between descriptor sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetCopy {
+    /// The source binding.
+    pub src_binding: u32,
+    /// The first source element, or byte for inline blocks.
+    pub src_element: u32,
+    /// The destination binding.
+    pub dst_binding: u32,
+    /// The first destination element, or byte for inline blocks.
+    pub dst_element: u32,
+    /// Elements copied, or bytes for inline blocks.
+    pub count: u32,
+}
+
+/// Whether two set layouts are one, or made from equal descriptions.
+pub(crate) fn same_layout(a: &Arc<SetLayout>, b: &Arc<SetLayout>) -> bool {
+    Arc::ptr_eq(a, b) || a.desc().key() == b.desc().key()
 }

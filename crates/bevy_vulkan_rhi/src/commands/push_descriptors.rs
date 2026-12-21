@@ -1,0 +1,84 @@
+//! Recording push descriptors, written straight into a command list.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::recorder::CommandRecorder;
+use super::CommandError;
+use crate::descriptor::{
+    prepare_writes, push_set_layout, DescriptorError, DescriptorUpdateTemplate, DescriptorWrite,
+    PipelineLayout, TemplateTarget,
+};
+use crate::error::VulkanError;
+
+impl CommandRecorder<'_> {
+    /// Pushes `writes` into push descriptor set `set` of `layout` for later
+    /// draws or dispatches at `bind_point`. The list retains what they name.
+    ///
+    /// # Safety
+    /// Images must be in the written layouts when shaders read them.
+    pub unsafe fn push_descriptor_set(
+        &mut self,
+        bind_point: vk::PipelineBindPoint,
+        layout: &Arc<PipelineLayout>,
+        set: u32,
+        writes: &[DescriptorWrite<'_>],
+    ) -> Result<(), VulkanError> {
+        let fns = self.push_fns()?;
+        let set_layout = push_set_layout(layout, set)?;
+        let mut prepared = prepare_writes(set_layout.desc(), 0, writes, layout.buffer_limits())?;
+        let raw = prepared.raw(vk::DescriptorSet::null());
+        // SAFETY: the writes were checked against the push set's layout; the
+        // caller vouches for image layouts. What they name is retained below.
+        unsafe { fns.cmd_push_descriptor_set(self.raw(), bind_point, layout.raw(), set, &raw) };
+        drop(raw);
+        self.retain(layout.clone());
+        for held in prepared.held {
+            if let Some(buffer) = &held.buffer {
+                self.track_buffer(buffer);
+            }
+            self.retain(Arc::new(held));
+        }
+        Ok(())
+    }
+
+    /// Pushes the descriptors in `data`, laid out as `template`'s entries say.
+    ///
+    /// # Safety
+    /// `data` must hold valid handles and layouts where the entries read
+    /// them. The list doesn't retain what `data` names: the caller keeps
+    /// those resources alive until the submission finishes.
+    pub unsafe fn push_descriptor_set_with_template(
+        &mut self,
+        template: &Arc<DescriptorUpdateTemplate>,
+        data: &[u8],
+    ) -> Result<(), VulkanError> {
+        let fns = self.push_fns()?;
+        let TemplateTarget::Push { layout, set, .. } = template.target() else {
+            return Err(DescriptorError::Invalid("set templates update sets, not pushes").into());
+        };
+        template.check_data(data)?;
+        // SAFETY: `data` covers every byte the checked entries read; the
+        // caller vouches for its handles. The template is retained below.
+        unsafe {
+            fns.cmd_push_descriptor_set_with_template(
+                self.raw(),
+                template.raw(),
+                layout.raw(),
+                *set,
+                data.as_ptr().cast(),
+            );
+        }
+        self.retain(template.clone());
+        Ok(())
+    }
+
+    fn push_fns(&self) -> Result<&ash::khr::push_descriptor::Device, CommandError> {
+        self.device_shared()
+            .extension_fns
+            .push_descriptor
+            .as_ref()
+            .ok_or(CommandError::NeedsExtension("VK_KHR_push_descriptor"))
+    }
+}

@@ -17,6 +17,10 @@ pub struct ExtensionFns {
     pub(crate) host_image_copy: Option<ash::ext::host_image_copy::Device>,
     /// `VK_KHR_maintenance5`, for sized index buffers and area granularity.
     pub(crate) maintenance5: Option<ash::khr::maintenance5::Device>,
+    /// `VK_KHR_maintenance6`, for binds that name shader stages.
+    pub(crate) maintenance6: Option<ash::khr::maintenance6::Device>,
+    /// `VK_KHR_push_descriptor`, for descriptors recorded into command lists.
+    pub(crate) push_descriptor: Option<ash::khr::push_descriptor::Device>,
 }
 
 impl ExtensionFns {
@@ -39,6 +43,10 @@ impl ExtensionFns {
                 .then(|| ash::ext::host_image_copy::Device::new(&instance.instance, device)),
             maintenance5: is_enabled(ash::khr::maintenance5::NAME)
                 .then(|| ash::khr::maintenance5::Device::new(&instance.instance, device)),
+            maintenance6: is_enabled(ash::khr::maintenance6::NAME)
+                .then(|| ash::khr::maintenance6::Device::new(&instance.instance, device)),
+            push_descriptor: is_enabled(ash::khr::push_descriptor::NAME)
+                .then(|| ash::khr::push_descriptor::Device::new(&instance.instance, device)),
         }
     }
 }

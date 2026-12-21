@@ -26,6 +26,7 @@ mod ownership;
 #[cfg(test)]
 mod ownership_tests;
 mod pool;
+mod push_descriptors;
 mod recorder;
 mod secondary;
 #[cfg(test)]

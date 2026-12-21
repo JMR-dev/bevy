@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::write_check::{check_target, WriteKind};
+use super::write_check::{check_target, template_data_size, WriteKind};
 use super::{BindingDesc, DescriptorError, SetLayoutDesc};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -81,4 +81,85 @@ fn inline_writes_are_aligned_byte_ranges() {
         check_target(&desc, 100, 2, 16, 32, WriteKind::Inline),
         Err(DescriptorError::Invalid(_))
     ));
+}
+
+fn entry(
+    kind: vk::DescriptorType,
+    count: u32,
+    offset: usize,
+    stride: usize,
+) -> vk::DescriptorUpdateTemplateEntry {
+    vk::DescriptorUpdateTemplateEntry {
+        dst_binding: 0,
+        dst_array_element: 0,
+        descriptor_count: count,
+        descriptor_type: kind,
+        offset,
+        stride,
+    }
+}
+
+#[test]
+fn template_data_covers_the_last_element_of_each_entry() {
+    let buffer_info = size_of::<vk::DescriptorBufferInfo>();
+    let image_info = size_of::<vk::DescriptorImageInfo>();
+    let entries = [
+        entry(vk::DescriptorType::STORAGE_BUFFER, 3, 0, 32),
+        entry(vk::DescriptorType::SAMPLED_IMAGE, 1, 200, 0),
+    ];
+    assert_eq!(template_data_size(&entries), Some(200 + image_info));
+    let buffers = [entry(vk::DescriptorType::STORAGE_BUFFER, 3, 0, 32)];
+    assert_eq!(template_data_size(&buffers), Some(64 + buffer_info));
+    let texels = [entry(vk::DescriptorType::UNIFORM_TEXEL_BUFFER, 2, 8, 8)];
+    assert_eq!(template_data_size(&texels), Some(24));
+}
+
+#[test]
+fn inline_template_entries_count_bytes() {
+    let inline = [entry(vk::DescriptorType::INLINE_UNIFORM_BLOCK, 16, 4, 0)];
+    assert_eq!(template_data_size(&inline), Some(20));
+}
+
+#[test]
+fn template_entries_need_a_count_and_a_known_type() {
+    assert_eq!(
+        template_data_size(&[entry(vk::DescriptorType::STORAGE_BUFFER, 0, 0, 0)]),
+        None
+    );
+    assert_eq!(
+        template_data_size(&[entry(vk::DescriptorType::MUTABLE_EXT, 1, 0, 0)]),
+        None
+    );
+    assert_eq!(
+        template_data_size(&[entry(vk::DescriptorType::STORAGE_BUFFER, 2, usize::MAX, 8)]),
+        None
+    );
+}
+
+#[test]
+fn write_kinds_follow_descriptor_types() {
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC),
+        Some(WriteKind::Buffers)
+    );
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::INPUT_ATTACHMENT),
+        Some(WriteKind::Images)
+    );
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::SAMPLER),
+        Some(WriteKind::Samplers)
+    );
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::STORAGE_TEXEL_BUFFER),
+        Some(WriteKind::TexelBuffers)
+    );
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::INLINE_UNIFORM_BLOCK),
+        Some(WriteKind::Inline)
+    );
+    assert_eq!(
+        WriteKind::of(vk::DescriptorType::ACCELERATION_STRUCTURE_KHR),
+        None
+    );
 }

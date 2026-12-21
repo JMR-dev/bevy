@@ -6,9 +6,11 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::recorder::CommandRecorder;
+use super::CommandError;
 use crate::descriptor::{
-    check_dynamic_offsets, check_push, DescriptorError, DescriptorSet, PipelineLayout,
+    check_dynamic_offsets, check_push, same_layout, DescriptorError, DescriptorSet, PipelineLayout,
 };
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {
@@ -47,12 +49,7 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorSet>],
         dynamic_offsets: &[u32],
     ) -> Result<(), VulkanError> {
-        check_sets(layout, first_set, sets)?;
-        let slots: Vec<_> = sets.iter().flat_map(|set| set.dynamic_slots()).collect();
-        if let Some(set) = sets.first() {
-            check_dynamic_offsets(&slots, dynamic_offsets, set.limits())?;
-        }
-        let raw: Vec<_> = sets.iter().map(|set| set.raw()).collect();
+        let raw = check_bind(layout, first_set, sets, dynamic_offsets)?;
         // SAFETY: the sets match the layout's set layouts, the offsets were
         // checked, and the sets and layout are retained below.
         unsafe {
@@ -65,6 +62,40 @@ impl CommandRecorder<'_> {
                 dynamic_offsets,
             );
         }
+        self.retain_bound(layout, sets);
+        Ok(())
+    }
+
+    /// Like [`Self::bind_descriptor_sets`], for the bind points of every
+    /// pipeline stage in `stages` at once, through `VK_KHR_maintenance6`.
+    pub fn bind_descriptor_sets_for_stages(
+        &mut self,
+        stages: vk::ShaderStageFlags,
+        layout: &Arc<PipelineLayout>,
+        first_set: u32,
+        sets: &[&Arc<DescriptorSet>],
+        dynamic_offsets: &[u32],
+    ) -> Result<(), VulkanError> {
+        let fns = maintenance6(self.device_shared())
+            .ok_or(CommandError::NeedsExtension("VK_KHR_maintenance6"))?;
+        if stages.is_empty() {
+            return Err(DescriptorError::Invalid("name at least one stage").into());
+        }
+        let raw = check_bind(layout, first_set, sets, dynamic_offsets)?;
+        let info = vk::BindDescriptorSetsInfoKHR::default()
+            .stage_flags(stages)
+            .layout(layout.raw())
+            .first_set(first_set)
+            .descriptor_sets(&raw)
+            .dynamic_offsets(dynamic_offsets);
+        // SAFETY: as for `bind_descriptor_sets`, with the extension and its
+        // feature enabled.
+        unsafe { fns.cmd_bind_descriptor_sets2(self.raw(), &info) };
+        self.retain_bound(layout, sets);
+        Ok(())
+    }
+
+    fn retain_bound(&mut self, layout: &Arc<PipelineLayout>, sets: &[&Arc<DescriptorSet>]) {
         self.retain(layout.clone());
         for set in sets {
             for buffer in set.buffers() {
@@ -72,20 +103,17 @@ impl CommandRecorder<'_> {
             }
             self.retain((*set).clone());
         }
-        Ok(())
     }
 }
 
-/// Checks that `sets` fit `layout` from `first_set`: each set's layout must
-/// be the layout's, or one made from an equal description.
-fn check_sets(
+/// Checks `sets` and `dynamic_offsets` against `layout` from `first_set`,
+/// and returns the raw sets.
+fn check_bind(
     layout: &PipelineLayout,
     first_set: u32,
     sets: &[&Arc<DescriptorSet>],
-) -> Result<(), DescriptorError> {
-    if sets.is_empty() {
-        return Err(DescriptorError::Invalid("bind at least one set"));
-    }
+    dynamic_offsets: &[u32],
+) -> Result<Vec<vk::DescriptorSet>, DescriptorError> {
     let first = first_set as usize;
     let expected = layout
         .set_layouts()
@@ -93,14 +121,32 @@ fn check_sets(
         .ok_or(DescriptorError::Invalid(
             "the sets run past the pipeline layout's sets",
         ))?;
-    for (set, expected) in sets.iter().zip(expected) {
-        let same = Arc::ptr_eq(set.layout(), expected)
-            || set.layout().desc().key() == expected.desc().key();
-        if !same {
-            return Err(DescriptorError::Invalid(
-                "a set's layout doesn't match the pipeline layout",
-            ));
-        }
+    if sets.is_empty() {
+        return Err(DescriptorError::Invalid("bind at least one set"));
     }
-    Ok(())
+    if sets
+        .iter()
+        .zip(expected)
+        .any(|(set, expected)| !same_layout(set.layout(), expected))
+    {
+        return Err(DescriptorError::Invalid(
+            "a set's layout doesn't match the pipeline layout",
+        ));
+    }
+    let slots: Vec<_> = sets.iter().flat_map(|set| set.dynamic_slots()).collect();
+    check_dynamic_offsets(&slots, dynamic_offsets, layout.buffer_limits())?;
+    Ok(sets.iter().map(|set| set.raw()).collect())
+}
+
+/// The extension's functions, when it and its `maintenance6` feature are on.
+fn maintenance6(device: &DeviceShared) -> Option<&ash::khr::maintenance6::Device> {
+    let feature = device
+        .enabled_features()
+        .get::<vk::PhysicalDeviceMaintenance6FeaturesKHR>()
+        .is_some_and(|f| f.maintenance6 == vk::TRUE);
+    device
+        .extension_fns
+        .maintenance6
+        .as_ref()
+        .filter(|_| feature)
 }

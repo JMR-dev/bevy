@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::push_constants::check_ranges;
+use super::write_check::BufferLimits;
 use super::{DescriptorError, SetLayout};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -16,6 +17,7 @@ pub struct PipelineLayout {
     raw: vk::PipelineLayout,
     set_layouts: Vec<Arc<SetLayout>>,
     push_constant_ranges: Vec<vk::PushConstantRange>,
+    limits: BufferLimits,
     device: Arc<DeviceShared>,
 }
 
@@ -40,6 +42,7 @@ impl PipelineLayout {
             raw,
             set_layouts: set_layouts.to_vec(),
             push_constant_ranges: ranges.to_vec(),
+            limits: BufferLimits::new(&device.limits()),
             device: device.clone(),
         };
         // SAFETY: the handle was just made on this device.
@@ -55,6 +58,11 @@ impl PipelineLayout {
     /// The set layouts, by set number.
     pub fn set_layouts(&self) -> &[Arc<SetLayout>] {
         &self.set_layouts
+    }
+
+    /// The device limits buffer descriptors pushed through this layout meet.
+    pub fn buffer_limits(&self) -> &BufferLimits {
+        &self.limits
     }
 
     /// The push constant ranges.

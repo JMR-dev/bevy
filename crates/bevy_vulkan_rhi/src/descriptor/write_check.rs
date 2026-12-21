@@ -25,26 +25,39 @@ pub enum WriteKind {
 }
 
 impl WriteKind {
-    fn accepts(self, kind: vk::DescriptorType) -> bool {
+    /// The kind of resource a descriptor type takes, or `None` for types
+    /// later slices wrap.
+    pub fn of(kind: vk::DescriptorType) -> Option<Self> {
         use vk::DescriptorType as T;
-        let accepted: &[vk::DescriptorType] = match self {
-            Self::Buffers => &[
-                T::UNIFORM_BUFFER,
-                T::STORAGE_BUFFER,
-                T::UNIFORM_BUFFER_DYNAMIC,
-                T::STORAGE_BUFFER_DYNAMIC,
-            ],
-            Self::Images => &[
-                T::SAMPLED_IMAGE,
-                T::STORAGE_IMAGE,
-                T::COMBINED_IMAGE_SAMPLER,
-                T::INPUT_ATTACHMENT,
-            ],
-            Self::Samplers => &[T::SAMPLER],
-            Self::TexelBuffers => &[T::UNIFORM_TEXEL_BUFFER, T::STORAGE_TEXEL_BUFFER],
-            Self::Inline => &[T::INLINE_UNIFORM_BLOCK],
-        };
-        accepted.contains(&kind)
+        match kind {
+            T::UNIFORM_BUFFER
+            | T::STORAGE_BUFFER
+            | T::UNIFORM_BUFFER_DYNAMIC
+            | T::STORAGE_BUFFER_DYNAMIC => Some(Self::Buffers),
+            T::SAMPLED_IMAGE
+            | T::STORAGE_IMAGE
+            | T::COMBINED_IMAGE_SAMPLER
+            | T::INPUT_ATTACHMENT => Some(Self::Images),
+            T::SAMPLER => Some(Self::Samplers),
+            T::UNIFORM_TEXEL_BUFFER | T::STORAGE_TEXEL_BUFFER => Some(Self::TexelBuffers),
+            T::INLINE_UNIFORM_BLOCK => Some(Self::Inline),
+            _ => None,
+        }
+    }
+
+    fn accepts(self, kind: vk::DescriptorType) -> bool {
+        Self::of(kind) == Some(self)
+    }
+
+    /// Bytes one descriptor of this kind takes in template data; for inline
+    /// blocks, one byte per counted byte.
+    fn template_size(self) -> usize {
+        match self {
+            Self::Buffers => size_of::<vk::DescriptorBufferInfo>(),
+            Self::Images | Self::Samplers => size_of::<vk::DescriptorImageInfo>(),
+            Self::TexelBuffers => size_of::<vk::BufferView>(),
+            Self::Inline => 1,
+        }
     }
 }
 
@@ -200,6 +213,59 @@ pub fn check_image(
         return Err(DescriptorError::Invalid(
             "YCbCr views are sampled through immutable samplers",
         ));
+    }
+    Ok(())
+}
+
+/// The bytes of template data `entries` read, or `None` if an entry is
+/// empty, of a type this crate doesn't wrap, or past `usize`. An inline
+/// block entry reads its count of bytes at its offset; others read
+/// `count` descriptors `stride` apart.
+pub fn template_data_size(entries: &[vk::DescriptorUpdateTemplateEntry]) -> Option<usize> {
+    let mut size = 0;
+    for entry in entries {
+        let kind = WriteKind::of(entry.descriptor_type)?;
+        let count = usize::try_from(entry.descriptor_count)
+            .ok()
+            .filter(|count| *count > 0)?;
+        let end = if kind == WriteKind::Inline {
+            entry.offset.checked_add(count)?
+        } else {
+            let last = entry.stride.checked_mul(count - 1)?;
+            entry
+                .offset
+                .checked_add(last)?
+                .checked_add(kind.template_size())?
+        };
+        size = size.max(end);
+    }
+    Some(size)
+}
+
+/// Checks each template entry lands inside a binding of its type, in a set
+/// of `desc` whose variable-count binding holds `variable_count`.
+pub fn check_entries(
+    desc: &SetLayoutDesc,
+    variable_count: u32,
+    entries: &[vk::DescriptorUpdateTemplateEntry],
+) -> Result<(), DescriptorError> {
+    for entry in entries {
+        let kind = WriteKind::of(entry.descriptor_type).ok_or(DescriptorError::Invalid(
+            "templates of this descriptor type aren't wrapped yet",
+        ))?;
+        let target = check_target(
+            desc,
+            variable_count,
+            entry.dst_binding,
+            entry.dst_array_element,
+            entry.descriptor_count,
+            kind,
+        )?;
+        if target.kind != entry.descriptor_type {
+            return Err(DescriptorError::Invalid(
+                "a template entry's type must equal its binding's",
+            ));
+        }
     }
     Ok(())
 }
