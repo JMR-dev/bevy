@@ -65,10 +65,6 @@ impl Pipeline {
         }
         check_same_device(desc.layout.device(), buffer.device())?;
         let requirements = Self::compute_indirect_requirements(desc)?;
-        let address = buffer.device_address()? + offset;
-        if !address.is_multiple_of(requirements.alignment.max(1)) {
-            return Err(CommandError::Misaligned("pipeline metadata meets its alignment").into());
-        }
         let fits = offset
             .checked_add(requirements.size)
             .is_some_and(|end| end <= buffer.size());
@@ -79,6 +75,10 @@ impl Pipeline {
                 buffer_size: buffer.size(),
             }
             .into());
+        }
+        let address = buffer.device_address()? + offset;
+        if !address.is_multiple_of(requirements.alignment.max(1)) {
+            return Err(CommandError::Misaligned("pipeline metadata meets its alignment").into());
         }
         let info = vk::ComputePipelineIndirectBufferInfoNV::default()
             .device_address(address)

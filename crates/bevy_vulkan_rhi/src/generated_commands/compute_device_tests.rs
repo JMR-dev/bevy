@@ -248,6 +248,16 @@ fn refuses_pipelines_without_metadata() {
         Pipeline::compute_indirect(&desc, (&no_transfer, 0)),
         Err(VulkanError::Command(CommandError::MissingUsage(_)))
     ));
+    let usage = usage | vk::BufferUsageFlags::TRANSFER_DST;
+    let metadata = buffer(&test, 4096, usage, MemoryUsage::DeviceLocal);
+    assert!(matches!(
+        Pipeline::compute_indirect(&desc, (&metadata, u64::MAX)),
+        Err(VulkanError::Command(CommandError::OutOfRange {
+            offset: u64::MAX,
+            buffer_size: 4096,
+            ..
+        }))
+    ));
     let tokens = [push_token(&layout, 0), dispatch_token(4)];
     let generated = layout_of(&test, &tokens, 16);
     let inputs = stream(&test, &[MULTIPLIER, GROUPS, 1, 1]);
