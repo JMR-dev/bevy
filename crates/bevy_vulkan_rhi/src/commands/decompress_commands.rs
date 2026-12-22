@@ -91,6 +91,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("decompressions"));
         }
+        self.outside_video_coding()?;
         Ok(fns)
     }
 

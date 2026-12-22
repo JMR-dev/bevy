@@ -268,6 +268,7 @@ impl<'pool> CommandRecorder<'pool> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferCopy],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         for region in regions {
@@ -294,6 +295,7 @@ impl<'pool> CommandRecorder<'pool> {
         size: u64,
         data: u32,
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
             return Err(
@@ -323,6 +325,7 @@ impl<'pool> CommandRecorder<'pool> {
         offset: u64,
         data: &[u8],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4)
             || !data.len().is_multiple_of(4)

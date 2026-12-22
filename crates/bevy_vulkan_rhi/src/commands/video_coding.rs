@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::secondary::ListKind;
 use super::video_encode::{encode_session, raw_layers, raw_rate_control};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
@@ -23,15 +24,19 @@ use crate::video::{
 impl CommandRecorder<'_> {
     /// Begins coding with `session` and its `parameters`, binding the
     /// pictures `slots` name to their DPB slots. Records outside
-    /// rendering, with no queries active, in a list from the session's
-    /// queue family. An encode session names the rate control it is in,
-    /// or `None` for the default.
+    /// rendering, with no queries active, in a primary list from the
+    /// session's queue family. An encode session names the rate control
+    /// it is in, or `None` for the default.
     ///
     /// # Safety
     ///
     /// The session was reset before any other use, each non-negative slot
     /// is active in it with the picture named, the pictures are in their
     /// DPB layout, and `rate_control` is the session's current one.
+    ///
+    /// Until the scope ends, the list records only coding commands, video
+    /// queries, timestamps, barriers, events and debug labels. Transfers
+    /// and other queries are refused; the rest is unchecked.
     pub unsafe fn begin_video_coding(
         &mut self,
         session: &Arc<VideoSession>,
@@ -97,6 +102,9 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("video coding scopes").into());
+        }
+        if self.kind != ListKind::Primary {
+            return Err(CommandError::Invalid("video coding records in primary lists").into());
         }
         self.queries.check_finished()?;
         if self.family() != session.family() {
@@ -204,6 +212,16 @@ fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlag
 }
 
 impl CommandRecorder<'_> {
+    /// Checks no video coding scope is active, as transfers need.
+    pub(super) fn outside_video_coding(&self) -> Result<(), CommandError> {
+        if self.video.is_active() {
+            return Err(CommandError::Invalid(
+                "transfers record outside video coding",
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks a query of `kind` may begin: video queries only in a scope
     /// coding their profile, with no other query active, result status
     /// queries only on families that report it, and other queries only

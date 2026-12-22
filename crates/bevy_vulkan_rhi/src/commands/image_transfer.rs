@@ -25,6 +25,7 @@ impl CommandRecorder<'_> {
         color: vk::ClearColorValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -46,6 +47,7 @@ impl CommandRecorder<'_> {
         value: vk::ClearDepthStencilValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -91,6 +93,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_transfer_pair(src, dst)?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
@@ -117,6 +120,7 @@ impl CommandRecorder<'_> {
         regions: &[vk::ImageBlit2<'_>],
         filter: vk::Filter,
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         require_transfer_pair(src, dst)?;
         let linear = filter == vk::Filter::LINEAR;
         self.require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
@@ -151,6 +155,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageResolve2<'_>],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         if src.samples() == vk::SampleCountFlags::TYPE_1 {
             return Err(CommandError::SampleCount("resolve sources must be multisampled").into());
         }

@@ -101,6 +101,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("indirect copies"));
         }
+        self.outside_video_coding()?;
         Ok(fns)
     }
 

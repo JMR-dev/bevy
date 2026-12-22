@@ -46,6 +46,9 @@ mod round_trip_device_tests;
 pub(crate) mod rules;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records coding scopes in device tests")]
+mod scope_device_tests;
 #[expect(unsafe_code, reason = "makes sessions and binds their memory")]
 mod session;
 
