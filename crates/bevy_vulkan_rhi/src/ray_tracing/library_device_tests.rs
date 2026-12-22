@@ -141,6 +141,19 @@ fn refuses_links_that_break_the_rules() {
         replay_handles: Some(&[0; 96]),
         ..linked
     }));
+    let flagged = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        flags: vk::PipelineCreateFlags2KHR::RAY_TRACING_NO_NULL_MISS_SHADERS,
+        ..linked
+    });
+    assert!(
+        matches!(
+            flagged,
+            Err(VulkanError::RayTracing(RayTracingError::Invalid(
+                "libraries have the ray tracing flags of the pipeline linking them"
+            )))
+        ),
+        "{flagged:?}"
+    );
     let mut pool = CommandPool::new(&scene.timeline, "libraries").unwrap();
     let mut recorder = pool.begin().unwrap();
     assert!(matches!(

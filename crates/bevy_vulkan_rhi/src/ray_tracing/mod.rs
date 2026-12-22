@@ -40,6 +40,7 @@ pub use self::extent::{check_extent, TraceLimits};
 pub(crate) use self::groups::check_promised_hits;
 pub use self::groups::{check_groups, check_recursion, ShaderGroup};
 pub use self::indirect::{indirect2_arguments, INDIRECT2_SIZE};
+pub(crate) use self::library::check_library_flags;
 pub use self::library::{
     check_linking, check_replay_handles, LibraryInterface, LinkedLibrary, Linking,
 };

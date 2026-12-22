@@ -1,6 +1,8 @@
 //! Checks for ray tracing pipeline libraries, linking and replayed group
 //! handles. Pure: no Vulkan calls.
 
+use ash::vk::PipelineCreateFlags2KHR as F;
+
 use super::RayTracingError;
 
 /// The most a library's or linked pipeline's shaders pass between them.
@@ -66,6 +68,40 @@ pub fn check_linking(
             "a ray tracing pipeline has groups",
         )),
     }
+}
+
+/// The flags every library linked into a pipeline with them was made with.
+const LINKED_FLAGS: [F; 9] = [
+    F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
+    F::RAY_TRACING_SKIP_AABBS,
+    F::RAY_TRACING_SKIP_TRIANGLES,
+    F::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS,
+    F::RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS,
+    F::RAY_TRACING_NO_NULL_INTERSECTION_SHADERS,
+    F::RAY_TRACING_NO_NULL_MISS_SHADERS,
+    F::RAY_TRACING_OPACITY_MICROMAP_EXT,
+    F::RAY_TRACING_DISPLACEMENT_MICROMAP_NV,
+];
+
+/// Checks libraries made with `libraries` flags have the ray tracing flags
+/// of the pipeline with `flags` that links them.
+pub(crate) fn check_library_flags(
+    flags: F,
+    libraries: impl IntoIterator<Item = F>,
+) -> Result<(), RayTracingError> {
+    let shared = LINKED_FLAGS
+        .into_iter()
+        .filter(|flag| flags.contains(*flag))
+        .fold(F::empty(), |shared, flag| shared | flag);
+    if libraries
+        .into_iter()
+        .all(|library| library.contains(shared))
+    {
+        return Ok(());
+    }
+    Err(RayTracingError::Invalid(
+        "libraries have the ray tracing flags of the pipeline linking them",
+    ))
 }
 
 /// Checks a library or linking pipeline has an interface, within the
