@@ -2,6 +2,7 @@
 
 use alloc::sync::Arc;
 use core::time::Duration;
+use std::sync::mpsc;
 use std::time::Instant;
 
 use ash::vk;
@@ -228,5 +229,56 @@ fn a_waiting_write_doesnt_hold_up_other_threads() {
     ));
     assert_eq!(waited.unwrap().offset(), 0);
     drop((ring, target, pool, timeline, gate, allocator));
+    test.finish();
+}
+
+/// Takes a while to drop, as freeing a lot of memory does, and says when
+/// it starts.
+struct SlowToDrop(mpsc::SyncSender<()>);
+
+impl Drop for SlowToDrop {
+    fn drop(&mut self) {
+        // The test may have failed and stopped listening.
+        let _ = self.0.send(());
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_write_waits_for_space_another_thread_is_releasing() {
+    let Some(test) = test_device("a_write_waits_for_space_another_thread_is_releasing") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let ring = StagingRing::new(&allocator, &timeline, 256).unwrap();
+    let target = buffer(&allocator, "target", MemoryUsage::DeviceLocal);
+    let held = ring.write(&[1; 200], 4, WAIT).unwrap();
+    let (dropping, started) = mpsc::sync_channel(1);
+    let mut pool = CommandPool::new(&timeline, "released").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // Retained first, so it drops before the slice's space is freed.
+    recorder.retain(Arc::new(SlowToDrop(dropping)));
+    // SAFETY: nothing else touches the target.
+    unsafe { recorder.upload_to_buffer(&held, &target, 0) }.unwrap();
+    drop(held);
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores.
+    let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    assert!(timeline.wait(submission, WAIT).unwrap());
+
+    let (at_once, waited) = std::thread::scope(|scope| {
+        scope.spawn(|| timeline.maintain(usize::MAX));
+        started.recv_timeout(WAIT).unwrap();
+        let at_once = ring.write(&[2; 100], 4, Duration::ZERO);
+        (at_once, ring.write(&[3; 100], 4, WAIT))
+    });
+    assert!(matches!(
+        at_once,
+        Err(VulkanError::Staging(StagingError::Timeout(Duration::ZERO)))
+    ));
+    assert_eq!(waited.unwrap().offset(), 0);
+    drop((ring, target, pool, timeline, allocator));
     test.finish();
 }

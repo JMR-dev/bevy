@@ -123,13 +123,19 @@ impl StagingRing {
         let mut expired = false;
         // The deadline bounds the passes, with one more try after it.
         loop {
+            // Asked before trying: asked afterwards, it would miss space that
+            // another thread's release freed in between.
+            let in_flight = self.timeline.holds_resources();
             if let Some(slice) = self.try_write(data, align)? {
                 return Ok(slice);
+            }
+            if !in_flight {
+                return Err(StagingError::NothingInFlight.into());
             }
             if expired {
                 return Err(StagingError::Timeout(timeout).into());
             }
-            self.wait_for_oldest(deadline, timeout)?;
+            self.timeline.release_oldest(deadline)?;
             expired = Instant::now() >= deadline;
         }
     }
@@ -160,19 +166,6 @@ impl StagingRing {
     /// Bytes not yet reclaimed, alignment and wrap padding included.
     pub fn in_use(&self) -> u64 {
         self.lock_ring().in_use()
-    }
-
-    fn wait_for_oldest(&self, deadline: Instant, timeout: Duration) -> Result<(), VulkanError> {
-        let oldest = self
-            .timeline
-            .oldest_pending()
-            .ok_or(StagingError::NothingInFlight)?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if !self.timeline.wait(oldest, remaining)? {
-            return Err(StagingError::Timeout(timeout).into());
-        }
-        self.timeline.maintain(usize::MAX);
-        Ok(())
     }
 
     fn lock_ring(&self) -> MutexGuard<'_, Ring<Arc<StagingSegment>>> {

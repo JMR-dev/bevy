@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use ash::vk;
 use tracing::{debug, error};
@@ -60,6 +61,8 @@ pub struct QueueTimeline {
     role: QueueRole,
     semaphore: vk::Semaphore,
     state: Mutex<State>,
+    /// Signaled when [`State::releasing`] falls.
+    released: Condvar,
     pub(super) labels: LabelDepth,
     device: Arc<DeviceShared>,
 }
@@ -68,6 +71,9 @@ struct State {
     last_submitted: u64,
     /// In submission order, so in value order.
     pending: VecDeque<Pending>,
+    /// Submissions taken from `pending` whose resources are still being
+    /// dropped, outside the lock.
+    releasing: usize,
 }
 
 struct Pending {
@@ -101,7 +107,9 @@ impl QueueTimeline {
             state: Mutex::new(State {
                 last_submitted: 0,
                 pending: VecDeque::new(),
+                releasing: 0,
             }),
+            released: Condvar::new(),
             device: device.clone(),
         });
         device.register_timeline(&timeline);
@@ -281,9 +289,41 @@ impl QueueTimeline {
             {
                 finished.extend(state.pending.pop_front());
             }
+            state.releasing += finished.len();
         }
+        let count = finished.len();
         // Dropped outside the lock: freeing memory takes the allocator's.
-        finished.len()
+        drop(finished);
+        self.lock_state().releasing -= count;
+        self.released.notify_all();
+        count
+    }
+
+    /// Whether any submission still holds its resources, one that
+    /// [`Self::maintain`] is releasing on another thread included.
+    pub(crate) fn holds_resources(&self) -> bool {
+        let state = self.lock_state();
+        state.releasing > 0 || !state.pending.is_empty()
+    }
+
+    /// Waits until `deadline` for the oldest submission to finish, and
+    /// for its resources to be released here or on another thread.
+    pub(crate) fn release_oldest(&self, deadline: Instant) -> Result<(), VulkanError> {
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        if let Some(oldest) = self.oldest_pending() {
+            if !self.wait(oldest, remaining())? {
+                return Ok(());
+            }
+            self.maintain(usize::MAX);
+        }
+        let state = self.lock_state();
+        // Whether the wait timed out is for the caller's deadline to say.
+        drop(
+            self.released
+                .wait_timeout_while(state, remaining(), |state| state.releasing > 0)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        Ok(())
     }
 
     fn wait_value(&self, value: u64, timeout: Duration) -> Result<bool, VulkanError> {
