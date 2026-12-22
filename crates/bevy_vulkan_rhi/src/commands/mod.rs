@@ -180,8 +180,9 @@ pub enum CommandError {
     /// The list's queue family has none of the capabilities a command needs.
     #[error("this records on a queue family with one of {0:?}")]
     WrongQueue(vk::QueueFlags),
-    /// A secondary list was submitted, or a primary list executed.
-    #[error("primary lists are submitted and secondary lists executed, not the reverse")]
+    /// A secondary list was submitted or began a render pass, or a primary
+    /// list was executed.
+    #[error("only primary lists are submitted and begin render passes, and only secondary lists are executed")]
     WrongLevel,
     /// A secondary list was executed in the wrong rendering context.
     #[error("{0}")]

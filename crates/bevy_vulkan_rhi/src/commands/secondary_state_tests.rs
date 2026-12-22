@@ -18,7 +18,7 @@ use crate::pipeline::triangle_scene::{
 };
 use crate::pipeline::Pipeline;
 use crate::query::{QueryKind, QueryPool};
-use crate::test_fixture::Fixture;
+use crate::test_fixture::{empty_framebuffer, Fixture};
 use crate::test_support::{test_device, test_device_offering};
 
 /// Inside rendering to the triangle scene's target.
@@ -169,6 +169,27 @@ fn a_secondary_list_leaves_the_primarys_rendering_open() {
     ));
     drop(recorder.finish().unwrap());
     drop((pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_begins_no_render_pass() {
+    let Some(test) = test_device("a_secondary_list_begins_no_render_pass") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let framebuffer = empty_framebuffer(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let mut recorder = pool.begin_secondary(&SecondaryUsage::Standalone).unwrap();
+    // SAFETY: there are no attachments to order.
+    let begun = unsafe { recorder.begin_render_pass(&framebuffer, area(), &[]) };
+    assert!(
+        matches!(begun, Err(VulkanError::Command(CommandError::WrongLevel))),
+        "{begun:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, framebuffer, fixture));
     test.finish();
 }
 

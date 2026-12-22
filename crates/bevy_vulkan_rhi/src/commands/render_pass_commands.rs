@@ -9,6 +9,7 @@ use ash::vk;
 
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
+use super::secondary::ListKind;
 use super::CommandError;
 use crate::error::VulkanError;
 use crate::render_pass::{Framebuffer, RenderPassError, SubpassProgress};
@@ -17,8 +18,8 @@ const NO_RENDER_PASS: RenderPassError = RenderPassError::Invalid("no render pass
 
 impl CommandRecorder<'_> {
     /// Begins `framebuffer`'s render pass over `area`, in its first
-    /// subpass. `clears` holds a value for each attachment up to the last
-    /// one cleared.
+    /// subpass, in a primary list. `clears` holds a value for each
+    /// attachment up to the last one cleared.
     ///
     /// # Safety
     ///
@@ -32,6 +33,9 @@ impl CommandRecorder<'_> {
         clears: &[vk::ClearValue],
     ) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
+        if self.kind != ListKind::Primary {
+            return Err(CommandError::WrongLevel.into());
+        }
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("render passes").into());
         }
