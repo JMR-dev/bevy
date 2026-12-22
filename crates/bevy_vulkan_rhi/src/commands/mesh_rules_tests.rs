@@ -67,6 +67,24 @@ fn groups_stay_within_each_count_and_the_total() {
 }
 
 #[test]
+fn groups_past_64_bits_are_over_the_total() {
+    let wide = vk::PhysicalDeviceMeshShaderPropertiesEXT {
+        max_mesh_work_group_count: [u32::MAX; 3],
+        ..properties()
+    };
+    // 2 to the 64th groups, which would wrap to none.
+    assert!(over(
+        check_mesh_groups(
+            [1 << 22, 1 << 21, 1 << 21],
+            &MeshGroupLimits::new(&wide, false)
+        ),
+        "maxMeshWorkGroupTotalCount",
+        u32::MAX,
+        32
+    ));
+}
+
+#[test]
 fn mesh_draws_need_a_mesh_shader_and_report_a_task_shader() {
     let fragment = Stage::FRAGMENT;
     assert!(matches!(

@@ -33,6 +33,19 @@ fn the_rays_stay_within_the_dispatch_limit() {
 }
 
 #[test]
+fn rays_past_64_bits_are_over_the_limit() {
+    // 2 to the 64th rays, which would wrap to none.
+    assert_eq!(
+        check_extent([1 << 25, 1 << 25, 1 << 14], &LIMITS),
+        Err(RayTracingError::Limit {
+            what: "the rays in one trace",
+            value: u64::MAX,
+            max: 1 << 30,
+        })
+    );
+}
+
+#[test]
 fn an_empty_trace_is_allowed() {
     assert_eq!(check_extent([0, 1080, 1], &LIMITS), Ok(()));
 }
