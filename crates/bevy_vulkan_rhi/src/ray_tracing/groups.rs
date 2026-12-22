@@ -75,6 +75,23 @@ impl ShaderGroup {
             .intersection_shader(intersection.unwrap_or(unused))
     }
 
+    /// A hit group's closest hit and any hit stages; `None` for a general
+    /// group.
+    fn hits(self) -> Option<(Option<u32>, Option<u32>)> {
+        match self {
+            Self::General(_) => None,
+            Self::Triangles {
+                closest_hit,
+                any_hit,
+            }
+            | Self::Procedural {
+                closest_hit,
+                any_hit,
+                ..
+            } => Some((closest_hit, any_hit)),
+        }
+    }
+
     /// Each stage the group names, with the stages it may be.
     fn members(self) -> [(Option<u32>, S, &'static str); 3] {
         match self {
@@ -147,6 +164,29 @@ pub fn check_groups(
             if !allowed.contains(*stage) {
                 return Err(RayTracingError::Invalid(what));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Checks every hit group has the shaders `flags` promise the driver.
+pub(crate) fn check_promised_hits(
+    groups: &[ShaderGroup],
+    flags: vk::PipelineCreateFlags2KHR,
+) -> Result<(), RayTracingError> {
+    use vk::PipelineCreateFlags2KHR as F;
+    let any_promised = flags.contains(F::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS);
+    let closest_promised = flags.contains(F::RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS);
+    for (closest_hit, any_hit) in groups.iter().filter_map(|group| group.hits()) {
+        if any_promised && any_hit.is_none() {
+            return Err(RayTracingError::Invalid(
+                "a flag promises every hit group an any hit shader",
+            ));
+        }
+        if closest_promised && closest_hit.is_none() {
+            return Err(RayTracingError::Invalid(
+                "a flag promises every hit group a closest hit shader",
+            ));
         }
     }
     Ok(())
