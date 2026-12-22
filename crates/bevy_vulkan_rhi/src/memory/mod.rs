@@ -217,7 +217,7 @@ impl MemoryAllocator {
     ) -> Result<MemoryBlock, VulkanError> {
         retry::retry_after_release(
             || self.allocate_once(request),
-            || self.device.maintain(usize::MAX),
+            || self.device.release_finished(),
         )
     }
 
@@ -239,7 +239,7 @@ impl MemoryAllocator {
                 let raw = raw::allocate(self, request, &options)?;
                 Ok(MemoryBlock::raw(self.clone(), raw, request))
             },
-            || self.device.maintain(usize::MAX),
+            || self.device.release_finished(),
         )
     }
 

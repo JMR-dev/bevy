@@ -321,14 +321,19 @@ impl QueueTimeline {
             }
             self.maintain(usize::MAX);
         }
+        self.wait_for_releases(remaining());
+        Ok(())
+    }
+
+    /// Waits up to `timeout` for every [`Self::maintain`] under way to
+    /// finish dropping what it took. Whether that timed out isn't reported.
+    pub(crate) fn wait_for_releases(&self, timeout: Duration) {
         let state = self.lock_state();
-        // Whether the wait timed out is for the caller's deadline to say.
         drop(
             self.released
-                .wait_timeout_while(state, remaining(), |state| state.releasing > 0)
+                .wait_timeout_while(state, timeout, |state| state.releasing > 0)
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        Ok(())
     }
 
     fn wait_value(&self, value: u64, timeout: Duration) -> Result<bool, VulkanError> {

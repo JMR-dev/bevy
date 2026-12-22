@@ -20,17 +20,15 @@ pub(super) fn is_out_of_memory(error: &VulkanError) -> bool {
     }
 }
 
-/// Runs `attempt`; when it runs out of memory, runs `release` and, if that
-/// freed anything, tries once more.
+/// Runs `attempt`; when it runs out of memory, runs `release` and tries once
+/// more, whatever that released: another thread may have freed memory since.
 pub(super) fn retry_after_release<T>(
     mut attempt: impl FnMut() -> Result<T, VulkanError>,
-    release: impl FnOnce() -> usize,
+    release: impl FnOnce(),
 ) -> Result<T, VulkanError> {
     match attempt() {
         Err(error) if is_out_of_memory(&error) => {
-            if release() == 0 {
-                return Err(error);
-            }
+            release();
             attempt()
         }
         other => other,
@@ -66,8 +64,9 @@ mod tests {
     }
 
     #[test]
-    fn retries_once_after_a_release_that_freed_something() {
+    fn retries_once_after_a_release() {
         let attempts = Cell::new(0);
+        let released = Cell::new(0);
         let result = retry_after_release(
             || {
                 attempts.set(attempts.get() + 1);
@@ -77,34 +76,24 @@ mod tests {
                     Ok(7)
                 }
             },
-            || 3,
+            || released.set(attempts.get()),
         );
         assert_eq!(result.unwrap(), 7);
         assert_eq!(attempts.get(), 2);
+        assert_eq!(released.get(), 1, "released between the attempts");
     }
 
     #[test]
-    fn gives_up_when_nothing_was_released_or_the_retry_fails() {
+    fn gives_up_when_the_retry_fails() {
         let attempts = Cell::new(0);
         let result: Result<(), _> = retry_after_release(
             || {
                 attempts.set(attempts.get() + 1);
                 Err(out_of_memory())
             },
-            || 0,
+            || (),
         );
-        assert!(result.is_err());
-        assert_eq!(attempts.get(), 1);
-
-        attempts.set(0);
-        let result: Result<(), _> = retry_after_release(
-            || {
-                attempts.set(attempts.get() + 1);
-                Err(out_of_memory())
-            },
-            || 1,
-        );
-        assert!(result.is_err());
+        assert!(is_out_of_memory(&result.unwrap_err()));
         assert_eq!(attempts.get(), 2);
     }
 
@@ -113,10 +102,7 @@ mod tests {
         let released = Cell::new(false);
         let result: Result<(), _> = retry_after_release(
             || Err(VulkanError::Memory(MemoryError::NotHostVisible)),
-            || {
-                released.set(true);
-                1
-            },
+            || released.set(true),
         );
         assert!(result.is_err());
         assert!(!released.get());

@@ -3,6 +3,8 @@
 mod extension_fns;
 mod extension_versions;
 mod maintain;
+#[cfg(test)]
+mod maintain_tests;
 mod multisample;
 mod open;
 mod properties;
