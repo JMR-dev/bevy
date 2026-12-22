@@ -39,7 +39,7 @@ pub(crate) enum RawExternal<'a> {
     None,
     /// Memory that can be exported as these handle types.
     Export(vk::ExternalMemoryHandleTypeFlags),
-    /// Memory imported from `fd`, which the allocation owns on success.
+    /// Memory imported from `fd`, which Vulkan owns once `taken` is set.
     /// `type_bits` limits the memory types; `size` overrides the
     /// requirement, as an opaque fd needs its exporter's size.
     ImportFd {
@@ -47,7 +47,8 @@ pub(crate) enum RawExternal<'a> {
         fd: i32,
         type_bits: u32,
         size: Option<u64>,
-        /// Set once `fd` is no longer the caller's to close.
+        /// Set once `fd` is no longer the caller's to close, even if the
+        /// allocation fails later, as when mapping it does.
         taken: &'a Cell<bool>,
     },
     /// Memory imported from the `size` bytes of a host allocation at
@@ -186,7 +187,8 @@ fn allocate_chained(
     // structures' features, extensions and handles were checked by the caller.
     let memory = unsafe { allocator.device.device.allocate_memory(&info, None) };
     if let RawExternal::ImportFd { taken, .. } = options.external {
-        taken.set(allocator.device.workarounds().failed_import_closes_fd);
+        let failure_closes_it = allocator.device.workarounds().failed_import_closes_fd;
+        taken.set(memory.is_ok() || failure_closes_it);
     }
     memory.during("vkAllocateMemory")
 }

@@ -100,9 +100,7 @@ impl Buffer {
             };
             Self::create(allocator, desc, handle, &[], |request| {
                 check_import_size(available, request.requirements.size)?;
-                let block = allocator.allocate_external(request, external)?;
-                taken.set(true);
-                Ok(block)
+                allocator.allocate_external(request, external)
             })
         })
     }

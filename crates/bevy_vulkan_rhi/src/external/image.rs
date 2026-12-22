@@ -80,9 +80,7 @@ impl Image {
                     size: None,
                     taken,
                 };
-                let block = allocator.allocate_external(request, external)?;
-                taken.set(true);
-                Ok(block)
+                allocator.allocate_external(request, external)
             })
         })
     }
