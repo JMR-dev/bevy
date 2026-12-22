@@ -165,7 +165,7 @@ impl Swapchain {
     }
 
     /// Tells the display how the images' HDR content was mastered. Needs
-    /// `VK_EXT_hdr_metadata`.
+    /// `VK_EXT_hdr_metadata`. Structs chained to `metadata` are ignored.
     pub fn set_hdr_metadata(
         &mut self,
         metadata: &vk::HdrMetadataEXT<'_>,
@@ -176,8 +176,16 @@ impl Swapchain {
             .hdr_metadata
             .as_ref()
             .ok_or(SwapchainError::NeedsExtension("VK_EXT_hdr_metadata"))?;
-        // SAFETY: the swapchain is live and the extension enabled.
-        unsafe { hdr.set_hdr_metadata(&[self.handle], core::slice::from_ref(metadata)) };
+        // Safe code can set these two to anything, and the driver follows the
+        // pointer.
+        let metadata = vk::HdrMetadataEXT {
+            s_type: vk::StructureType::HDR_METADATA_EXT,
+            p_next: core::ptr::null(),
+            ..*metadata
+        };
+        // SAFETY: the swapchain is live and the extension enabled, and the
+        // metadata points at nothing.
+        unsafe { hdr.set_hdr_metadata(&[self.handle], &[metadata]) };
         Ok(())
     }
 

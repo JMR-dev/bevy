@@ -272,9 +272,14 @@ fn switches_modes_and_releases_images_with_maintenance1() {
     let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
-    swapchain
-        .set_hdr_metadata(&vk::HdrMetadataEXT::default())
-        .unwrap();
+    // A struct Vulkan doesn't allow here; validation reports it if it is
+    // passed on.
+    let extra = vk::PresentIdKHR::default();
+    let metadata = vk::HdrMetadataEXT {
+        p_next: (&raw const extra).cast(),
+        ..vk::HdrMetadataEXT::default()
+    };
+    swapchain.set_hdr_metadata(&metadata).unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     // Each switchable mode in turn, twice round, so fences are reused.
     for &mode in support
