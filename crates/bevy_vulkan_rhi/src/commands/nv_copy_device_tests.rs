@@ -294,6 +294,58 @@ fn refuses_copies_the_rules_forbid() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn refuses_indirect_copies_inside_rendering() {
+    let Some(test) = copy_device("refuses_indirect_copies_inside_rendering") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = copy_target(&fixture);
+    let usage = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let commands = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
+    let target = [vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        layer_count: 1,
+        ..Default::default()
+    }];
+    let side = vk::Extent2D {
+        width: SIDE,
+        height: SIDE,
+    };
+    let info = vk::RenderingInfo::default()
+        .render_area(side.into())
+        .layer_count(1);
+    let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+    fixture.run(|recorder| {
+        // SAFETY: the rendering has no attachments, and both copies are
+        // refused before recording.
+        unsafe {
+            recorder.begin_rendering(&info);
+            let to_memory = recorder.copy_memory_indirect(&commands, 0, 1, COPY);
+            let to_image = recorder.copy_memory_to_image_indirect(
+                &commands,
+                0,
+                COPY_TO_IMAGE,
+                &image,
+                layout,
+                &target,
+            );
+            for refused in [to_memory, to_image] {
+                assert!(matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::InsideRendering(
+                        "indirect copies"
+                    )))
+                ));
+            }
+            recorder.end_rendering();
+        }
+    });
+    drop((image, commands, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn indirect_copies_need_the_extension() {
     let Some(test) = test_device("indirect_copies_need_the_extension") else {
         return;

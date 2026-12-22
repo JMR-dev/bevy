@@ -91,11 +91,16 @@ impl CommandRecorder<'_> {
     fn indirect_copy_fns(&self) -> Result<ash::nv::copy_memory_indirect::Device, CommandError> {
         self.require_feature("indirectCopy")
             .map_err(|_| CommandError::NeedsExtension("VK_NV_copy_memory_indirect"))?;
-        self.device_shared()
+        let fns = self
+            .device_shared()
             .extension_fns
             .copy_memory_indirect
             .clone()
-            .ok_or(CommandError::NeedsExtension("VK_NV_copy_memory_indirect"))
+            .ok_or(CommandError::NeedsExtension("VK_NV_copy_memory_indirect"))?;
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("indirect copies"));
+        }
+        Ok(fns)
     }
 
     /// Checks `count` commands of `size` bytes fit `commands` from
