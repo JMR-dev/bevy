@@ -9,6 +9,7 @@ use ash::vk;
 pub use self::backing::check_pipeline_backings;
 use self::backing::{check_buffer_backed, check_embedded};
 use super::DescriptorError;
+use crate::device::DeviceShared;
 use crate::sampler::Sampler;
 
 mod backing;
@@ -32,7 +33,7 @@ pub struct BindingDesc {
     /// Descriptor indexing flags.
     pub flags: vk::DescriptorBindingFlags,
     immutable_samplers: Vec<vk::Sampler>,
-    _retained_samplers: Vec<Arc<Sampler>>,
+    retained_samplers: Vec<Arc<Sampler>>,
 }
 
 impl BindingDesc {
@@ -50,7 +51,7 @@ impl BindingDesc {
             stages,
             flags: vk::DescriptorBindingFlags::empty(),
             immutable_samplers: Vec::new(),
-            _retained_samplers: Vec::new(),
+            retained_samplers: Vec::new(),
         }
     }
 
@@ -66,13 +67,21 @@ impl BindingDesc {
     pub fn with_immutable_samplers(self, samplers: &[Arc<Sampler>]) -> Self {
         Self {
             immutable_samplers: samplers.iter().map(|sampler| sampler.raw()).collect(),
-            _retained_samplers: samplers.to_vec(),
+            retained_samplers: samplers.to_vec(),
             ..self
         }
     }
 
     pub(crate) fn immutable_samplers(&self) -> &[vk::Sampler] {
         &self.immutable_samplers
+    }
+
+    /// Refuses immutable samplers from a device other than `device`.
+    pub(crate) fn require_samplers_on(&self, device: &DeviceShared) -> Result<(), DescriptorError> {
+        self.retained_samplers.iter().try_for_each(|sampler| {
+            let refusal = DescriptorError::Invalid("the immutable sampler is from another device");
+            device.require_same(sampler.device(), refusal)
+        })
     }
 
     fn has(&self, flag: vk::DescriptorBindingFlags) -> bool {

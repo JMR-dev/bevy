@@ -92,7 +92,10 @@ fn build_and_size(scene: &Scene, build: &BuildDesc<'_>) -> u64 {
                 .unwrap();
         }
     });
-    queries.results(0, 1).unwrap()[0].as_ref().unwrap()[0]
+    // SAFETY: the finished submission reset the query first.
+    unsafe { queries.results(0, 1) }.unwrap()[0]
+        .as_ref()
+        .unwrap()[0]
 }
 
 /// Updates `build`'s source in place, then into `other`, and traces a top

@@ -49,6 +49,12 @@ impl ImageView {
     ) -> Result<u32, VulkanError> {
         let fns = self.nvx_fns()?;
         check_handle_request(descriptor_type, self.usage(), sampler.is_some())?;
+        if let Some(sampler) = sampler {
+            let refusal = ImageError::Invalid("the sampler is from another device");
+            self.image()
+                .device()
+                .require_same(sampler.device(), refusal)?;
+        }
         let info = vk::ImageViewHandleInfoNVX::default()
             .image_view(self.raw())
             .descriptor_type(descriptor_type)

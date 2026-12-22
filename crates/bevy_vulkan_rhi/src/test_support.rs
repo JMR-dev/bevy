@@ -229,6 +229,12 @@ impl TestDevice {
         self.instance.validation_enabled()
     }
 
+    /// Another device on this test's instance. Drop it, and everything
+    /// made on it, before [`Self::finish`].
+    pub(crate) fn another_device(&self) -> Arc<DeviceShared> {
+        DeviceShared::new(&self.instance, &DeviceRequest::default(), None).unwrap()
+    }
+
     /// Asserts the validation layer reported `message_id` since the last check,
     /// and counts the errors reported so far as expected.
     pub(crate) fn expect_validation_error(&mut self, message_id: &str) {

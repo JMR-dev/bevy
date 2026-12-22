@@ -180,7 +180,7 @@ fn run_scale(device: &Arc<DeviceShared>, pipeline: &Arc<Pipeline>, multiplier: u
     let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "scale").unwrap();
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(pipeline);
+    recorder.bind_pipeline(pipeline).unwrap();
     recorder
         .bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, &[&set], &[])
         .unwrap();
@@ -305,5 +305,16 @@ fn builds_render_pipelines_from_bevy_descriptors() {
         .builder
         .render(&mut setup.shaders, 3, &no_fragment)
         .unwrap();
+    setup.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn builds_a_point_list_from_a_shader_without_a_point_size() {
+    let mut setup = Setup::new();
+    let shader = setup.shader(MESH_WGSL, 3);
+    let mut desc = mesh_descriptor(&shader, wgt::TextureFormat::Depth32Float);
+    desc.primitive.topology = wgt::PrimitiveTopology::PointList;
+    setup.builder.render(&mut setup.shaders, 0, &desc).unwrap();
     setup.finish();
 }

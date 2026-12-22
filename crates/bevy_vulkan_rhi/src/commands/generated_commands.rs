@@ -101,7 +101,7 @@ impl CommandRecorder<'_> {
             )
             .into());
         }
-        self.bind_pipeline(pipeline);
+        self.bind_pipeline(pipeline)?;
         // SAFETY: the extension is on, and the pipeline, retained by the
         // bind above, has the group.
         unsafe {

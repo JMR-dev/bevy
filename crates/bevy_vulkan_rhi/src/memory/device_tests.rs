@@ -124,3 +124,34 @@ fn requirements_are_known_before_the_resource_exists() {
     drop((buffer, image, allocator));
     test.finish();
 }
+
+/// Both sizes end between two multiples of any real atom size, in a
+/// `VkDeviceMemory` that ends with the buffer.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn flushes_all_of_a_buffer_with_memory_of_its_own() {
+    let Some(test) = test_device("flushes_all_of_a_buffer_with_memory_of_its_own") else {
+        return;
+    };
+    let larger_than_a_block = AllocatorConfig {
+        dedicated_threshold: 64 << 20,
+        ..CONFIG
+    };
+    for (config, size) in [
+        (CONFIG, (1 << 20) + 4),
+        (larger_than_a_block, (4 << 20) + 4),
+    ] {
+        let allocator = MemoryAllocator::new(&test.device, config).unwrap();
+        let desc = BufferDesc {
+            memory: MemoryUsage::Upload,
+            ..buffer_desc(size, None)
+        };
+        let buffer = Buffer::new(&allocator, &desc).unwrap();
+        let mapping = buffer.map().unwrap();
+        let needed = Buffer::requirements(&allocator, &desc).memory.size;
+        assert_eq!(mapping.len(), needed);
+        mapping.flush(0, mapping.len()).unwrap();
+        mapping.invalidate(0, mapping.len()).unwrap();
+    }
+    test.finish();
+}

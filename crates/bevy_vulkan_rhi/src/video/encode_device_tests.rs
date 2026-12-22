@@ -26,7 +26,8 @@ fn encodes_a_frame_as_an_h264_idr_picture() {
     let feedback = feedback_pool(&test);
     frame.encode_with_feedback(&fixture, &feedback);
 
-    let results = feedback.results(0, 1).unwrap();
+    // SAFETY: the finished submission reset the query first.
+    let results = unsafe { feedback.results(0, 1) }.unwrap();
     let [offset, written, status] = results[0].as_deref().unwrap() else {
         panic!("three values: {results:?}");
     };

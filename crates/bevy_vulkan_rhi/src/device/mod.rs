@@ -3,10 +3,14 @@
 mod extension_fns;
 mod extension_versions;
 mod maintain;
+#[cfg(test)]
+mod maintain_tests;
 mod multisample;
 mod open;
 mod properties;
 mod queue;
+#[cfg(test)]
+mod same_device_tests;
 mod workarounds;
 
 use alloc::sync::Arc;
@@ -61,6 +65,16 @@ impl DeviceShared {
         &self.device
     }
 
+    /// Fails with `refusal` unless `object_device`, the device an object was
+    /// made on, is this one: Vulkan forbids mixing devices' objects.
+    pub(crate) fn require_same<E>(&self, object_device: &Self, refusal: E) -> Result<(), E> {
+        if core::ptr::eq(self, object_device) {
+            Ok(())
+        } else {
+            Err(refusal)
+        }
+    }
+
     /// Whether a call has reported `VK_ERROR_DEVICE_LOST`.
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
@@ -68,16 +82,32 @@ impl DeviceShared {
 
     /// Passes `error` through, marking the device lost if it says so. The
     /// first loss logs the device's fault report, when it has one.
-    pub(crate) fn note_error(&self, error: VulkanError) -> VulkanError {
+    ///
+    /// This crate's own calls already do this. Pass the errors of calls
+    /// made through [`Self::raw`] here, so that [`Self::is_lost`] sees them.
+    pub fn note_error(&self, error: VulkanError) -> VulkanError {
         let first_loss =
             crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel);
         if first_loss {
             match crate::diagnostics::fault_report(self) {
-                Ok(report) => error!("{}: device lost: {report:?}", self.name),
-                Err(reason) => error!("{}: device lost; no fault report: {reason}", self.name),
+                Ok(report) => error!("{}: device lost: {error}: {report:?}", self.name),
+                Err(reason) => error!(
+                    "{}: device lost: {error}; no fault report: {reason}",
+                    self.name
+                ),
             }
         }
         error
+    }
+
+    /// Like [`VkResultExt::during`], also passing the error through
+    /// [`Self::note_error`].
+    pub(crate) fn noted<T>(
+        &self,
+        result: Result<T, vk::Result>,
+        call: &'static str,
+    ) -> Result<T, VulkanError> {
+        result.during(call).map_err(|error| self.note_error(error))
     }
 
     /// What the physical device offers: API version, extensions and features.
@@ -177,9 +207,11 @@ impl DeviceShared {
     /// Waits until the GPU is idle, holding every queue's lock as
     /// `vkDeviceWaitIdle` requires.
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
-        let _locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
+        let locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
         // SAFETY: every queue of the device is locked, as the call requires.
-        unsafe { self.device.device_wait_idle() }.during("vkDeviceWaitIdle")
+        let idle = unsafe { self.device.device_wait_idle() };
+        drop(locks);
+        self.noted(idle, "vkDeviceWaitIdle")
     }
 
     /// The swapchain functions, or an error on a headless device.
@@ -260,7 +292,9 @@ mod tests {
 
     use crate::device_request::DeviceRequest;
     use crate::queue_selection::QueueRole;
-    use crate::test_support::{skip, test_device, test_device_with};
+    use crate::test_support::{
+        probe_support, skip, test_device, test_device_offering, test_device_with,
+    };
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
@@ -292,6 +326,43 @@ mod tests {
         }
         assert!(test.device.queue(QueueRole::VideoDecode).is_none());
         assert!(test.device.wait_idle().is_ok());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_extensions_that_became_features() {
+        let test_name = "opens_with_extensions_that_became_features";
+        let Some(support) = probe_support(test_name) else {
+            return;
+        };
+        let mut request = DeviceRequest::default();
+        request.extensions.extend([
+            ash::khr::draw_indirect_count::NAME,
+            ash::khr::sampler_mirror_clamp_to_edge::NAME,
+            ash::ext::descriptor_indexing::NAME,
+            ash::ext::sampler_filter_minmax::NAME,
+            ash::ext::shader_viewport_index_layer::NAME,
+        ]);
+        let offered = support.extension_names();
+        request.extensions.retain(|name| offered.contains(name));
+        let Some(test) = test_device_with(test_name, &request) else {
+            return;
+        };
+        assert_eq!(test.device.enabled_extensions(), request.extensions);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_an_extension_whose_instance_dependency_is_core() {
+        let mut request = DeviceRequest::default();
+        request.extensions.push(ash::khr::external_fence::NAME);
+        let test_name = "opens_with_an_extension_whose_instance_dependency_is_core";
+        let Some(test) = test_device_offering(test_name, &request) else {
+            return;
+        };
+        assert_eq!(test.device.enabled_extensions(), request.extensions);
         test.finish();
     }
 

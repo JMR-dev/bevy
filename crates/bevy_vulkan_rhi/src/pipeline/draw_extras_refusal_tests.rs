@@ -49,7 +49,7 @@ fn refuses_misplaced_arguments_and_scopes() {
             .begin_conditional_rendering(&predicate, 0, false)
             .unwrap();
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         assert!(matches!(
@@ -121,7 +121,7 @@ fn refuses_draw_extras_the_device_lacks() {
     // fresh.
     unsafe {
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         let cases = [

@@ -363,7 +363,7 @@ impl TriangleScene {
         // pipeline reads before it draws.
         unsafe {
             self.begin(&mut recorder);
-            recorder.bind_pipeline(pipeline);
+            recorder.bind_pipeline(pipeline).unwrap();
             recorder.set_viewports(0, &[viewport()]).unwrap();
             recorder.set_scissors(0, &[area()]).unwrap();
             recorder

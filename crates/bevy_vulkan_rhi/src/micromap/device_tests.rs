@@ -221,7 +221,8 @@ fn compacts_copies_and_sizes_micromaps() {
     let compacted_pool = pool("compacted", QueryKind::MicromapCompactedSize);
     let serial_pool = pool("serialized", QueryKind::MicromapSerializationSize);
     size_micromap(&scene, &inputs, &micromap, [&compacted_pool, &serial_pool]);
-    let result = |pool: &QueryPool| pool.results(0, 1).unwrap()[0].as_ref().unwrap()[0];
+    // SAFETY: the finished submission reset the query first.
+    let result = |pool: &QueryPool| unsafe { pool.results(0, 1) }.unwrap()[0].as_ref().unwrap()[0];
     let compacted_size = result(&compacted_pool);
     assert!(compacted_size > 0 && compacted_size <= micromap.size());
     assert!(result(&serial_pool) > 0);
@@ -396,7 +397,10 @@ fn serializes_and_deserializes_a_micromap() {
     let serial_pool = pool("serialized", QueryKind::MicromapSerializationSize);
     let compacted_pool = pool("compacted", QueryKind::MicromapCompactedSize);
     size_micromap(&scene, &inputs, &micromap, [&serial_pool, &compacted_pool]);
-    let serialized_size = serial_pool.results(0, 1).unwrap()[0].as_ref().unwrap()[0];
+    // SAFETY: the finished submission reset the query first.
+    let serialized_size = unsafe { serial_pool.results(0, 1) }.unwrap()[0]
+        .as_ref()
+        .unwrap()[0];
     let (memory, start) = serial_memory(&scene, serialized_size);
     let slice = BufferSlice {
         buffer: &memory,

@@ -76,10 +76,7 @@ impl Swapchain {
         match result {
             Ok(()) => Ok(true),
             Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(result) => Err(VulkanError::Call {
-                call: "vkWaitForPresentKHR",
-                result,
-            }),
+            Err(result) => self.device.noted(Err(result), "vkWaitForPresentKHR"),
         }
     }
 

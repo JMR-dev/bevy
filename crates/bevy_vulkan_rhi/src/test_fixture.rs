@@ -9,6 +9,7 @@ use ash::vk;
 
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
+use crate::device::DeviceShared;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::submit_and_wait;
 use crate::queue_selection::QueueRole;
@@ -21,9 +22,13 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub fn new(test: &TestDevice) -> Self {
+        Self::on(&test.device)
+    }
+
+    pub fn on(device: &Arc<DeviceShared>) -> Self {
         Self {
-            allocator: MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap(),
-            timeline: QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap(),
+            allocator: MemoryAllocator::new(device, AllocatorConfig::default()).unwrap(),
+            timeline: QueueTimeline::new(device, QueueRole::Graphics).unwrap(),
         }
     }
 

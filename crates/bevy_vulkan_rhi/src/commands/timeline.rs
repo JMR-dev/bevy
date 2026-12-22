@@ -306,24 +306,34 @@ impl QueueTimeline {
         state.releasing > 0 || !state.pending.is_empty()
     }
 
-    /// Waits until `deadline` for the oldest submission to finish, and
-    /// for its resources to be released here or on another thread.
-    pub(crate) fn release_oldest(&self, deadline: Instant) -> Result<(), VulkanError> {
-        let remaining = || deadline.saturating_duration_since(Instant::now());
+    /// Waits until `deadline`, or without limit if there is none, for the
+    /// oldest submission to finish, and for its resources to be released
+    /// here or on another thread.
+    pub(crate) fn release_oldest(&self, deadline: Option<Instant>) -> Result<(), VulkanError> {
+        let remaining = || {
+            deadline.map_or(Duration::MAX, |deadline| {
+                deadline.saturating_duration_since(Instant::now())
+            })
+        };
         if let Some(oldest) = self.oldest_pending() {
             if !self.wait(oldest, remaining())? {
                 return Ok(());
             }
             self.maintain(usize::MAX);
         }
+        self.wait_for_releases(remaining());
+        Ok(())
+    }
+
+    /// Waits up to `timeout` for every [`Self::maintain`] under way to
+    /// finish dropping what it took. Whether that timed out isn't reported.
+    pub(crate) fn wait_for_releases(&self, timeout: Duration) {
         let state = self.lock_state();
-        // Whether the wait timed out is for the caller's deadline to say.
         drop(
             self.released
-                .wait_timeout_while(state, remaining(), |state| state.releasing > 0)
+                .wait_timeout_while(state, timeout, |state| state.releasing > 0)
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        Ok(())
     }
 
     fn wait_value(&self, value: u64, timeout: Duration) -> Result<bool, VulkanError> {

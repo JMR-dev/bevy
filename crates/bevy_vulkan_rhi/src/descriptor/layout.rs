@@ -60,8 +60,14 @@ impl SetLayout {
         self.buffer_layout.as_ref()
     }
 
-    pub(super) fn device(&self) -> &Arc<DeviceShared> {
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
+    }
+
+    /// Refuses the layout for use on another device.
+    pub(super) fn require_on(&self, device: &DeviceShared) -> Result<(), DescriptorError> {
+        let refusal = DescriptorError::Invalid("the set layout is from another device");
+        device.require_same(&self.device, refusal)
     }
 
     /// The largest count a set can give its variable-count binding, or 0
@@ -203,6 +209,9 @@ impl SetLayoutCache {
 
     /// The layout for `desc`, made if the cache doesn't hold one.
     pub fn get(&self, desc: &SetLayoutDesc) -> Result<Arc<SetLayout>, VulkanError> {
+        for binding in &desc.bindings {
+            binding.require_samplers_on(&self.device)?;
+        }
         let key = desc.key();
         let mut entries = self.entries();
         if let Some(layout) = entries.get(&key) {

@@ -31,6 +31,7 @@ impl ShaderBindingTable {
         pipeline: &Arc<Pipeline>,
         (groups, data): (&SbtGroups<'_>, u32),
     ) -> Result<Arc<Self>, VulkanError> {
+        pipeline.require_on(allocator.device())?;
         let limits = ray_tracing_limits(allocator.device())?.sbt;
         let layout = SbtLayout::new(&limits, groups, data)?;
         let handles = pipeline.group_handles(0, pipeline.group_count())?;

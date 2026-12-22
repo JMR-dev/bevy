@@ -146,7 +146,8 @@ impl<'pool> CommandRecorder<'pool> {
         self.retained.push(resource);
     }
 
-    /// Ends recording.
+    /// Ends recording. Refused while labels, queries, rendering or another
+    /// scope this list began are still open.
     pub fn finish(mut self) -> Result<CommandList, VulkanError> {
         let open = self.labels.count();
         if open > 0 {
@@ -158,6 +159,9 @@ impl<'pool> CommandRecorder<'pool> {
         self.video.check_finished()?;
         if self.subpass.is_some() {
             return Err(RenderPassError::Invalid("the render pass hasn't ended").into());
+        }
+        if self.rendering.is_some() && !self.inherits_rendering() {
+            return Err(CommandError::StillActive("rendering").into());
         }
         // SAFETY: the buffer is recording, on this thread.
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
@@ -202,6 +206,7 @@ impl<'pool> CommandRecorder<'pool> {
         before: &[Access],
         after: &[Access],
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(buffer)?;
         let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
             return Ok(());
         };
@@ -349,7 +354,8 @@ impl<'pool> CommandRecorder<'pool> {
     /// Begins dynamic rendering.
     ///
     /// # Safety
-    /// The attachments must belong to this device, be in the layouts named,
+    /// Rendering must not already be in progress, whether this list began
+    /// it or inherited it. The attachments must belong to this device, be in the layouts named,
     /// and outlive the list's submission; barriers must order their accesses.
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
@@ -358,15 +364,24 @@ impl<'pool> CommandRecorder<'pool> {
         self.rendering_count = self.rendering_count.wrapping_add(1);
     }
 
-    /// Ends dynamic rendering.
+    /// Ends dynamic rendering. Does nothing in a list that inherited its
+    /// rendering, which only the primary list ends.
     ///
     /// # Safety
-    /// Rendering must have begun in this list, and transform feedback
-    /// begun inside it must have ended.
+    /// Unless inherited, rendering must have begun in this list with
+    /// [`Self::begin_rendering`], and queries and transform feedback begun
+    /// inside it must have ended.
     pub unsafe fn end_rendering(&mut self) {
+        if self.inherits_rendering() {
+            return;
+        }
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };
         self.rendering = None;
+    }
+
+    fn inherits_rendering(&self) -> bool {
+        self.kind.inherited_rendering().is_some()
     }
 
     pub(super) fn pool_timestamps(&self) -> Option<crate::query::TimestampClock> {
@@ -379,6 +394,12 @@ impl<'pool> CommandRecorder<'pool> {
 
     pub(super) fn timeline(&self) -> TimelineId {
         self.pool.timeline
+    }
+
+    /// Refuses a buffer from a device other than the list's.
+    pub(super) fn require_own_buffer(&self, buffer: &Buffer) -> Result<(), CommandError> {
+        let refusal = CommandError::Invalid("the buffer is from another device");
+        self.device_shared().require_same(buffer.device(), refusal)
     }
 
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {

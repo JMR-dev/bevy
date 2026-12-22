@@ -96,6 +96,11 @@ impl YcbcrConversion {
         self.raw
     }
 
+    /// The device it was made on.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// The multi-planar format it converts.
     pub fn format(&self) -> vk::Format {
         self.format

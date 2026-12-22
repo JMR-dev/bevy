@@ -3,8 +3,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_exportable, check_host_import, check_one, check_payload_import, check_support, Direction,
-    ExternalError, ExternalSupport, Payload,
+    check_exportable, check_host_import, check_import_size, check_one, check_payload_import,
+    check_support, Direction, ExternalError, ExternalSupport, Payload,
 };
 
 const OPAQUE: u32 = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD.as_raw();
@@ -151,4 +151,15 @@ fn host_imports_must_be_aligned() {
             "{address:#x} + {size}"
         );
     }
+}
+
+#[test]
+fn imported_memory_must_hold_the_resource() {
+    assert!(check_import_size(4096, 4096).is_ok());
+    assert!(check_import_size(8192, 4096).is_ok());
+    let refused = check_import_size(4095, 4096).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "unsupported: imported memory smaller than the resource needs"
+    );
 }

@@ -21,6 +21,9 @@ impl CommandRecorder<'_> {
         heaps: &[&Arc<DescriptorHeap>],
     ) -> Result<(), VulkanError> {
         let functions = self.descriptor_buffer_fns()?;
+        for heap in heaps {
+            self.require_own_buffer(heap.buffer())?;
+        }
         let first = heaps
             .first()
             .ok_or(DescriptorError::Invalid("bind at least one heap"))?;
@@ -54,6 +57,7 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorBufferSet>],
     ) -> Result<(), VulkanError> {
         let functions = self.descriptor_buffer_fns()?;
+        layout.require_on(self.device_shared())?;
         let expected = layouts_from(layout, first_set, sets.len())?;
         if sets
             .iter()
@@ -100,6 +104,7 @@ impl CommandRecorder<'_> {
         set: u32,
     ) -> Result<(), VulkanError> {
         let functions = self.descriptor_buffer_fns()?;
+        layout.require_on(self.device_shared())?;
         let embedded = layout
             .set_layouts()
             .get(set as usize)
