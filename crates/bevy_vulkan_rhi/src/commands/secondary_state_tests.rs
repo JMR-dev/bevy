@@ -126,6 +126,52 @@ fn a_secondary_list_for_rendering_refuses_commands_banned_there() {
     test.finish();
 }
 
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_list_with_open_rendering_refuses_to_finish() {
+    let Some(test) = test_device("a_list_with_open_rendering_refuses_to_finish") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let scene = TriangleScene::new(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh.
+    unsafe { scene.begin(&mut recorder) };
+    assert!(matches!(
+        recorder.finish(),
+        Err(VulkanError::Command(CommandError::StillActive("rendering")))
+    ));
+    drop((pool, scene, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_leaves_the_primarys_rendering_open() {
+    let Some(test) = test_device("a_secondary_list_leaves_the_primarys_rendering_open") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let mut recorder = pool.begin_secondary(&IN_SCENE).unwrap();
+    // SAFETY: ending inherited rendering does nothing, and the dispatch is
+    // refused.
+    let dispatch = unsafe {
+        recorder.end_rendering();
+        recorder.dispatch(1, 1, 1)
+    };
+    assert!(matches!(
+        dispatch,
+        Err(VulkanError::Command(CommandError::InsideRendering(
+            "dispatches"
+        )))
+    ));
+    drop(recorder.finish().unwrap());
+    drop((pool, fixture));
+    test.finish();
+}
+
 /// An empty list to execute outside rendering.
 fn empty_standalone(pool: &mut CommandPool) -> CommandList {
     let recorder = pool.begin_secondary(&SecondaryUsage::Standalone);
