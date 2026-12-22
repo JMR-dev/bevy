@@ -235,7 +235,7 @@ fn rebuild_reason(
     if window_matches {
         return None;
     }
-    match state.surface.support(device.physical_device()) {
+    match state.surface.support(device) {
         Ok(support) if surface_extent_changed(support.capabilities.current_extent, built) => {
             Some("surface extent changed")
         }

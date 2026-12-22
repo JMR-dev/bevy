@@ -48,8 +48,9 @@ impl Displays {
             self.fns.surface_counter.as_ref(),
             "VK_EXT_display_surface_counter",
         )?;
+        self.device.ensure_can_present_to(surface)?;
         let mut capabilities = vk::SurfaceCapabilities2EXT::default();
-        // SAFETY: the surface and physical device share this instance.
+        // SAFETY: the physical device can present to the surface.
         unsafe {
             (counter.fp().get_physical_device_surface_capabilities2_ext)(
                 self.physical(),

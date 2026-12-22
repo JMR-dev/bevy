@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
 use crate::surface::WindowSurface;
@@ -40,13 +41,15 @@ impl WindowSurface {
         Ok(Self::from_raw(instance, surface, Box::new(())))
     }
 
-    /// What the surface supports on `physical_device` under `mode`. Needs
-    /// `VK_EXT_surface_maintenance1`.
+    /// What the surface supports on `device`, which must be able to present
+    /// to it, under `mode`. Needs `VK_EXT_surface_maintenance1`.
     pub fn mode_support(
         &self,
-        physical_device: vk::PhysicalDevice,
+        device: &DeviceShared,
         mode: vk::PresentModeKHR,
     ) -> Result<PresentModeSupport, VulkanError> {
+        device.ensure_can_present_to(self)?;
+        let physical_device = device.physical_device;
         let missing = SwapchainError::NeedsExtension("VK_EXT_surface_maintenance1");
         if !self
             .instance
@@ -104,8 +107,8 @@ impl WindowSurface {
         let info = vk::PhysicalDeviceSurfaceInfo2KHR::default()
             .surface(self.surface)
             .push_next(&mut present_mode);
-        // SAFETY: the surface and physical device share this instance, and
-        // the chained outputs live through the call.
+        // SAFETY: `mode_support` checked the physical device can present to
+        // the surface, and the chained outputs live through the call.
         unsafe {
             query.get_physical_device_surface_capabilities2(physical_device, &info, capabilities)
         }

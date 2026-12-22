@@ -12,12 +12,15 @@ use super::{
     SwapchainError,
 };
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::device_group::{present_rectangles, surface_present_modes};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::frame::FrameSync;
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
-use crate::test_support::{skip, support_for, test_device_with, TestDevice};
+use crate::test_support::{
+    another_instances_surface, skip, support_for, test_device_with, TestDevice,
+};
 
 const SIZE: (u32, u32) = (64, 64);
 
@@ -258,9 +261,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         return;
     };
     let fifo = vk::PresentModeKHR::FIFO;
-    let support = surface
-        .mode_support(test.device.physical_device, fifo)
-        .unwrap();
+    let support = surface.mode_support(&test.device, fifo).unwrap();
     assert!(support.compatible_modes.contains(&fifo));
     let desc = SwapchainDesc {
         usage: CLEARED,
@@ -414,5 +415,56 @@ fn refuses_a_swapchain_that_was_replaced() {
     assert_eq!(refusal(replace(&surface, Some(&mut first))), retired);
     destroy_semaphore(&test, available);
     drop((second, first));
+    test.finish();
+}
+
+/// Checks every query of `surface`, and building a swapchain for it, is
+/// refused for `reason`.
+fn check_surface_refused(test: &TestDevice, surface: WindowSurface, reason: &str) {
+    let device = &test.device;
+    let surface = Arc::new(surface);
+    let fifo = vk::PresentModeKHR::FIFO;
+    assert_eq!(refusal(surface.support(device)), reason);
+    assert_eq!(refusal(surface.mode_support(device, fifo)), reason);
+    assert_eq!(refusal(surface_present_modes(device, &surface)), reason);
+    assert_eq!(refusal(present_rectangles(device, &surface)), reason);
+    let built = Swapchain::new(device, &surface, SIZE, None, None);
+    assert_eq!(refusal(built), reason);
+}
+
+/// A device that could present, opened without a surface.
+fn swapchain_device(test_name: &'static str) -> Option<TestDevice> {
+    let mut request = DeviceRequest::default();
+    request.extensions.push(ash::khr::swapchain::NAME);
+    test_device_with(test_name, &request)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_use_another_instances_surface() {
+    let test_name = "refuses_to_use_another_instances_surface";
+    let Some(test) = swapchain_device(test_name) else {
+        return;
+    };
+    if let Some(surface) = another_instances_surface(test_name) {
+        check_surface_refused(&test, surface, "the surface is from another instance");
+    }
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_a_surface_the_device_cannot_present_to() {
+    let test_name = "refuses_a_surface_the_device_cannot_present_to";
+    let Some(test) = swapchain_device(test_name) else {
+        return;
+    };
+    match WindowSurface::headless(&test.device.instance) {
+        Ok(surface) => match test.device.ensure_can_present_to(&surface) {
+            Ok(()) => skip(test_name, &"the device presents to headless surfaces"),
+            Err(unsupported) => check_surface_refused(&test, surface, &unsupported.to_string()),
+        },
+        Err(error) => skip(test_name, &error),
+    }
     test.finish();
 }

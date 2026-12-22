@@ -278,21 +278,11 @@ mod tests {
 
     use super::DeviceShared;
     use crate::device_request::DeviceRequest;
-    use crate::instance::{InstanceOptions, InstanceShared};
     use crate::queue_selection::QueueRole;
-    use crate::surface::WindowSurface;
     use crate::test_support::{
-        probe_support, skip, test_device, test_device_offering, test_device_with,
+        another_instances_surface, probe_support, skip, test_device, test_device_offering,
+        test_device_with,
     };
-
-    /// A surface from an instance no test device uses, or `None` after a
-    /// skip line when no driver makes one without a window.
-    fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
-        let other = InstanceShared::new(InstanceOptions::default()).unwrap();
-        WindowSurface::headless(&other)
-            .inspect_err(|error| skip(test_name, error))
-            .ok()
-    }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]

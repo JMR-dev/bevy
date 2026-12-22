@@ -28,7 +28,8 @@ struct Chosen {
 
 impl Swapchain {
     /// Builds a swapchain from `desc` for the window's current size, or
-    /// returns `None` when it has no area.
+    /// returns `None` when it has no area. The device must be able to
+    /// present to the surface.
     ///
     /// Passing `old`, a swapchain for the same surface, retires it, even if
     /// making the new one then fails: it can still present the images it
@@ -40,7 +41,7 @@ impl Swapchain {
         desc: &SwapchainDesc<'_>,
         old: Option<&mut Swapchain>,
     ) -> Result<Option<Self>, VulkanError> {
-        let support = surface.support(device.physical_device)?;
+        let support = surface.support(device)?;
         let Some(chosen) = choose(device, surface, &support, window_size, desc)? else {
             return Ok(None);
         };
@@ -138,7 +139,7 @@ fn choose(
         .ok_or(SwapchainError::Unsupported("format and color space"))?;
     let mode = choose_present_mode(&support.present_modes, desc.present_mode);
     let (compatible_modes, scaling) = if desc.needs_maintenance1() {
-        let mode_support = surface.mode_support(device.physical_device, mode)?;
+        let mode_support = surface.mode_support(device, mode)?;
         (mode_support.compatible_modes, mode_support.scaling)
     } else {
         (vec![mode], vk::PresentScalingFlagsEXT::empty())
@@ -175,11 +176,7 @@ fn image_count(
     }
     let per_mode = switchable
         .iter()
-        .map(|&mode| {
-            Ok(surface
-                .mode_support(device.physical_device, mode)?
-                .capabilities)
-        })
+        .map(|&mode| Ok(surface.mode_support(device, mode)?.capabilities))
         .collect::<Result<Vec<_>, VulkanError>>()?;
     Ok(choose_image_count_for(&per_mode))
 }
