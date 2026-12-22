@@ -39,9 +39,11 @@ pub(super) fn check_shading_rates(
     Ok(())
 }
 
-/// The palettes and custom orders the shading rate image infos point at.
+/// The coarse sample order, and the palettes and custom orders the shading
+/// rate image infos point at.
 pub(super) struct RateArrays<'a> {
     palettes: Vec<vk::ShadingRatePaletteNV<'a>>,
+    order_type: vk::CoarseSampleOrderTypeNV,
     orders: Vec<vk::CoarseSampleOrderCustomNV<'a>>,
 }
 
@@ -54,6 +56,7 @@ impl<'a> RateArrays<'a> {
         let Some(image) = state.shading_rate_image else {
             return Self {
                 palettes: Vec::new(),
+                order_type: vk::CoarseSampleOrderTypeNV::DEFAULT,
                 orders: Vec::new(),
             };
         };
@@ -68,9 +71,20 @@ impl<'a> RateArrays<'a> {
         } else {
             raw_palettes(image.palettes)
         };
+        let dynamic_order = state
+            .dynamic_states
+            .contains(&vk::DynamicState::VIEWPORT_COARSE_SAMPLE_ORDER_NV);
+        // The order's rules hold even while it is dynamic, and nothing
+        // checked the one given then.
+        let (order_type, orders) = if dynamic_order {
+            (vk::CoarseSampleOrderTypeNV::DEFAULT, Vec::new())
+        } else {
+            (image.coarse_order, raw_orders(image.custom_orders))
+        };
         Self {
             palettes,
-            orders: raw_orders(image.custom_orders),
+            order_type,
+            orders,
         }
     }
 }
@@ -102,9 +116,9 @@ impl<'a> RateInfos<'a> {
                 .shading_rate_image_enable(image.enable)
                 .shading_rate_palettes(&arrays.palettes)
         });
-        let coarse = state.shading_rate_image.map(|image| {
+        let coarse = state.shading_rate_image.map(|_| {
             vk::PipelineViewportCoarseSampleOrderStateCreateInfoNV::default()
-                .sample_order_type(image.coarse_order)
+                .sample_order_type(arrays.order_type)
                 .custom_sample_orders(&arrays.orders)
         });
         Self {

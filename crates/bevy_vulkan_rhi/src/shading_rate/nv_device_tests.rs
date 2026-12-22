@@ -303,6 +303,32 @@ fn coarse_sample_orders_are_set_custom_or_by_type() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn a_dynamic_sample_order_ignores_the_pipelines() {
+    let Some(test) = image_device("a_dynamic_sample_order_ignores_the_pipelines") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let orders_without_custom = ShadingRateImageState {
+        palettes: &[&PALETTE],
+        custom_orders: &CUSTOM,
+        ..ShadingRateImageState::enabled()
+    };
+    let pipeline = image_pipeline(&test, &scene, orders_without_custom, |state| {
+        state.dynamic_states = &DYNAMIC_ORDER;
+    })
+    .unwrap();
+    draw_with_rate_image(&test, &scene, &pipeline, |recorder| {
+        recorder
+            .set_coarse_sample_order(Order::PIXEL_MAJOR, &[])
+            .unwrap();
+    });
+    assert_eq!(center_rate(&scene), SIZE_TWO_BY_TWO);
+    drop((pipeline, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn enum_rates_set_sizes_and_skip_fragments() {
     let Some(test) = enum_device("enum_rates_set_sizes_and_skip_fragments") else {
         return;
