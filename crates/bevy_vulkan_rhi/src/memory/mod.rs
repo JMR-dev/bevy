@@ -281,11 +281,16 @@ impl MemoryAllocator {
             },
             Placement::Suballocated => AllocationScheme::GpuAllocatorManaged,
         };
+        let mut requirements = request.requirements;
+        if request.usage.is_host_visible() {
+            // Whole atoms, so a flush rounded to them stays in the memory.
+            requirements.size = requirements.size.next_multiple_of(self.non_coherent_atom);
+        }
         let allocation = self
             .allocator(request.lifetime)
             .allocate(&AllocationCreateDesc {
                 name: request.name,
-                requirements: request.requirements,
+                requirements,
                 location: request.usage.location(),
                 linear: request.target.is_linear(),
                 allocation_scheme: scheme,
