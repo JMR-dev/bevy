@@ -22,6 +22,17 @@ fn read_after_write_makes_the_write_visible() {
 }
 
 #[test]
+fn a_color_write_can_also_load_and_blend() {
+    let masks = memory_masks(&[Access::TransferWrite], &[Access::ColorAttachmentWrite])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+    );
+}
+
+#[test]
 fn write_after_read_needs_only_an_execution_dependency() {
     let masks = memory_masks(
         &[Access::ShaderSampledRead(Shader::Fragment)],
@@ -97,7 +108,7 @@ fn layout_changes_make_the_transition_visible() {
     assert_eq!(image.new_layout, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
     assert_eq!(
         image.masks.src_access,
-        vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+        vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
     );
     assert_eq!(
         image.masks.dst_access,
@@ -159,7 +170,7 @@ fn present_and_discard_map_to_their_layouts() {
     assert_eq!(image.old_layout, vk::ImageLayout::UNDEFINED);
     assert_eq!(
         image.masks.dst_access,
-        vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+        vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
     );
 }
 

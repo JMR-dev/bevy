@@ -66,7 +66,7 @@ pub enum Access {
     ShaderStorageWrite(Shader),
     /// Read as a color attachment, as by blending.
     ColorAttachmentRead,
-    /// Written as a color attachment.
+    /// Written as a color attachment, and read by loading or blending.
     ColorAttachmentWrite,
     /// Read as a depth/stencil attachment by depth or stencil tests.
     DepthStencilAttachmentRead,
@@ -217,7 +217,7 @@ impl Access {
             ),
             Self::ColorAttachmentWrite => (
                 S::COLOR_ATTACHMENT_OUTPUT,
-                A::COLOR_ATTACHMENT_WRITE,
+                A::COLOR_ATTACHMENT_READ | A::COLOR_ATTACHMENT_WRITE,
                 L::COLOR_ATTACHMENT_OPTIMAL,
                 true,
             ),
