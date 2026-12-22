@@ -190,6 +190,33 @@ fn refuses_regions_the_rules_forbid() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn listed_regions_and_counts_need_indirect_buffers() {
+    let Some(test) = decompress_device("listed_regions_and_counts_need_indirect_buffers") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let indirect = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let listed = fixture.buffer(&[0; 40], indirect, MemoryUsage::Upload);
+    let plain = fixture.buffer(&[0; 40], vk::BufferUsageFlags::empty(), MemoryUsage::Upload);
+    fixture.run(|recorder| {
+        for (commands, count) in [(&plain, &listed), (&listed, &plain)] {
+            // SAFETY: the count is zero, so nothing is decompressed.
+            let refused =
+                unsafe { recorder.decompress_memory_indirect_count(commands, 0, count, 0, REGION) };
+            assert!(matches!(
+                refused,
+                Err(VulkanError::Command(CommandError::MissingUsage(
+                    "INDIRECT_BUFFER"
+                )))
+            ));
+        }
+    });
+    drop((listed, plain, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn decompression_needs_the_extension() {
     let Some(test) = test_device("decompression_needs_the_extension") else {
         return;
