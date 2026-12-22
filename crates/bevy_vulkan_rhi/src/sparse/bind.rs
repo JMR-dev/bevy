@@ -42,6 +42,8 @@ impl QueueTimeline {
     ///   with the same memory requirements as the one it binds to.
     /// - A resource made without residency must be bound whole before use.
     /// - The semaphores must be valid, and binary ones signaled or pending.
+    /// - Until the returned submission finishes, every semaphore in `waits`
+    ///   and `signals` must stay alive, and nothing may be imported into it.
     pub unsafe fn bind_sparse(
         &self,
         binds: &SparseBinds<'_>,

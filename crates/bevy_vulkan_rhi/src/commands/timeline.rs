@@ -164,6 +164,10 @@ impl QueueTimeline {
     /// must have a signal submitted before it, and no binary semaphore may be
     /// signaled twice without a wait between. The lists' commands must be
     /// synchronized with work on other queues by these semaphores.
+    ///
+    /// Until the returned submission finishes, every semaphore in `waits`
+    /// and `signals` must stay alive, and nothing may be imported into it.
+    /// The timeline keeps the lists alive, but not the semaphores.
     pub unsafe fn submit(
         self: &Arc<Self>,
         mut lists: Vec<CommandList>,
