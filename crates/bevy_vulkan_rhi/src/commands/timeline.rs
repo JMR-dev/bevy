@@ -167,7 +167,7 @@ impl QueueTimeline {
             .wait_semaphore_infos(waits)
             .command_buffer_infos(&buffers)
             .signal_semaphore_infos(&all_signals);
-        {
+        let submitted = {
             let queue = self.queue().lock();
             // SAFETY: the lists were recorded from pools of this queue's
             // family and are executable; the caller vouches for the
@@ -178,8 +178,9 @@ impl QueueTimeline {
                     .queue_submit2(*queue, &[info], vk::Fence::null())
             }
             .during("vkQueueSubmit2")
-            .map_err(|error| self.noted(error))?;
-        }
+        };
+        // `noted` locks the queue again, so the lock must be gone by now.
+        submitted.map_err(|error| self.noted(error))?;
         state.last_submitted = value;
         let submission = Submission {
             semaphore: self.semaphore,
@@ -210,10 +211,12 @@ impl QueueTimeline {
             semaphore: self.semaphore,
             value: state.last_submitted + 1,
         };
-        {
+        let done = {
             let queue = self.queue().lock();
-            operation(*queue, submission).map_err(|error| self.noted(error))?;
-        }
+            operation(*queue, submission)
+        };
+        // `noted` locks the queue again, so the lock must be gone by now.
+        done.map_err(|error| self.noted(error))?;
         state.last_submitted = submission.value;
         state.pending.push_back(Pending {
             value: submission.value,

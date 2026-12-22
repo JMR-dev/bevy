@@ -213,3 +213,35 @@ fn loss_reports_wait_for_a_loss() {
     });
     test.finish();
 }
+
+#[test]
+#[ignore = "requires VK_NV_device_diagnostic_checkpoints"]
+fn a_loss_during_a_queue_operation_returns() {
+    let request = DeviceRequest {
+        extensions: vec![ash::nv::device_diagnostic_checkpoints::NAME],
+        ..DeviceRequest::default()
+    };
+    let Some(test) = test_device_offering("a_loss_during_a_queue_operation_returns", &request)
+    else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // On its own thread, so that a deadlock fails the test.
+    std::thread::spawn(move || {
+        let result = timeline.submit_operation(Vec::new(), |_, _| {
+            Err(VulkanError::Call {
+                call: "vkQueueBindSparse",
+                result: vk::Result::ERROR_DEVICE_LOST,
+            })
+        });
+        sender.send((result, timeline)).unwrap();
+    });
+    let (result, timeline) = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the queue operation returns");
+    assert!(result.is_err());
+    assert!(test.device.is_lost());
+    drop(timeline);
+    test.finish();
+}
