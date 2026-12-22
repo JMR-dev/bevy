@@ -19,8 +19,9 @@ impl Swapchain {
     /// unsignaled, with no signal or wait on it still pending. Once an image
     /// is ready, it must stay alive until work that waits on it finishes.
     pub unsafe fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
-        // SAFETY: the swapchain is live, and the caller vouches for the
-        // semaphore.
+        self.check_current()?;
+        // SAFETY: the swapchain is live and not retired, and the caller
+        // vouches for the semaphore.
         let result = unsafe {
             self.swapchain_fn.acquire_next_image(
                 self.handle,

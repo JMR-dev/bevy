@@ -382,3 +382,37 @@ fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
     drop(frames);
     test.finish();
 }
+
+/// The reason `result` was refused.
+fn refusal<T>(result: Result<T, VulkanError>) -> String {
+    result.map(drop).unwrap_err().to_string()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_a_swapchain_that_was_replaced() {
+    let test_name = "refuses_a_swapchain_that_was_replaced";
+    let Some((test, surface)) = presenting(test_name, &[], false) else {
+        return;
+    };
+    let replace = |surface: &Arc<WindowSurface>, old: Option<&Swapchain>| {
+        Swapchain::new(&test.device, surface, SIZE, None, old)
+    };
+    let first = replace(&surface, None).unwrap().unwrap();
+    let other_surface = Arc::new(WindowSurface::headless(&test.device.instance).unwrap());
+    assert_eq!(
+        refusal(replace(&other_surface, Some(&first))),
+        "the old swapchain is for another surface"
+    );
+    // That refusal didn't retire it.
+    let second = replace(&surface, Some(&first)).unwrap().unwrap();
+    let retired = "the swapchain was replaced by a newer one";
+    let available = semaphore(&test);
+    // SAFETY: the semaphore is new, and refused before any call.
+    assert_eq!(refusal(unsafe { first.acquire(available) }), retired);
+    assert_eq!(refusal(first.wait_for_present(1, 0)), retired);
+    assert_eq!(refusal(replace(&surface, Some(&first))), retired);
+    destroy_semaphore(&test, available);
+    drop((second, first));
+    test.finish();
+}

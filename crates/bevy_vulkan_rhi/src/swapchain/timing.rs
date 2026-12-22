@@ -63,6 +63,7 @@ impl Swapchain {
     /// to reach the display. Returns `false` on timeout. Needs
     /// `presentWait`.
     pub fn wait_for_present(&self, id: u64, timeout_ns: u64) -> Result<bool, VulkanError> {
+        self.check_current()?;
         let wait = self
             .device
             .extension_fns
@@ -71,7 +72,8 @@ impl Swapchain {
             .filter(|_| self.device.enabled_features().is_on("presentWait"))
             .ok_or(SwapchainError::FeatureNotEnabled("presentWait"))?;
         self.present_ids().check_wait(id)?;
-        // SAFETY: the swapchain is live and a present with `id` was made.
+        // SAFETY: the swapchain is live and not retired, and a present with
+        // `id` was made.
         let result = unsafe { wait.wait_for_present(self.handle, id, timeout_ns) };
         match result {
             Ok(()) => Ok(true),

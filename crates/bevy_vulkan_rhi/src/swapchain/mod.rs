@@ -14,6 +14,7 @@ mod timing_rules_tests;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
@@ -34,12 +35,17 @@ use crate::surface::WindowSurface;
 /// FIFO, cannot hang the main thread.
 const ACQUIRE_TIMEOUT_NS: u64 = 100_000_000;
 
+/// Why a retired swapchain is refused.
+const REPLACED: &str = "the swapchain was replaced by a newer one";
+
 /// A swapchain, its image views, and one render-finished semaphore per image.
 pub struct Swapchain {
     device: Arc<DeviceShared>,
     swapchain_fn: ash::khr::swapchain::Device,
-    /// Keeps the surface alive until this swapchain is destroyed.
-    _surface: Arc<WindowSurface>,
+    /// Kept alive until this swapchain is destroyed.
+    surface: Arc<WindowSurface>,
+    /// Set once a newer swapchain was made from this one, or tried to be.
+    retired: AtomicBool,
     handle: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     views: Vec<vk::ImageView>,
@@ -110,6 +116,7 @@ pub enum Acquire {
 
 impl Swapchain {
     /// Builds a swapchain for the window's current size, or returns `None` when it has no area.
+    /// It replaces `old`, as [`Self::with_desc`] describes.
     pub fn new(
         device: &Arc<DeviceShared>,
         surface: &Arc<WindowSurface>,
@@ -132,6 +139,38 @@ impl Swapchain {
     /// The swapchain handle.
     pub fn raw(&self) -> vk::SwapchainKHR {
         self.handle
+    }
+
+    /// Refuses a swapchain that a newer one replaced.
+    fn check_current(&self) -> Result<(), SwapchainError> {
+        if self.retired.load(Ordering::Acquire) {
+            Err(SwapchainError::Invalid(REPLACED))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Marks this swapchain as replaced by one about to be made for
+    /// `surface` on `device`, and returns its handle.
+    fn retire_for(
+        &self,
+        device: &Arc<DeviceShared>,
+        surface: &Arc<WindowSurface>,
+    ) -> Result<vk::SwapchainKHR, SwapchainError> {
+        if !Arc::ptr_eq(&self.device, device) {
+            return Err(SwapchainError::Invalid(
+                "the old swapchain is from another device",
+            ));
+        }
+        if !Arc::ptr_eq(&self.surface, surface) {
+            return Err(SwapchainError::Invalid(
+                "the old swapchain is for another surface",
+            ));
+        }
+        if self.retired.swap(true, Ordering::AcqRel) {
+            return Err(SwapchainError::Invalid(REPLACED));
+        }
+        Ok(self.handle)
     }
 
     fn acquired(&self) -> MutexGuard<'_, AcquiredImages> {

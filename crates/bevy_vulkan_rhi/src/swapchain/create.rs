@@ -3,6 +3,7 @@
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use ash::vk;
@@ -30,6 +31,10 @@ struct Chosen {
 impl Swapchain {
     /// Builds a swapchain from `desc` for the window's current size, or
     /// returns `None` when it has no area.
+    ///
+    /// Passing `old`, a swapchain for the same surface, retires it, even if
+    /// making the new one then fails: it can still present the images it
+    /// already handed out, but not acquire more or be replaced again.
     pub fn with_desc(
         device: &Arc<DeviceShared>,
         surface: &Arc<WindowSurface>,
@@ -50,13 +55,17 @@ impl Swapchain {
             support.present_modes
         );
         let swapchain_fn = device.swapchain_fn()?.clone();
-        let old = old.map_or(vk::SwapchainKHR::null(), |old| old.handle);
+        let old = match old {
+            Some(old) => old.retire_for(device, surface)?,
+            None => vk::SwapchainKHR::null(),
+        };
         let created = create_raw(&swapchain_fn, surface, desc, &chosen, old);
         let handle = device.noted(created, "vkCreateSwapchainKHR")?;
         let mut swapchain = Self {
             device: device.clone(),
             swapchain_fn,
-            _surface: surface.clone(),
+            surface: surface.clone(),
+            retired: AtomicBool::new(false),
             handle,
             images: Vec::new(),
             views: Vec::new(),
