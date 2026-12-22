@@ -77,7 +77,8 @@ impl CommandRecorder<'_> {
             flags: build.flags,
             shapes,
         };
-        destination.note_build(built, build.bottom_levels);
+        let compacted_size = source.and_then(|source| source.compacted_size());
+        destination.note_build(built, compacted_size, build.bottom_levels);
         for micromap in attached_micromaps(build.geometries) {
             self.retain(micromap.clone());
         }
@@ -110,7 +111,7 @@ impl CommandRecorder<'_> {
             .mode(raw_mode);
         // SAFETY: the copy was checked; the caller vouches for ordering.
         unsafe { fns.cmd_copy_acceleration_structure(self.raw(), &info) };
-        destination.note_copy(source);
+        destination.note_copy(source, mode == CopyMode::Compact);
         self.retain(source.clone());
         self.retain(destination.clone());
         Ok(())
@@ -180,11 +181,15 @@ fn check_build<'a>(
         }
     };
     let sizes = build_sizes(device, level, build.flags, build.geometries)?;
-    if destination.size() < sizes.structure {
+    // Updating a compacted structure needs no more than its compacted size.
+    let needed = source
+        .and_then(|source| source.compacted_size())
+        .map_or(sizes.structure, |size| size.min(sizes.structure));
+    if destination.size() < needed {
         return Err(AccelError::TooSmall {
             what: "the structure",
             size: destination.size(),
-            needed: sizes.structure,
+            needed,
         }
         .into());
     }

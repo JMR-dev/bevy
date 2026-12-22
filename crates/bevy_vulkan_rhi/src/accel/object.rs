@@ -30,6 +30,8 @@ pub struct AccelerationStructure {
 #[derive(Debug, Default)]
 struct State {
     built: Option<BuiltState>,
+    /// Bytes that hold it, if it is in compacted form.
+    compacted_size: Option<u64>,
     /// Every bottom level a build of this top level named, kept until it
     /// is destroyed, since a later build can't tell when the GPU stops
     /// tracing through an earlier one.
@@ -133,14 +135,23 @@ impl AccelerationStructure {
         self.lock().built.clone()
     }
 
-    /// Notes a recorded build: its state, and the bottom levels it names.
+    /// The bytes that hold it in compacted form, if a compacting copy
+    /// made it or the source it was updated or cloned from.
+    pub(crate) fn compacted_size(&self) -> Option<u64> {
+        self.lock().compacted_size
+    }
+
+    /// Notes a recorded build: its state, the [`Self::compacted_size`] it
+    /// leaves, and the bottom levels it names.
     pub(crate) fn note_build(
         &self,
         built: BuiltState,
+        compacted_size: Option<u64>,
         bottom_levels: &[&Arc<AccelerationStructure>],
     ) {
         let mut state = self.lock();
         state.built = Some(built);
+        state.compacted_size = compacted_size;
         for bottom in bottom_levels {
             if !state
                 .bottom_levels
@@ -166,13 +177,14 @@ impl AccelerationStructure {
         }
     }
 
-    /// Notes a recorded copy from `source`: its build, and the bottom
-    /// levels and micromaps it keeps.
-    pub(crate) fn note_copy(&self, source: &AccelerationStructure) {
-        let (built, bottom_levels, micromaps) = {
+    /// Notes a recorded copy from `source`, `compacting` or whole: its
+    /// build, and the bottom levels and micromaps it keeps.
+    pub(crate) fn note_copy(&self, source: &AccelerationStructure, compacting: bool) {
+        let (built, source_size, bottom_levels, micromaps) = {
             let state = source.lock();
             (
                 state.built.clone(),
+                state.compacted_size,
                 state.bottom_levels.clone(),
                 state.micromaps.clone(),
             )
@@ -181,7 +193,12 @@ impl AccelerationStructure {
             return;
         };
         let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
-        self.note_build(built, &bottom_levels);
+        let compacted_size = if compacting {
+            Some(self.size)
+        } else {
+            source_size
+        };
+        self.note_build(built, compacted_size, &bottom_levels);
         self.keep_micromaps(micromaps.iter());
     }
 

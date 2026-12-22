@@ -87,7 +87,7 @@ impl CommandRecorder<'_> {
             flags: vk::BuildAccelerationStructureFlagsKHR::empty(),
             shapes: Vec::new(),
         };
-        destination.note_build(built, bottom_levels);
+        destination.note_build(built, None, bottom_levels);
         Ok(())
     }
 }

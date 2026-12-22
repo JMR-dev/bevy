@@ -2,6 +2,8 @@
 //! of their instances, built, updated, compacted and copied on the device.
 
 mod attached;
+#[cfg(test)]
+mod compacted_update_tests;
 mod desc;
 #[cfg(test)]
 mod device_tests;
