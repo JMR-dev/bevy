@@ -104,6 +104,16 @@ fn binds_pages_of_a_resident_buffer() {
     .unwrap();
     let page = probe.sparse().unwrap().page_size();
     let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
+    let empty = Buffer::new_sparse(&test.device, "empty", (0, usage), RESIDENT);
+    assert!(
+        matches!(
+            empty,
+            Err(VulkanError::Sparse(SparseError::Invalid(
+                "a buffer holds at least one byte"
+            )))
+        ),
+        "{empty:?}"
+    );
     let buffer = Buffer::new_sparse(&test.device, "sparse", (page * 4, usage), RESIDENT).unwrap();
     let sparse = buffer.sparse().unwrap();
     assert!(buffer.memory().is_none());

@@ -24,6 +24,9 @@ impl Buffer {
         use_: SparseUse,
     ) -> Result<Arc<Self>, VulkanError> {
         check_features(SparseKind::Buffer, use_, &enabled_sparse_features(device))?;
+        if size == 0 {
+            return Err(SparseError::Invalid("a buffer holds at least one byte").into());
+        }
         let flags = buffer_flags(use_);
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         let raw = buffer::create_raw(device, size, usage, flags, none, &[])?;
