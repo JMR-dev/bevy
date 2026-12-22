@@ -99,9 +99,14 @@ impl DescriptorSet {
     ///
     /// # Safety
     /// As for [`Self::write`], and `data` must hold valid handles and
-    /// layouts where the entries read them. The set doesn't retain what
-    /// `data` names: the caller keeps those resources alive while the set
-    /// may be used.
+    /// layouts where the entries read them. The set doesn't retain or track
+    /// what `data` names, so until those elements are written again the
+    /// caller, for this set and any set they are copied to:
+    /// - keeps the resources alive while the set may be used;
+    /// - binds the set only with dynamic offsets that keep each descriptor
+    ///   inside its buffer, since binding can't check them; and
+    /// - doesn't access the buffers from the host while a submission using
+    ///   the set is pending, since mapping them won't refuse.
     pub unsafe fn update_with_template(
         &self,
         template: &DescriptorUpdateTemplate,
@@ -120,7 +125,7 @@ impl DescriptorSet {
         }
         check_entries(self.layout.desc(), self.variable_count, template.entries())?;
         template.check_data(data)?;
-        let _writers = self.held();
+        let mut held = self.held();
         // SAFETY: the entries fit this set and `data` covers every byte they
         // read; the caller vouches for the handles and the set's use.
         unsafe {
@@ -133,6 +138,14 @@ impl DescriptorSet {
                     data.as_ptr().cast(),
                 );
         }
+        for entry in template.entries() {
+            forget(
+                &mut held,
+                entry.dst_binding,
+                entry.dst_array_element,
+                entry.descriptor_count,
+            );
+        }
         Ok(())
     }
 
@@ -140,7 +153,8 @@ impl DescriptorSet {
     /// then holds what they hold.
     ///
     /// # Safety
-    /// As for [`Self::write`], for this set.
+    /// As for [`Self::write`], for this set, and as for
+    /// [`Self::update_with_template`] for elements `source` got that way.
     pub unsafe fn copy_from(
         &self,
         source: &DescriptorSet,
@@ -187,6 +201,7 @@ impl DescriptorSet {
         // SAFETY: both ranges were checked against their layouts; the caller
         // vouches neither set is in use.
         unsafe { self.layout.device().raw().update_descriptor_sets(&[], &raw) };
+        forget(&mut held, copy.dst_binding, copy.dst_element, copy.count);
         for mut entry in copied {
             entry.element = entry.element - copy.src_element + copy.dst_element;
             entry.binding = copy.dst_binding;
@@ -263,6 +278,18 @@ pub struct SetCopy {
     pub dst_element: u32,
     /// Elements copied, or bytes for inline blocks.
     pub count: u32,
+}
+
+/// Drops the records of `count` elements of `binding` from `first`.
+fn forget(held: &mut BTreeMap<(u32, u32), Held>, binding: u32, first: u32, count: u32) {
+    let end = first.saturating_add(count);
+    let replaced: Vec<_> = held
+        .range((binding, first)..(binding, end))
+        .map(|(&element, _)| element)
+        .collect();
+    for element in replaced {
+        held.remove(&element);
+    }
 }
 
 /// Whether two set layouts are one, or made from equal descriptions.

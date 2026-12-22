@@ -33,6 +33,9 @@ mod push_constants_tests;
     reason = "writes sets, records pushes and submits command lists"
 )]
 mod push_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes, updates and copies sets")]
+mod records_tests;
 #[expect(unsafe_code, reason = "writes and frees descriptor sets")]
 mod set;
 #[cfg(test)]
