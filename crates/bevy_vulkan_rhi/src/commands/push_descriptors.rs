@@ -48,8 +48,12 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// `data` must hold valid handles and layouts where the entries read
-    /// them. The list doesn't retain what `data` names: the caller keeps
-    /// those resources alive until the submission finishes.
+    /// them. The list doesn't retain or track what `data` names, so the
+    /// caller:
+    /// - keeps those resources alive until every submission using the list
+    ///   finishes; and
+    /// - doesn't access the buffers from the host while a submission using
+    ///   the list is pending, since mapping them won't refuse.
     pub unsafe fn push_descriptor_set_with_template(
         &mut self,
         template: &Arc<DescriptorUpdateTemplate>,
