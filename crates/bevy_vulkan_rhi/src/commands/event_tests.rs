@@ -10,6 +10,7 @@ use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::triangle_scene::area;
 use crate::queue_selection::QueueRole;
 use crate::test_support::test_device;
 
@@ -45,7 +46,7 @@ fn orders_work_split_by_an_event() {
     // orders the copy before the host read.
     unsafe {
         recorder.fill_buffer(&source, 0, 64, 0x0403_0201).unwrap();
-        recorder.set_event(&event, &dependency);
+        recorder.set_event(&event, &dependency).unwrap();
         recorder.wait_event(&event, &dependency);
         let copy = vk::BufferCopy {
             src_offset: 0,
@@ -124,5 +125,77 @@ fn device_only_events_refuse_host_access() {
     }
     assert!(EventDependency::memory(&[Access::TransferWrite, Access::TransferRead], &[]).is_err());
     drop(event);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn lists_set_events_for_device_work_only() {
+    let Some(test) = test_device("lists_set_events_for_device_work_only") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let event = Event::new(&test.device, "with the host", false).unwrap();
+    let mut pool = CommandPool::new(&timeline, "events").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let to_host = EventDependency::memory(&[Access::TransferWrite], &[Access::HostRead]).unwrap();
+    let from_host = EventDependency::memory(&[Access::HostWrite], &[Access::TransferRead]).unwrap();
+    for dependency in [&to_host, &from_host] {
+        // SAFETY: refused before it records anything.
+        let set = unsafe { recorder.set_event(&event, dependency) };
+        assert!(
+            matches!(
+                set,
+                Err(VulkanError::Command(CommandError::Invalid(
+                    "an event a list sets can't order host accesses"
+                )))
+            ),
+            "{set:?}"
+        );
+    }
+    // SAFETY: no list waits on the event yet, and the wait below follows
+    // the host's set.
+    unsafe {
+        event.set().unwrap();
+        recorder.wait_event(&event, &from_host);
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, event, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn lists_set_events_outside_rendering() {
+    let Some(test) = test_device("lists_set_events_outside_rendering") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let event = Event::new(&test.device, "in rendering", true).unwrap();
+    let mut pool = CommandPool::new(&timeline, "events").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let info = vk::RenderingInfo::default()
+        .render_area(area())
+        .layer_count(1);
+    let dependency =
+        EventDependency::memory(&[Access::TransferWrite], &[Access::TransferRead]).unwrap();
+    // SAFETY: the rendering has no attachments, and the event isn't set.
+    let set = unsafe {
+        recorder.begin_rendering(&info);
+        let set = recorder.set_event(&event, &dependency);
+        recorder.end_rendering();
+        set
+    };
+    assert!(
+        matches!(
+            set,
+            Err(VulkanError::Command(CommandError::InsideRendering(
+                "event sets"
+            )))
+        ),
+        "{set:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, event, timeline));
     test.finish();
 }
