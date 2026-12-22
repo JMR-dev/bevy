@@ -73,11 +73,14 @@ impl InstanceShared {
         };
         let instance = create_instance(&entry, &extensions, &debug_setup, &settings, &log)?;
         let surface_fn = ash::khr::surface::Instance::new(&entry, &instance);
-        let debug = if debug_setup.debug_utils {
-            Some(create_messenger(&entry, &instance, &log)?)
-        } else {
-            None
-        };
+        let debug = debug_setup
+            .debug_utils
+            .then(|| create_messenger(&entry, &instance, &log))
+            .transpose()
+            .inspect_err(|_| {
+                // SAFETY: the instance was just made and has no child objects.
+                unsafe { instance.destroy_instance(None) };
+            })?;
         let enabled = |name: &CStr| extensions.contains(&name);
         let surface_capabilities2 = enabled(ash::khr::get_surface_capabilities2::NAME)
             .then(|| ash::khr::get_surface_capabilities2::Instance::new(&entry, &instance));
