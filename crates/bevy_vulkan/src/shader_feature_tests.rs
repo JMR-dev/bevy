@@ -102,3 +102,23 @@ fn long_workgroup_atomics_load_only_with_shared_atomics() {
         .enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_shared_int64_atomics(true));
     load(wgsl, &request).unwrap();
 }
+
+#[test]
+#[ignore = "requires runtimeDescriptorArray"]
+fn unsized_binding_arrays_load_with_bounds_checks() {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable_core(|f| f.shader_sampled_image_array_dynamic_indexing(true));
+    let wgsl = "enable wgpu_binding_array;
+        @group(0) @binding(0) var t: binding_array<texture_2d<f32>>;
+        @group(0) @binding(1) var<storage, read_write> v: array<f32>;
+        @compute @workgroup_size(1) fn main() {
+            v[0] = textureLoad(t[1], vec2<i32>(0, 0), 0).x;
+        }";
+    assert_refused(load(wgsl, &request), "runtimeDescriptorArray");
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.runtime_descriptor_array(true));
+    load(wgsl, &request).unwrap();
+}

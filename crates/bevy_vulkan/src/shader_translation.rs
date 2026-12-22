@@ -1,6 +1,7 @@
 //! Turns `ShaderCache` output into SPIR-V words, without touching the GPU.
 
 use bevy_shader::{ShaderCacheError, ValidateShader};
+use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 
@@ -28,7 +29,8 @@ pub struct Translated {
 /// Parses and validates WGSL with naga, then writes SPIR-V 1.3 for Vulkan
 /// 1.3, using only what `support` allows.
 ///
-/// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code.
+/// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code,
+/// except for indices into a `binding_array`, which are never checked.
 /// naga's static validation always runs, whatever `validate` says.
 pub fn wgsl_to_spirv(
     source: &str,
@@ -41,9 +43,18 @@ pub fn wgsl_to_spirv(
     let info = naga::valid::Validator::new(flags, support.validation)
         .validate(&module)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
+    let unsized_arrays = has_unsized_binding_array(&module);
+    if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
+        return Err(module_error(
+            "an unsized binding_array needs the runtimeDescriptorArray feature".to_string(),
+        ));
+    }
     let options = spirv_options(validate, support);
-    let words = naga::back::spv::write_vec(&module, &info, &options, None)
+    let mut words = naga::back::spv::write_vec(&module, &info, &options, None)
         .map_err(|error| module_error(error.to_string()))?;
+    if unsized_arrays {
+        declare_runtime_descriptor_arrays(&mut words);
+    }
     let entry_points = module
         .entry_points
         .iter()
@@ -56,6 +67,47 @@ pub fn wgsl_to_spirv(
         words,
         entry_points,
     })
+}
+
+/// Whether `module` has a `binding_array` that names no size.
+fn has_unsized_binding_array(module: &naga::Module) -> bool {
+    module.global_variables.iter().any(|(_, global)| {
+        matches!(
+            module.types[global.ty].inner,
+            naga::TypeInner::BindingArray {
+                size: naga::ArraySize::Dynamic,
+                ..
+            }
+        )
+    })
+}
+
+/// Adds the capability and extension unsized binding arrays need to naga's
+/// SPIR-V. naga leaves them out, since it expects sizes from the layout, which
+/// isn't known when a shader is translated here.
+fn declare_runtime_descriptor_arrays(words: &mut Vec<u32>) {
+    const HEADER_WORDS: usize = 5;
+    // Each instruction's first word is its length in words, then its opcode.
+    const OP_CAPABILITY: u32 = (2 << 16) | 17;
+    const OP_EXTENSION: u32 = (8 << 16) | 10;
+    const EXTENSION: &[u8; 28] = b"SPV_EXT_descriptor_indexing\0";
+
+    let (instructions, _) = words[HEADER_WORDS..].as_chunks::<2>();
+    let capabilities = instructions
+        .iter()
+        .take_while(|instruction| instruction[0] == OP_CAPABILITY)
+        .count();
+    let (name, _) = EXTENSION.as_chunks::<4>();
+    let added = [
+        OP_CAPABILITY,
+        Capability::RuntimeDescriptorArray as u32,
+        OP_EXTENSION,
+    ]
+    .into_iter()
+    .chain(name.iter().map(|chunk| u32::from_le_bytes(*chunk)));
+    // Extensions come right after the capabilities.
+    let end = HEADER_WORDS + 2 * capabilities;
+    words.splice(end..end, added);
 }
 
 /// Reinterprets a SPIR-V byte blob as little-endian words and checks its magic number.
@@ -99,7 +151,8 @@ fn spirv_options(
             index: restrict,
             buffer: restrict,
             image_load: restrict,
-            binding_array: restrict,
+            // naga would need the array's size, which only the layout has.
+            binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
         };
     }
     options
@@ -115,7 +168,6 @@ mod tests {
     use ash::vk;
     use bevy_vulkan_rhi::capabilities::feature_set::FeatureSet;
     use bevy_vulkan_rhi::device_request::baseline_features;
-    use naga::back::spv::Capability;
 
     const TRIANGLE: &str = r#"
         @vertex
