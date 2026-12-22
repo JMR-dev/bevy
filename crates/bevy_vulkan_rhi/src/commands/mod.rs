@@ -111,6 +111,9 @@ mod secondary_state_tests;
 mod secondary_tests;
 mod shader_object_commands;
 mod shading_rate_commands;
+mod stage_rules;
+#[cfg(test)]
+mod stage_rules_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;

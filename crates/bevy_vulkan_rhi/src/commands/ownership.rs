@@ -183,6 +183,7 @@ impl CommandRecorder<'_> {
                 masks.masks.dst_access,
             ),
         };
+        self.require_pipeline_stages(src_stage | dst_stage)?;
         Ok(HalfBarrier {
             src_stage,
             src_access,

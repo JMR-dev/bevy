@@ -123,6 +123,7 @@ impl CommandRecorder<'_> {
         if stage.as_raw().count_ones() != 1 {
             return Err(QueryError::Invalid("a timestamp names exactly one stage").into());
         }
+        self.require_pipeline_stages(stage)?;
         check_range(query, 1, pool.size())?;
         // SAFETY: the family has timestamps, the query is in the pool and
         // the caller vouches for its state across lists.

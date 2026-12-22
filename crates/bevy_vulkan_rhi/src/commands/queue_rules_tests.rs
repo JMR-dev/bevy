@@ -11,7 +11,7 @@ use super::queue_rules::{
     bind_point_queue, query_queues, stage_queues, COMPUTE, GRAPHICS, QUERIES, SHADERS,
 };
 use super::{CommandError, CommandPool, CommandRecorder, IndexType, QueueTimeline};
-use crate::barrier::Access;
+use crate::barrier::{Access, Shader};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::triangle_scene::{viewport, TriangleScene};
@@ -156,6 +156,13 @@ fn a_transfer_queue_refuses_graphics_and_compute_commands() {
     recorder
         .memory_barrier(&[Access::HostWrite], &[Access::TransferRead])
         .unwrap();
+    let write = [Access::TransferWrite];
+    for (after, queue) in [
+        (Access::VertexBuffer, GRAPHICS),
+        (Access::ShaderSampledRead(Shader::Compute), COMPUTE),
+    ] {
+        assert_eq!(needed(recorder.memory_barrier(&write, &[after])), queue);
+    }
     recorder.begin_label("copies", [0.0; 4]);
     recorder.end_label().unwrap();
     drop(recorder.finish().unwrap());

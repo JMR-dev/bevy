@@ -137,6 +137,7 @@ impl CommandRecorder<'_> {
         scope: BarrierScope,
         masks: &BarrierMasks,
     ) -> Result<vk::DependencyFlags, CommandError> {
+        self.require_pipeline_stages(masks.src_stage | masks.dst_stage)?;
         barrier_flags(self.barrier_place(), scope, masks)
     }
 

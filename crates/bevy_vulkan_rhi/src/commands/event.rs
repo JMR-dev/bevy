@@ -119,9 +119,14 @@ impl EventDependency {
 
     /// Whether either side is the host's.
     fn names_host(&self) -> bool {
-        let host = vk::PipelineStageFlags2::HOST;
-        self.masks
-            .is_some_and(|masks| (masks.src_stage | masks.dst_stage).contains(host))
+        self.stages().contains(vk::PipelineStageFlags2::HOST)
+    }
+
+    /// The stages of both sides.
+    fn stages(&self) -> vk::PipelineStageFlags2 {
+        self.masks.map_or(vk::PipelineStageFlags2::NONE, |masks| {
+            masks.src_stage | masks.dst_stage
+        })
     }
 }
 
@@ -147,6 +152,7 @@ impl CommandRecorder<'_> {
                 CommandError::Invalid("an event a list sets can't order host accesses").into(),
             );
         }
+        self.require_pipeline_stages(dependency.stages())?;
         let barrier = self.event_barrier(dependency);
         let info = vk::DependencyInfo::default().memory_barriers(barrier.as_slice());
         // SAFETY: the event is retained below; the caller pairs the dependency.
@@ -162,7 +168,8 @@ impl CommandRecorder<'_> {
     /// `dependency`, or from the host before this list is submitted, and
     /// then `dependency` starts from host accesses only. Inside rendering it
     /// can't start from any. The list's queue family must support graphics,
-    /// compute or video coding.
+    /// compute or video coding, and run the stages `dependency`'s accesses
+    /// happen in, whose features must be on.
     pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];
@@ -178,8 +185,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// No wait on the event may be executing. Must be recorded outside
-    /// rendering, with a `stage` other than the host's. The queue family is
-    /// as for [`Self::wait_event`].
+    /// rendering, with a `stage` other than the host's. The queue family and
+    /// `stage` are as for [`Self::wait_event`].
     pub unsafe fn reset_event(&mut self, event: &Arc<Event>, stage: vk::PipelineStageFlags2) {
         // SAFETY: the caller vouches no wait is executing.
         unsafe { self.device().cmd_reset_event2(self.raw(), event.raw, stage) };
