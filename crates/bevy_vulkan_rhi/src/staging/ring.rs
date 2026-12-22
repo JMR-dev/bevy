@@ -58,11 +58,14 @@ impl<T> Ring<T> {
     /// power of two, and returns their offset.
     pub(crate) fn allocate(&mut self, size: u64, align: u64, tag: T) -> Result<u64, RingError> {
         self.check(size, align)?;
-        let lap_start = self.head - self.head % self.capacity;
-        let mut start = lap_start + (self.head - lap_start).next_multiple_of(align);
-        if start + size > lap_start + self.capacity {
-            start = lap_start + self.capacity;
-        }
+        let used = self.head % self.capacity;
+        // Starts over at offset 0, a multiple of any alignment, when no
+        // multiple left in this lap has `size` bytes after it.
+        let offset = used
+            .checked_next_multiple_of(align)
+            .filter(|offset| *offset <= self.capacity - size)
+            .unwrap_or(self.capacity);
+        let start = self.head - used + offset;
         let end = start + size;
         if end - self.tail > self.capacity {
             return Err(RingError::Full);
@@ -135,6 +138,16 @@ mod tests {
         );
         assert_eq!(ring.allocate(0, 4, false), Err(RingError::Empty));
         assert_eq!(ring.allocate(4, 0, false), Err(RingError::ZeroAlignment));
+    }
+
+    #[test]
+    fn places_any_alignment_only_at_the_start() {
+        let mut ring = Ring::new(1000);
+        assert_eq!(ring.allocate(100, u64::MAX, false), Ok(0));
+        assert_eq!(ring.allocate(10, u64::MAX, false), Err(RingError::Full));
+        assert_eq!(ring.allocate(10, u64::MAX - 1, false), Err(RingError::Full));
+        assert_eq!(ring.allocate(50, 1, false), Ok(100));
+        assert_eq!(ring.in_use(), 150);
     }
 
     #[test]
