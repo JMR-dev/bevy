@@ -218,6 +218,9 @@ impl<'pool> CommandRecorder<'pool> {
     }
 
     /// Orders accesses to `range` of `image`, changing its layout as needed.
+    /// The first barrier on a swapchain's image after its acquire has
+    /// [`Access::Acquired`] as `before`, even when the contents are
+    /// discarded.
     ///
     /// # Safety
     /// `image` must belong to this device and outlive the list's submission,

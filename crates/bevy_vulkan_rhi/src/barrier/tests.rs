@@ -148,7 +148,7 @@ fn accesses_in_one_set_must_share_a_layout() {
 }
 
 #[test]
-fn present_and_discard_map_to_their_layouts() {
+fn presenting_needs_only_its_layout() {
     let image = image_masks(
         &[Access::ColorAttachmentWrite],
         &[Access::Present],
@@ -159,19 +159,30 @@ fn present_and_discard_map_to_their_layouts() {
     assert_eq!(image.new_layout, vk::ImageLayout::PRESENT_SRC_KHR);
     assert_eq!(image.masks.dst_stage, vk::PipelineStageFlags2::NONE);
     assert_eq!(image.masks.dst_access, vk::AccessFlags2::NONE);
+}
 
-    let image = image_masks(
-        &[Access::Present],
-        &[Access::ColorAttachmentWrite],
-        Contents::Discard,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(image.old_layout, vk::ImageLayout::UNDEFINED);
+#[test]
+fn an_acquired_image_chains_onto_the_acquire_wait() {
+    const COLOR: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT;
+    let transition = |contents| {
+        let before = [Access::Acquired(COLOR)];
+        image_masks(&before, &[Access::ColorAttachmentWrite], contents)
+            .unwrap()
+            .unwrap()
+    };
+    let kept = transition(Contents::Keep);
+    assert_eq!(kept.masks.src_stage, COLOR);
+    assert_eq!(kept.masks.src_access, vk::AccessFlags2::NONE);
     assert_eq!(
-        image.masks.dst_access,
+        kept.masks.dst_access,
         vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
     );
+    assert_eq!(kept.old_layout, vk::ImageLayout::PRESENT_SRC_KHR);
+    assert_eq!(kept.new_layout, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+
+    let discarded = transition(Contents::Discard);
+    assert_eq!(discarded.masks, kept.masks);
+    assert_eq!(discarded.old_layout, vk::ImageLayout::UNDEFINED);
 }
 
 #[test]
