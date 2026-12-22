@@ -25,6 +25,8 @@ pub mod present_timing;
 pub mod render;
 pub mod resources;
 pub mod shader;
+#[cfg(test)]
+mod shader_feature_tests;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;

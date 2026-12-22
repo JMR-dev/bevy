@@ -13,14 +13,14 @@ use bevy_shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, Vali
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::pipeline::ShaderModule;
 
-use crate::adapter::naga_capabilities;
+use crate::adapter::ShaderSupport;
 use crate::entry_point::{choose_entry_point, EntryPointError};
 use crate::shader_translation::{spirv_bytes_to_words, wgsl_to_spirv, EntryPoint};
 
 /// What the shader cache compiles for: the device and what its shaders may use.
 pub struct ShaderContext {
     device: Arc<DeviceShared>,
-    capabilities: naga::valid::Capabilities,
+    support: ShaderSupport,
 }
 
 impl ShaderContext {
@@ -28,7 +28,7 @@ impl ShaderContext {
     pub fn new(device: &Arc<DeviceShared>) -> Self {
         Self {
             device: device.clone(),
-            capabilities: naga_capabilities(device.enabled_features()),
+            support: ShaderSupport::new(device.enabled_features()),
         }
     }
 }
@@ -96,7 +96,7 @@ pub(crate) fn load_module(
     let started = Instant::now();
     let (words, entry_points) = match source {
         ShaderCacheSource::Wgsl(wgsl) => {
-            let translated = wgsl_to_spirv(&wgsl, validate, context.capabilities)?;
+            let translated = wgsl_to_spirv(&wgsl, validate, &context.support)?;
             (translated.words, translated.entry_points)
         }
         ShaderCacheSource::SpirV(bytes) => (spirv_bytes_to_words(bytes)?, Vec::new()),
