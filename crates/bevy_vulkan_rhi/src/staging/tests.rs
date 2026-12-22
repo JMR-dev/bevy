@@ -2,6 +2,7 @@
 
 use alloc::sync::Arc;
 use core::time::Duration;
+use std::time::Instant;
 
 use ash::vk;
 
@@ -184,5 +185,48 @@ fn a_full_ring_waits_for_the_gpu_then_times_out() {
     assert_eq!(freed.offset(), 0);
     assert!(timeline.is_complete(submission).unwrap());
     drop((freed, ring, target, pool, timeline, gate, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_waiting_write_doesnt_hold_up_other_threads() {
+    let Some(test) = test_device("a_waiting_write_doesnt_hold_up_other_threads") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let ring = StagingRing::new(&allocator, &timeline, 256).unwrap();
+    let target = buffer(&allocator, "target", MemoryUsage::DeviceLocal);
+    let held = ring.write(&[1; 200], 4, WAIT).unwrap();
+    let gate = Gate::new(&test);
+    let mut pool = CommandPool::new(&timeline, "gated").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: nothing else touches the target.
+    unsafe { recorder.upload_to_buffer(&held, &target, 0) }.unwrap();
+    drop(held);
+    let list = recorder.finish().unwrap();
+    // SAFETY: the gate's semaphore is a timeline the host signals below.
+    unsafe { timeline.submit(vec![list], &[gate.wait_info()], &[]) }.unwrap();
+
+    let (in_use, refused, elapsed, waited) = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| ring.write(&[2; 100], 4, Duration::from_secs(3)));
+        // Long enough for the other thread to start waiting.
+        std::thread::sleep(Duration::from_millis(200));
+        let start = Instant::now();
+        let in_use = ring.in_use();
+        let refused = ring.write(&[3; 100], 4, Duration::ZERO);
+        let elapsed = start.elapsed();
+        gate.open();
+        (in_use, refused, elapsed, waiting.join().unwrap())
+    });
+    assert!(elapsed < Duration::from_secs(1), "blocked for {elapsed:?}");
+    assert_eq!(in_use, 200);
+    assert!(matches!(
+        refused,
+        Err(VulkanError::Staging(StagingError::Timeout(Duration::ZERO)))
+    ));
+    assert_eq!(waited.unwrap().offset(), 0);
+    drop((ring, target, pool, timeline, gate, allocator));
     test.finish();
 }

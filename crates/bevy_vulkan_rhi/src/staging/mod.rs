@@ -111,37 +111,50 @@ impl StagingRing {
     }
 
     /// Copies `data` into the ring at a multiple of `align`, waiting up to
-    /// `timeout` for the GPU to free space when the ring is full.
+    /// `timeout` for the GPU to free space when the ring is full. Other
+    /// threads can write meanwhile, and may take the space first.
     pub fn write(
         &self,
         data: &[u8],
         align: u64,
         timeout: Duration,
     ) -> Result<StagingSlice, VulkanError> {
-        let size = data.len() as u64;
         let deadline = Instant::now() + timeout;
-        let segment = Arc::new(StagingSegment(()));
-        let mut ring = self.lock_ring();
-        let offset = loop {
-            ring.reclaim(|segment| Arc::strong_count(segment) == 1);
-            match ring.allocate(size, align, segment.clone()) {
-                Ok(offset) => break offset,
-                Err(RingError::Full) => {}
-                Err(error) => return Err(StagingError::from(error).into()),
+        let mut expired = false;
+        // The deadline bounds the passes, with one more try after it.
+        loop {
+            if let Some(slice) = self.try_write(data, align)? {
+                return Ok(slice);
             }
-            // Each pass releases at least one submission, of which there are
-            // finitely many, and the deadline bounds the waiting.
+            if expired {
+                return Err(StagingError::Timeout(timeout).into());
+            }
             self.wait_for_oldest(deadline, timeout)?;
+            expired = Instant::now() >= deadline;
+        }
+    }
+
+    /// Copies `data` into the ring, or returns `None` when it is full.
+    fn try_write(&self, data: &[u8], align: u64) -> Result<Option<StagingSlice>, VulkanError> {
+        let size = data.len() as u64;
+        let segment = Arc::new(StagingSegment(()));
+        // Held through the copy, since only one mapping can exist at a time.
+        let mut ring = self.lock_ring();
+        ring.reclaim(|segment| Arc::strong_count(segment) == 1);
+        let offset = match ring.allocate(size, align, segment.clone()) {
+            Ok(offset) => offset,
+            Err(RingError::Full) => return Ok(None),
+            Err(error) => return Err(StagingError::from(error).into()),
         };
         let mut mapping = self.buffer.bound_memory()?.map()?;
         mapping.write(offset, data)?;
         mapping.flush(offset, size)?;
-        Ok(StagingSlice {
+        Ok(Some(StagingSlice {
             buffer: self.buffer.clone(),
             offset,
             size,
             segment,
-        })
+        }))
     }
 
     /// Bytes not yet reclaimed, alignment and wrap padding included.
