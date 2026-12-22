@@ -13,6 +13,7 @@ use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 use bevy_vulkan_rhi::frame::FRAMES_IN_FLIGHT;
 use bevy_vulkan_rhi::instance::InstanceShared;
+use bevy_vulkan_rhi::surface::WindowSurface;
 use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain};
 
 /// Set to `1` to turn present timing on.
@@ -37,7 +38,7 @@ impl PresentTimingRequested {
 /// asking for it never changes which device is used.
 pub fn open_device(
     instance: &Arc<InstanceShared>,
-    surface: vk::SurfaceKHR,
+    surface: &WindowSurface,
     requested: PresentTimingRequested,
 ) -> Result<Arc<DeviceShared>, VulkanError> {
     let device = DeviceShared::new(instance, &DeviceRequest::default(), Some(surface))?;

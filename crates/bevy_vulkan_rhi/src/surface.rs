@@ -10,6 +10,7 @@ use tracing::info;
 
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
+use crate::swapchain::SwapchainError;
 
 /// Whatever keeps a window's native handles valid, such as a shared window object.
 pub type WindowOwner = Box<dyn Any + Send + Sync>;
@@ -74,6 +75,20 @@ impl WindowSurface {
             instance: instance.clone(),
             surface,
             _window: owner,
+        }
+    }
+
+    /// Refuses use with an instance other than the one it was made from.
+    pub(crate) fn check_instance(
+        &self,
+        instance: &Arc<InstanceShared>,
+    ) -> Result<(), SwapchainError> {
+        if Arc::ptr_eq(&self.instance, instance) {
+            Ok(())
+        } else {
+            Err(SwapchainError::Invalid(
+                "the surface is from another instance",
+            ))
         }
     }
 

@@ -129,7 +129,7 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created = open_device(instance, surface.raw(), timing)?;
+            let created = open_device(instance, &surface, timing)?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());

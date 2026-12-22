@@ -33,7 +33,7 @@ impl DeviceSupport {
 /// Queries `physical`, which must come from `instance`, an instance created
 /// for `instance_api_version` with `layers` enabled. The extensions include
 /// those the layers provide.
-pub fn query_device_support(
+pub(crate) fn query_device_support(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     instance_api_version: u32,

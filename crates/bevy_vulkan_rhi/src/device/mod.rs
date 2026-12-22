@@ -276,11 +276,44 @@ impl Drop for DeviceShared {
 mod tests {
     use ash::vk;
 
+    use super::DeviceShared;
     use crate::device_request::DeviceRequest;
+    use crate::instance::{InstanceOptions, InstanceShared};
     use crate::queue_selection::QueueRole;
+    use crate::surface::WindowSurface;
     use crate::test_support::{
         probe_support, skip, test_device, test_device_offering, test_device_with,
     };
+
+    /// A surface from an instance no test device uses, or `None` after a
+    /// skip line when no driver makes one without a window.
+    fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
+        let other = InstanceShared::new(InstanceOptions::default()).unwrap();
+        WindowSurface::headless(&other)
+            .inspect_err(|error| skip(test_name, error))
+            .ok()
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_to_open_for_another_instances_surface() {
+        let test_name = "refuses_to_open_for_another_instances_surface";
+        let Some(test) = test_device(test_name) else {
+            return;
+        };
+        if let Some(surface) = another_instances_surface(test_name) {
+            let request = DeviceRequest::default();
+            let opened = DeviceShared::new(&test.device.instance, &request, Some(&surface));
+            assert_eq!(
+                opened
+                    .map(|device| device.name.clone())
+                    .unwrap_err()
+                    .to_string(),
+                "the surface is from another instance"
+            );
+        }
+        test.finish();
+    }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
