@@ -69,6 +69,7 @@ impl CommandRecorder<'_> {
             mip_levels: image.mip_levels(),
             array_layers: image.array_layers(),
             aspects: aspects(image.format()),
+            samples: image.samples(),
         };
         check_image_targets(targets, layout, &bounds)?;
         // SAFETY: the extension, queue, commands, image and targets are

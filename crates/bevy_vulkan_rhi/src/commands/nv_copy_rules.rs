@@ -51,6 +51,7 @@ pub(crate) struct ImageBounds {
     pub mip_levels: u32,
     pub array_layers: u32,
     pub aspects: vk::ImageAspectFlags,
+    pub samples: vk::SampleCountFlags,
 }
 
 /// Checks each copy's target lies inside the image, which is in a layout
@@ -68,6 +69,11 @@ pub(crate) fn check_image_targets(
             "indirect copies write images in TRANSFER_DST_OPTIMAL or GENERAL",
         ));
     }
+    if bounds.samples != vk::SampleCountFlags::TYPE_1 {
+        return Err(CommandError::Invalid(
+            "indirect copies write single-sampled images",
+        ));
+    }
     if targets.is_empty() {
         return Err(CommandError::Invalid(
             "an indirect image copy copies something",
@@ -77,7 +83,7 @@ pub(crate) fn check_image_targets(
         Ok(())
     } else {
         Err(CommandError::Invalid(
-            "each copy targets mips, layers and aspects the image has",
+            "each copy targets mips, layers and one aspect the image has",
         ))
     }
 }
@@ -87,6 +93,6 @@ fn inside(target: &vk::ImageSubresourceLayers, bounds: &ImageBounds) -> bool {
     target.mip_level < bounds.mip_levels
         && target.layer_count > 0
         && layers_end <= u64::from(bounds.array_layers)
-        && !target.aspect_mask.is_empty()
+        && target.aspect_mask.as_raw().is_power_of_two()
         && bounds.aspects.contains(target.aspect_mask)
 }

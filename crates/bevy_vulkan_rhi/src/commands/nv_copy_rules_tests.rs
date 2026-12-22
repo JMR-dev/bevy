@@ -52,6 +52,7 @@ const BOUNDS: ImageBounds = ImageBounds {
     mip_levels: 2,
     array_layers: 3,
     aspects: vk::ImageAspectFlags::COLOR,
+    samples: vk::SampleCountFlags::TYPE_1,
 };
 
 fn layers(mip_level: u32, base_array_layer: u32, layer_count: u32) -> vk::ImageSubresourceLayers {
@@ -84,4 +85,41 @@ fn image_targets_sit_inside_the_image_in_a_writable_layout() {
         ));
     }
     assert!(check_image_targets(&[], dst, &BOUNDS).is_err());
+}
+
+#[test]
+fn each_image_target_names_one_aspect() {
+    let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
+    let bounds = ImageBounds {
+        aspects: both,
+        ..BOUNDS
+    };
+    let check = |aspect_mask| {
+        let target = vk::ImageSubresourceLayers {
+            aspect_mask,
+            ..layers(0, 0, 1)
+        };
+        check_image_targets(&[target], vk::ImageLayout::GENERAL, &bounds)
+    };
+    assert!(check(vk::ImageAspectFlags::DEPTH).is_ok());
+    assert!(matches!(
+        check(both),
+        Err(CommandError::Invalid(
+            "each copy targets mips, layers and one aspect the image has"
+        ))
+    ));
+}
+
+#[test]
+fn image_targets_are_single_sampled() {
+    let bounds = ImageBounds {
+        samples: vk::SampleCountFlags::TYPE_4,
+        ..BOUNDS
+    };
+    assert!(matches!(
+        check_image_targets(&[layers(0, 0, 1)], vk::ImageLayout::GENERAL, &bounds),
+        Err(CommandError::Invalid(
+            "indirect copies write single-sampled images"
+        ))
+    ));
 }
