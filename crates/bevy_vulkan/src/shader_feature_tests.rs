@@ -57,3 +57,48 @@ fn half_float_inputs_load_without_storage_input_output_16() {
         }";
     load(wgsl, &request).unwrap();
 }
+
+/// Asserts that naga refused a shader for want of `capability`.
+fn assert_refused(loaded: Result<(), ShaderCacheError>, capability: &str) {
+    match loaded {
+        Err(ShaderCacheError::CreateShaderModule(message)) => {
+            assert!(message.contains(capability), "{message}");
+        }
+        other => panic!("expected a refusal naming {capability}, got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "requires shaderInt16 and 16-bit storage"]
+fn short_integers_load_only_with_16_bit_storage() {
+    let wgsl = "enable wgpu_int16;
+        @group(0) @binding(0) var<storage, read_write> v: array<i16>;
+        @compute @workgroup_size(1) fn main() { v[0] = v[1]; }";
+    let mut request = DeviceRequest::default();
+    request.features.enable_core(|f| f.shader_int16(true));
+    assert_refused(load(wgsl, &request), "SHADER_INT16");
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| {
+            f.storage_buffer16_bit_access(true)
+                .uniform_and_storage_buffer16_bit_access(true)
+        });
+    load(wgsl, &request).unwrap();
+}
+
+#[test]
+#[ignore = "requires shaderInt64 and 64-bit atomics"]
+fn long_workgroup_atomics_load_only_with_shared_atomics() {
+    let wgsl = "var<workgroup> v: atomic<u64>;
+        @compute @workgroup_size(1) fn main() { atomicAdd(&v, 1lu); }";
+    let mut request = DeviceRequest::default();
+    request.features.enable_core(|f| f.shader_int64(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_buffer_int64_atomics(true));
+    assert_refused(load(wgsl, &request), "SHADER_INT64_ATOMIC");
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_shared_int64_atomics(true));
+    load(wgsl, &request).unwrap();
+}

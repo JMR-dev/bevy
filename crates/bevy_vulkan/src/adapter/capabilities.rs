@@ -96,10 +96,13 @@ pub fn naga_capabilities(features: &FeatureSet) -> Caps {
         .get::<vk::PhysicalDeviceVulkan12Features>()
         .unwrap_or_default();
     let on = |flag: vk::Bool32| flag == vk::TRUE;
+    // naga declares 16-bit buffer access for any 16-bit type.
+    let storage16 =
+        on(v11.storage_buffer16_bit_access) && on(v11.uniform_and_storage_buffer16_bit_access);
     let table = [
         (Caps::FLOAT64, on(core.shader_float64)),
         (Caps::SHADER_INT64, on(core.shader_int64)),
-        (Caps::SHADER_INT16, on(core.shader_int16)),
+        (Caps::SHADER_INT16, on(core.shader_int16) && storage16),
         (Caps::PRIMITIVE_INDEX, on(core.geometry_shader)),
         (Caps::CLIP_DISTANCES, on(core.shader_clip_distance)),
         (Caps::CULL_DISTANCE, on(core.shader_cull_distance)),
@@ -128,15 +131,11 @@ pub fn naga_capabilities(features: &FeatureSet) -> Caps {
         ),
         (Caps::MULTIVIEW, on(v11.multiview)),
         (Caps::DRAW_INDEX, on(v11.shader_draw_parameters)),
-        (
-            Caps::SHADER_FLOAT16,
-            on(v12.shader_float16)
-                && on(v11.storage_buffer16_bit_access)
-                && on(v11.uniform_and_storage_buffer16_bit_access),
-        ),
+        (Caps::SHADER_FLOAT16, on(v12.shader_float16) && storage16),
         (
             Caps::SHADER_INT64_ATOMIC_MIN_MAX | Caps::SHADER_INT64_ATOMIC_ALL_OPS,
-            on(v12.shader_buffer_int64_atomics),
+            // naga's capability covers buffers and workgroup variables alike.
+            on(v12.shader_buffer_int64_atomics) && on(v12.shader_shared_int64_atomics),
         ),
         (
             Caps::TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING,
