@@ -79,6 +79,11 @@ impl RenderPass {
         self.raw
     }
 
+    /// The device it was made on.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// How many subpasses the pass has.
     pub fn subpass_count(&self) -> u32 {
         count(self.subpass_colors.len())

@@ -15,9 +15,9 @@ use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, INSIDE, SIZE,
 };
-use crate::pipeline::{GraphicsPipelineDesc, Pipeline, Subpass};
+use crate::pipeline::{GraphicsPipelineDesc, Pipeline, PipelineError, Subpass};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device, TestDevice};
+use crate::test_support::{test_device_pair, TestDevice};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const LAYER_BYTES: u64 = (SIZE * SIZE * 4) as u64;
@@ -187,7 +187,8 @@ unsafe fn record_passes(
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn each_subpass_draws_into_its_own_attachment() {
-    let Some(test) = test_device("each_subpass_draws_into_its_own_attachment") else {
+    let name = "each_subpass_draws_into_its_own_attachment";
+    let Some((test, other)) = test_device_pair(name) else {
         return;
     };
     let scene = TriangleScene::new(&test);
@@ -197,6 +198,15 @@ fn each_subpass_draws_into_its_own_attachment() {
         subpass_pipeline(&scene, &test, &render_pass, 2),
         Err(VulkanError::RenderPass(RenderPassError::Invalid(_)))
     ));
+    let foreign = two_subpasses(&other);
+    assert!(matches!(
+        subpass_pipeline(&scene, &test, &foreign, 0),
+        Err(VulkanError::Pipeline(PipelineError::Invalid(
+            "a pipeline's parts share its layout's device"
+        )))
+    ));
+    drop(foreign);
+    other.finish();
     let pipelines =
         [0, 1].map(|index| subpass_pipeline(&scene, &test, &render_pass, index).unwrap());
     let ((first, first_view), (second, second_view)) = (target(&allocator), target(&allocator));

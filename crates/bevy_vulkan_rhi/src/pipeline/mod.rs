@@ -74,6 +74,8 @@ mod mesh_tests;
 mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
+#[cfg(test)]
+mod other_device_tests;
 #[expect(unsafe_code, reason = "reads ray tracing pipelines' group handles")]
 mod ray_tracing;
 #[expect(unsafe_code, reason = "creates ray tracing pipelines and libraries")]

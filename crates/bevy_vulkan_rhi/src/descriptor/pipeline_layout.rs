@@ -97,6 +97,14 @@ fn check(
     set_layouts: &[Arc<SetLayout>],
     ranges: &[vk::PushConstantRange],
 ) -> Result<(), DescriptorError> {
+    if set_layouts
+        .iter()
+        .any(|layout| !core::ptr::eq(&**layout.device(), device))
+    {
+        return Err(DescriptorError::Invalid(
+            "a pipeline layout's sets share its device",
+        ));
+    }
     let limits = device.limits();
     check_ranges(ranges, limits.max_push_constants_size)?;
     let sets = u32::try_from(set_layouts.len()).unwrap_or(u32::MAX);

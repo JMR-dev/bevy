@@ -7,6 +7,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::compute::{create_compute, with_compute_info, Metadata};
+use super::object::check_same_device;
 use super::{ComputePipelineDesc, Pipeline};
 use crate::buffer::Buffer;
 use crate::commands::CommandError;
@@ -62,6 +63,7 @@ impl Pipeline {
         if !buffer.usage().contains(usage) {
             return Err(CommandError::MissingUsage("TRANSFER_DST and INDIRECT_BUFFER").into());
         }
+        check_same_device(desc.layout.device(), buffer.device())?;
         let requirements = Self::compute_indirect_requirements(desc)?;
         let address = buffer.device_address()? + offset;
         if !address.is_multiple_of(requirements.alignment.max(1)) {

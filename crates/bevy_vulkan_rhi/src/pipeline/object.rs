@@ -170,6 +170,20 @@ impl PipelineTraits {
     }
 }
 
+/// Checks a part of a pipeline was made on `device`, its layout's.
+pub(super) fn check_same_device(
+    device: &DeviceShared,
+    part_device: &DeviceShared,
+) -> Result<(), PipelineError> {
+    if core::ptr::eq(device, part_device) {
+        Ok(())
+    } else {
+        Err(PipelineError::Invalid(
+            "a pipeline's parts share its layout's device",
+        ))
+    }
+}
+
 /// Create flags checked against the device and split for the create info.
 pub(super) struct CheckedFlags {
     pub legacy: vk::PipelineCreateFlags,

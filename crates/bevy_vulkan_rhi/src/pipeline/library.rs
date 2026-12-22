@@ -85,9 +85,7 @@ impl Pipeline {
         if let Some(extended) = flags.extended.as_mut() {
             info = info.push_next(extended);
         }
-        let cache = desc
-            .cache
-            .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+        let cache = PipelineCache::raw_for(desc.cache, device)?;
         // SAFETY: the libraries hold every part once, share the layout and
         // are kept alive by the new pipeline.
         let result = unsafe { device.raw().create_graphics_pipelines(cache, &[info], None) };

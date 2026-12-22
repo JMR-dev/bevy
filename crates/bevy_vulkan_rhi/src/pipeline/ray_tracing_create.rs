@@ -66,7 +66,8 @@ pub(super) fn create_ray_tracing(
     if let Some(extended) = flags.extended.as_mut() {
         info = info.push_next(extended);
     }
-    let result = call_create(fns, desc, info);
+    let cache = PipelineCache::raw_for(desc.cache, device)?;
+    let result = call_create(fns, desc, info, cache);
     let mut traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);
     traits.linked = desc
         .libraries
@@ -85,10 +86,8 @@ fn call_create(
     fns: &ash::khr::ray_tracing_pipeline::Device,
     desc: &RayTracingPipelineDesc<'_>,
     info: vk::RayTracingPipelineCreateInfoKHR<'_>,
+    cache: vk::PipelineCache,
 ) -> CreateResult {
-    let cache = desc
-        .cache
-        .map_or(vk::PipelineCache::null(), PipelineCache::raw);
     let operation = desc
         .deferred
         .map_or(vk::DeferredOperationKHR::null(), |deferred| {

@@ -10,7 +10,7 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
-use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
+use super::object::{check_flags, check_same_device, take_one, CheckedFlags, PipelineTraits};
 use super::shader_groups::{check_shader_groups, with_shader_groups, GroupBase};
 use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
@@ -207,9 +207,7 @@ fn make_graphics(
     traits: PipelineTraits,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let device = desc.layout.device();
-    let cache = desc
-        .cache
-        .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+    let cache = PipelineCache::raw_for(desc.cache, device)?;
     // SAFETY: the state was checked against the device's features and
     // limits; the infos and what they point to outlive the call.
     let result = unsafe {
@@ -239,6 +237,7 @@ fn check_graphics(
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
     if let Some(subpass) = desc.subpass {
+        check_same_device(device, subpass.render_pass.device())?;
         let blended = u32::try_from(desc.state.targets.colors.len()).unwrap_or(u32::MAX);
         check_subpass_target(
             subpass.render_pass.subpass_colors(),

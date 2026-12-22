@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use ash::vk;
 
 use super::envelope::{self, CacheIdentity, EnvelopeError};
+use super::object::check_same_device;
+use super::PipelineError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
@@ -133,13 +135,33 @@ impl PipelineCache {
         Ok(())
     }
 
-    /// Merges `sources` into this cache.
+    /// The handle to make a pipeline on `device` with: `cache`'s, or null
+    /// without one.
+    pub(super) fn raw_for(
+        cache: Option<&Self>,
+        device: &DeviceShared,
+    ) -> Result<vk::PipelineCache, PipelineError> {
+        let Some(cache) = cache else {
+            return Ok(vk::PipelineCache::null());
+        };
+        check_same_device(device, &cache.device)?;
+        Ok(cache.raw)
+    }
+
+    /// Merges `sources`, caches of the same device, into this cache.
     pub fn merge(&self, sources: &[&PipelineCache]) -> Result<(), VulkanError> {
         if sources.iter().any(|source| source.raw == self.raw) {
             return Err(PipelineCacheError::MergeIntoSelf.into());
         }
+        if sources
+            .iter()
+            .any(|source| !Arc::ptr_eq(&source.device, &self.device))
+        {
+            return Err(PipelineError::Invalid("caches merge with their own device's").into());
+        }
         let raw: Vec<_> = sources.iter().map(|source| source.raw).collect();
-        // SAFETY: the caches are alive and distinct from the destination.
+        // SAFETY: the caches are alive, of this device and distinct from
+        // the destination.
         unsafe { self.device.raw().merge_pipeline_caches(self.raw, &raw) }
             .during("vkMergePipelineCaches")
     }
