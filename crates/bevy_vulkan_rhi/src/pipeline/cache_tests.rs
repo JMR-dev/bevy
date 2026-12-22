@@ -3,6 +3,8 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use super::cache::{create_beside, write_atomically};
 use super::{EnvelopeError, LoadOutcome, PipelineCache};
@@ -124,5 +126,56 @@ fn merges_caches() {
         "a cache can't merge into itself"
     );
     drop((target, source));
+    test.finish();
+}
+
+/// How long the merging tests let a thread take before calling it stuck.
+const STUCK: Duration = Duration::from_secs(30);
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn merging_waits_for_pipelines_made_with_the_cache() {
+    let Some(test) = test_device("merging_waits_for_pipelines_made_with_the_cache") else {
+        return;
+    };
+    let target = PipelineCache::new(&test.device, "target").unwrap();
+    let source = PipelineCache::new(&test.device, "source").unwrap();
+    let (sender, merged) = mpsc::channel();
+    let in_use = PipelineCache::in_use(Some(&target), &test.device).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| sender.send(target.merge(&[&source])));
+        let early = merged.recv_timeout(Duration::from_millis(200));
+        drop(in_use);
+        assert!(early.is_err(), "merged while a pipeline used the cache");
+        merged.recv_timeout(STUCK).unwrap().unwrap();
+    });
+    drop((target, source));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn caches_merge_into_each_other_at_once() {
+    const MERGES: usize = 2000;
+    let Some(test) = test_device("caches_merge_into_each_other_at_once") else {
+        return;
+    };
+    let first = PipelineCache::new(&test.device, "first").unwrap();
+    let second = PipelineCache::new(&test.device, "second").unwrap();
+    let (sender, finished) = mpsc::channel();
+    for (target, source) in [(&first, &second), (&second, &first)] {
+        let (target, source, sender) = (target.clone(), source.clone(), sender.clone());
+        // Not scoped: a scope would wait forever for threads that are stuck.
+        std::thread::spawn(move || {
+            let result = (0..MERGES).try_for_each(|_| target.merge(&[&source, &source]));
+            drop((target, source));
+            sender.send(result)
+        });
+    }
+    for _ in 0..2 {
+        let result = finished.recv_timeout(STUCK);
+        result.expect("the merges block each other").unwrap();
+    }
+    drop((first, second));
     test.finish();
 }

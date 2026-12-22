@@ -66,8 +66,8 @@ pub(super) fn create_ray_tracing(
     if let Some(extended) = flags.extended.as_mut() {
         info = info.push_next(extended);
     }
-    let cache = PipelineCache::raw_for(desc.cache, device)?;
-    let result = call_create(fns, desc, info, cache);
+    let cache = PipelineCache::in_use(desc.cache, device)?;
+    let result = call_create(fns, desc, info, cache.raw());
     let mut traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);
     traits.linked = desc
         .libraries
