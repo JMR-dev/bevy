@@ -157,7 +157,7 @@ impl MemoryBlock {
     }
 
     /// Maps the block for host access; only one mapping may exist at a time.
-    pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
+    pub(crate) fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
         let pointer = self
             .mapped_pointer()
             .filter(|_| self.usage.is_host_visible())

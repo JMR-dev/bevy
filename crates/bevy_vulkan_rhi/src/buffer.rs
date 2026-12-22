@@ -133,7 +133,14 @@ impl Buffer {
         self.usage
     }
 
-    /// The memory bound to the buffer, or `None` for a sparse buffer.
+    /// The memory bound to the buffer, or `None` for a sparse buffer. Only
+    /// [`Buffer::map`], which knows what the GPU is using, maps it:
+    ///
+    /// ```compile_fail,E0624
+    /// # fn map_around(buffer: &bevy_vulkan_rhi::buffer::Buffer) {
+    /// buffer.memory().unwrap().map();
+    /// # }
+    /// ```
     pub fn memory(&self) -> Option<&MemoryBlock> {
         self.memory.block()
     }
