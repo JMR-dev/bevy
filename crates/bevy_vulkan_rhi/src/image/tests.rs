@@ -156,6 +156,28 @@ fn rejects_images_the_device_cannot_make() {
             desc.name
         );
     }
+    let small = extent(4, 4, 1);
+    let too_small = ImageDesc {
+        extent: small,
+        mip_levels: 10,
+        ..ImageDesc::new("small", RGBA8, SAMPLED)
+    };
+    let no_layers = ImageDesc {
+        array_layers: 0,
+        ..ImageDesc::new("no layers", RGBA8, SAMPLED)
+    };
+    let one_face = ImageDesc {
+        flags: vk::ImageCreateFlags::CUBE_COMPATIBLE,
+        ..ImageDesc::new("one face", RGBA8, SAMPLED)
+    };
+    for desc in [too_small, no_layers, one_face] {
+        let refused = Image::new(&allocator, &desc);
+        assert!(
+            matches!(refused, Err(VulkanError::Image(ImageError::Invalid(_)))),
+            "{}: {refused:?}",
+            desc.name
+        );
+    }
     drop(allocator);
     test.finish();
 }

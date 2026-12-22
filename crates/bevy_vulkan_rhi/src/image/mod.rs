@@ -14,6 +14,9 @@ mod host_copy_tests;
 mod nvx_handle;
 #[cfg(test)]
 mod nvx_handle_tests;
+mod shape_rules;
+#[cfg(test)]
+mod shape_rules_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -30,6 +33,7 @@ pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
+use self::shape_rules::check_shape;
 pub use self::view::{ImageView, ImageViewDesc};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -327,7 +331,8 @@ pub(crate) fn check_support(
     check_limits(desc, &limits)
 }
 
-/// Checks `desc` fits the `limits` the device reported for its format.
+/// Checks `desc` fits itself and the `limits` the device reported for its
+/// format.
 fn check_limits(
     desc: &ImageDesc<'_>,
     limits: &vk::ImageFormatProperties,
@@ -358,7 +363,7 @@ fn check_limits(
     ];
     match checks.iter().find(|(ok, _)| !ok) {
         Some((_, reason)) => Err(unsupported(reason).into()),
-        None => Ok(()),
+        None => Ok(check_shape(desc)?),
     }
 }
 
@@ -371,7 +376,8 @@ fn bind_memory(
     let device = allocator.device();
     let info = vk::ImageMemoryRequirementsInfo2::default().image(image);
     let needs = ResourceRequirements::from_query(|out| {
-        // SAFETY: the image belongs to this device and isn't disjoint.
+        // SAFETY: the image belongs to this device, and `check_shape` refused
+        // disjoint ones.
         unsafe { device.raw().get_image_memory_requirements2(&info, out) };
     });
     let usage = if desc
