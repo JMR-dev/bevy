@@ -123,7 +123,7 @@ impl CommandRecorder<'_> {
         // checked; the caller vouches for layouts, ordering, the codec's
         // parameters and the setup picture's binding.
         unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
-        self.retain(encode.dst.clone());
+        self.track_buffer(encode.dst);
         self.retain(encode.src.view.clone());
         if let Some(setup) = setup {
             self.retain(setup.picture.view.clone());

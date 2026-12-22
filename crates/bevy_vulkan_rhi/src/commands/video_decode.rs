@@ -61,7 +61,7 @@ impl CommandRecorder<'_> {
         // checked; the caller vouches for layouts, ordering, the
         // bitstream's contents and the setup picture's binding.
         unsafe { (fns.cmd_decode_video_khr)(self.raw(), &info) };
-        self.retain(decode.src.clone());
+        self.track_buffer(decode.src);
         self.retain(decode.dst.view.clone());
         if let Some(setup) = setup {
             self.retain(setup.picture.view.clone());

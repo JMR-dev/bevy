@@ -7,6 +7,7 @@ use super::encode_test_support::{
     BITSTREAM_SIZE,
 };
 use super::{video_capabilities, VideoCapabilities, VideoCodingControl, VideoEncode};
+use crate::commands::gate::assert_unmappable_while_pending;
 use crate::commands::CommandError;
 use crate::error::VulkanError;
 use crate::test_fixture::read;
@@ -37,6 +38,21 @@ fn encodes_a_frame_as_an_h264_idr_picture() {
     assert!(encoded.len() > 16, "{written} bytes");
     assert!(nal_types(encoded).contains(&5), "{:02x?}", &encoded[..16]);
     drop((frame, feedback, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn an_encodes_output_stays_unmapped_until_it_is_written() {
+    let Some(test) = encode_device("an_encodes_output_stays_unmapped_until_it_is_written") else {
+        return;
+    };
+    let fixture = encode_fixture(&test);
+    let frame = Frame::new(&test, &fixture);
+    assert_unmappable_while_pending(&test, &fixture.timeline, &[&frame.output], |recorder| {
+        frame.record(recorder, None);
+    });
+    drop((frame, fixture));
     test.finish();
 }
 
