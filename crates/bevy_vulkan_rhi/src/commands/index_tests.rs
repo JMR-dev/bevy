@@ -26,10 +26,8 @@ fn indices(test: &TestDevice, usage: vk::BufferUsageFlags) -> (Arc<MemoryAllocat
     (allocator, buffer)
 }
 
-#[test]
-#[ignore = "requires a Vulkan 1.3 device"]
-fn binds_index_buffers_with_sizes_through_maintenance5() {
-    const TEST: &str = "binds_index_buffers_with_sizes_through_maintenance5";
+/// A device with `maintenance5` on.
+fn maintenance5_device(name: &'static str) -> Option<TestDevice> {
     let mut request = DeviceRequest {
         extensions: vec![ash::khr::maintenance5::NAME],
         ..DeviceRequest::default()
@@ -37,7 +35,57 @@ fn binds_index_buffers_with_sizes_through_maintenance5() {
     request
         .features
         .enable(|f: vk::PhysicalDeviceMaintenance5FeaturesKHR| f.maintenance5(true));
-    let Some(test) = test_device_offering(TEST, &request) else {
+    test_device_offering(name, &request)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn index_buffer_sizes_hold_whole_indices_inside_the_buffer() {
+    let name = "index_buffer_sizes_hold_whole_indices_inside_the_buffer";
+    let Some(test) = maintenance5_device(name) else {
+        return;
+    };
+    let (allocator, buffer) = indices(&test, vk::BufferUsageFlags::INDEX_BUFFER);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "index sizes").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    for (size, index_type) in [(3, IndexType::U16), (6, IndexType::U32)] {
+        let partial = recorder.bind_index_buffer(&buffer, 0, Some(size), index_type);
+        assert!(
+            matches!(
+                partial,
+                Err(VulkanError::Command(CommandError::Misaligned(
+                    "index buffer sizes are multiples of the index size"
+                )))
+            ),
+            "{size} bytes of {index_type:?}: {partial:?}"
+        );
+    }
+    let at_the_end = recorder.bind_index_buffer(&buffer, 256, Some(0), IndexType::U16);
+    assert!(
+        matches!(
+            at_the_end,
+            Err(VulkanError::Command(CommandError::OutOfRange {
+                offset: 256,
+                buffer_size: 256,
+                ..
+            }))
+        ),
+        "{at_the_end:?}"
+    );
+    recorder
+        .bind_index_buffer(&buffer, 254, Some(0), IndexType::U16)
+        .unwrap();
+    drop(recorder.finish().unwrap());
+    drop((buffer, pool, timeline, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn binds_index_buffers_with_sizes_through_maintenance5() {
+    let name = "binds_index_buffers_with_sizes_through_maintenance5";
+    let Some(test) = maintenance5_device(name) else {
         return;
     };
     let (allocator, buffer) = indices(&test, vk::BufferUsageFlags::INDEX_BUFFER);
