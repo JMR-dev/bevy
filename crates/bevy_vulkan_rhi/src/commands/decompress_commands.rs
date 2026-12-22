@@ -66,8 +66,8 @@ impl CommandRecorder<'_> {
                 stride,
             );
         }
-        self.retain(commands.clone());
-        self.retain(count.clone());
+        self.track_buffer(commands);
+        self.track_buffer(count);
         Ok(())
     }
 

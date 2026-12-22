@@ -1,12 +1,16 @@
 //! A host-signaled gate for device tests that need a submission held back.
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::time::Duration;
 
 use ash::vk;
 
-use super::{CommandList, QueueTimeline};
+use super::{CommandList, CommandPool, CommandRecorder, QueueTimeline};
+use crate::buffer::Buffer;
 use crate::device::DeviceShared;
+use crate::error::VulkanError;
+use crate::memory::MemoryError;
 use crate::test_support::TestDevice;
 
 /// Submits `list` behind a closed gate, returns what `probe` finds while
@@ -27,6 +31,34 @@ pub(crate) fn while_pending<R>(
     assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
     timeline.maintain(usize::MAX);
     found
+}
+
+/// Checks that each of `buffers` refuses to map while a list that
+/// `record` records, and that uses them all, is pending, and maps once it
+/// has finished.
+pub(crate) fn assert_unmappable_while_pending(
+    test: &TestDevice,
+    timeline: &Arc<QueueTimeline>,
+    buffers: &[&Arc<Buffer>],
+    record: impl FnOnce(&mut CommandRecorder<'_>),
+) {
+    let mut pool = CommandPool::new(timeline, "held").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    record(&mut recorder);
+    let list = recorder.finish().unwrap();
+    let mapped = while_pending(test, timeline, list, || {
+        let map = |buffer: &&Arc<Buffer>| buffer.map().map(drop);
+        buffers.iter().map(map).collect::<Vec<_>>()
+    });
+    for (index, result) in mapped.iter().enumerate() {
+        assert!(
+            matches!(result, Err(VulkanError::Memory(MemoryError::InUseByGpu))),
+            "buffer {index}: {result:?}"
+        );
+    }
+    for buffer in buffers {
+        drop(buffer.map().unwrap());
+    }
 }
 
 pub(crate) struct Gate {

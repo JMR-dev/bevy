@@ -39,7 +39,7 @@ impl CommandRecorder<'_> {
         // SAFETY: the extension and queue are checked, the commands lie in
         // the retained buffer, and the caller vouches for their contents.
         unsafe { fns.cmd_copy_memory_indirect(self.raw(), address, count, stride) };
-        self.retain(commands.clone());
+        self.track_buffer(commands);
         Ok(())
     }
 
@@ -83,7 +83,7 @@ impl CommandRecorder<'_> {
                 targets,
             );
         }
-        self.retain(commands.clone());
+        self.track_buffer(commands);
         self.retain(image.clone());
         Ok(())
     }
