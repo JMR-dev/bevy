@@ -146,7 +146,7 @@ unsafe fn record_passes(
             } else {
                 assert!(recorder.end_render_pass().is_err());
             }
-            recorder.bind_pipeline(pipeline);
+            recorder.bind_pipeline(pipeline).unwrap();
             recorder.set_viewports(0, &[viewport()]).unwrap();
             recorder.set_scissors(0, &[area()]).unwrap();
             recorder

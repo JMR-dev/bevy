@@ -154,7 +154,7 @@ unsafe fn bind_triangle(
     pipeline: &Arc<Pipeline>,
     vertices: &Arc<Buffer>,
 ) {
-    recorder.bind_pipeline(pipeline);
+    recorder.bind_pipeline(pipeline).unwrap();
     recorder.set_viewports(0, &[viewport()]).unwrap();
     recorder.set_scissors(0, &[area()]).unwrap();
     recorder.bind_vertex_buffers(0, &[(vertices, 0)]).unwrap();
@@ -266,6 +266,10 @@ fn refuses_misplaced_transform_feedback() {
         ));
         assert!(matches!(
             refused(recorder.bind_transform_feedback_buffers(0, &[past_slots])),
+            CommandError::AlreadyActive("transform feedback")
+        ));
+        assert!(matches!(
+            refused(recorder.bind_pipeline(&pipeline)),
             CommandError::AlreadyActive("transform feedback")
         ));
         assert!(matches!(

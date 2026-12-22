@@ -180,7 +180,7 @@ fn mesh_queries_count_primitives_and_invocations() {
     // SAFETY: only this list uses the queries and the fresh target; the
     // refused draw outside rendering records nothing.
     unsafe {
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         assert!(matches!(
             recorder.draw_mesh_tasks(ONE_GROUP),
             Err(VulkanError::Command(CommandError::OutsideRendering(_)))
@@ -188,7 +188,7 @@ fn mesh_queries_count_primitives_and_invocations() {
         recorder.reset_queries(&generated, 0, 1).unwrap();
         recorder.reset_queries(&statistics, 0, 1).unwrap();
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder.begin_query(&generated, 0, false).unwrap();
@@ -239,9 +239,9 @@ fn mesh_draws_refuse_the_wrong_pipelines_and_counts() {
         unsafe {
             assert!(refused(recorder.draw(3, 1, 0, 0)));
             assert!(refused(recorder.draw_mesh_tasks([u32::MAX, 1, 1])));
-            recorder.bind_pipeline(&vertices);
+            recorder.bind_pipeline(&vertices).unwrap();
             assert!(refused(recorder.draw_mesh_tasks(ONE_GROUP)));
-            recorder.bind_pipeline(&mesh);
+            recorder.bind_pipeline(&mesh).unwrap();
             recorder.draw_mesh_tasks(ONE_GROUP).unwrap();
         }
     });

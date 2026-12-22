@@ -180,7 +180,7 @@ fn run_scale(device: &Arc<DeviceShared>, pipeline: &Arc<Pipeline>, multiplier: u
     let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "scale").unwrap();
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(pipeline);
+    recorder.bind_pipeline(pipeline).unwrap();
     recorder
         .bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, &[&set], &[])
         .unwrap();

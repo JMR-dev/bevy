@@ -35,7 +35,7 @@ fn bind_triangle(
     pipeline: &Arc<Pipeline>,
     scene: &TriangleScene,
 ) {
-    recorder.bind_pipeline(pipeline);
+    recorder.bind_pipeline(pipeline).unwrap();
     recorder.set_viewports(0, &[viewport()]).unwrap();
     recorder.set_scissors(0, &[area()]).unwrap();
     recorder

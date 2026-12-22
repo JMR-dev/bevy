@@ -248,7 +248,7 @@ fn refuses_draws_missing_state_or_stages() {
         // A pipeline bound in their place needs its own dynamic state, and
         // makes the rest static.
         let pipeline = scene.pipeline(&test, |_| {}).unwrap();
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         assert!(matches!(
             recorder.draw(3, 1, 0, 0),
             Err(VulkanError::Command(CommandError::DynamicStateUnset(

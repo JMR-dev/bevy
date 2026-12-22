@@ -147,7 +147,7 @@ fn dispatches_through_a_descriptor_heap() {
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "heap").unwrap();
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(&pipeline);
+    recorder.bind_pipeline(&pipeline).unwrap();
     let unbound = recorder.set_descriptor_buffer_offsets(POINT, &layout, 0, &[&set]);
     assert!(unbound.is_err(), "offsets into an unbound heap");
     recorder.bind_descriptor_heaps(&[&heap]).unwrap();
@@ -352,7 +352,7 @@ fn samples_through_an_embedded_sampler() {
 
     let mut pool = CommandPool::new(&timeline, "sample").unwrap();
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(&pipeline);
+    recorder.bind_pipeline(&pipeline).unwrap();
     assert!(
         recorder.bind_embedded_samplers(POINT, &layout, 1).is_err(),
         "set 1 isn't embedded"

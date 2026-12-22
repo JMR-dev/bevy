@@ -230,7 +230,7 @@ fn an_attachment_sets_the_rate_it_covers() {
         fill_rates(&mut recorder, &image, value);
         recorder.retain(view.clone());
         scene.begin_with(&mut recorder, Some(&mut attachment));
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder

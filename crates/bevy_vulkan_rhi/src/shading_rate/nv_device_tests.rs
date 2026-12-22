@@ -110,7 +110,7 @@ fn draw_with_rate_image(
     unsafe {
         fill_rates(&mut recorder, &image, 1);
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(pipeline);
+        recorder.bind_pipeline(pipeline).unwrap();
         recorder.bind_shading_rate_image(Some(&view)).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();

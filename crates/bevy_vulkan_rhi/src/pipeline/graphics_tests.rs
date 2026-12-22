@@ -39,7 +39,7 @@ unsafe fn record_triangle(
             recorder.dispatch(1, 1, 1),
             Err(VulkanError::Command(CommandError::InsideRendering(_)))
         ));
-        recorder.bind_pipeline(pipeline);
+        recorder.bind_pipeline(pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder.set_blend_constants([0.0; 4]);

@@ -184,7 +184,7 @@ pub(crate) fn trace_scene(
 ) -> [u32; 4] {
     let stack = stack_size(pipeline);
     scene.run(|recorder| {
-        recorder.bind_pipeline(pipeline);
+        recorder.bind_pipeline(pipeline).unwrap();
         recorder
             .bind_descriptor_sets(
                 vk::PipelineBindPoint::RAY_TRACING_KHR,

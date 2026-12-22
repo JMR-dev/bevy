@@ -119,7 +119,7 @@ fn record_scene(
     // SAFETY: the target is fresh; `inside` draws with the state set here.
     unsafe {
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(pipeline);
+        recorder.bind_pipeline(pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder
@@ -174,7 +174,7 @@ fn executes_draws_preprocessed_outside_rendering() {
     let streams = [(&draws, 0)];
     let commands = GeneratedCommands::new(&layout, Some(&pipeline), &streams, 2, &preprocess);
     let before = |recorder: &mut CommandRecorder<'_>| {
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         // SAFETY: the stream holds two draws of the bound triangle; the
         // barrier orders preprocessing before execution.
         unsafe { recorder.preprocess_generated_commands(&commands) }.unwrap();

@@ -97,7 +97,7 @@ fn counts_and_times_a_dispatch() {
         .timestamp_clock()
         .expect("graphics queues have timestamps");
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(&pipeline);
+    recorder.bind_pipeline(&pipeline).unwrap();
     recorder
         .bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, &layout, 0, &[&set], &[])
         .unwrap();
