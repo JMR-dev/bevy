@@ -199,8 +199,11 @@ fn mesh_queries_count_primitives_and_invocations() {
         scene.end_and_copy(&mut recorder);
     }
     submit_and_wait(&timeline, recorder.finish().unwrap());
-    assert_eq!(generated.results(0, 1).unwrap(), vec![Some(vec![2])]);
-    assert_eq!(statistics.results(0, 1).unwrap(), vec![Some(vec![2, 2])]);
+    // SAFETY: the finished submission reset both pools' queries first.
+    let [primitives, invocations] =
+        [&generated, &statistics].map(|pool| unsafe { pool.results(0, 1) }.unwrap());
+    assert_eq!(primitives, vec![Some(vec![2])]);
+    assert_eq!(invocations, vec![Some(vec![2, 2])]);
     assert_drew_the_triangle(&scene);
     drop((generated, statistics, pipeline, scene));
     test.finish();

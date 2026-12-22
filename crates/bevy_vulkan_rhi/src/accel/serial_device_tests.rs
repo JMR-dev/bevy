@@ -66,7 +66,8 @@ fn build_and_measure(scene: &Scene, bottom: &Arc<AccelerationStructure>) -> u64 
                 .unwrap();
         }
     });
-    pool.results(0, 1).unwrap()[0].as_ref().unwrap()[0]
+    // SAFETY: the finished submission reset the query first.
+    unsafe { pool.results(0, 1) }.unwrap()[0].as_ref().unwrap()[0]
 }
 
 #[test]

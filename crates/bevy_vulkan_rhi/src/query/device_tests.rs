@@ -88,7 +88,8 @@ fn counts_and_times_a_dispatch() {
     let timestamps = QueryPool::new(&test.device, "timestamps", QueryKind::Timestamp, 2).unwrap();
     // SAFETY: no submission has used the pool.
     unsafe { statistics.reset(0, 1) }.unwrap();
-    assert_eq!(statistics.results(0, 1).unwrap(), vec![None]);
+    // SAFETY: the query was reset just above.
+    assert_eq!(unsafe { statistics.results(0, 1) }.unwrap(), vec![None]);
     let copied = readback(&allocator, 32);
 
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
@@ -143,13 +144,16 @@ fn counts_and_times_a_dispatch() {
     let submission = unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
     assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
 
-    let invocations = statistics.results(0, 1).unwrap()[0].clone().unwrap()[0];
+    // SAFETY: the query was reset on the host before its submission.
+    let invocations = unsafe { statistics.results(0, 1) }.unwrap()[0]
+        .clone()
+        .unwrap()[0];
     assert!(
         invocations >= u64::from(VALUES),
         "{invocations} invocations"
     );
-    let host: Vec<u64> = timestamps
-        .results(0, 2)
+    // SAFETY: the finished submission reset both queries first.
+    let host: Vec<u64> = unsafe { timestamps.results(0, 2) }
         .unwrap()
         .into_iter()
         .map(|values| values.expect("available after the wait")[0])

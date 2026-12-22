@@ -199,7 +199,8 @@ fn captures_vertices_and_draws_them_again() {
     assert_eq!(read_bytes(&capture.vertices), vertex_bytes());
     assert_eq!(read_bytes(&capture.counter), (STRIDE * 3).to_ne_bytes());
     // One triangle written, and one needed.
-    let results = capture.queries.results(0, 1).unwrap();
+    // SAFETY: the finished submission reset the query first.
+    let results = unsafe { capture.queries.results(0, 1) }.unwrap();
     assert_eq!(results, vec![Some(vec![1, 1])]);
     for scene in [&captured, &redrawn] {
         assert_eq!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);

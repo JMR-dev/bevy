@@ -62,7 +62,8 @@ fn builds_compacts_and_traces_one_triangle() {
                 .unwrap();
         }
     });
-    let compacted = pool.results(0, 1).unwrap()[0].as_ref().unwrap()[0];
+    // SAFETY: the finished submission reset the query first.
+    let compacted = unsafe { pool.results(0, 1) }.unwrap()[0].as_ref().unwrap()[0];
     assert!(compacted > 0 && compacted <= bottom.size());
     let compact =
         AccelerationStructure::new(&scene.allocator, "compact", Level::Bottom, compacted).unwrap();

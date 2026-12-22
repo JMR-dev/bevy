@@ -120,8 +120,8 @@ fn draws_with_state_set_while_recording() {
         scene.end_and_copy(&mut recorder);
     }
     submit_and_wait(&timeline, recorder.finish().unwrap());
-    let samples: Vec<u64> = occlusion
-        .results(0, 2)
+    // SAFETY: the finished submission reset both queries first.
+    let samples: Vec<u64> = unsafe { occlusion.results(0, 2) }
         .unwrap()
         .into_iter()
         .map(|values| values.unwrap()[0])
