@@ -5,8 +5,9 @@ use ash::vk;
 
 use super::test_scene::{ray_device, Scene, BUILD};
 use super::{build_sizes, AccelError, BufferSlice, Geometry, Level, Triangles};
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::test_support::TestDevice;
+use crate::test_support::{test_device_with, TestDevice};
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
 
@@ -48,6 +49,31 @@ fn sizes_need_geometry_that_suits_the_level() {
         (Level::Bottom, BUILD),
         scene.instance_geometry(),
         AccelError::Invalid("instances belong in a top level"),
+    );
+    drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn sizes_need_the_feature_as_well_as_the_extension() {
+    let mut request = DeviceRequest::default();
+    request
+        .extensions
+        .push(ash::khr::acceleration_structure::NAME);
+    request
+        .features
+        .enable::<vk::PhysicalDeviceVulkan12Features>(|f| f.buffer_device_address(true));
+    let name = "sizes_need_the_feature_as_well_as_the_extension";
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    assert_refused(
+        &test,
+        (Level::Bottom, BUILD),
+        scene.triangle(),
+        AccelError::NotEnabled,
     );
     drop(scene);
     test.finish();

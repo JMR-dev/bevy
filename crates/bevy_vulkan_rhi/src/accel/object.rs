@@ -222,10 +222,13 @@ impl Drop for AccelerationStructure {
     }
 }
 
-/// The extension's functions, or why they're missing.
+/// The extension's functions, if acceleration structures are enabled.
 pub(crate) fn functions(
     device: &DeviceShared,
 ) -> Result<&ash::khr::acceleration_structure::Device, AccelError> {
+    if !device.enabled_features().is_on("accelerationStructure") {
+        return Err(AccelError::NotEnabled);
+    }
     device
         .extension_fns
         .acceleration_structure
