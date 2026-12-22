@@ -21,6 +21,8 @@ mod decompress_rules;
 mod decompress_rules_tests;
 mod descriptor_buffer_commands;
 mod descriptor_commands;
+#[cfg(test)]
+mod descriptor_commands_tests;
 mod device_group_commands;
 mod draw;
 mod draw_indirect;

@@ -137,7 +137,7 @@ impl QueueTimeline {
     /// synchronized with work on other queues by these semaphores.
     pub unsafe fn submit(
         self: &Arc<Self>,
-        lists: Vec<CommandList>,
+        mut lists: Vec<CommandList>,
         waits: &[vk::SemaphoreSubmitInfo<'_>],
         signals: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<Submission, VulkanError> {
@@ -186,7 +186,7 @@ impl QueueTimeline {
             semaphore: self.semaphore,
             value,
         };
-        for list in &lists {
+        for list in &mut lists {
             list.mark_in_flight(self, submission);
         }
         state.pending.push_back(Pending {

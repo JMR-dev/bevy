@@ -17,6 +17,7 @@ use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
+use crate::descriptor::DescriptorSet;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 use crate::query::ActiveQueries;
@@ -33,6 +34,9 @@ pub struct CommandRecorder<'pool> {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
     pub(super) buffers: Vec<Arc<Buffer>>,
+    /// The descriptor sets bound, whose buffers may change until the list
+    /// is submitted.
+    pub(super) sets: Vec<Arc<DescriptorSet>>,
     retained: Vec<Arc<dyn Any + Send + Sync>>,
     pub(super) labels: LabelDepth,
     pub(super) kind: ListKind,
@@ -72,6 +76,7 @@ pub struct CommandList {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
     pub(super) buffers: Vec<Arc<Buffer>>,
+    pub(super) sets: Vec<Arc<DescriptorSet>>,
     pub(super) kind: ListKind,
     _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
@@ -85,7 +90,14 @@ impl CommandList {
         self.pool.timeline_semaphore
     }
 
-    pub(super) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+    /// Marks every buffer the list uses, and those its descriptor sets
+    /// name now, as used by `submission`, which was just made. A write to
+    /// a set from here on may only touch descriptors the submission
+    /// doesn't use, so it adds no buffer to mark.
+    pub(super) fn mark_in_flight(&mut self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+        for set in &self.sets {
+            self.buffers.extend(set.buffers());
+        }
         for buffer in &self.buffers {
             buffer.mark_in_flight(timeline, submission);
         }
@@ -98,6 +110,7 @@ impl<'pool> CommandRecorder<'pool> {
             raw,
             pool: pool.clone(),
             buffers: Vec::new(),
+            sets: Vec::new(),
             retained: Vec::new(),
             labels: LabelDepth::default(),
             kind,
@@ -145,10 +158,13 @@ impl<'pool> CommandRecorder<'pool> {
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);
         self.buffers.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        self.sets.sort_by_key(Arc::as_ptr);
+        self.sets.dedup_by(|a, b| Arc::ptr_eq(a, b));
         Ok(CommandList {
             raw: self.raw,
             pool: self.pool,
             buffers: self.buffers,
+            sets: self.sets,
             _retained: self.retained,
             kind: self.kind,
         })
