@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::{DescriptorBufferSet, DescriptorHeap, HeapKind};
 use crate::buffer::{Buffer, BufferDesc};
+use crate::buffer_view::BufferView;
 use crate::descriptor::{
     BindingDesc, BufferBinding, DescriptorError, DescriptorWrite, SetBacking, SetLayout,
     SetLayoutCache, SetLayoutDesc,
@@ -43,7 +44,7 @@ fn device(test_name: &'static str) -> Option<(TestDevice, Arc<MemoryAllocator>)>
 fn buffer(allocator: &Arc<MemoryAllocator>, usage: vk::BufferUsageFlags) -> Arc<Buffer> {
     let desc = BufferDesc {
         name: "data",
-        size: 256,
+        size: 1024,
         usage,
         memory: MemoryUsage::DeviceLocal,
         lifetime: Lifetime::General,
@@ -114,5 +115,42 @@ fn heap_writes_stay_inside_a_variable_count_binding() {
     );
     assert!(neighbor.iter().all(|byte| *byte == 0), "{neighbor:?}");
     drop((first, second, heap, layout, data, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn heap_texel_views_of_the_rest_of_a_buffer_end_with_it() {
+    let Some((test, allocator)) = device("heap_texel_views_of_the_rest_of_a_buffer_end_with_it")
+    else {
+        return;
+    };
+    let usage =
+        vk::BufferUsageFlags::UNIFORM_TEXEL_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+    let data = buffer(&allocator, usage);
+    let offset = test.device.limits().min_texel_buffer_offset_alignment;
+    let rest = data.size() - offset;
+    let view = |range| BufferView::new(&data, "view", vk::Format::R32_UINT, offset, range).unwrap();
+    let (whole, explicit) = (view(vk::WHOLE_SIZE), view(rest));
+    assert_eq!(whole.offset_and_range(), (offset, rest));
+
+    let binding = BindingDesc::new(0, vk::DescriptorType::UNIFORM_TEXEL_BUFFER, 1, COMPUTE);
+    let layout = heap_layout(&test, vec![binding]);
+    let heap = resource_heap(&allocator);
+    let written = [&whole, &explicit].map(|view| {
+        let set = heap.allocate(&layout).unwrap();
+        // SAFETY: the set is new, so nothing reads it.
+        unsafe {
+            set.write(&[DescriptorWrite::TexelBuffers {
+                binding: 0,
+                first_element: 0,
+                views: &[view],
+            }])
+        }
+        .unwrap();
+        slot_bytes(&set)
+    });
+    assert_eq!(written[0], written[1]);
+    drop((heap, layout, whole, explicit, data, allocator));
     test.finish();
 }
