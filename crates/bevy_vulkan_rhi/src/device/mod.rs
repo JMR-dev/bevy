@@ -13,7 +13,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
-use std::sync::MutexGuard;
 
 use ash::vk;
 use tracing::error;
@@ -22,7 +21,7 @@ pub use self::extension_fns::ExtensionFns;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
 pub(crate) use self::properties::extension_properties;
-pub use self::queue::Queue;
+pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
@@ -193,7 +192,7 @@ impl DeviceShared {
     /// Waits until the GPU is idle, holding every queue's lock as
     /// `vkDeviceWaitIdle` requires.
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
-        let locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
+        let locks: Vec<QueueGuard<'_>> = self.queues.iter().map(Queue::lock).collect();
         // SAFETY: every queue of the device is locked, as the call requires.
         let idle = unsafe { self.device.device_wait_idle() };
         drop(locks);
