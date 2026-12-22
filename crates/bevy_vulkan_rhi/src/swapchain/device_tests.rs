@@ -73,7 +73,7 @@ const CLEARED: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
 fn draw_frame(
     test: &TestDevice,
     timeline: &Arc<QueueTimeline>,
-    swapchain: &Swapchain,
+    swapchain: &mut Swapchain,
 ) -> Option<AcquiredImage> {
     let available = semaphore(test);
     // SAFETY: the semaphore is new, and destroyed only once the work that
@@ -178,16 +178,16 @@ fn presents_to_a_headless_surface() {
         usage: CLEARED,
         ..SwapchainDesc::default()
     };
-    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+    let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     for _ in 0..3 {
-        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
+        let image = draw_frame(&test, &timeline, &mut swapchain).unwrap();
         // SAFETY: `draw_frame` made the image ready.
         unsafe { swapchain.present(&image) }.unwrap();
     }
-    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    let held = draw_frame(&test, &timeline, &mut swapchain).unwrap();
     let changed = [vk::RectLayerKHR::default()];
     let refusals = [
         (
@@ -268,7 +268,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         deferred_allocation: true,
         ..SwapchainDesc::default()
     };
-    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+    let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
     swapchain
@@ -282,7 +282,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         .cycle()
         .take(2 * support.compatible_modes.len())
     {
-        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
+        let image = draw_frame(&test, &timeline, &mut swapchain).unwrap();
         let options = PresentOptions {
             mode: Some(mode),
             ..PresentOptions::default()
@@ -290,7 +290,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         // SAFETY: `draw_frame` made the image ready.
         unsafe { swapchain.present_with(&image, &options) }.unwrap();
     }
-    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    let held = draw_frame(&test, &timeline, &mut swapchain).unwrap();
     // SAFETY: the frame's submission waited on the acquire and finished.
     unsafe { swapchain.release_images(&[held.index]) }.unwrap();
     // SAFETY: refused before any call, since the image was released.
@@ -338,7 +338,7 @@ fn refuses_what_the_surface_or_device_lacks() {
         refused(&shading_rate),
         SwapchainError::Unsupported("image usage")
     ));
-    let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+    let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -370,7 +370,7 @@ fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
     // submitted, so nothing waited on the semaphore its acquire signaled.
     for _ in 0..2 {
         // As after a failed frame, the swapchain is new and the frames aren't.
-        let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+        let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
             .unwrap()
             .unwrap();
         let ticket = frames.begin().unwrap().unwrap();
@@ -395,23 +395,23 @@ fn refuses_a_swapchain_that_was_replaced() {
     let Some((test, surface)) = presenting(test_name, &[], false) else {
         return;
     };
-    let replace = |surface: &Arc<WindowSurface>, old: Option<&Swapchain>| {
+    let replace = |surface: &Arc<WindowSurface>, old: Option<&mut Swapchain>| {
         Swapchain::new(&test.device, surface, SIZE, None, old)
     };
-    let first = replace(&surface, None).unwrap().unwrap();
+    let mut first = replace(&surface, None).unwrap().unwrap();
     let other_surface = Arc::new(WindowSurface::headless(&test.device.instance).unwrap());
     assert_eq!(
-        refusal(replace(&other_surface, Some(&first))),
+        refusal(replace(&other_surface, Some(&mut first))),
         "the old swapchain is for another surface"
     );
     // That refusal didn't retire it.
-    let second = replace(&surface, Some(&first)).unwrap().unwrap();
+    let second = replace(&surface, Some(&mut first)).unwrap().unwrap();
     let retired = "the swapchain was replaced by a newer one";
     let available = semaphore(&test);
     // SAFETY: the semaphore is new, and refused before any call.
     assert_eq!(refusal(unsafe { first.acquire(available) }), retired);
     assert_eq!(refusal(first.wait_for_present(1, 0)), retired);
-    assert_eq!(refusal(replace(&surface, Some(&first))), retired);
+    assert_eq!(refusal(replace(&surface, Some(&mut first))), retired);
     destroy_semaphore(&test, available);
     drop((second, first));
     test.finish();

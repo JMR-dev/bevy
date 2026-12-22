@@ -69,6 +69,7 @@ pub fn surface_present_modes(
     surface: &WindowSurface,
 ) -> Result<vk::DeviceGroupPresentModeFlagsKHR, VulkanError> {
     let swapchain = device.swapchain_fn()?;
+    let _exclusive = surface.exclusive();
     // SAFETY: the surface and the device share an instance.
     unsafe { swapchain.get_device_group_surface_present_modes(surface.raw()) }
         .during("vkGetDeviceGroupSurfacePresentModesKHR")
@@ -83,6 +84,7 @@ pub fn present_rectangles(
     device.swapchain_fn()?;
     let instance = &device.instance;
     let swapchain = ash::khr::swapchain::Instance::new(&instance.entry, &instance.instance);
+    let _exclusive = surface.exclusive();
     enumerate(
         "vkGetPhysicalDevicePresentRectanglesKHR",
         |count, rectangles| {

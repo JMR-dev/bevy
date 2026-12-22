@@ -3,8 +3,6 @@
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::AtomicBool;
-use std::sync::Mutex;
 
 use ash::vk;
 use tracing::info;
@@ -40,7 +38,7 @@ impl Swapchain {
         surface: &Arc<WindowSurface>,
         window_size: (u32, u32),
         desc: &SwapchainDesc<'_>,
-        old: Option<&Swapchain>,
+        old: Option<&mut Swapchain>,
     ) -> Result<Option<Self>, VulkanError> {
         let support = surface.support(device.physical_device)?;
         let Some(chosen) = choose(device, surface, &support, window_size, desc)? else {
@@ -65,19 +63,19 @@ impl Swapchain {
             device: device.clone(),
             swapchain_fn,
             surface: surface.clone(),
-            retired: AtomicBool::new(false),
+            retired: false,
             handle,
             images: Vec::new(),
             views: Vec::new(),
             render_finished: Vec::new(),
             present_fences: Vec::new(),
-            acquired: Mutex::new(AcquiredImages::new(0)),
+            acquired: AcquiredImages::new(0),
             switchable_modes: desc.switchable_modes.to_vec(),
             format: chosen.format,
             extent: chosen.extent,
             present_mode: chosen.mode,
             low_latency: desc.low_latency,
-            present_ids: Mutex::new(PresentIds::default()),
+            present_ids: PresentIds::default(),
         };
         // On failure, `swapchain`'s Drop releases whatever was created so far.
         swapchain.create_per_image_objects(maintenance1(device))?;
@@ -89,7 +87,7 @@ impl Swapchain {
         // SAFETY: `self.handle` is a live swapchain created on this device.
         self.images = unsafe { self.swapchain_fn.get_swapchain_images(self.handle) }
             .during("vkGetSwapchainImagesKHR")?;
-        self.acquired = Mutex::new(AcquiredImages::new(self.images.len() as u32));
+        self.acquired = AcquiredImages::new(self.images.len() as u32);
         for &image in &self.images {
             let view_info = vk::ImageViewCreateInfo::default()
                 .image(image)
@@ -227,7 +225,9 @@ fn create_raw(
     if desc.low_latency {
         info = info.push_next(&mut latency);
     }
-    // SAFETY: the surface and device are alive, and every parameter was
-    // checked against the surface's reported support.
+    let _exclusive = surface.exclusive();
+    // SAFETY: the surface and device are alive, nothing else uses the surface
+    // or the old swapchain meanwhile, and every parameter was checked against
+    // the surface's reported support.
     unsafe { swapchain_fn.create_swapchain(&info, None) }
 }

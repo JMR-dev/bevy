@@ -14,8 +14,6 @@ mod timing_rules_tests;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use tracing::error;
@@ -39,13 +37,24 @@ const ACQUIRE_TIMEOUT_NS: u64 = 100_000_000;
 const REPLACED: &str = "the swapchain was replaced by a newer one";
 
 /// A swapchain, its image views, and one render-finished semaphore per image.
+///
+/// Vulkan wants most calls on a swapchain made one at a time, so those take
+/// it mutably, and sharing one isn't enough to acquire from it:
+///
+/// ```compile_fail,E0596
+/// use bevy_vulkan_rhi::swapchain::Swapchain;
+///
+/// unsafe fn acquire(shared: &Swapchain, semaphore: ash::vk::Semaphore) {
+///     let _ = unsafe { shared.acquire(semaphore) };
+/// }
+/// ```
 pub struct Swapchain {
     device: Arc<DeviceShared>,
     swapchain_fn: ash::khr::swapchain::Device,
     /// Kept alive until this swapchain is destroyed.
     surface: Arc<WindowSurface>,
     /// Set once a newer swapchain was made from this one, or tried to be.
-    retired: AtomicBool,
+    retired: bool,
     handle: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     views: Vec<vk::ImageView>,
@@ -56,7 +65,7 @@ pub struct Swapchain {
     /// image's last present no longer uses its semaphore; empty otherwise.
     present_fences: Vec<vk::Fence>,
     /// Which images the caller holds.
-    acquired: Mutex<AcquiredImages>,
+    acquired: AcquiredImages,
     /// Modes a present may switch to; empty when it may not switch.
     switchable_modes: Vec<vk::PresentModeKHR>,
     /// Format and color space of the images.
@@ -68,7 +77,7 @@ pub struct Swapchain {
     /// Whether it was made ready for NVIDIA low latency mode.
     low_latency: bool,
     /// The present IDs used so far.
-    present_ids: Mutex<PresentIds>,
+    present_ids: PresentIds,
 }
 
 /// What a present carries beyond its image.
@@ -122,7 +131,7 @@ impl Swapchain {
         surface: &Arc<WindowSurface>,
         window_size: (u32, u32),
         requested_present_mode: Option<vk::PresentModeKHR>,
-        old: Option<&Swapchain>,
+        old: Option<&mut Swapchain>,
     ) -> Result<Option<Self>, VulkanError> {
         let desc = SwapchainDesc {
             present_mode: requested_present_mode,
@@ -143,7 +152,7 @@ impl Swapchain {
 
     /// Refuses a swapchain that a newer one replaced.
     fn check_current(&self) -> Result<(), SwapchainError> {
-        if self.retired.load(Ordering::Acquire) {
+        if self.retired {
             Err(SwapchainError::Invalid(REPLACED))
         } else {
             Ok(())
@@ -153,7 +162,7 @@ impl Swapchain {
     /// Marks this swapchain as replaced by one about to be made for
     /// `surface` on `device`, and returns its handle.
     fn retire_for(
-        &self,
+        &mut self,
         device: &Arc<DeviceShared>,
         surface: &Arc<WindowSurface>,
     ) -> Result<vk::SwapchainKHR, SwapchainError> {
@@ -167,16 +176,9 @@ impl Swapchain {
                 "the old swapchain is for another surface",
             ));
         }
-        if self.retired.swap(true, Ordering::AcqRel) {
-            return Err(SwapchainError::Invalid(REPLACED));
-        }
+        self.check_current()?;
+        self.retired = true;
         Ok(self.handle)
-    }
-
-    fn acquired(&self) -> MutexGuard<'_, AcquiredImages> {
-        // The tracker is updated in single steps, so a panic elsewhere
-        // can't leave it half changed.
-        self.acquired.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Waits for every present to let go of its semaphore, bounded.

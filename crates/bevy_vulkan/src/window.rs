@@ -166,7 +166,7 @@ pub fn prepare_swapchains(
         if state.swapchain.is_some() || !retrying {
             info!("Building swapchain for window {entity}: {reason}");
         }
-        let old = state.swapchain.take();
+        let mut old = state.swapchain.take();
         if let (Some(timing), Some(old)) = (&state.timing, &old) {
             timing.report(old);
         }
@@ -180,7 +180,7 @@ pub fn prepare_swapchains(
             &state.surface,
             window.physical_size,
             &desc,
-            old.as_ref(),
+            old.as_mut(),
         );
         // The retired swapchain may only be destroyed after the new one is created from it.
         drop(old);

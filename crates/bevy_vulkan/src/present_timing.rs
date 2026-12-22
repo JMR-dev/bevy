@@ -141,7 +141,7 @@ impl PresentTiming {
     /// Before a frame: sleeps as low latency mode asks, then waits for the
     /// present [`FRAMES_IN_FLIGHT`] frames back. Returns the ID this
     /// frame's present takes.
-    pub fn begin_frame(&mut self, swapchain: &Swapchain) -> Result<u64, VulkanError> {
+    pub fn begin_frame(&mut self, swapchain: &mut Swapchain) -> Result<u64, VulkanError> {
         let id = swapchain.last_present_id() + 1;
         self.sleep(swapchain)?;
         self.mark(swapchain, id, vk::LatencyMarkerNV::SIMULATION_START)?;
@@ -161,7 +161,7 @@ impl PresentTiming {
     /// As for [`Swapchain::present_with`].
     pub unsafe fn present(
         &self,
-        swapchain: &Swapchain,
+        swapchain: &mut Swapchain,
         image: &bevy_vulkan_rhi::swapchain::AcquiredImage,
         id: u64,
     ) -> Result<bool, VulkanError> {

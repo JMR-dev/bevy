@@ -2,11 +2,10 @@
 //! mode (`VK_NV_low_latency2`).
 
 use alloc::vec::Vec;
-use std::sync::{MutexGuard, PoisonError};
 
 use ash::vk;
 
-use super::timing_rules::{check_regions, PresentIds};
+use super::timing_rules::check_regions;
 use super::{PresentOptions, Swapchain, SwapchainError};
 use crate::error::{VkResultExt, VulkanError};
 
@@ -46,23 +45,15 @@ impl Swapchain {
         Ok(())
     }
 
-    pub(super) fn present_ids(&self) -> MutexGuard<'_, PresentIds> {
-        // Updated in single steps, so a panic elsewhere can't leave it half
-        // changed.
-        self.present_ids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// The last present ID used, or 0 for none.
     pub fn last_present_id(&self) -> u64 {
-        self.present_ids().last()
+        self.present_ids.last()
     }
 
     /// Waits up to `timeout_ns` for the present with `id`, or a later one,
     /// to reach the display. Returns `false` on timeout. Needs
     /// `presentWait`.
-    pub fn wait_for_present(&self, id: u64, timeout_ns: u64) -> Result<bool, VulkanError> {
+    pub fn wait_for_present(&mut self, id: u64, timeout_ns: u64) -> Result<bool, VulkanError> {
         self.check_current()?;
         let wait = self
             .device
@@ -71,7 +62,7 @@ impl Swapchain {
             .as_ref()
             .filter(|_| self.device.enabled_features().is_on("presentWait"))
             .ok_or(SwapchainError::FeatureNotEnabled("presentWait"))?;
-        self.present_ids().check_wait(id)?;
+        self.present_ids.check_wait(id)?;
         // SAFETY: the swapchain is live and not retired, and a present with
         // `id` was made.
         let result = unsafe { wait.wait_for_present(self.handle, id, timeout_ns) };

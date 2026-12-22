@@ -18,7 +18,10 @@ impl Swapchain {
     /// `image_available` must be a binary semaphore of this device that is
     /// unsignaled, with no signal or wait on it still pending. Once an image
     /// is ready, it must stay alive until work that waits on it finishes.
-    pub unsafe fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
+    pub unsafe fn acquire(
+        &mut self,
+        image_available: vk::Semaphore,
+    ) -> Result<Acquire, VulkanError> {
         self.check_current()?;
         // SAFETY: the swapchain is live and not retired, and the caller
         // vouches for the semaphore.
@@ -36,7 +39,7 @@ impl Swapchain {
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(Acquire::OutOfDate),
             Err(result) => return self.device.noted(Err(result), "vkAcquireNextImageKHR"),
         };
-        self.acquired().acquire(index)?;
+        self.acquired.acquire(index)?;
         Ok(Acquire::Ready {
             image: self.image(index),
             suboptimal,
@@ -58,7 +61,7 @@ impl Swapchain {
     /// # Safety
     ///
     /// As for [`Self::present_with`].
-    pub unsafe fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
+    pub unsafe fn present(&mut self, image: &AcquiredImage) -> Result<bool, VulkanError> {
         // SAFETY: upheld by the caller.
         unsafe { self.present_with(image, &PresentOptions::default()) }
     }
@@ -82,18 +85,16 @@ impl Swapchain {
     ///   on the semaphore. The wait above doesn't cover this, since it comes
     ///   after the signal.
     pub unsafe fn present_with(
-        &self,
+        &mut self,
         image: &AcquiredImage,
         options: &PresentOptions<'_>,
     ) -> Result<bool, VulkanError> {
         self.check_options(options)?;
-        // Held through the present, so IDs stay in order across threads.
-        let mut ids = self.present_ids();
         if let Some(id) = options.id {
-            ids.check_next(id)?;
+            self.present_ids.check_next(id)?;
         }
         self.wait_for_last_present(image.index)?;
-        self.acquired().present(image.index)?;
+        self.acquired.present(image.index)?;
         let fence = self.reset_present_fence(image.index)?;
         let wait = [self.render_finished[image.index as usize]];
         let swapchains = [self.handle];
@@ -130,7 +131,7 @@ impl Swapchain {
         let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
         drop(queue);
         if let Some(id) = options.id {
-            ids.record(id);
+            self.present_ids.record(id);
         }
         match result {
             Ok(suboptimal) => Ok(suboptimal),
@@ -146,7 +147,7 @@ impl Swapchain {
     ///
     /// No pending work uses the images, and each one's acquire semaphore
     /// has been waited on.
-    pub unsafe fn release_images(&self, indices: &[u32]) -> Result<(), VulkanError> {
+    pub unsafe fn release_images(&mut self, indices: &[u32]) -> Result<(), VulkanError> {
         let release = self
             .device
             .extension_fns
@@ -154,7 +155,7 @@ impl Swapchain {
             .as_ref()
             .filter(|_| !self.present_fences.is_empty())
             .ok_or(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"))?;
-        self.acquired().release(indices)?;
+        self.acquired.release(indices)?;
         let info = vk::ReleaseSwapchainImagesInfoEXT::default()
             .swapchain(self.handle)
             .image_indices(indices);
@@ -165,7 +166,10 @@ impl Swapchain {
 
     /// Tells the display how the images' HDR content was mastered. Needs
     /// `VK_EXT_hdr_metadata`.
-    pub fn set_hdr_metadata(&self, metadata: &vk::HdrMetadataEXT<'_>) -> Result<(), VulkanError> {
+    pub fn set_hdr_metadata(
+        &mut self,
+        metadata: &vk::HdrMetadataEXT<'_>,
+    ) -> Result<(), VulkanError> {
         let hdr = self
             .device
             .extension_fns

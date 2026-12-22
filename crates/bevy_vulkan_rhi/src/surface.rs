@@ -3,6 +3,7 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::any::Any;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
@@ -19,6 +20,8 @@ pub type WindowOwner = Box<dyn Any + Send + Sync>;
 pub struct WindowSurface {
     pub(crate) instance: Arc<InstanceShared>,
     pub(crate) surface: vk::SurfaceKHR,
+    /// Held during calls that need the surface to themselves.
+    exclusive: Mutex<()>,
     /// Keeps the underlying window alive until the surface is destroyed.
     _window: WindowOwner,
 }
@@ -74,6 +77,7 @@ impl WindowSurface {
         Self {
             instance: instance.clone(),
             surface,
+            exclusive: Mutex::new(()),
             _window: owner,
         }
     }
@@ -90,6 +94,14 @@ impl WindowSurface {
                 "the surface is from another instance",
             ))
         }
+    }
+
+    /// Keeps other calls that need the surface to themselves out until the
+    /// guard drops.
+    pub(crate) fn exclusive(&self) -> MutexGuard<'_, ()> {
+        self.exclusive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The surface handle.
