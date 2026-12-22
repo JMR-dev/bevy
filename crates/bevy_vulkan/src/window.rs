@@ -53,6 +53,8 @@ pub struct RequestedPresentMode(pub Option<vk::PresentModeKHR>);
 pub struct VulkanWindowState {
     /// Built once the swapchain format and the shader are known.
     pub pipeline: Option<TrianglePipeline>,
+    /// Whether the shader changed since [`Self::pipeline`] was built.
+    pub pipeline_stale: bool,
     /// Frames in flight.
     pub frames: FrameSync,
     /// `None` while the window has no area.
@@ -136,6 +138,7 @@ fn create_window_state(
     };
     Ok(VulkanWindowState {
         pipeline: None,
+        pipeline_stale: false,
         frames: FrameSync::new(&device)?,
         swapchain: None,
         built_for_size: (0, 0),
