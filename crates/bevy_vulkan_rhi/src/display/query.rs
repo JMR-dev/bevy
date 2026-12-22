@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::fns::DisplayFns;
-use super::rules::DisplayError;
+use super::known::KnownModes;
+use super::rules::{check_mode_parameters, DisplayError};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::two_call::enumerate;
@@ -16,6 +17,7 @@ use crate::two_call::enumerate;
 pub struct Displays {
     pub(super) device: Arc<DeviceShared>,
     pub(super) fns: DisplayFns,
+    pub(super) known_modes: KnownModes,
 }
 
 /// A display connected to the GPU.
@@ -53,6 +55,7 @@ impl Displays {
         Ok(Self {
             device: device.clone(),
             fns: DisplayFns::load(&device.instance)?,
+            known_modes: KnownModes::default(),
         })
     }
 
@@ -88,8 +91,20 @@ impl Displays {
             .collect())
     }
 
-    /// The modes `display` offers.
+    /// The modes `display`, one of [`Self::displays`], offers.
     pub fn modes(
+        &self,
+        display: vk::DisplayKHR,
+    ) -> Result<Vec<vk::DisplayModePropertiesKHR>, VulkanError> {
+        self.check_display(display)?;
+        let modes = self.list_modes(display)?;
+        let handles = modes.iter().map(|mode| (display, mode.display_mode));
+        self.known_modes.lock().extend(handles);
+        Ok(modes)
+    }
+
+    /// The modes of `display`, which was checked.
+    fn list_modes(
         &self,
         display: vk::DisplayKHR,
     ) -> Result<Vec<vk::DisplayModePropertiesKHR>, VulkanError> {
@@ -157,13 +172,15 @@ impl Displays {
         .during("vkGetDisplayPlaneSupportedDisplaysKHR")
     }
 
-    /// What plane `plane_index` can do while showing `mode`.
+    /// What plane `plane_index` can do while showing `mode`, which came from
+    /// this value's [`Self::modes`] or [`Self::create_mode`].
     pub fn plane_capabilities(
         &self,
         mode: vk::DisplayModeKHR,
         plane_index: u32,
     ) -> Result<vk::DisplayPlaneCapabilitiesKHR, VulkanError> {
         self.check_plane(plane_index)?;
+        self.check_any_mode(mode)?;
         let physical = self.physical();
         let Some(properties2) = &self.fns.properties2 else {
             // SAFETY: `mode` belongs to a display of `physical`; the plane
@@ -198,14 +215,21 @@ impl Displays {
         display: vk::DisplayKHR,
         parameters: vk::DisplayModeParametersKHR,
     ) -> Result<vk::DisplayModeKHR, VulkanError> {
+        self.check_display(display)?;
+        check_mode_parameters(&parameters)?;
         let info = vk::DisplayModeCreateInfoKHR::default().parameters(parameters);
-        // SAFETY: `display` belongs to this physical device.
-        unsafe {
+        // Held through the call, which needs the display to itself.
+        let mut known = self.known_modes.lock();
+        // SAFETY: `display` belongs to this physical device, and the
+        // parameters were checked.
+        let mode = unsafe {
             self.fns
                 .display
                 .create_display_mode(self.physical(), display, &info, None)
         }
-        .during("vkCreateDisplayModeKHR")
+        .during("vkCreateDisplayModeKHR")?;
+        known.insert((display, mode));
+        Ok(mode)
     }
 
     /// Refuses a plane index past the GPU's planes.

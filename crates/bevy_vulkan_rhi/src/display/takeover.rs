@@ -38,6 +38,7 @@ impl Displays {
     ) -> Result<(), VulkanError> {
         use std::os::fd::AsRawFd;
         let fns = needs(self.fns.drm.as_ref(), "VK_EXT_acquire_drm_display")?;
+        self.check_display(display)?;
         // SAFETY: `drm` is open for the call's length; `display` belongs to
         // this physical device.
         unsafe { fns.acquire_drm_display(self.physical(), drm.as_raw_fd(), display) }
@@ -83,6 +84,7 @@ impl Displays {
         display: vk::DisplayKHR,
     ) -> Result<(), VulkanError> {
         let fns = needs(self.fns.xlib.as_ref(), "VK_EXT_acquire_xlib_display")?;
+        self.check_display(display)?;
         // SAFETY: the caller keeps `xlib` open; `display` belongs to this
         // physical device.
         unsafe { (fns.fp().acquire_xlib_display_ext)(self.physical(), xlib.as_ptr(), display) }
@@ -93,6 +95,7 @@ impl Displays {
     /// Gives a display taken over back to the window system.
     pub fn release_display(&self, display: vk::DisplayKHR) -> Result<(), VulkanError> {
         let fns = needs(self.fns.direct_mode.as_ref(), "VK_EXT_direct_mode_display")?;
+        self.check_display(display)?;
         // SAFETY: `display` belongs to this physical device.
         unsafe { (fns.fp().release_display_ext)(self.physical(), display) }
             .result()

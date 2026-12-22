@@ -75,6 +75,7 @@ impl Displays {
         let Some(info) = displays.iter().find(|info| info.display == display) else {
             return Err(DisplayError::Unsupported("display").into());
         };
+        self.check_mode(display, desc.mode)?;
         let plane_displays = self.plane_displays(desc.plane_index)?;
         let capabilities = self.plane_capabilities(desc.mode, desc.plane_index)?;
         let offer = PlaneOffer {
