@@ -10,7 +10,7 @@ use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
 use crate::error::VulkanError;
-use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, INSIDE, SIZE,
@@ -182,6 +182,55 @@ unsafe fn record_passes(
             .buffer_barrier(readback, &[Access::TransferWrite], &[Access::HostRead])
             .unwrap();
     }
+}
+
+/// Mip level 1, `SIZE` across, and the last two layers of a new image.
+fn smaller_level(allocator: &Arc<MemoryAllocator>) -> Arc<ImageView> {
+    let desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: SIZE * 2,
+            height: SIZE * 2,
+            depth: 1,
+        },
+        mip_levels: 2,
+        array_layers: 3,
+        ..ImageDesc::new("mips", FORMAT, vk::ImageUsageFlags::COLOR_ATTACHMENT)
+    };
+    let image = Image::new(allocator, &desc).unwrap();
+    let range = full_range(&image)
+        .base_mip_level(1)
+        .level_count(1)
+        .base_array_layer(1)
+        .layer_count(vk::REMAINING_ARRAY_LAYERS);
+    let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D_ARRAY);
+    ImageView::new(&image, &ImageViewDesc { range, ..whole }).unwrap()
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn framebuffers_refuse_views_smaller_than_themselves() {
+    let Some(test) = test_device("framebuffers_refuse_views_smaller_than_themselves") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let render_pass = two_subpasses(&test);
+    let view = smaller_level(&allocator);
+    let make = |width, height, layers| {
+        let extent = vk::Extent2D { width, height };
+        Framebuffer::new(&render_pass, "sized", &[&view, &view], extent, layers)
+    };
+    let refusal = |made: Result<Arc<Framebuffer>, VulkanError>| match made {
+        Err(VulkanError::RenderPass(error)) => error,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let too_small = RenderPassError::Invalid("an image view is smaller than the framebuffer");
+    assert_eq!(refusal(make(SIZE + 1, SIZE, 1)), too_small);
+    assert_eq!(refusal(make(SIZE, SIZE + 1, 1)), too_small);
+    let too_few = RenderPassError::Invalid("an image view has too few layers");
+    assert_eq!(refusal(make(SIZE, SIZE, 3)), too_few);
+    drop(make(SIZE, SIZE, 2).unwrap());
+    drop((view, render_pass, allocator));
+    test.finish();
 }
 
 #[test]

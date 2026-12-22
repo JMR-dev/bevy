@@ -4,8 +4,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_framebuffer, check_render_pass, check_subpass_target, clears_needed, FramebufferLimits,
-    RenderPassError, RenderPassLimits, SubpassProgress,
+    check_framebuffer, check_render_pass, check_subpass_target, clears_needed, layers_viewed,
+    FramebufferLimits, PassTargets, RenderPassError, RenderPassLimits, SubpassProgress, TargetSize,
 };
 use super::{RenderPassDesc, SubpassDesc};
 
@@ -204,20 +204,39 @@ fn a_subpass_pipeline_blends_each_of_its_colors() {
     assert!(invalid(check_subpass_target(&[1], 0, 1, 0b1)));
 }
 
+const FRAMEBUFFER_LIMITS: FramebufferLimits = FramebufferLimits {
+    max_width: 4096,
+    max_height: 4096,
+    max_layers: 256,
+};
+
+fn size(width: u32, height: u32, layers: u32) -> TargetSize {
+    let extent = vk::Extent2D { width, height };
+    TargetSize { extent, layers }
+}
+
+/// Checks a framebuffer of one attachment whose views reach `layers_viewed`.
+fn check_one(
+    views: &[TargetSize],
+    framebuffer: TargetSize,
+    layers_viewed: u32,
+) -> Result<(), RenderPassError> {
+    let pass = PassTargets {
+        attachments: 1,
+        layers_viewed,
+    };
+    check_framebuffer(pass, views, framebuffer, &FRAMEBUFFER_LIMITS)
+}
+
 #[test]
 fn framebuffers_give_one_view_per_attachment_within_the_limits() {
-    let limits = FramebufferLimits {
-        max_width: 4096,
-        max_height: 4096,
-        max_layers: 256,
-    };
-    let extent = |width, height| vk::Extent2D { width, height };
-    assert_eq!(check_framebuffer(1, 1, extent(64, 64), 1, &limits), Ok(()));
-    assert!(invalid(check_framebuffer(1, 2, extent(64, 64), 1, &limits)));
-    assert!(invalid(check_framebuffer(1, 1, extent(0, 64), 1, &limits)));
-    assert!(invalid(check_framebuffer(1, 1, extent(64, 64), 0, &limits)));
+    let view = size(8192, 8192, 512);
+    assert_eq!(check_one(&[view], size(64, 64, 1), 0), Ok(()));
+    assert!(invalid(check_one(&[view, view], size(64, 64, 1), 0)));
+    assert!(invalid(check_one(&[view], size(0, 64, 1), 0)));
+    assert!(invalid(check_one(&[view], size(64, 64, 0), 0)));
     assert_eq!(
-        check_framebuffer(1, 1, extent(4097, 64), 1, &limits),
+        check_one(&[view], size(4097, 64, 1), 0),
         Err(RenderPassError::Limit {
             what: "maxFramebufferWidth",
             value: 4097,
@@ -225,13 +244,36 @@ fn framebuffers_give_one_view_per_attachment_within_the_limits() {
         })
     );
     assert_eq!(
-        check_framebuffer(1, 1, extent(64, 64), 257, &limits),
+        check_one(&[view], size(64, 64, 257), 0),
         Err(RenderPassError::Limit {
             what: "maxFramebufferLayers",
             value: 257,
             max: 256,
         })
     );
+}
+
+#[test]
+fn framebuffers_fit_inside_their_views() {
+    let view = size(64, 32, 2);
+    let too_small = RenderPassError::Invalid("an image view is smaller than the framebuffer");
+    let too_few = RenderPassError::Invalid("an image view has too few layers");
+    assert_eq!(check_one(&[view], view, 0), Ok(()));
+    assert_eq!(check_one(&[view], size(65, 32, 1), 0), Err(too_small));
+    assert_eq!(check_one(&[view], size(64, 33, 1), 0), Err(too_small));
+    assert_eq!(check_one(&[view], size(64, 32, 3), 0), Err(too_few));
+    assert_eq!(check_one(&[view], size(64, 32, 1), 2), Ok(()));
+    assert_eq!(check_one(&[view], size(64, 32, 1), 3), Err(too_few));
+}
+
+#[test]
+fn view_masks_reach_their_highest_view() {
+    let subpass = |view_mask| SubpassDesc {
+        view_mask,
+        ..SubpassDesc::colors(&[])
+    };
+    assert_eq!(layers_viewed(&[subpass(0)]), 0);
+    assert_eq!(layers_viewed(&[subpass(0b1), subpass(0b100)]), 3);
 }
 
 #[test]

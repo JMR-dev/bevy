@@ -7,6 +7,7 @@ use ash::vk;
 use super::{full_range, Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
+use crate::sparse::mip_extent;
 
 /// How to create an [`ImageView`].
 #[derive(Clone, Copy, Debug)]
@@ -126,6 +127,24 @@ impl ImageView {
     /// The subresources the view covers.
     pub fn range(&self) -> vk::ImageSubresourceRange {
         self.range
+    }
+
+    /// The size of the first mip level the view covers.
+    pub(crate) fn extent(&self) -> vk::Extent3D {
+        mip_extent(self.image.extent(), self.range.base_mip_level)
+    }
+
+    /// How many layers the view covers, or depth slices of a 3D image.
+    pub(crate) fn layer_count(&self) -> u32 {
+        if self.range.layer_count != vk::REMAINING_ARRAY_LAYERS {
+            return self.range.layer_count;
+        }
+        let layers = if self.image.image_type() == vk::ImageType::TYPE_3D {
+            self.extent().depth
+        } else {
+            self.image.array_layers()
+        };
+        layers.saturating_sub(self.range.base_array_layer)
     }
 }
 

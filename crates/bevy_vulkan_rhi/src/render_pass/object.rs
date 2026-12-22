@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::rules::{
-    check_framebuffer, check_render_pass, clears_needed, count, FramebufferLimits, RenderPassLimits,
+    check_framebuffer, check_render_pass, clears_needed, count, layers_viewed, FramebufferLimits,
+    PassTargets, RenderPassLimits, TargetSize,
 };
 use super::{RenderPassDesc, RenderPassError};
 use crate::device::DeviceShared;
@@ -18,7 +19,7 @@ use crate::image::ImageView;
 #[derive(Debug)]
 pub struct RenderPass {
     raw: vk::RenderPass,
-    attachments: u32,
+    targets: PassTargets,
     subpass_colors: Vec<u32>,
     clears: u32,
     device: Arc<DeviceShared>,
@@ -60,7 +61,10 @@ impl RenderPass {
             .during("vkCreateRenderPass2")?;
         let render_pass = Arc::new(Self {
             raw,
-            attachments: count(desc.attachments.len()),
+            targets: PassTargets {
+                attachments: count(desc.attachments.len()),
+                layers_viewed: layers_viewed(desc.subpasses),
+            },
             subpass_colors: desc
                 .subpasses
                 .iter()
@@ -118,7 +122,7 @@ pub struct Framebuffer {
 
 impl Framebuffer {
     /// A framebuffer of `extent` and `layers` for `render_pass`, with one
-    /// view per attachment in attachment order.
+    /// view per attachment in attachment order, each at least that large.
     pub fn new(
         render_pass: &Arc<RenderPass>,
         name: &str,
@@ -138,13 +142,9 @@ impl Framebuffer {
             max_layers: limits.max_framebuffer_layers,
         };
         let raw_views: Vec<vk::ImageView> = views.iter().map(|view| view.raw()).collect();
-        check_framebuffer(
-            render_pass.attachments,
-            count(views.len()),
-            extent,
-            layers,
-            &limits,
-        )?;
+        let sizes: Vec<TargetSize> = views.iter().map(|view| view_size(view)).collect();
+        let size = TargetSize { extent, layers };
+        check_framebuffer(render_pass.targets, &sizes, size, &limits)?;
         let info = vk::FramebufferCreateInfo::default()
             .render_pass(render_pass.raw)
             .attachments(&raw_views)
@@ -152,7 +152,7 @@ impl Framebuffer {
             .height(extent.height)
             .layers(layers);
         // SAFETY: the views are alive and one per attachment, and the size
-        // is within the device's limits.
+        // is within theirs and the device's limits.
         let raw = unsafe { device.raw().create_framebuffer(&info, None) }
             .during("vkCreateFramebuffer")?;
         let framebuffer = Arc::new(Self {
@@ -185,6 +185,14 @@ impl Drop for Framebuffer {
                 .raw()
                 .destroy_framebuffer(self.raw, None);
         }
+    }
+}
+
+fn view_size(view: &ImageView) -> TargetSize {
+    let vk::Extent3D { width, height, .. } = view.extent();
+    TargetSize {
+        extent: vk::Extent2D { width, height },
+        layers: view.layer_count(),
     }
 }
 
