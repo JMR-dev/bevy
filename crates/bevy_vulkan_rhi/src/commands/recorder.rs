@@ -13,10 +13,12 @@ use super::labels::LabelDepth;
 use super::pool::PoolShared;
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
+use super::timeline::TimelineId;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
+use crate::descriptor::DescriptorSet;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 use crate::query::ActiveQueries;
@@ -34,10 +36,14 @@ pub struct CommandRecorder<'pool> {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
     pub(super) buffers: Vec<Arc<Buffer>>,
+    /// The descriptor sets bound, whose buffers may change until the list
+    /// is submitted.
+    pub(super) sets: Vec<Arc<DescriptorSet>>,
     retained: Vec<Arc<dyn Any + Send + Sync>>,
     pub(super) labels: LabelDepth,
     pub(super) kind: ListKind,
-    /// The flags of the dynamic rendering in progress, if any.
+    /// The flags of the rendering in progress, if any: begun in this list,
+    /// or inherited, as [`ListKind::inherited_rendering`] says.
     pub(super) rendering: Option<vk::RenderingFlags>,
     /// The subpass in progress, when rendering is a render pass.
     pub(super) subpass: Option<SubpassProgress>,
@@ -74,6 +80,7 @@ pub struct CommandList {
     raw: vk::CommandBuffer,
     pool: Arc<PoolShared>,
     pub(super) buffers: Vec<Arc<Buffer>>,
+    pub(super) sets: Vec<Arc<DescriptorSet>>,
     pub(super) kind: ListKind,
     _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
@@ -83,11 +90,18 @@ impl CommandList {
         self.raw
     }
 
-    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
-        self.pool.timeline_semaphore
+    pub(super) fn timeline(&self) -> TimelineId {
+        self.pool.timeline
     }
 
-    pub(super) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+    /// Marks every buffer the list uses, and those its descriptor sets
+    /// name now, as used by `submission`, which was just made. A write to
+    /// a set from here on may only touch descriptors the submission
+    /// doesn't use, so it adds no buffer to mark.
+    pub(super) fn mark_in_flight(&mut self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+        for set in &self.sets {
+            self.buffers.extend(set.buffers());
+        }
         for buffer in &self.buffers {
             buffer.mark_in_flight(timeline, submission);
         }
@@ -100,10 +114,11 @@ impl<'pool> CommandRecorder<'pool> {
             raw,
             pool: pool.clone(),
             buffers: Vec::new(),
+            sets: Vec::new(),
             retained: Vec::new(),
             labels: LabelDepth::default(),
             kind,
-            rendering: None,
+            rendering: kind.inherited_rendering(),
             subpass: None,
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),
@@ -148,10 +163,13 @@ impl<'pool> CommandRecorder<'pool> {
         unsafe { self.device().end_command_buffer(self.raw) }.during("vkEndCommandBuffer")?;
         self.buffers.sort_by_key(Arc::as_ptr);
         self.buffers.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        self.sets.sort_by_key(Arc::as_ptr);
+        self.sets.dedup_by(|a, b| Arc::ptr_eq(a, b));
         Ok(CommandList {
             raw: self.raw,
             pool: self.pool,
             buffers: self.buffers,
+            sets: self.sets,
             _retained: self.retained,
             kind: self.kind,
         })
@@ -204,6 +222,9 @@ impl<'pool> CommandRecorder<'pool> {
     }
 
     /// Orders accesses to `range` of `image`, changing its layout as needed.
+    /// The first barrier on a swapchain's image after its acquire has
+    /// [`Access::Acquired`] as `before`, even when the contents are
+    /// discarded.
     ///
     /// # Safety
     /// `image` must belong to this device and outlive the list's submission,
@@ -353,8 +374,8 @@ impl<'pool> CommandRecorder<'pool> {
         self.pool.family
     }
 
-    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
-        self.pool.timeline_semaphore
+    pub(super) fn timeline(&self) -> TimelineId {
+        self.pool.timeline
     }
 
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {

@@ -46,8 +46,8 @@ impl CommandRecorder<'_> {
     /// Turns discard rectangles on or off. Needs version 2 of
     /// `VK_EXT_discard_rectangles`.
     pub fn set_discard_rectangle_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let set = self.discard_fns()?.cmd_set_discard_rectangle_enable_ext;
-        // SAFETY: the extension is on.
+        let set = self.discard_fns_2()?.cmd_set_discard_rectangle_enable_ext;
+        // SAFETY: the extension is on, at a version with this command.
         unsafe { set(self.raw(), vk::Bool32::from(enable)) };
         self.dynamic.set(S::DISCARD_RECTANGLE_ENABLE_EXT);
         Ok(())
@@ -59,8 +59,8 @@ impl CommandRecorder<'_> {
         &mut self,
         mode: vk::DiscardRectangleModeEXT,
     ) -> Result<(), VulkanError> {
-        let set = self.discard_fns()?.cmd_set_discard_rectangle_mode_ext;
-        // SAFETY: the extension is on.
+        let set = self.discard_fns_2()?.cmd_set_discard_rectangle_mode_ext;
+        // SAFETY: the extension is on, at a version with this command.
         unsafe { set(self.raw(), mode) };
         self.dynamic.set(S::DISCARD_RECTANGLE_MODE_EXT);
         Ok(())
@@ -116,7 +116,12 @@ impl CommandRecorder<'_> {
         let count = slot_range(first, enables.len(), "maxViewports", max)?;
         let raw: Vec<vk::Bool32> = enables.iter().map(|&on| vk::Bool32::from(on)).collect();
         let set = self.exclusive_fns()?.cmd_set_exclusive_scissor_enable_nv;
-        // SAFETY: the feature is on, and `raw` holds `count` entries.
+        let version = self
+            .device_shared()
+            .extension_version(ash::nv::scissor_exclusive::NAME);
+        check_version_2(version, "version 2 of VK_NV_scissor_exclusive")?;
+        // SAFETY: the feature is on, at a version with this command, and
+        // `raw` holds `count` entries.
         unsafe { set(self.raw(), first, count, raw.as_ptr()) };
         self.dynamic.set(S::EXCLUSIVE_SCISSOR_ENABLE_NV);
         Ok(())
@@ -165,6 +170,16 @@ impl CommandRecorder<'_> {
             .ok_or(CommandError::NeedsExtension("VK_EXT_discard_rectangles"))
     }
 
+    /// As [`Self::discard_fns`], for the commands version 2 added.
+    fn discard_fns_2(&self) -> Result<&ash::ext::discard_rectangles::DeviceFn, CommandError> {
+        let version = self
+            .device_shared()
+            .extension_version(ash::ext::discard_rectangles::NAME);
+        let fns = self.discard_fns()?;
+        check_version_2(version, "version 2 of VK_EXT_discard_rectangles")?;
+        Ok(fns)
+    }
+
     fn exclusive_fns(&self) -> Result<&ash::nv::scissor_exclusive::DeviceFn, CommandError> {
         self.require_feature("exclusiveScissor")?;
         self.device_shared()
@@ -174,6 +189,16 @@ impl CommandRecorder<'_> {
             .map(ash::nv::scissor_exclusive::Device::fp)
             .ok_or(CommandError::NeedsExtension("VK_NV_scissor_exclusive"))
     }
+}
+
+/// Checks the driver's `version` of an extension has the commands its
+/// version 2 added, which `needed` names. Calling one of them on an older
+/// driver would abort the process.
+pub(super) fn check_version_2(version: u32, needed: &'static str) -> Result<(), CommandError> {
+    if version < 2 {
+        return Err(CommandError::NeedsExtension(needed));
+    }
+    Ok(())
 }
 
 /// `len` slots from `first` as a count, checked to be at least one and to

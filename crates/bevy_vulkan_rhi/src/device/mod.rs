@@ -1,6 +1,7 @@
 //! The logical device: its queues, enabled extensions and features.
 
 mod extension_fns;
+mod extension_versions;
 mod maintain;
 mod multisample;
 mod open;
@@ -41,6 +42,7 @@ pub struct DeviceShared {
     queues: Vec<Queue>,
     pub(crate) extension_fns: ExtensionFns,
     enabled: ValidatedRequest,
+    extension_versions: extension_versions::ExtensionVersions,
     support: DeviceSupport,
     workarounds: Workarounds,
     /// Core properties, read once at open.
@@ -86,6 +88,12 @@ impl DeviceShared {
     /// The device extensions that were enabled, dependencies included.
     pub fn enabled_extensions(&self) -> &[&'static CStr] {
         &self.enabled.extensions.enabled
+    }
+
+    /// The driver's version of `extension`, or 0 when it isn't enabled or
+    /// only a layer provides it.
+    pub(crate) fn extension_version(&self, extension: &CStr) -> u32 {
+        self.extension_versions.get(extension)
     }
 
     /// The features that were enabled, the baseline included.

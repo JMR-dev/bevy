@@ -5,8 +5,10 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::dynamic_tracker::DynamicTracker;
 use super::pool::CommandPool;
 use super::recorder::{CommandList, CommandRecorder};
+use super::shader_object_commands::BoundShaders;
 use super::CommandError;
 use crate::error::VulkanError;
 
@@ -48,6 +50,16 @@ impl ListKind {
             Self::Standalone | Self::InsideRendering => vk::CommandBufferLevel::SECONDARY,
         }
     }
+
+    /// The flags of the rendering a list of this kind starts inside: it was
+    /// begun by the primary list, which also ends it. The list records its
+    /// own commands inline, so none of the primary's flags apply.
+    pub(super) fn inherited_rendering(self) -> Option<vk::RenderingFlags> {
+        match self {
+            Self::InsideRendering => Some(vk::RenderingFlags::empty()),
+            Self::Primary | Self::Standalone => None,
+        }
+    }
 }
 
 impl CommandPool {
@@ -86,7 +98,10 @@ impl CommandPool {
 
 impl CommandRecorder<'_> {
     /// Executes secondary `lists` in order, keeping them and their resources
-    /// alive until this list's submission finishes.
+    /// alive until this list's submission finishes. Afterwards nothing this
+    /// list bound or set before counts: bind pipelines, shader objects,
+    /// descriptors and buffers and set push constants and dynamic state
+    /// again. Rendering stays in progress.
     ///
     /// # Safety
     /// Lists for use inside rendering must have been recorded with the
@@ -102,16 +117,27 @@ impl CommandRecorder<'_> {
         unsafe { self.device().cmd_execute_commands(self.raw(), &raws) };
         for list in lists {
             self.buffers.extend(list.buffers.iter().cloned());
+            self.sets.extend(list.sets.iter().cloned());
             self.retain(Arc::new(list));
         }
+        self.forget_state();
         Ok(())
+    }
+
+    /// Forgets the state draws and binds are checked against, which
+    /// Vulkan leaves undefined once secondary lists run.
+    fn forget_state(&mut self) {
+        self.dynamic = DynamicTracker::default();
+        self.shaders = BoundShaders::default();
+        self.pipeline_stages = vk::ShaderStageFlags::empty();
+        self.descriptor_heaps.clear();
     }
 
     fn check_executable(&self, list: &CommandList) -> Result<(), CommandError> {
         if self.kind != ListKind::Primary || list.kind == ListKind::Primary {
             return Err(CommandError::WrongLevel);
         }
-        if list.timeline_semaphore() != self.timeline_semaphore() {
+        if list.timeline() != self.timeline() {
             return Err(CommandError::WrongTimeline);
         }
         let secondary_contents = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS;

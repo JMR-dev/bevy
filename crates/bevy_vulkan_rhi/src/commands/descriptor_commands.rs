@@ -42,6 +42,9 @@ impl CommandRecorder<'_> {
     /// Binds `sets` as sets `first_set`, `first_set + 1`, … of `layout` for
     /// later draws or dispatches at `bind_point`, with one dynamic offset
     /// per dynamic descriptor. The list retains the sets and the layout.
+    ///
+    /// The buffers the sets name when the list is submitted, not when they
+    /// are bound, count as in use until the submission finishes.
     pub fn bind_descriptor_sets(
         &mut self,
         bind_point: vk::PipelineBindPoint,
@@ -102,12 +105,7 @@ impl CommandRecorder<'_> {
 
     fn retain_bound(&mut self, layout: &Arc<PipelineLayout>, sets: &[&Arc<DescriptorSet>]) {
         self.retain(layout.clone());
-        for set in sets {
-            for buffer in set.buffers() {
-                self.track_buffer(&buffer);
-            }
-            self.retain((*set).clone());
-        }
+        self.sets.extend(sets.iter().copied().cloned());
     }
 }
 
