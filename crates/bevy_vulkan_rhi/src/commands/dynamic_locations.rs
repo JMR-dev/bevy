@@ -141,12 +141,12 @@ impl CommandRecorder<'_> {
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("local read mappings"));
         }
-        let Some(attachments) = self.dynamic_colors else {
+        let Some(begun) = self.begun else {
             return Err(CommandError::Invalid(
                 "local read mappings are set in dynamic rendering that this list began",
             ));
         };
-        if u32::try_from(colors) != Ok(attachments) {
+        if u32::try_from(colors) != Ok(begun.colors) {
             return Err(CommandError::Invalid(
                 "local read mappings have one entry per color attachment",
             ));

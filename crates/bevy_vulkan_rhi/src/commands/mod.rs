@@ -11,6 +11,12 @@ mod accel_serial_commands;
 mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;
+mod barrier_commands;
+mod barrier_rules;
+#[cfg(test)]
+mod barrier_rules_tests;
+#[cfg(test)]
+mod barrier_tests;
 mod conditional;
 mod decompress_commands;
 #[cfg(test)]

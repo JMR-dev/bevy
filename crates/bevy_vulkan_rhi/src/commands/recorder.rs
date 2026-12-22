@@ -11,12 +11,11 @@ use super::active_scope::ActiveScope;
 use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
-use super::queue_rules::{BARRIERS, TRANSFERS};
+use super::queue_rules::TRANSFERS;
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
 use super::timeline::TimelineId;
 use super::{CommandError, QueueTimeline, Submission};
-use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
 use crate::descriptor::DescriptorSet;
@@ -29,6 +28,15 @@ use crate::video::VideoSession;
 
 /// Largest `vkCmdUpdateBuffer` payload the spec allows.
 const MAX_UPDATE_SIZE: usize = 65536;
+
+/// Dynamic rendering a list began.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BegunRendering {
+    /// How many color attachments it has.
+    pub(super) colors: u32,
+    /// The views it renders, as a bit mask; 0 without multiview.
+    pub(super) view_mask: u32,
+}
 
 /// Records one command list. Commands whose correctness depends on barriers
 /// are `unsafe`; the barriers themselves are derived by [`crate::barrier`].
@@ -46,9 +54,8 @@ pub struct CommandRecorder<'pool> {
     /// The flags of the rendering in progress, if any: begun in this list,
     /// or inherited, as [`ListKind::inherited_rendering`] says.
     pub(super) rendering: Option<vk::RenderingFlags>,
-    /// The color attachments of the dynamic rendering this list began, while
-    /// it is in progress.
-    pub(super) dynamic_colors: Option<u32>,
+    /// The dynamic rendering in progress, when this list began it.
+    pub(super) begun: Option<BegunRendering>,
     /// The subpass in progress, when rendering is a render pass.
     pub(super) subpass: Option<SubpassProgress>,
     /// The descriptor heaps bound now, in binding order.
@@ -123,7 +130,7 @@ impl<'pool> CommandRecorder<'pool> {
             labels: LabelDepth::default(),
             kind,
             rendering: kind.inherited_rendering(),
-            dynamic_colors: None,
+            begun: None,
             subpass: None,
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),
@@ -182,92 +189,6 @@ impl<'pool> CommandRecorder<'pool> {
             _retained: self.retained,
             kind: self.kind,
         })
-    }
-
-    /// Orders all memory accesses in `before` against those in `after`.
-    pub fn memory_barrier(
-        &mut self,
-        before: &[Access],
-        after: &[Access],
-    ) -> Result<(), VulkanError> {
-        self.require_queue(BARRIERS)?;
-        let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
-            return Ok(());
-        };
-        let barrier = [vk::MemoryBarrier2::default()
-            .src_stage_mask(self.source_stage(masks.src_stage))
-            .src_access_mask(masks.src_access)
-            .dst_stage_mask(masks.dst_stage)
-            .dst_access_mask(masks.dst_access)];
-        let dependency = vk::DependencyInfo::default().memory_barriers(&barrier);
-        // SAFETY: a barrier only orders work; the buffer is recording.
-        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
-        Ok(())
-    }
-
-    /// Orders accesses to all of `buffer` in `before` against those in `after`.
-    pub fn buffer_barrier(
-        &mut self,
-        buffer: &Arc<Buffer>,
-        before: &[Access],
-        after: &[Access],
-    ) -> Result<(), VulkanError> {
-        self.require_queue(BARRIERS)?;
-        self.require_own_buffer(buffer)?;
-        let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
-            return Ok(());
-        };
-        let barrier = [vk::BufferMemoryBarrier2::default()
-            .src_stage_mask(self.source_stage(masks.src_stage))
-            .src_access_mask(masks.src_access)
-            .dst_stage_mask(masks.dst_stage)
-            .dst_access_mask(masks.dst_access)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .buffer(buffer.raw())
-            .size(vk::WHOLE_SIZE)];
-        let dependency = vk::DependencyInfo::default().buffer_memory_barriers(&barrier);
-        // SAFETY: the buffer is retained below, so it outlives the list.
-        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
-        self.buffers.push(buffer.clone());
-        Ok(())
-    }
-
-    /// Orders accesses to `range` of `image`, changing its layout as needed.
-    /// The first barrier on a swapchain's image after its acquire has
-    /// [`Access::Acquired`] as `before`, even when the contents are
-    /// discarded.
-    ///
-    /// # Safety
-    /// `image` must belong to this device and outlive the list's submission,
-    /// and its current layout must be the one `before` implies.
-    pub unsafe fn image_barrier(
-        &mut self,
-        image: vk::Image,
-        range: vk::ImageSubresourceRange,
-        before: &[Access],
-        after: &[Access],
-        contents: Contents,
-    ) -> Result<(), VulkanError> {
-        self.require_queue(BARRIERS)?;
-        let Some(masks) = image_masks(before, after, contents).map_err(CommandError::from)? else {
-            return Ok(());
-        };
-        let barrier = [vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(self.source_stage(masks.masks.src_stage))
-            .src_access_mask(masks.masks.src_access)
-            .dst_stage_mask(masks.masks.dst_stage)
-            .dst_access_mask(masks.masks.dst_access)
-            .old_layout(masks.old_layout)
-            .new_layout(masks.new_layout)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(image)
-            .subresource_range(range)];
-        let dependency = vk::DependencyInfo::default().image_memory_barriers(&barrier);
-        // SAFETY: the caller vouches for the image and its layout.
-        unsafe { self.device().cmd_pipeline_barrier2(self.raw, &dependency) };
-        Ok(())
     }
 
     /// Copies `regions` from `src` to `dst`.
@@ -371,7 +292,10 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
         self.rendering = Some(info.flags);
-        self.dynamic_colors = Some(info.color_attachment_count);
+        self.begun = Some(BegunRendering {
+            colors: info.color_attachment_count,
+            view_mask: info.view_mask,
+        });
         self.rendering_count = self.rendering_count.wrapping_add(1);
     }
 
@@ -389,7 +313,7 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };
         self.rendering = None;
-        self.dynamic_colors = None;
+        self.begun = None;
     }
 
     fn inherits_rendering(&self) -> bool {

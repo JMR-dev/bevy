@@ -166,6 +166,9 @@ impl CommandRecorder<'_> {
 
     fn half_barrier(&self, masks: &ImageMasks, half: Half) -> Result<HalfBarrier, CommandError> {
         self.require_queue(BARRIERS)?;
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("ownership transfers"));
+        }
         let (src_stage, src_access, dst_stage, dst_access) = match half {
             Half::Release => (
                 self.source_stage(masks.masks.src_stage),

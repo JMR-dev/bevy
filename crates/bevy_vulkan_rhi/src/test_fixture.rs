@@ -11,8 +11,9 @@ use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
-use crate::pipeline::triangle_scene::submit_and_wait;
+use crate::pipeline::triangle_scene::{submit_and_wait, SIZE};
 use crate::queue_selection::QueueRole;
+use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
 use crate::test_support::TestDevice;
 
 pub(crate) struct Fixture {
@@ -59,6 +60,23 @@ impl Fixture {
         body(&mut recorder);
         submit_and_wait(&self.timeline, recorder.finish().unwrap());
     }
+}
+
+/// A framebuffer of a render pass with one subpass and no attachments.
+pub(crate) fn empty_framebuffer(test: &TestDevice) -> Arc<Framebuffer> {
+    let desc = RenderPassDesc {
+        name: "empty",
+        attachments: &[],
+        subpasses: &[SubpassDesc::default()],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    let render_pass = RenderPass::new(&test.device, &desc).unwrap();
+    let extent = vk::Extent2D {
+        width: SIZE,
+        height: SIZE,
+    };
+    Framebuffer::new(&render_pass, "empty", &[], extent, 1).unwrap()
 }
 
 /// The buffer's GPU address.

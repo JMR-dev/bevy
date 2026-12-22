@@ -4,11 +4,12 @@
 use ash::vk;
 
 use super::{CommandError, CommandPool, CommandRecorder, InputAttachmentIndices, SecondaryUsage};
+use crate::barrier::{Access, Shader};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::pipeline::triangle_scene::{area, TriangleScene, SIZE};
-use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
-use crate::test_fixture::Fixture;
+use crate::memory::MemoryUsage;
+use crate::pipeline::triangle_scene::{area, TriangleScene};
+use crate::test_fixture::{empty_framebuffer, Fixture};
 use crate::test_support::{test_device_offering, TestDevice};
 
 /// A device with `dynamicRenderingLocalRead` on.
@@ -22,6 +23,9 @@ fn local_read_device(name: &'static str) -> Option<TestDevice> {
             f.dynamic_rendering_local_read(true)
         },
     );
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
     test_device_offering(name, &request)
 }
 
@@ -83,19 +87,7 @@ fn a_render_pass_takes_no_local_read_mappings() {
         return;
     };
     let fixture = Fixture::new(&test);
-    let desc = RenderPassDesc {
-        name: "empty",
-        attachments: &[],
-        subpasses: &[SubpassDesc::default()],
-        dependencies: &[],
-        correlated_view_masks: &[],
-    };
-    let render_pass = RenderPass::new(&test.device, &desc).unwrap();
-    let extent = vk::Extent2D {
-        width: SIZE,
-        height: SIZE,
-    };
-    let framebuffer = Framebuffer::new(&render_pass, "empty", &[], extent, 1).unwrap();
+    let framebuffer = empty_framebuffer(&test);
     let mut pool = CommandPool::new(&fixture.timeline, "mappings").unwrap();
     let mut recorder = pool.begin().unwrap();
     // SAFETY: there are no attachments to order.
@@ -104,7 +96,7 @@ fn a_render_pass_takes_no_local_read_mappings() {
     // SAFETY: nothing begun inside the pass is active.
     unsafe { recorder.end_render_pass() }.unwrap();
     drop(recorder.finish().unwrap());
-    drop((pool, framebuffer, render_pass, fixture));
+    drop((pool, framebuffer, fixture));
     test.finish();
 }
 
@@ -127,5 +119,41 @@ fn a_list_that_inherits_rendering_takes_no_local_read_mappings() {
     assert_mappings_refused(&mut recorder, &[0], OTHER_RENDERING);
     drop(recorder.finish().unwrap());
     drop((pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn local_reads_allow_barriers_for_fragment_work() {
+    let Some(test) = local_read_device("local_reads_allow_barriers_for_fragment_work") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let write = [Access::ShaderStorageWrite(Shader::Fragment)];
+    let read = [Access::ShaderStorageRead(Shader::Fragment)];
+    let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+    let buffer = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
+    for views in [1, 2] {
+        let scene = TriangleScene::with_views(&test, views);
+        fixture.run(|recorder| {
+            // SAFETY: the target is fresh.
+            unsafe { scene.begin(recorder) };
+            recorder.memory_barrier(&write, &read).unwrap();
+            recorder.buffer_barrier(&buffer, &write, &read).unwrap();
+            let refused = recorder.memory_barrier(&[Access::TransferWrite], &read);
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::Invalid(
+                        "a barrier inside rendering orders only fragment shaders and attachments"
+                    )))
+                ),
+                "{refused:?}"
+            );
+            // SAFETY: rendering began above.
+            unsafe { recorder.end_rendering() };
+        });
+    }
+    drop((buffer, fixture));
     test.finish();
 }
