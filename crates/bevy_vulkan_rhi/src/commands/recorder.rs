@@ -21,6 +21,7 @@ use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
 use crate::query::ActiveQueries;
 use crate::render_pass::{RenderPassError, SubpassProgress};
+use crate::video::encode_rules::ScopeQuality;
 use crate::video::VideoSession;
 
 /// Largest `vkCmdUpdateBuffer` payload the spec allows.
@@ -60,6 +61,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) video: ActiveScope,
     /// The session the active video coding scope codes with.
     pub(super) video_session: Option<Arc<VideoSession>>,
+    /// The encode quality levels of that scope.
+    pub(super) video_quality: ScopeQuality,
     /// Ties the recorder to the pool's `&mut` borrow.
     _pool: PhantomData<&'pool mut ()>,
 }
@@ -112,6 +115,7 @@ impl<'pool> CommandRecorder<'pool> {
             feedback: ActiveScope::new("transform feedback"),
             video: ActiveScope::new("video coding"),
             video_session: None,
+            video_quality: ScopeQuality::default(),
             _pool: PhantomData,
         }
     }

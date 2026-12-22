@@ -63,7 +63,8 @@ pub struct VideoCodingControl<'a> {
     pub reset: bool,
     /// Sets an encode session's rate control.
     pub rate_control: Option<VideoRateControl<'a>>,
-    /// Sets an encode session's quality level.
+    /// Sets an encode session's quality level. Later encodes need
+    /// parameters made for that level; a reset returns it to 0.
     pub quality_level: Option<u32>,
 }
 

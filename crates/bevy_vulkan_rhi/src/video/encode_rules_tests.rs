@@ -3,7 +3,7 @@
 use ash::vk;
 use vk::VideoEncodeRateControlModeFlagsKHR as Mode;
 
-use super::encode_rules::check_control;
+use super::encode_rules::{check_control, check_parameters_level, ScopeQuality};
 use super::{VideoCodingControl, VideoEncodeLimits, VideoRateControl, VideoRateLayer};
 use crate::commands::CommandError;
 
@@ -131,6 +131,64 @@ fn layered_rate_control_has_a_virtual_buffer() {
     };
     for rate_control in [empty, overfull] {
         assert!(invalid(check_control(&control(rate_control), &limits)));
+    }
+}
+
+#[test]
+fn parameters_are_made_for_a_level_the_encoder_has() {
+    let limits = limits();
+    assert!(check_parameters_level(false, Some(2), &limits).is_ok());
+    for decodes in [false, true] {
+        assert!(check_parameters_level(decodes, None, &limits).is_ok());
+    }
+    assert!(matches!(
+        check_parameters_level(false, Some(3), &limits),
+        Err(CommandError::OverLimit {
+            what: "maxQualityLevels",
+            value: 3,
+            max: 2
+        })
+    ));
+    assert!(matches!(
+        check_parameters_level(true, Some(0), &limits),
+        Err(CommandError::Invalid(
+            "only encode session parameters have a quality level"
+        ))
+    ));
+}
+
+#[test]
+fn encodes_need_the_level_a_scope_set_to_be_the_parameters() {
+    let control = |reset, quality_level| VideoCodingControl {
+        reset,
+        quality_level,
+        ..VideoCodingControl::default()
+    };
+    let after = |parameters, controls: &[VideoCodingControl<'_>]| {
+        let mut scope = ScopeQuality::new(parameters);
+        controls
+            .iter()
+            .for_each(|control| scope.note_control(control));
+        scope.check_encode()
+    };
+    // Earlier lists may have set any level, so the caller vouches for it.
+    assert!(after(1, &[]).is_ok());
+    assert!(after(1, &[control(false, None)]).is_ok());
+    assert!(after(0, &[control(true, None)]).is_ok());
+    assert!(after(1, &[control(true, Some(1))]).is_ok());
+    assert!(after(1, &[control(true, None), control(false, Some(1))]).is_ok());
+    let mismatched = [
+        after(1, &[control(true, None)]),
+        after(0, &[control(true, Some(1))]),
+        after(1, &[control(false, Some(1)), control(true, None)]),
+    ];
+    for result in mismatched {
+        assert!(matches!(
+            result,
+            Err(CommandError::Invalid(
+                "encodes run at the quality level their parameters were made for"
+            ))
+        ));
     }
 }
 

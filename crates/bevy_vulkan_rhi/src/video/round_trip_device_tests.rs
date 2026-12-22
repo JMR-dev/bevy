@@ -12,7 +12,8 @@ use ash::vk::native::{StdVideoDecodeH264PictureInfo, StdVideoDecodeH264Reference
 use super::decode_device_tests::{bitstream, output, status_pool, OUTPUT_USAGE};
 use super::device_tests::{decode_fixture, decode_format, decode_profile, EXTENSIONS, RESET};
 use super::encode_test_support::{
-    encode_fixture, feedback_pool, plane_copy, source_texels, whole_picture, Frame, SIDE,
+    encode_fixture, feedback_pool, plane_copy, profile as encode_profile, source_texels,
+    whole_picture, Frame, SIDE,
 };
 use super::h264_test_sets::{idr_decode_picture, idr_decode_reference, pps, sps};
 use super::{
@@ -30,28 +31,26 @@ use crate::queue_selection::QueueRole;
 use crate::test_fixture::{read, Fixture};
 use crate::test_support::{skip, support_for, test_device_with, TestDevice};
 
-const TEST_NAME: &str = "decodes_what_the_encoder_wrote";
-
 /// The most the decoded picture may differ from the source on average,
 /// per sample, at the encoder's constant QP.
 const MAX_MEAN_ERROR: f64 = 3.0;
 
 /// A device with both an encode and a decode queue for H.264.
-fn round_trip_device() -> Option<TestDevice> {
-    support_for(TEST_NAME, &EXTENSIONS, &[])?;
+fn round_trip_device(test_name: &'static str) -> Option<TestDevice> {
+    support_for(test_name, &EXTENSIONS, &[])?;
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoEncode, QueueRole::VideoDecode],
         ..DeviceRequest::default()
     };
     request.extensions.extend(EXTENSIONS);
-    test_device_with(TEST_NAME, &request)
+    test_device_with(test_name, &request)
 }
 
-/// Encodes the shared frame as a reference IDR picture and returns the
-/// bytes the encoder wrote.
-fn encoded_frame(test: &TestDevice) -> Vec<u8> {
+/// Encodes the shared frame as a reference IDR picture at
+/// `quality_level` and returns the bytes the encoder wrote.
+fn encoded_frame(test: &TestDevice, quality_level: Option<u32>) -> Vec<u8> {
     let fixture = encode_fixture(test);
-    let frame = Frame::with_reference(test, &fixture);
+    let frame = Frame::with_reference(test, &fixture, quality_level);
     let feedback = feedback_pool(test);
     frame.encode_with_feedback(&fixture, &feedback);
     let results = feedback.results(0, 1).unwrap();
@@ -102,11 +101,11 @@ struct Decoder {
 impl Decoder {
     /// The decoder, or `None` after a skip line when the device can't
     /// decode into the DPB picture itself.
-    fn new(test: &TestDevice, fixture: &Fixture) -> Option<Self> {
+    fn new(test_name: &str, test: &TestDevice, fixture: &Fixture) -> Option<Self> {
         let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
         let coincide = vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE;
         if !caps.decode_flags.contains(coincide) {
-            skip(TEST_NAME, &"the decoder's output can't be its DPB picture");
+            skip(test_name, &"the decoder's output can't be its DPB picture");
             return None;
         }
         let usage = OUTPUT_USAGE | vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR;
@@ -131,7 +130,7 @@ impl Decoder {
             sps: &[sps(SIDE, SIDE)],
             pps: &[pps()],
         };
-        let parameters = VideoSessionParameters::new(&session, "parameters", &sets).unwrap();
+        let parameters = VideoSessionParameters::new(&session, "parameters", &sets, None).unwrap();
         let (image, view) = output(fixture, &desc, usage);
         Some(Self {
             session,
@@ -296,22 +295,44 @@ fn check_close(decoded: &[u8], source: &[u8], encoded_len: usize) {
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn decodes_what_the_encoder_wrote() {
-    let Some(test) = round_trip_device() else {
+    let test_name = "decodes_what_the_encoder_wrote";
+    let Some(test) = round_trip_device(test_name) else {
         return;
     };
-    let fixture = decode_fixture(&test);
-    let Some(decoder) = Decoder::new(&test, &fixture) else {
+    check_round_trip(test_name, &test, None);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn decodes_a_frame_encoded_at_the_top_quality_level() {
+    let test_name = "decodes_a_frame_encoded_at_the_top_quality_level";
+    let Some(test) = round_trip_device(test_name) else {
         return;
     };
-    let encoded = encoded_frame(&test);
-    let (src, range) = upload_bitstream(&test, &fixture, &encoded);
+    let caps = video_capabilities(&test.device, &encode_profile()).unwrap();
+    let top = caps.encode.max_quality_levels - 1;
+    assert!(top > 0, "a level above 0");
+    check_round_trip(test_name, &test, Some(top));
+    test.finish();
+}
+
+/// Checks the shared frame, encoded at `quality_level`, decodes to nearly
+/// itself.
+fn check_round_trip(test_name: &str, test: &TestDevice, quality_level: Option<u32>) {
+    let fixture = decode_fixture(test);
+    let Some(decoder) = Decoder::new(test_name, test, &fixture) else {
+        return;
+    };
+    let encoded = encoded_frame(test, quality_level);
+    let (src, range) = upload_bitstream(test, &fixture, &encoded);
     let source = source_texels();
     let readback = fixture.buffer(
         &alloc::vec![0; source.len()],
         vk::BufferUsageFlags::TRANSFER_DST,
         MemoryUsage::Readback,
     );
-    let status = status_pool(TEST_NAME, &test, &fixture);
+    let status = status_pool(test_name, test, &fixture);
     let offsets = slice_offsets(&encoded);
     let decode = decoder.decode(&src, range, &offsets);
     fixture.run(|recorder| {
@@ -327,6 +348,4 @@ fn decodes_what_the_encoder_wrote() {
         assert_eq!(status.results(0, 1).unwrap(), [Some(alloc::vec![1])]);
     }
     check_close(&read(&readback), &source, encoded.len());
-    drop((decoder, src, readback, status, fixture));
-    test.finish();
 }

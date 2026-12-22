@@ -13,7 +13,7 @@ use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 use crate::query::QueryKind;
 use crate::video::capabilities::{family_video, video_fns};
-use crate::video::encode_rules::{check_control, check_rate_control};
+use crate::video::encode_rules::{check_control, check_rate_control, ScopeQuality};
 use crate::video::rules::{check_slots, SlotUse};
 use crate::video::{
     VideoCodingControl, VideoRateControl, VideoReferenceSlot, VideoSession, VideoSessionParameters,
@@ -73,6 +73,7 @@ impl CommandRecorder<'_> {
         }
         self.video.begin(None)?;
         self.video_session = Some(session.clone());
+        self.video_quality = ScopeQuality::new(parameters.map_or(0, |p| p.quality_level()));
         // SAFETY: the extension is on and the scope checked; the caller
         // vouches for the slots' state and the pictures' layouts.
         unsafe { begin(self.raw(), &info) };
@@ -165,6 +166,7 @@ impl CommandRecorder<'_> {
         }
         // SAFETY: the extension is on and a scope is active.
         unsafe { (fns.cmd_control_video_coding_khr)(self.raw(), &info) };
+        self.video_quality.note_control(control);
         Ok(())
     }
 

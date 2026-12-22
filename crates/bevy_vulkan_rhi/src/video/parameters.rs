@@ -8,6 +8,7 @@ use ash::vk;
 use ash::vk::native::{StdVideoH264PictureParameterSet, StdVideoH264SequenceParameterSet};
 
 use super::capabilities::{encode_fns, video_fns};
+use super::encode_rules::check_parameters_level;
 use super::session::VideoSession;
 use super::VideoCodec;
 use crate::commands::CommandError;
@@ -35,19 +36,26 @@ pub enum VideoParameterSets<'a> {
 #[derive(Debug)]
 pub struct VideoSessionParameters {
     raw: vk::VideoSessionParametersKHR,
+    quality_level: u32,
     session: Arc<VideoSession>,
 }
 
 impl VideoSessionParameters {
     /// Makes parameters for `session` holding `sets`, which must be for
-    /// the session's codec.
+    /// the session's codec. Encodes with them run at `quality_level`,
+    /// which the session is set to by
+    /// [`crate::commands::CommandRecorder::control_video_coding`]; `None`
+    /// is level 0, and the only choice for decode sessions.
     pub fn new(
         session: &Arc<VideoSession>,
         name: &str,
         sets: &VideoParameterSets<'_>,
+        quality_level: Option<u32>,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = session.device();
         let fns = video_fns(device)?;
+        let decodes = session.profile().codec.is_decode();
+        check_parameters_level(decodes, quality_level, &session.capabilities().encode)?;
         let VideoParameterSets::H264 {
             max_sps,
             max_pps,
@@ -64,7 +72,13 @@ impl VideoSessionParameters {
                 return Err(CommandError::OverLimit { what, value, max }.into());
             }
         }
-        let info = vk::VideoSessionParametersCreateInfoKHR::default().video_session(session.raw());
+        let mut quality = vk::VideoEncodeQualityLevelInfoKHR::default()
+            .quality_level(quality_level.unwrap_or_default());
+        let mut info =
+            vk::VideoSessionParametersCreateInfoKHR::default().video_session(session.raw());
+        if quality_level.is_some() {
+            info = info.push_next(&mut quality);
+        }
         let raw = match session.profile().codec {
             VideoCodec::DecodeH264 { .. } => {
                 let add = decode_h264_sets(sps, pps);
@@ -90,6 +104,7 @@ impl VideoSessionParameters {
         };
         let parameters = Arc::new(Self {
             raw,
+            quality_level: quality_level.unwrap_or_default(),
             session: session.clone(),
         });
         // SAFETY: the parameters were just made on this device.
@@ -105,6 +120,11 @@ impl VideoSessionParameters {
     /// The session they are for.
     pub fn session(&self) -> &Arc<VideoSession> {
         &self.session
+    }
+
+    /// The quality level encodes with them run at.
+    pub(crate) fn quality_level(&self) -> u32 {
+        self.quality_level
     }
 
     /// The H.264 sequence parameter set `sps_id` and picture parameter set

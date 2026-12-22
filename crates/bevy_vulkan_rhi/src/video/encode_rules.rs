@@ -15,9 +15,14 @@ pub(crate) fn check_control(
     if let Some(rate_control) = &control.rate_control {
         check_rate_control(rate_control, limits)?;
     }
-    if let Some(level) = control.quality_level
-        && level >= limits.max_quality_levels
-    {
+    match control.quality_level {
+        Some(level) => check_quality_level(level, limits),
+        None => Ok(()),
+    }
+}
+
+fn check_quality_level(level: u32, limits: &VideoEncodeLimits) -> Result<(), CommandError> {
+    if level >= limits.max_quality_levels {
         return Err(CommandError::OverLimit {
             what: "maxQualityLevels",
             value: level,
@@ -25,6 +30,59 @@ pub(crate) fn check_control(
         });
     }
     Ok(())
+}
+
+/// Checks the quality level session parameters are made for: one the
+/// encoder has, and none for a session that `decodes`.
+pub(crate) fn check_parameters_level(
+    decodes: bool,
+    level: Option<u32>,
+    limits: &VideoEncodeLimits,
+) -> Result<(), CommandError> {
+    match level {
+        Some(_) if decodes => Err(CommandError::Invalid(
+            "only encode session parameters have a quality level",
+        )),
+        Some(level) => check_quality_level(level, limits),
+        None => Ok(()),
+    }
+}
+
+/// The quality levels a coding scope's encodes must agree on.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ScopeQuality {
+    /// The level the scope's parameters were made for.
+    parameters: u32,
+    /// The session's level, once a control in the scope has set it. Until
+    /// then it is whatever earlier lists left.
+    session: Option<u32>,
+}
+
+impl ScopeQuality {
+    /// A scope begun with parameters made for level `parameters`.
+    pub fn new(parameters: u32) -> Self {
+        Self {
+            parameters,
+            session: None,
+        }
+    }
+
+    /// Notes a control: a reset returns the session to level 0, before
+    /// any level the control sets.
+    pub fn note_control(&mut self, control: &VideoCodingControl<'_>) {
+        let reset = control.reset.then_some(0);
+        self.session = control.quality_level.or(reset).or(self.session);
+    }
+
+    /// Checks an encode's levels agree, as far as the scope knows.
+    pub fn check_encode(&self) -> Result<(), CommandError> {
+        if self.session.is_some_and(|level| level != self.parameters) {
+            return Err(CommandError::Invalid(
+                "encodes run at the quality level their parameters were made for",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Checks a rate control's mode, layer count and virtual buffer.

@@ -109,7 +109,7 @@ pub(super) fn empty_parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionP
         sps: &[],
         pps: &[],
     };
-    VideoSessionParameters::new(session, "parameters", &sets).unwrap()
+    VideoSessionParameters::new(session, "parameters", &sets, None).unwrap()
 }
 
 /// A DPB picture of the session's size, made for the decode profile.

@@ -163,14 +163,17 @@ pub(super) fn whole_picture(view: &Arc<ImageView>) -> VideoPicture<'_> {
     }
 }
 
-fn parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionParameters> {
+fn parameters(
+    session: &Arc<VideoSession>,
+    quality_level: Option<u32>,
+) -> Arc<VideoSessionParameters> {
     let sets = VideoParameterSets::H264 {
         max_sps: 1,
         max_pps: 1,
         sps: &[sps(SIDE, SIDE)],
         pps: &[pps()],
     };
-    VideoSessionParameters::new(session, "parameters", &sets).unwrap()
+    VideoSessionParameters::new(session, "parameters", &sets, quality_level).unwrap()
 }
 
 /// The source picture: a luma ramp with flat chroma, in a 4:2:0 image.
@@ -274,6 +277,7 @@ pub(super) struct Frame {
     view: Arc<ImageView>,
     staging: Arc<Buffer>,
     dpb: Option<(Arc<Image>, Arc<ImageView>)>,
+    quality_level: Option<u32>,
     picture: StdVideoEncodeH264PictureInfo,
     reference: StdVideoEncodeH264ReferenceInfo,
     header: StdVideoEncodeH264SliceHeader,
@@ -282,19 +286,28 @@ pub(super) struct Frame {
 impl Frame {
     /// An intra-only frame: no DPB slot, and nothing refers to it.
     pub(super) fn new(test: &TestDevice, fixture: &Fixture) -> Self {
-        Self::with_slots(test, fixture, 0)
+        Self::with_slots(test, fixture, 0, None)
     }
 
     /// A frame kept as a reference picture in DPB slot 0, as H.264
-    /// keeps every IDR picture.
-    pub(super) fn with_reference(test: &TestDevice, fixture: &Fixture) -> Self {
-        Self::with_slots(test, fixture, 1)
+    /// keeps every IDR picture, encoded at `quality_level`.
+    pub(super) fn with_reference(
+        test: &TestDevice,
+        fixture: &Fixture,
+        quality_level: Option<u32>,
+    ) -> Self {
+        Self::with_slots(test, fixture, 1, quality_level)
     }
 
-    fn with_slots(test: &TestDevice, fixture: &Fixture, slots: u32) -> Self {
+    fn with_slots(
+        test: &TestDevice,
+        fixture: &Fixture,
+        slots: u32,
+        quality_level: Option<u32>,
+    ) -> Self {
         let desc = session_desc(test, slots);
         let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
-        let parameters = parameters(&session);
+        let parameters = parameters(&session, quality_level);
         let (image, view, staging) = source(fixture, desc.picture_format);
         let usage = vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR;
         let dpb = (slots > 0)
@@ -306,6 +319,7 @@ impl Frame {
             image,
             view,
             staging,
+            quality_level,
             picture: idr_picture(dpb.is_some()),
             dpb,
             reference: idr_encode_reference(),
@@ -378,6 +392,10 @@ impl Frame {
         let slices = self.slices();
         let encode = self.encode(&slices);
         let slots = self.bound_slots();
+        let control = VideoCodingControl {
+            quality_level: self.quality_level,
+            ..disabled_rate_control()
+        };
         fixture.run(|recorder| {
             upload(recorder, &self.image, &self.staging);
             self.ready_dpb(recorder);
@@ -388,9 +406,7 @@ impl Frame {
                 recorder
                     .begin_video_coding(&self.session, Some(&self.parameters), &slots, None)
                     .unwrap();
-                recorder
-                    .control_video_coding(&disabled_rate_control())
-                    .unwrap();
+                recorder.control_video_coding(&control).unwrap();
                 recorder.begin_query(feedback, 0, false).unwrap();
                 recorder.encode_video(&encode).unwrap();
                 recorder.end_query(feedback, 0).unwrap();

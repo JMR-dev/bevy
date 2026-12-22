@@ -70,9 +70,11 @@ impl CommandRecorder<'_> {
     /// The source is in its encode source layout, the bitstream range is
     /// ordered after earlier uses, the session's parameters hold the sets
     /// the codec parameters name, and each slice's QP suits the session's
-    /// rate control mode: in range when disabled, 0 otherwise. A setup
-    /// picture is in its DPB layout and was bound, with slot index -1,
-    /// when the scope began.
+    /// rate control mode: in range when disabled, 0 otherwise. The session
+    /// is at the quality level its parameters were made for, which is
+    /// checked only once the scope has set the level or reset the session.
+    /// A setup picture is in its DPB layout and was bound, with slot index
+    /// -1, when the scope began.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
         let fns = encode_fns(self.device_shared())?;
         let session = self
@@ -80,6 +82,7 @@ impl CommandRecorder<'_> {
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
         check_encode(encode_session(&session)?, encode)?;
+        self.video_quality.check_encode()?;
         let VideoEncodeCodec::H264 {
             picture,
             slices,

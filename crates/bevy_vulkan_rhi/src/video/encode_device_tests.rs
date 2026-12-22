@@ -40,6 +40,47 @@ fn encodes_a_frame_as_an_h264_idr_picture() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn encodes_only_at_the_quality_level_of_the_parameters() {
+    let Some(test) = encode_device("encodes_only_at_the_quality_level_of_the_parameters") else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &profile()).unwrap();
+    assert!(caps.encode.max_quality_levels > 1, "a level to change to");
+    let fixture = encode_fixture(&test);
+    let frame = Frame::new(&test, &fixture);
+    let slices = frame.slices();
+    let encode = frame.encode(&slices);
+    let level_one = VideoCodingControl {
+        quality_level: Some(1),
+        ..disabled_rate_control()
+    };
+    fixture.run(|recorder| {
+        // SAFETY: the refused encode records nothing; the scope begun is
+        // reset and ended.
+        unsafe {
+            recorder
+                .begin_video_coding(&frame.session, Some(&frame.parameters), &[], None)
+                .unwrap();
+            recorder.control_video_coding(&level_one).unwrap();
+            let refused = recorder.encode_video(&encode);
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::Invalid(
+                        "encodes run at the quality level their parameters were made for"
+                    )))
+                ),
+                "{refused:?}"
+            );
+        }
+        recorder.end_video_coding().unwrap();
+    });
+    drop((frame, fixture));
+    test.finish();
+}
+
 fn invalid<T>(result: Result<T, VulkanError>) -> bool {
     matches!(result, Err(VulkanError::Command(CommandError::Invalid(_))))
 }
