@@ -13,12 +13,8 @@ pub const FIRST_CAPACITY: u32 = 64;
 pub const MAX_CAPACITY: u32 = 512;
 
 /// Sets the next pool of a bucket holds: doubling from [`FIRST_CAPACITY`]
-/// to [`MAX_CAPACITY`]. Variable-count sets are large and few, so each gets
-/// a pool sized for it alone.
-pub fn next_capacity(previous: Option<u32>, variable_count: bool) -> u32 {
-    if variable_count {
-        return 1;
-    }
+/// to [`MAX_CAPACITY`].
+pub fn next_capacity(previous: Option<u32>) -> u32 {
     previous.map_or(FIRST_CAPACITY, |previous| {
         previous.saturating_mul(2).min(MAX_CAPACITY)
     })
