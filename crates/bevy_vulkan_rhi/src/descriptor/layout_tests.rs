@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::SetBacking;
-use super::{BindingDesc, DescriptorError, SetLayoutCache, SetLayoutDesc};
+use super::{BindingDesc, DescriptorAllocator, DescriptorError, SetLayoutCache, SetLayoutDesc};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::sampler::{SamplerCache, SamplerDesc};
@@ -100,10 +100,23 @@ fn creates_bindless_inline_and_push_layouts() {
     };
     let layouts = SetLayoutCache::new(&test.device);
     let bindless = layouts.get(&bindless()).unwrap();
+    assert_eq!(
+        bindless.max_variable_count(),
+        1024,
+        "sets hold at most what the binding declares"
+    );
+    let past_binding =
+        DescriptorAllocator::new(&test.device).allocate_variable(&bindless, 1025, "past");
     assert!(
-        bindless.max_variable_count() >= 1024,
-        "{}",
-        bindless.max_variable_count()
+        matches!(
+            past_binding,
+            Err(VulkanError::Descriptor(DescriptorError::Limit {
+                value: 1025,
+                max: 1024,
+                ..
+            }))
+        ),
+        "{past_binding:?}"
     );
     let inline = SetLayoutDesc {
         bindings: vec![BindingDesc::new(

@@ -1,0 +1,118 @@
+//! Device tests for writing sets in descriptor heaps, which read the heap's
+//! bytes back rather than dispatching through them.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{DescriptorBufferSet, DescriptorHeap, HeapKind};
+use crate::buffer::{Buffer, BufferDesc};
+use crate::descriptor::{
+    BindingDesc, BufferBinding, DescriptorError, DescriptorWrite, SetBacking, SetLayout,
+    SetLayoutCache, SetLayoutDesc,
+};
+use crate::device_request::DeviceRequest;
+use crate::error::VulkanError;
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::test_support::{test_device_offering, TestDevice};
+
+const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
+
+/// A device with descriptor buffers and variable descriptor counts, and an
+/// allocator on it.
+fn device(test_name: &'static str) -> Option<(TestDevice, Arc<MemoryAllocator>)> {
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::descriptor_buffer::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| {
+            f.buffer_device_address(true)
+                .descriptor_binding_partially_bound(true)
+                .descriptor_binding_variable_descriptor_count(true)
+        });
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceDescriptorBufferFeaturesEXT| f.descriptor_buffer(true));
+    let test = test_device_offering(test_name, &request)?;
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    Some((test, allocator))
+}
+
+fn buffer(allocator: &Arc<MemoryAllocator>, usage: vk::BufferUsageFlags) -> Arc<Buffer> {
+    let desc = BufferDesc {
+        name: "data",
+        size: 256,
+        usage,
+        memory: MemoryUsage::DeviceLocal,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(allocator, &desc).unwrap()
+}
+
+fn addressed_storage() -> vk::BufferUsageFlags {
+    vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+}
+
+fn heap_layout(test: &TestDevice, bindings: Vec<BindingDesc>) -> Arc<SetLayout> {
+    SetLayoutCache::new(&test.device)
+        .get(&SetLayoutDesc {
+            bindings,
+            backing: SetBacking::Buffer,
+        })
+        .unwrap()
+}
+
+fn resource_heap(allocator: &Arc<MemoryAllocator>) -> Arc<DescriptorHeap> {
+    DescriptorHeap::new(allocator, "heap", HeapKind::Resources, 1 << 16).unwrap()
+}
+
+/// The bytes `set` holds in its heap.
+fn slot_bytes(set: &DescriptorBufferSet) -> Vec<u8> {
+    let size = set.layout().buffer_layout().unwrap().size;
+    let mut bytes = vec![0_u8; usize::try_from(size).unwrap()];
+    let heap = set.heap().buffer();
+    heap.map().unwrap().read(set.offset(), &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn heap_writes_stay_inside_a_variable_count_binding() {
+    let Some((test, allocator)) = device("heap_writes_stay_inside_a_variable_count_binding") else {
+        return;
+    };
+    let data = buffer(&allocator, addressed_storage());
+    let flags = vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT
+        | vk::DescriptorBindingFlags::PARTIALLY_BOUND;
+    let binding =
+        BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 2, COMPUTE).with_flags(flags);
+    let layout = heap_layout(&test, vec![binding]);
+    let heap = resource_heap(&allocator);
+    let first = heap.allocate(&layout).unwrap();
+    let second = heap.allocate(&layout).unwrap();
+    let whole = [BufferBinding::whole(&data); 8];
+    // SAFETY: both sets are new, so nothing reads them.
+    let past_end = unsafe {
+        first.write(&[DescriptorWrite::Buffers {
+            binding: 0,
+            first_element: 2,
+            buffers: &whole,
+        }])
+    };
+    let neighbor = slot_bytes(&second);
+    assert!(
+        matches!(
+            past_end,
+            Err(VulkanError::Descriptor(DescriptorError::Invalid(
+                "the write must be non-empty and inside its binding"
+            )))
+        ),
+        "{past_end:?}"
+    );
+    assert!(neighbor.iter().all(|byte| *byte == 0), "{neighbor:?}");
+    drop((first, second, heap, layout, data, allocator));
+    test.finish();
+}
