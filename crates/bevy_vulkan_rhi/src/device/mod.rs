@@ -237,8 +237,9 @@ impl DeviceShared {
     }
 
     /// Fails when the graphics queue can't present to `surface`, as can happen for
-    /// a second window on another display.
+    /// a second window on another display, or when it is from another instance.
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
+        surface.check_instance(&self.instance)?;
         // SAFETY: the surface and this device's physical device share one instance.
         let supported = unsafe {
             self.instance
@@ -323,6 +324,23 @@ mod tests {
         };
         assert!(test.device.swapchain_fn().is_err());
         assert!(test.device.enabled_extensions().is_empty());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_to_present_to_another_instances_surface() {
+        let test_name = "refuses_to_present_to_another_instances_surface";
+        let Some(test) = test_device(test_name) else {
+            return;
+        };
+        if let Some(surface) = another_instances_surface(test_name) {
+            let refused = test.device.ensure_can_present_to(&surface);
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                "the surface is from another instance"
+            );
+        }
         test.finish();
     }
 
