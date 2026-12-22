@@ -93,6 +93,26 @@ fn stages_need_one_vertex_shader_and_no_repeats() {
 }
 
 #[test]
+fn extra_shader_groups_have_no_repeated_stage() {
+    let stages = stages();
+    let twice = [
+        empty_stage(VERTEX),
+        empty_stage(FRAGMENT),
+        empty_stage(FRAGMENT),
+    ];
+    let once = [&stages[..]];
+    let mut state = GraphicsState::new(&stages, targets());
+    state.shader_groups = &once;
+    assert_eq!(check_state(&state, &limits()), Ok(()));
+    let repeated = [&stages[..], &twice[..]];
+    state.shader_groups = &repeated;
+    assert_eq!(
+        check_state(&state, &limits()),
+        Err(PipelineError::Invalid("a stage appears twice"))
+    );
+}
+
+#[test]
 fn geometry_shaders_need_their_feature() {
     let with_geometry = [
         empty_stage(VERTEX),
