@@ -89,8 +89,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// Barriers must order the source's build before the copy, and the copy
-    /// before any use of the destination.
+    /// - A compacting copy's destination must be at least the compacted size
+    ///   a query reported for the source.
+    /// - Barriers must order the source's build before the copy, and the
+    ///   copy before any use of the destination.
     pub unsafe fn copy_acceleration_structure(
         &mut self,
         source: &Arc<AccelerationStructure>,
@@ -259,6 +261,11 @@ fn check_copy(
     destination: &AccelerationStructure,
     mode: CopyMode,
 ) -> Result<(), AccelError> {
+    if source.raw() == destination.raw() {
+        return Err(AccelError::Invalid(
+            "a copy's source and destination differ",
+        ));
+    }
     if source.level() != destination.level() {
         return Err(AccelError::Invalid("a copy keeps the structure's level"));
     }

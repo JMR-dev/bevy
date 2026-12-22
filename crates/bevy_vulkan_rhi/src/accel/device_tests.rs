@@ -340,6 +340,14 @@ fn refuses_builds_copies_and_writes_that_break_the_rules() {
                 &top,
                 CopyMode::Clone
             )));
+            for mode in [CopyMode::Clone, CopyMode::Compact] {
+                assert!(matches!(
+                    recorder.copy_acceleration_structure(&bottom, &bottom, mode),
+                    Err(VulkanError::Accel(AccelError::Invalid(
+                        "a copy's source and destination differ"
+                    )))
+                ));
+            }
         }
     });
     let tracer_layout_refuses = Tracer::try_new(&test, &scene, &bottom);

@@ -71,8 +71,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// Barriers must order the source's build before the copy, and the copy
-    /// before any use of the destination.
+    /// - A compacting copy's destination must be at least the compacted size
+    ///   a query reported for the source.
+    /// - Barriers must order the source's build before the copy, and the
+    ///   copy before any use of the destination.
     pub unsafe fn copy_micromap(
         &mut self,
         source: &Arc<Micromap>,
@@ -181,6 +183,11 @@ fn check_copy(
     destination: &Micromap,
     mode: CopyMode,
 ) -> Result<vk::BuildMicromapFlagsEXT, MicromapError> {
+    if source.raw() == destination.raw() {
+        return Err(MicromapError::Invalid(
+            "a copy's source and destination differ",
+        ));
+    }
     let flags = source
         .built()
         .ok_or(MicromapError::Invalid("a copy needs a built source"))?;
