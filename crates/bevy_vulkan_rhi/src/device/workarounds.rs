@@ -72,6 +72,11 @@ pub struct Workarounds {
     /// though sync validation finds nothing wrong. Adding `ALL_COMMANDS` to
     /// the source stage restores the ordering.
     pub widen_transfer_source_stages: bool,
+    /// NVIDIA 620.85.02 closes the descriptor of a memory import even when
+    /// `vkAllocateMemory` fails, though only a successful import takes it.
+    /// It then counts as taken either way, since closing it again could
+    /// close a file another thread has opened since.
+    pub failed_import_closes_fd: bool,
 }
 
 impl Workarounds {
@@ -80,6 +85,7 @@ impl Workarounds {
         Self {
             split_large_unaligned_fills: vendor_id == NVIDIA,
             widen_transfer_source_stages: vendor_id == NVIDIA,
+            failed_import_closes_fd: vendor_id == NVIDIA,
         }
     }
 }
@@ -117,6 +123,7 @@ mod tests {
     const NVIDIA_FIXES: Workarounds = Workarounds {
         split_large_unaligned_fills: true,
         widen_transfer_source_stages: true,
+        failed_import_closes_fd: true,
     };
 
     #[test]

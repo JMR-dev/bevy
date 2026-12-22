@@ -224,11 +224,12 @@ impl MemoryAllocator {
     /// Allocates memory of its own for `request`'s resource, exporting or
     /// importing an external handle as `external` says. A priority is
     /// chained only when the device enabled memory priorities. Retries once
-    /// after releasing finished work, as [`Self::allocate`] does.
+    /// after releasing finished work, as [`Self::allocate`] does, unless the
+    /// first try used up the descriptor to import.
     pub(crate) fn allocate_external(
         self: &Arc<Self>,
         request: &AllocationRequest<'_>,
-        external: RawExternal,
+        external: RawExternal<'_>,
     ) -> Result<MemoryBlock, VulkanError> {
         let options = RawOptions {
             priority: request.priority.filter(|_| self.priority_enabled),
@@ -239,7 +240,12 @@ impl MemoryAllocator {
                 let raw = raw::allocate(self, request, &options)?;
                 Ok(MemoryBlock::raw(self.clone(), raw, request))
             },
-            || self.device.maintain(usize::MAX),
+            || {
+                if external.is_spent() {
+                    return 0;
+                }
+                self.device.maintain(usize::MAX)
+            },
         )
     }
 

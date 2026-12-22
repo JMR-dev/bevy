@@ -34,8 +34,8 @@ pub(crate) fn export_memory_fd(
 }
 
 /// Runs `import` with `fd`'s raw descriptor. The import sets the flag it
-/// is given once Vulkan owns the descriptor; until then a failure closes
-/// it here.
+/// is given once Vulkan owns the descriptor or has closed it; until then a
+/// failure closes it here.
 pub(crate) fn hand_over_on_success<T>(
     fd: OwnedFd,
     import: impl FnOnce(i32, &Cell<bool>) -> Result<T, VulkanError>,
@@ -43,7 +43,7 @@ pub(crate) fn hand_over_on_success<T>(
     let taken = Cell::new(false);
     let made = import(fd.as_raw_fd(), &taken);
     if taken.get() {
-        // The allocation owns the descriptor now, and closes it when freed.
+        // Closing it is up to the driver now.
         let _owned_by_vulkan = fd.into_raw_fd();
     }
     made

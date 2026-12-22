@@ -135,6 +135,17 @@ pub(crate) fn check_payload_import(
     }
 }
 
+/// Checks that imported memory of `available` bytes holds the `needed` ones.
+pub(crate) fn check_import_size(available: u64, needed: u64) -> Result<(), ExternalError> {
+    if available >= needed {
+        Ok(())
+    } else {
+        Err(ExternalError::Unsupported(
+            "imported memory smaller than the resource needs",
+        ))
+    }
+}
+
 /// Checks a host allocation at `address` of `size` bytes can be imported.
 pub(crate) fn check_host_import(
     address: usize,

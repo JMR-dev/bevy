@@ -3,9 +3,12 @@
 //! family and exported; a second imports it, acquires it and copies it out.
 
 use alloc::sync::Arc;
+use std::os::fd::{AsRawFd, OwnedFd};
 
 use ash::vk;
 
+use super::memory_fd::hand_over_on_success;
+use super::support::fd_type_bits;
 use super::ExternalError;
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
@@ -13,7 +16,10 @@ use crate::commands::{CommandPool, QueueTimeline, QueueTransfer};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{drm_format_modifiers, full_range, Image, ImageDesc, ImageError};
-use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::memory::{
+    AllocationRequest, AllocatorConfig, DedicatedRequirements, Lifetime, MemoryAllocator,
+    MemoryBlock, MemoryTarget, MemoryUsage, RawExternal,
+};
 use crate::pipeline::triangle_scene::submit_and_wait;
 use crate::queue_selection::QueueRole;
 use crate::test_support::{skip, test_device_offering, TestDevice};
@@ -132,6 +138,95 @@ fn refuses_imports_whose_layout_does_not_fit() {
     }
     drop((fixture.timeline, fixture.allocator));
     fixture.test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_a_dma_buf_smaller_than_the_image() {
+    let test_name = "refuses_a_dma_buf_smaller_than_the_image";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let mut exported = source.export_dma_buf().unwrap();
+        exported.planes[0].row_pitch *= 16;
+        let larger = ImageDesc {
+            extent: vk::Extent3D {
+                width: SIDE * 16,
+                height: SIDE * 16,
+                depth: 1,
+            },
+            ..desc()
+        };
+        let refused = Image::import_dma_buf(&fixture.allocator, &larger, exported).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "unsupported: imported memory smaller than the resource needs"
+        );
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+/// Asks the driver itself for more memory than a dma-buf has. The standard
+/// library aborts the test when a descriptor is closed twice.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn closes_the_descriptor_of_a_failed_import_once() {
+    let test_name = "closes_the_descriptor_of_a_failed_import_once";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let exported = source.export_dma_buf().unwrap();
+        let imported = import_as_larger(&fixture.allocator, exported.fd);
+        assert!(
+            matches!(
+                imported,
+                Err(VulkanError::Call {
+                    call: "vkAllocateMemory",
+                    ..
+                })
+            ),
+            "{imported:?}"
+        );
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+fn import_as_larger(
+    allocator: &Arc<MemoryAllocator>,
+    fd: OwnedFd,
+) -> Result<MemoryBlock, VulkanError> {
+    let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+    let type_bits = fd_type_bits(allocator.device(), handle_type, fd.as_raw_fd())?;
+    let request = AllocationRequest {
+        name: "larger",
+        requirements: vk::MemoryRequirements {
+            size: 4 << 20,
+            alignment: 1,
+            memory_type_bits: type_bits,
+        },
+        dedicated: DedicatedRequirements::default(),
+        usage: MemoryUsage::DeviceLocal,
+        lifetime: Lifetime::General,
+        priority: None,
+        target: MemoryTarget::Sparse { linear: true },
+        device_address: false,
+    };
+    hand_over_on_success(fd, |fd, taken| {
+        let external = RawExternal::ImportFd {
+            handle_type,
+            fd,
+            type_bits,
+            size: None,
+            taken,
+        };
+        let block = allocator.allocate_external(&request, external)?;
+        taken.set(true);
+        Ok(block)
+    })
 }
 
 /// An image tiled by any offered modifier and exportable as a dma-buf, or

@@ -3,6 +3,9 @@
 //! fd can be imported into.
 
 use core::ffi::CStr;
+use std::fs::File;
+use std::io::{Seek, SeekFrom};
+use std::os::fd::OwnedFd;
 
 use ash::vk;
 
@@ -54,4 +57,14 @@ pub(crate) fn fd_type_bits(
     unsafe { memory_fd(device)?.get_memory_fd_properties(handle, fd, &mut properties) }
         .during("vkGetMemoryFdPropertiesKHR")?;
     Ok(properties.memory_type_bits)
+}
+
+/// The size of a dma-buf, which reports it as the position of its end.
+pub(crate) fn dma_buf_size(fd: &OwnedFd) -> Result<u64, ExternalError> {
+    fd.try_clone()
+        .and_then(|fd| File::from(fd).seek(SeekFrom::End(0)))
+        .map_err(|error| {
+            tracing::error!("reading a dma-buf's size failed: {error}");
+            ExternalError::Unsupported("a dma-buf that doesn't report its size")
+        })
 }

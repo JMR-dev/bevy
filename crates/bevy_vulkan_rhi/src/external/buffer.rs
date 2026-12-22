@@ -11,9 +11,10 @@ use ash::vk;
 use super::fd::each_bit;
 use super::memory_fd::{export_memory_fd, hand_over_on_success};
 use super::rules::{
-    check_host_import, check_one, check_support, Direction, ExternalError, ExternalSupport,
+    check_host_import, check_import_size, check_one, check_support, Direction, ExternalError,
+    ExternalSupport,
 };
-use super::support::{fd_type_bits, needs_extension_for};
+use super::support::{dma_buf_size, fd_type_bits, needs_extension_for};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -85,14 +86,20 @@ impl Buffer {
         let support = buffer_support(device, desc.usage, handle.as_raw());
         check_support(&support, handle.as_raw(), Direction::Import)?;
         let (type_bits, size) = import_type_bits(device, &memory)?;
+        let available = match size {
+            Some(size) => size,
+            None => dma_buf_size(&memory.fd)?,
+        };
         hand_over_on_success(memory.fd, |fd, taken| {
             let external = RawExternal::ImportFd {
                 handle_type: handle,
                 fd,
                 type_bits,
                 size,
+                taken,
             };
             Self::create(allocator, desc, handle, &[], |request| {
+                check_import_size(available, request.requirements.size)?;
                 let block = allocator.allocate_external(request, external)?;
                 taken.set(true);
                 Ok(block)
