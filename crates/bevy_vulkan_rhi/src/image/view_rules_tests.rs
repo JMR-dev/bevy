@@ -4,7 +4,7 @@ use ash::vk;
 use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, ImageViewType as V};
 
 use super::range_rules::{covered, has_aspect};
-use super::view_rules::{check_view, ViewedImage};
+use super::view_rules::{check_view, ImageFacts};
 use super::{ImageError, ImageViewDesc};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -21,8 +21,8 @@ const FORMAT: &str = "the image can't be viewed in this format";
 const USAGE: &str = "the view's usage isn't one the image has and views can use";
 
 /// A sampled 16x16 image of 3 levels and 12 layers.
-fn array() -> ViewedImage<'static> {
-    ViewedImage {
+fn array() -> ImageFacts<'static> {
+    ImageFacts {
         image_type: I::TYPE_2D,
         format: RGBA8,
         extent: vk::Extent3D {
@@ -40,8 +40,8 @@ fn array() -> ViewedImage<'static> {
 }
 
 /// A 16x16x16 image of 3 levels.
-fn volume(flags: F) -> ViewedImage<'static> {
-    ViewedImage {
+fn volume(flags: F) -> ImageFacts<'static> {
+    ImageFacts {
         image_type: I::TYPE_3D,
         extent: vk::Extent3D {
             width: 16,
@@ -54,8 +54,8 @@ fn volume(flags: F) -> ViewedImage<'static> {
     }
 }
 
-fn formatted(format: vk::Format, flags: F) -> ViewedImage<'static> {
-    ViewedImage {
+fn formatted(format: vk::Format, flags: F) -> ImageFacts<'static> {
+    ImageFacts {
         format,
         flags,
         ..array()
@@ -89,7 +89,7 @@ fn viewed_as(format: vk::Format, aspect: A) -> ImageViewDesc<'static> {
     desc
 }
 
-fn check_all(cases: &[(ViewedImage<'_>, ImageViewDesc<'_>, Option<&'static str>)]) {
+fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]) {
     for (image, desc, refusal) in cases {
         let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
         assert_eq!(check_view(image, desc), expected, "{image:?} {desc:?}");
@@ -137,7 +137,7 @@ fn aspects_are_the_formats_or_one_plane() {
 #[test]
 fn view_types_fit_their_images() {
     let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
-    let multisampled = ViewedImage {
+    let multisampled = ImageFacts {
         samples: vk::SampleCountFlags::TYPE_4,
         mip_levels: 1,
         ..cube
@@ -191,7 +191,7 @@ fn view_ranges_stay_in_their_images() {
 fn view_formats_are_the_images_unless_it_is_mutable() {
     let fixed = array();
     let mutable = formatted(RGBA8, F::MUTABLE_FORMAT);
-    let listed = ViewedImage {
+    let listed = ImageFacts {
         view_formats: &[RGBA8, SRGB],
         ..mutable
     };
@@ -222,11 +222,11 @@ fn view_formats_are_the_images_unless_it_is_mutable() {
 
 #[test]
 fn view_usages_are_the_images() {
-    let copied = ViewedImage {
+    let copied = ImageFacts {
         usage: vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST,
         ..array()
     };
-    let both = ViewedImage {
+    let both = ImageFacts {
         usage: SAMPLED | vk::ImageUsageFlags::STORAGE,
         ..array()
     };

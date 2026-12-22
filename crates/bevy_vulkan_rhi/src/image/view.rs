@@ -60,7 +60,7 @@ pub struct ImageView {
 impl ImageView {
     /// Checks `desc` against `image`, then creates the view.
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        check_view(&image.viewed(), desc)?;
+        check_view(&image.facts(), desc)?;
         let device = image.device();
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()

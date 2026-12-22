@@ -9,6 +9,9 @@ mod drm_rules;
 mod drm_rules_tests;
 pub mod format;
 mod host_copy;
+mod host_copy_rules;
+#[cfg(test)]
+mod host_copy_rules_tests;
 #[cfg(test)]
 mod host_copy_tests;
 mod nvx_handle;
@@ -40,7 +43,7 @@ use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
 use self::shape_rules::check_shape;
 pub use self::view::{ImageView, ImageViewDesc};
-use self::view_rules::ViewedImage;
+use self::view_rules::ImageFacts;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
@@ -284,9 +287,9 @@ impl Image {
         self.usage
     }
 
-    /// What a view of the image has to fit.
-    fn viewed(&self) -> ViewedImage<'_> {
-        ViewedImage {
+    /// What views and host copies of the image have to fit.
+    fn facts(&self) -> ImageFacts<'_> {
+        ImageFacts {
             image_type: self.image_type,
             format: self.format,
             extent: self.extent,

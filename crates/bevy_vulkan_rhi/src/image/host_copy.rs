@@ -3,9 +3,10 @@
 
 use ash::vk;
 
-use super::format::{aspects, plane_count};
+use super::host_copy_rules::{check_level, check_region, check_transition};
 use super::{Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
+use crate::sparse::mip_extent;
 
 /// The texels of one mip level and layer range that a host copy moves, laid
 /// out tightly in host memory unless row length or image height say otherwise.
@@ -35,8 +36,6 @@ impl HostImageRegion {
         aspect: vk::ImageAspectFlags,
     ) -> Result<Self, ImageError> {
         check_level(image.format(), image.mip_levels(), level, aspect)?;
-        let extent = image.extent();
-        let shrink = |size: u32| (size >> level).max(1);
         Ok(Self {
             subresource: vk::ImageSubresourceLayers {
                 aspect_mask: aspect,
@@ -45,11 +44,7 @@ impl HostImageRegion {
                 layer_count: image.array_layers(),
             },
             offset: vk::Offset3D::default(),
-            extent: vk::Extent3D {
-                width: shrink(extent.width),
-                height: shrink(extent.height),
-                depth: shrink(extent.depth),
-            },
+            extent: mip_extent(image.extent(), level),
             row_length: 0,
             image_height: 0,
         })
@@ -66,36 +61,18 @@ impl HostImageRegion {
     }
 }
 
-/// Checks a host copy can move all of `level`'s `aspect`, in an image of
-/// `format` with `mip_levels` levels.
-pub(super) fn check_level(
-    format: vk::Format,
-    mip_levels: u32,
-    level: u32,
-    aspect: vk::ImageAspectFlags,
-) -> Result<(), ImageError> {
-    if level >= mip_levels {
-        return Err(ImageError::Invalid("the image has no such mip level"));
-    }
-    if plane_count(format) > 1 {
-        return Err(ImageError::Invalid(
-            "the planes of a multi-planar image are copied by their own regions",
-        ));
-    }
-    if aspect.as_raw().count_ones() != 1 || !aspects(format).contains(aspect) {
-        return Err(ImageError::Invalid(
-            "a host copy moves one aspect of the image's format",
-        ));
-    }
-    Ok(())
-}
-
 impl Image {
-    /// Moves `range` from `old` to `new` layout on the host.
+    /// Moves `range`, which must be in the image, from `old` to `new`
+    /// layout on the host.
     ///
     /// # Safety
-    /// No submitted work may use the image, and `old` must be its current
-    /// layout (or `UNDEFINED`, discarding the contents).
+    /// No submitted work may use the image. `old` must be `UNDEFINED`,
+    /// discarding the contents, or both the current layout and one of the
+    /// device's `pCopySrcLayouts`. `new` must be one of its
+    /// `pCopyDstLayouts`, both from
+    /// `VkPhysicalDeviceHostImageCopyProperties`, and one the image's usage
+    /// allows. The range names both depth and stencil when the format has
+    /// both, unless `separateDepthStencilLayouts` is on.
     pub unsafe fn transition_on_host(
         &self,
         old: vk::ImageLayout,
@@ -103,21 +80,25 @@ impl Image {
         range: vk::ImageSubresourceRange,
     ) -> Result<(), VulkanError> {
         let fns = self.host_copy_fns()?;
+        check_transition(&self.facts(), range)?;
         let transition = [vk::HostImageLayoutTransitionInfoEXT::default()
             .image(self.raw)
             .old_layout(old)
             .new_layout(new)
             .subresource_range(range)];
-        // SAFETY: checked usage; the caller vouches for GPU use and layout.
+        // SAFETY: checked usage and range; the caller vouches for GPU use and
+        // layouts.
         unsafe { fns.transition_image_layout(&transition) }.during("vkTransitionImageLayoutEXT")
     }
 
-    /// Writes `data` into `region` of the image, which is in `layout`.
+    /// Writes `data` into `region` of the image, which is in `layout`. Fails
+    /// unless the region is one aspect of texels the image has.
     ///
     /// # Safety
     /// No submitted work may use the image; `layout` must be its current
-    /// layout and one the device allows for host copies; `data` must hold
-    /// every texel the region describes.
+    /// layout and one of the device's `pCopyDstLayouts`; `data` must hold
+    /// every texel the region describes. In a block-compressed image, the
+    /// region and its rows must be made of whole blocks.
     pub unsafe fn write_from_host(
         &self,
         layout: vk::ImageLayout,
@@ -125,6 +106,7 @@ impl Image {
         region: &HostImageRegion,
     ) -> Result<(), VulkanError> {
         let fns = self.host_copy_fns()?;
+        check_region(&self.facts(), region)?;
         let regions = [vk::MemoryToImageCopyEXT::default()
             .host_pointer(data.as_ptr().cast())
             .memory_row_length(region.row_length)
@@ -136,15 +118,17 @@ impl Image {
             .dst_image(self.raw)
             .dst_image_layout(layout)
             .regions(&regions);
-        // SAFETY: checked usage; the caller vouches for the rest.
+        // SAFETY: checked usage and region; the caller vouches for the rest.
         unsafe { fns.copy_memory_to_image(&info) }.during("vkCopyMemoryToImageEXT")
     }
 
-    /// Reads `region` of the image, which is in `layout`, into `data`.
+    /// Reads `region` of the image, which is in `layout`, into `data`. Fails
+    /// unless the region is one aspect of texels the image has.
     ///
     /// # Safety
-    /// As for [`Self::write_from_host`], with `data` large enough to receive
-    /// every texel of the region.
+    /// As for [`Self::write_from_host`], with `layout` one of the device's
+    /// `pCopySrcLayouts`, and `data` large enough to receive every texel of
+    /// the region.
     pub unsafe fn read_to_host(
         &self,
         layout: vk::ImageLayout,
@@ -152,6 +136,7 @@ impl Image {
         region: &HostImageRegion,
     ) -> Result<(), VulkanError> {
         let fns = self.host_copy_fns()?;
+        check_region(&self.facts(), region)?;
         let regions = [vk::ImageToMemoryCopyEXT::default()
             .host_pointer(data.as_mut_ptr().cast())
             .memory_row_length(region.row_length)
@@ -163,7 +148,7 @@ impl Image {
             .src_image(self.raw)
             .src_image_layout(layout)
             .regions(&regions);
-        // SAFETY: checked usage; the caller vouches for the rest.
+        // SAFETY: checked usage and region; the caller vouches for the rest.
         unsafe { fns.copy_image_to_memory(&info) }.during("vkCopyImageToMemoryEXT")
     }
 

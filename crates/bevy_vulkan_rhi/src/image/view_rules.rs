@@ -14,9 +14,9 @@ const VIEWLESS: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
         | vk::ImageUsageFlags::HOST_TRANSFER_EXT.as_raw(),
 );
 
-/// What views of an image have to fit.
+/// What views and host copies of an image have to fit.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ViewedImage<'a> {
+pub(super) struct ImageFacts<'a> {
     pub image_type: vk::ImageType,
     pub format: vk::Format,
     pub extent: vk::Extent3D,
@@ -30,7 +30,7 @@ pub(super) struct ViewedImage<'a> {
 
 /// Checks `desc`'s type, range, format and usage against `image`.
 pub(super) fn check_view(
-    image: &ViewedImage<'_>,
+    image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
 ) -> Result<(), ImageError> {
     let rules = [
@@ -61,7 +61,7 @@ pub(super) fn check_view(
     }
 }
 
-fn type_fits(image: &ViewedImage<'_>, view_type: vk::ImageViewType) -> bool {
+fn type_fits(image: &ImageFacts<'_>, view_type: vk::ImageViewType) -> bool {
     use vk::{ImageCreateFlags as F, ImageType as I, ImageViewType as V};
     let slices = F::TYPE_2D_ARRAY_COMPATIBLE;
     let one_slice = slices | F::TYPE_2D_VIEW_COMPATIBLE_EXT;
@@ -80,7 +80,7 @@ fn type_fits(image: &ViewedImage<'_>, view_type: vk::ImageViewType) -> bool {
 
 /// Whether the view's levels and layers are the image's, and as many as its
 /// type takes. The layers of a 2D view of a 3D image are one level's slices.
-fn range_fits(image: &ViewedImage<'_>, desc: &ImageViewDesc<'_>) -> bool {
+fn range_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
     use vk::ImageViewType as V;
     let range = desc.range;
     let slices = image.image_type == vk::ImageType::TYPE_3D && desc.view_type != V::TYPE_3D;
@@ -106,7 +106,7 @@ fn range_fits(image: &ViewedImage<'_>, desc: &ImageViewDesc<'_>) -> bool {
 /// Whether the view may read the image as its format. That the two formats
 /// of a mutable image are compatible isn't checked, past telling color from
 /// depth and stencil.
-fn format_fits(image: &ViewedImage<'_>, desc: &ImageViewDesc<'_>) -> bool {
+fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
     let color = vk::ImageAspectFlags::COLOR;
     let mutable = image.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
     let one_plane = planes(image.format).contains(&desc.range.aspect_mask);
