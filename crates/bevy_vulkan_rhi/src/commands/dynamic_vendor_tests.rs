@@ -4,7 +4,7 @@
 use ash::vk;
 
 use super::dynamic_locations::{check_indices, check_sample_locations, SampleLocations};
-use super::dynamic_vendor::slot_range;
+use super::dynamic_vendor::{check_version_2, slot_range};
 use super::CommandError;
 
 const CENTER: vk::SampleLocationEXT = vk::SampleLocationEXT { x: 0.5, y: 0.5 };
@@ -22,6 +22,16 @@ fn slots_are_counted_from_first_up_to_the_maximum() {
             Err(CommandError::OverLimit { what: "max", .. })
         ));
     }
+}
+
+#[test]
+fn commands_version_2_added_are_refused_below_it() {
+    assert!(matches!(
+        check_version_2(1, "version 2 of an extension"),
+        Err(CommandError::NeedsExtension("version 2 of an extension"))
+    ));
+    assert!(check_version_2(2, "version 2 of an extension").is_ok());
+    assert!(check_version_2(3, "version 2 of an extension").is_ok());
 }
 
 #[test]
