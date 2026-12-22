@@ -26,6 +26,9 @@ mod encode_rules_tests;
 mod encode_test_support;
 mod encode_types;
 #[cfg(test)]
+mod encoded_sets_device_tests;
+mod h264_set_ids;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "zeroes std-video structs for device tests")]
 pub(crate) mod h264_test_sets;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]

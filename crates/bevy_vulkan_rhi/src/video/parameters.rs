@@ -9,6 +9,7 @@ use ash::vk::native::{StdVideoH264PictureParameterSet, StdVideoH264SequenceParam
 
 use super::capabilities::{encode_fns, video_fns};
 use super::encode_rules::check_parameters_level;
+use super::h264_set_ids::H264SetIds;
 use super::session::VideoSession;
 use super::VideoCodec;
 use crate::commands::CommandError;
@@ -37,6 +38,7 @@ pub enum VideoParameterSets<'a> {
 pub struct VideoSessionParameters {
     raw: vk::VideoSessionParametersKHR,
     quality_level: u32,
+    h264_ids: H264SetIds,
     session: Arc<VideoSession>,
 }
 
@@ -105,6 +107,7 @@ impl VideoSessionParameters {
         let parameters = Arc::new(Self {
             raw,
             quality_level: quality_level.unwrap_or_default(),
+            h264_ids: H264SetIds::new(sps, pps),
             session: session.clone(),
         });
         // SAFETY: the parameters were just made on this device.
@@ -129,7 +132,9 @@ impl VideoSessionParameters {
 
     /// The H.264 sequence parameter set `sps_id` and picture parameter set
     /// `pps_id`, as the encoder writes them into bitstreams: NAL units with
-    /// start codes. Leave out either with `None`, not both.
+    /// start codes. Leave out either with `None`, not both. The
+    /// parameters must hold each set named. A PPS named alone is found
+    /// by its ID, so only one SPS may have a PPS with that ID.
     pub fn encoded_h264(
         &self,
         sps_id: Option<u8>,
@@ -141,13 +146,11 @@ impl VideoSessionParameters {
                 CommandError::Invalid("H.264 sets come from H.264 encode parameters").into(),
             );
         }
-        if sps_id.is_none() && pps_id.is_none() {
-            return Err(CommandError::Invalid("encoded sets name at least one set").into());
-        }
+        let owner = self.h264_ids.sps_of(sps_id, pps_id)?;
         let mut h264 = vk::VideoEncodeH264SessionParametersGetInfoKHR::default()
             .write_std_sps(sps_id.is_some())
             .write_std_pps(pps_id.is_some())
-            .std_sps_id(sps_id.unwrap_or_default().into())
+            .std_sps_id(owner.into())
             .std_pps_id(pps_id.unwrap_or_default().into());
         let info = vk::VideoEncodeSessionParametersGetInfoKHR::default()
             .video_session_parameters(self.raw)
