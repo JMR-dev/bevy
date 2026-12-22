@@ -80,8 +80,15 @@ pub enum Access {
     HostRead,
     /// Written by the host through a mapping.
     HostWrite,
-    /// Handed to the presentation engine.
+    /// Handed to the presentation engine. This only ends a barrier: one
+    /// that starts from it wouldn't wait for the image's acquire, so the
+    /// first barrier afterwards starts from [`Access::Acquired`].
     Present,
+    /// Just acquired from a swapchain, in a submission that waits on the
+    /// acquire's semaphore at these stages. A barrier that starts from
+    /// this follows the wait, so it can't change the image while the
+    /// presentation engine still reads it.
+    Acquired(vk::PipelineStageFlags2),
     /// Any read or write by any stage; the coarsest and slowest choice.
     General,
     /// An acceleration structure build reading its vertices, indices,
@@ -248,6 +255,7 @@ impl Access {
             Self::HostRead => (S::HOST, A::HOST_READ, L::GENERAL, false),
             Self::HostWrite => (S::HOST, A::HOST_WRITE, L::GENERAL, true),
             Self::Present => (S::NONE, A::NONE, L::PRESENT_SRC_KHR, false),
+            Self::Acquired(wait) => (wait, A::NONE, L::PRESENT_SRC_KHR, false),
             Self::General => (
                 S::ALL_COMMANDS,
                 A::MEMORY_READ | A::MEMORY_WRITE,

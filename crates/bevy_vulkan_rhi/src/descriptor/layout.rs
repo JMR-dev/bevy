@@ -87,7 +87,8 @@ impl SetLayout {
         if flags.iter().any(|f| !f.is_empty()) {
             info = info.push_next(&mut flags_info);
         }
-        let max_variable_count = check_support(device, &info, desc.variable_binding().is_some())?;
+        let declared_count = desc.variable_binding().map_or(0, |binding| binding.count);
+        let max_variable_count = check_support(device, &info, declared_count)?;
         // SAFETY: the info was checked against the enabled features and the
         // device's support query; its pointers outlive the call.
         let raw = unsafe { device.raw().create_descriptor_set_layout(&info, None) }
@@ -154,15 +155,17 @@ fn raw_binding(binding: &super::BindingDesc) -> vk::DescriptorSetLayoutBinding<'
 }
 
 /// Asks the device whether it can make the layout, and returns the largest
-/// variable count it allows.
+/// count a set can give its variable-count binding, which declares
+/// `declared_count` descriptors; 0 without one. The driver's own maximum
+/// ignores the declared count, which Vulkan also holds sets to.
 fn check_support(
     device: &DeviceShared,
     info: &vk::DescriptorSetLayoutCreateInfo<'_>,
-    variable: bool,
+    declared_count: u32,
 ) -> Result<u32, DescriptorError> {
     let mut variable_support = vk::DescriptorSetVariableDescriptorCountLayoutSupport::default();
     let mut support = vk::DescriptorSetLayoutSupport::default();
-    if variable {
+    if declared_count > 0 {
         support = support.push_next(&mut variable_support);
     }
     // SAFETY: the info is valid for creation; the query only reads it.
@@ -174,7 +177,9 @@ fn check_support(
     if support.supported != vk::TRUE {
         return Err(DescriptorError::Unsupported);
     }
-    Ok(variable_support.max_variable_descriptor_count)
+    Ok(variable_support
+        .max_variable_descriptor_count
+        .min(declared_count))
 }
 
 /// Shares one layout per description. Layouts are small and few, so the

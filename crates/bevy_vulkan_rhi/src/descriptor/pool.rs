@@ -92,6 +92,18 @@ impl Pool {
         }
     }
 
+    /// Allocates the first set of a pool sized for sets of `layout`.
+    fn allocate_first(
+        &self,
+        layout: &SetLayout,
+        variable_count: Option<u32>,
+    ) -> Result<vk::DescriptorSet, VulkanError> {
+        let set = self.allocate(layout, variable_count)?;
+        Ok(set.ok_or(DescriptorError::Invalid(
+            "a new pool couldn't hold the set it was sized for",
+        ))?)
+    }
+
     /// Returns `set` to the pool.
     pub(super) fn free(&self, set: vk::DescriptorSet) -> Result<(), VulkanError> {
         let mut live = self.live();
@@ -119,8 +131,9 @@ impl Drop for Pool {
 type BucketKey = (PoolSizes, bool);
 
 /// Hands out descriptor sets from pools that grow as needed. Sets of any
-/// layouts needing the same descriptors share pools. Pools stay until the
-/// allocator and their sets are gone, so their number follows peak use.
+/// layouts needing the same descriptors share pools. Shared pools stay until
+/// the allocator and their sets are gone, so their number follows peak use.
+/// A set with a variable count has a pool to itself, which goes with it.
 #[derive(Debug)]
 pub struct DescriptorAllocator {
     buckets: Mutex<HashMap<BucketKey, Vec<Arc<Pool>>>>,
@@ -158,7 +171,7 @@ impl DescriptorAllocator {
         self.allocate_with(layout, Some(count), name)
     }
 
-    /// How many pools the allocator has made.
+    /// How many shared pools the allocator keeps.
     pub fn pool_count(&self) -> usize {
         self.buckets().values().map(Vec::len).sum()
     }
@@ -170,31 +183,47 @@ impl DescriptorAllocator {
         name: &str,
     ) -> Result<Arc<DescriptorSet>, VulkanError> {
         check_request(layout, count)?;
+        let (raw, pool) = match count {
+            Some(count) => self.allocate_alone(layout, count)?,
+            None => self.allocate_shared(layout)?,
+        };
+        DescriptorSet::new(raw, layout, &pool, count.unwrap_or(0), self.limits, name)
+    }
+
+    /// A set from a pool made for it alone, which goes when the set does.
+    /// Few sets have equal variable counts, so a kept pool might never be
+    /// used again.
+    fn allocate_alone(
+        &self,
+        layout: &SetLayout,
+        count: u32,
+    ) -> Result<(vk::DescriptorSet, Arc<Pool>), VulkanError> {
         let desc = layout.desc();
-        let key = (desc.pool_sizes(count), desc.updates_after_bind());
+        let sizes = desc.pool_sizes(Some(count));
+        let pool = Pool::new(&self.device, &sizes, 1, desc.updates_after_bind())?;
+        let raw = pool.allocate_first(layout, Some(count))?;
+        Ok((raw, pool))
+    }
+
+    /// A set from the pools of its bucket, which grows if they are full.
+    fn allocate_shared(
+        &self,
+        layout: &SetLayout,
+    ) -> Result<(vk::DescriptorSet, Arc<Pool>), VulkanError> {
+        let desc = layout.desc();
+        let key = (desc.pool_sizes(None), desc.updates_after_bind());
         let mut buckets = self.buckets();
         let pools = buckets.entry(key.clone()).or_default();
         for pool in pools.iter().rev() {
-            if let Some(raw) = pool.allocate(layout, count)? {
-                return DescriptorSet::new(
-                    raw,
-                    layout,
-                    pool,
-                    count.unwrap_or(0),
-                    self.limits,
-                    name,
-                );
+            if let Some(raw) = pool.allocate(layout, None)? {
+                return Ok((raw, pool.clone()));
             }
         }
-        let capacity = next_capacity(pools.last().map(|pool| pool.capacity), count.is_some());
+        let capacity = next_capacity(pools.last().map(|pool| pool.capacity));
         let pool = Pool::new(&self.device, &key.0, capacity, key.1)?;
         pools.push(pool.clone());
-        let raw = pool
-            .allocate(layout, count)?
-            .ok_or(DescriptorError::Invalid(
-                "a new pool couldn't hold the set it was sized for",
-            ))?;
-        DescriptorSet::new(raw, layout, &pool, count.unwrap_or(0), self.limits, name)
+        let raw = pool.allocate_first(layout, None)?;
+        Ok((raw, pool))
     }
 
     fn buckets(&self) -> MutexGuard<'_, HashMap<BucketKey, Vec<Arc<Pool>>>> {

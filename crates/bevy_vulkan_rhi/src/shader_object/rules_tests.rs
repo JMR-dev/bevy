@@ -204,6 +204,44 @@ fn enabled_features_and_tessellation_add_the_state_they_read() {
 }
 
 #[test]
+fn create_flags_need_exactly_the_feature_vulkan_names() {
+    let needs = [
+        (
+            Stage::COMPUTE,
+            F::ALLOW_VARYING_SUBGROUP_SIZE,
+            "subgroupSizeControl",
+        ),
+        (
+            Stage::COMPUTE,
+            F::REQUIRE_FULL_SUBGROUPS,
+            "computeFullSubgroups",
+        ),
+        (
+            Stage::FRAGMENT,
+            F::FRAGMENT_SHADING_RATE_ATTACHMENT,
+            "attachmentFragmentShadingRate",
+        ),
+        (
+            Stage::FRAGMENT,
+            F::FRAGMENT_DENSITY_MAP_ATTACHMENT,
+            "fragmentDensityMap",
+        ),
+    ];
+    for (stage, flags, feature) in needs {
+        assert_eq!(
+            check_create_flags(stage, flags, |name| name == feature),
+            Ok(()),
+            "with only {feature}"
+        );
+        assert_eq!(
+            check_create_flags(stage, flags, |name| name != feature),
+            Err(PipelineError::FeatureNotEnabled(feature)),
+            "with all but {feature}"
+        );
+    }
+}
+
+#[test]
 fn create_flags_need_their_stage_and_feature() {
     let allowed = [
         (Stage::COMPUTE, F::empty()),
@@ -223,20 +261,6 @@ fn create_flags_need_their_stage_and_feature() {
             "{flags:?}"
         );
     }
-    assert_eq!(
-        check_create_flags(Stage::COMPUTE, F::ALLOW_VARYING_SUBGROUP_SIZE, none_on),
-        Err(PipelineError::FeatureNotEnabled("subgroupSizeControl"))
-    );
-    assert_eq!(
-        check_create_flags(
-            Stage::FRAGMENT,
-            F::FRAGMENT_SHADING_RATE_ATTACHMENT,
-            none_on
-        ),
-        Err(PipelineError::FeatureNotEnabled(
-            "attachmentFragmentShadingRate"
-        ))
-    );
     let wrong_stage = [
         (Stage::VERTEX, F::NO_TASK_SHADER),
         (Stage::FRAGMENT, F::DISPATCH_BASE),

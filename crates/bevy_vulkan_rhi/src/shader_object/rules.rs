@@ -240,7 +240,7 @@ const CREATE_FLAGS: [(F, Stage, Option<&str>); 6] = [
     (
         F::FRAGMENT_DENSITY_MAP_ATTACHMENT,
         Stage::FRAGMENT,
-        Some("fragmentDensityMapDynamic"),
+        Some("fragmentDensityMap"),
     ),
 ];
 

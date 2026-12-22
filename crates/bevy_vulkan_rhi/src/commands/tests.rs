@@ -263,3 +263,34 @@ fn trimming_a_pool_keeps_its_lists_and_lets_it_record() {
     drop((pool, local, fixture));
     test.finish();
 }
+
+/// Drivers reuse the dropped timeline's semaphore handle for the new one,
+/// which the validation layer hides by wrapping handles.
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_new_timeline_refuses_what_a_dropped_one_made() {
+    let Some(test) = test_device("a_new_timeline_refuses_what_a_dropped_one_made") else {
+        return;
+    };
+    let first = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&first, "first").unwrap();
+    let submitted = pool.begin().unwrap().finish().unwrap();
+    let kept = pool.begin().unwrap().finish().unwrap();
+    // SAFETY: an empty command buffer, no semaphores.
+    let submission = unsafe { first.submit(vec![submitted], &[], &[]) }.unwrap();
+    drop((pool, first));
+
+    let second = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    assert!(matches!(
+        second.is_complete(submission),
+        Err(VulkanError::Command(CommandError::WrongTimeline))
+    ));
+    // SAFETY: an empty command buffer, no semaphores.
+    let resubmitted = unsafe { second.submit(vec![kept], &[], &[]) };
+    assert!(matches!(
+        resubmitted,
+        Err(VulkanError::Command(CommandError::WrongTimeline))
+    ));
+    drop(second);
+    test.finish();
+}

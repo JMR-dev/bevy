@@ -3,7 +3,7 @@
 
 use ash::vk;
 
-use super::format::aspects;
+use super::format::{aspects, plane_count};
 use super::{Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
 
@@ -11,7 +11,8 @@ use crate::error::{VkResultExt, VulkanError};
 /// out tightly in host memory unless row length or image height say otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct HostImageRegion {
-    /// Mip level, layers and aspect.
+    /// Mip level, layers and aspect. Copies to and from host memory take
+    /// one aspect at a time.
     pub subresource: vk::ImageSubresourceLayers,
     /// First texel in the image.
     pub offset: vk::Offset3D,
@@ -24,13 +25,21 @@ pub struct HostImageRegion {
 }
 
 impl HostImageRegion {
-    /// All of mip level `level`, every layer, tightly packed.
-    pub fn whole_level(image: &Image, level: u32) -> Self {
+    /// One `aspect` of all of mip level `level`, every layer, tightly
+    /// packed. Fails unless the image has the level and `aspect` is one
+    /// aspect of its format. Multi-planar formats are refused, since their
+    /// planes can differ in size: fill in the fields for each plane.
+    pub fn whole_level(
+        image: &Image,
+        level: u32,
+        aspect: vk::ImageAspectFlags,
+    ) -> Result<Self, ImageError> {
+        check_level(image.format(), image.mip_levels(), level, aspect)?;
         let extent = image.extent();
         let shrink = |size: u32| (size >> level).max(1);
-        Self {
+        Ok(Self {
             subresource: vk::ImageSubresourceLayers {
-                aspect_mask: aspects(image.format()),
+                aspect_mask: aspect,
                 mip_level: level,
                 base_array_layer: 0,
                 layer_count: image.array_layers(),
@@ -43,7 +52,7 @@ impl HostImageRegion {
             },
             row_length: 0,
             image_height: 0,
-        }
+        })
     }
 
     /// The same texels as an image-to-image copy at the same place.
@@ -55,6 +64,30 @@ impl HostImageRegion {
             .dst_offset(self.offset)
             .extent(self.extent)
     }
+}
+
+/// Checks a host copy can move all of `level`'s `aspect`, in an image of
+/// `format` with `mip_levels` levels.
+pub(super) fn check_level(
+    format: vk::Format,
+    mip_levels: u32,
+    level: u32,
+    aspect: vk::ImageAspectFlags,
+) -> Result<(), ImageError> {
+    if level >= mip_levels {
+        return Err(ImageError::Invalid("the image has no such mip level"));
+    }
+    if plane_count(format) > 1 {
+        return Err(ImageError::Invalid(
+            "the planes of a multi-planar image are copied by their own regions",
+        ));
+    }
+    if aspect.as_raw().count_ones() != 1 || !aspects(format).contains(aspect) {
+        return Err(ImageError::Invalid(
+            "a host copy moves one aspect of the image's format",
+        ));
+    }
+    Ok(())
 }
 
 impl Image {

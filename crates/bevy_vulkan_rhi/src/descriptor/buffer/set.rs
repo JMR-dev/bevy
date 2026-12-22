@@ -15,7 +15,6 @@ use crate::descriptor::write::{prepare, DescriptorWrite, Held};
 use crate::descriptor::write_check::BufferLimits;
 use crate::descriptor::{BindingDesc, DescriptorError, SetLayout};
 use crate::error::VulkanError;
-use crate::memory::HostMapping;
 
 /// A set's slot in a descriptor heap. Each written element keeps its
 /// resources alive until it is overwritten or the set is dropped.
@@ -25,6 +24,13 @@ pub struct DescriptorBufferSet {
     layout: Arc<SetLayout>,
     offset: u64,
     held: Mutex<BTreeMap<(u32, u32), Held>>,
+}
+
+/// Bytes a write puts in the heap.
+struct Piece {
+    /// The first byte's offset in the heap.
+    offset: u64,
+    bytes: Vec<u8>,
 }
 
 /// One element's descriptor, as `vkGetDescriptorEXT` takes it.
@@ -63,7 +69,8 @@ impl DescriptorBufferSet {
         self.offset
     }
 
-    /// Writes `writes` into the set, replacing what the elements held.
+    /// Writes `writes` into the set, replacing what the elements held. A
+    /// refused write changes nothing.
     ///
     /// # Safety
     /// No pending submission may read the written elements, and no list
@@ -75,10 +82,35 @@ impl DescriptorBufferSet {
         let limits = BufferLimits::new(device.limits());
         let desc = self.layout.desc();
         let prepared = prepare(desc, self.layout.max_variable_count(), writes, &limits)?;
-        let functions = device
+        let pieces = self.pieces(writes)?;
+        // Held until the set's records match, so concurrent writes to one
+        // element can't leave it holding the other's resources.
+        let _heap = self.heap.lock();
+        let mut mapping = self.heap.buffer().map()?;
+        // A piece is copied even if flushing it fails, so this copies them all
+        // to keep the heap's bytes and the held resources in step.
+        let mut written = Ok(());
+        for piece in &pieces {
+            written = written.and(mapping.write(piece.offset, &piece.bytes));
+        }
+        drop(mapping);
+        let mut held = self.held();
+        for entry in prepared.held {
+            held.insert((entry.binding, entry.element), entry);
+        }
+        written
+    }
+
+    /// The bytes `writes` put in the heap, which must have been checked
+    /// against the layout.
+    fn pieces(&self, writes: &[DescriptorWrite<'_>]) -> Result<Vec<Piece>, VulkanError> {
+        let desc = self.layout.desc();
+        let functions = self
+            .layout
+            .device()
             .descriptor_buffer()
             .ok_or(DescriptorError::FeatureNotEnabled("descriptorBuffer"))?;
-        let mut mapping = self.heap.buffer().map()?;
+        let mut pieces = Vec::new();
         for write in writes {
             let (binding, first, _, _) = write.target();
             let target = desc.bindings.iter().find(|b| b.binding == binding);
@@ -88,7 +120,10 @@ impl DescriptorBufferSet {
             };
             let base = self.offset + base;
             if let DescriptorWrite::Inline { bytes, .. } = write {
-                mapping.write(base + u64::from(first), bytes)?;
+                pieces.push(Piece {
+                    offset: base + u64::from(first),
+                    bytes: bytes.to_vec(),
+                });
                 continue;
             }
             for (element, source) in (first..).zip(sources(write)?) {
@@ -96,26 +131,20 @@ impl DescriptorBufferSet {
                 // extension and its feature are on.
                 let bytes =
                     unsafe { descriptor_bytes(functions, &self.heap, target.kind, &source)? };
-                self.place(&mut mapping, base, target, element, &bytes)?;
+                pieces.extend(self.place(base, target, element, &bytes)?);
             }
         }
-        drop(mapping);
-        let mut held = self.held();
-        for entry in prepared.held {
-            held.insert((entry.binding, entry.element), entry);
-        }
-        Ok(())
+        Ok(pieces)
     }
 
-    /// Copies one element's descriptor bytes to where the layout puts them.
+    /// Splits one element's descriptor bytes into the pieces the layout wants.
     fn place(
         &self,
-        mapping: &mut HostMapping<'_>,
         base: u64,
         target: &BindingDesc,
         element: u32,
         bytes: &[u8],
-    ) -> Result<(), VulkanError> {
+    ) -> Result<Vec<Piece>, DescriptorError> {
         let placements = self
             .heap
             .limits()
@@ -123,10 +152,13 @@ impl DescriptorBufferSet {
             .ok_or(DescriptorError::Invalid(
                 "descriptor buffers don't hold this type",
             ))?;
-        for placement in placements {
-            mapping.write(base + placement.dst as u64, &bytes[placement.src])?;
-        }
-        Ok(())
+        Ok(placements
+            .into_iter()
+            .map(|placement| Piece {
+                offset: base + placement.dst as u64,
+                bytes: bytes[placement.src].to_vec(),
+            })
+            .collect())
     }
 
     /// The buffers read through the set, for host-access tracking.

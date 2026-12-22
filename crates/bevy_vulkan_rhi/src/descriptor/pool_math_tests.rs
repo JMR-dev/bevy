@@ -7,16 +7,10 @@ use super::PoolSizes;
 
 #[test]
 fn capacity_doubles_up_to_the_cap() {
-    assert_eq!(next_capacity(None, false), FIRST_CAPACITY);
-    assert_eq!(next_capacity(Some(64), false), 128);
-    assert_eq!(next_capacity(Some(256), false), MAX_CAPACITY);
-    assert_eq!(next_capacity(Some(MAX_CAPACITY), false), MAX_CAPACITY);
-}
-
-#[test]
-fn variable_count_sets_get_a_pool_each() {
-    assert_eq!(next_capacity(None, true), 1);
-    assert_eq!(next_capacity(Some(1), true), 1);
+    assert_eq!(next_capacity(None), FIRST_CAPACITY);
+    assert_eq!(next_capacity(Some(64)), 128);
+    assert_eq!(next_capacity(Some(256)), MAX_CAPACITY);
+    assert_eq!(next_capacity(Some(MAX_CAPACITY)), MAX_CAPACITY);
 }
 
 #[test]

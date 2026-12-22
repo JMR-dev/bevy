@@ -11,6 +11,9 @@ mod set;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records and submits command lists")]
 mod device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes sets")]
+mod write_tests;
 pub use self::heap::DescriptorHeap;
 pub use self::math::{
     heap_needs, next_slot, DescriptorBufferLimits, DescriptorSizes, HeapKind, Placement,

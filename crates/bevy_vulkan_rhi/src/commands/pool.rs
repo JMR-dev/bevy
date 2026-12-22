@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::recorder::CommandRecorder;
 use super::secondary::ListKind;
+use super::timeline::TimelineId;
 use super::{CommandError, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -18,7 +19,7 @@ use crate::query::{timestamp_clock, TimestampClock};
 pub(super) struct PoolShared {
     pub raw: vk::CommandPool,
     /// The timeline this pool's lists must be submitted on.
-    pub timeline_semaphore: vk::Semaphore,
+    pub timeline: TimelineId,
     /// The queue family the pool records for.
     pub family: u32,
     /// How the family counts time, when it has timestamps.
@@ -61,7 +62,7 @@ impl CommandPool {
             .during("vkCreateCommandPool")?;
         let shared = Arc::new(PoolShared {
             raw,
-            timeline_semaphore: timeline.semaphore(),
+            timeline: timeline.id(),
             family: timeline.queue().slot().family,
             timestamps: timestamp_clock(device, timeline.queue().slot().family),
             device: device.clone(),

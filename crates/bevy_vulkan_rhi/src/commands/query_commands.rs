@@ -130,6 +130,8 @@ impl CommandRecorder<'_> {
     /// Copies `count` queries from `first` into `buffer` at `offset`, laid
     /// out as [`QueryPool::results`] reads them: each query's 64-bit values,
     /// then its availability. With `wait`, the copy waits for every result.
+    /// Refuses video queries, which report a status in place of
+    /// availability: read those with [`QueryPool::results`].
     ///
     /// # Safety
     /// Barriers order the copy, a transfer write, against other accesses
@@ -143,6 +145,9 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("query result copies").into());
+        }
+        if pool.kind().reports_status() {
+            return Err(QueryError::Invalid("statuses are read on the host, not copied").into());
         }
         check_range(first, count, pool.size())?;
         require_usage(

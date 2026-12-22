@@ -9,6 +9,7 @@ use ash::vk;
 use tracing::info;
 
 use super::extension_fns::ExtensionFns;
+use super::extension_versions::ExtensionVersions;
 use super::maintain::TimelineRegistry;
 use super::queue::Queue;
 use super::workarounds::Workarounds;
@@ -163,6 +164,9 @@ fn open(
     support: DeviceSupport,
     validated: ValidatedRequest,
 ) -> Result<Arc<DeviceShared>, VulkanError> {
+    let enabled = &validated.extensions.enabled;
+    let extension_versions =
+        ExtensionVersions::query(&instance.instance, physical_device, enabled)?;
     let device = create_logical_device(instance, physical_device, &validated)?;
     let queues = get_queues(&device, &validated.queues);
     let extension_fns = ExtensionFns::load(instance, &device, &validated.extensions.enabled);
@@ -174,6 +178,7 @@ fn open(
         queues,
         extension_fns,
         enabled: validated,
+        extension_versions,
         support,
         workarounds: Workarounds::for_vendor(properties.vendor_id),
         properties,
