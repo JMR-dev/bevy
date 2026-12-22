@@ -28,7 +28,7 @@ use crate::error::VulkanError;
 use crate::surface::WindowSurface;
 
 /// How long to wait for a swapchain image, or for an image's last present
-/// to let go of its semaphore, before giving up on the frame.
+/// to finish, before giving up on the frame.
 ///
 /// Bounded so a hidden Wayland window, which may never release an image under
 /// FIFO, cannot hang the main thread.

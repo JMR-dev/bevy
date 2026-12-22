@@ -11,8 +11,7 @@ use crate::non_empty::non_empty;
 
 impl Swapchain {
     /// Acquires the next image, signaling `image_available` when it is
-    /// ready for rendering. With present fences, it also waits until the
-    /// image's last present no longer uses its render-finished semaphore.
+    /// ready for rendering. Only [`Acquire::Ready`] signals it.
     pub fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
         // SAFETY: the swapchain is live, and `image_available` is unsignaled with no
         // pending operations (the caller waited for the frame that last used it).
@@ -31,7 +30,6 @@ impl Swapchain {
             Err(result) => return self.device.noted(Err(result), "vkAcquireNextImageKHR"),
         };
         self.acquired().acquire(index)?;
-        self.wait_for_last_present(index)?;
         Ok(Acquire::Ready {
             image: self.image(index),
             suboptimal,
@@ -55,6 +53,10 @@ impl Swapchain {
 
     /// Presents `image` with `options`. Returns `true` when the swapchain
     /// should be rebuilt.
+    ///
+    /// With `swapchainMaintenance1`, it first waits, for a bounded time, for
+    /// the image's last present to finish. If that times out, the image is
+    /// still acquired and can be presented again.
     pub fn present_with(
         &self,
         image: &AcquiredImage,
@@ -66,6 +68,7 @@ impl Swapchain {
         if let Some(id) = options.id {
             ids.check_next(id)?;
         }
+        self.wait_for_last_present(image.index)?;
         self.acquired().present(image.index)?;
         let fence = self.reset_present_fence(image.index)?;
         let wait = [image.render_finished];
@@ -150,8 +153,8 @@ impl Swapchain {
         Ok(())
     }
 
-    /// With present fences, waits until image `index`'s last present no
-    /// longer uses its semaphore, bounded.
+    /// With present fences, waits until image `index`'s last present has
+    /// signaled its fence, bounded.
     fn wait_for_last_present(&self, index: u32) -> Result<(), VulkanError> {
         let Some(&fence) = self.present_fences.get(index as usize) else {
             return Ok(());
@@ -166,12 +169,12 @@ impl Swapchain {
     }
 
     /// The fence the present of image `index` signals, reset, or null
-    /// without present fences.
+    /// without present fences. Call [`Self::wait_for_last_present`] first.
     fn reset_present_fence(&self, index: u32) -> Result<vk::Fence, VulkanError> {
         let Some(&fence) = self.present_fences.get(index as usize) else {
             return Ok(vk::Fence::null());
         };
-        // SAFETY: acquiring the image waited for the fence, so no present
+        // SAFETY: `present_with` just waited for the fence, so no present
         // still signals it.
         unsafe { self.device.device.reset_fences(&[fence]) }.during("vkResetFences")?;
         Ok(fence)
