@@ -198,5 +198,10 @@ fn check_token(
             "a token's input fits its stream's stride",
         ));
     }
+    if !stride.is_multiple_of(alignment) {
+        return Err(CommandError::Misaligned(
+            "stream strides meet their inputs' alignment",
+        ));
+    }
     Ok(())
 }
