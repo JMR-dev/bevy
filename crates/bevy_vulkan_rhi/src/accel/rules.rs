@@ -237,12 +237,125 @@ pub fn check_address(what: &'static str, address: u64, alignment: u64) -> Result
     }
 }
 
+/// Checks a `stride` is a multiple of `alignment` that fits 32 bits.
+pub(crate) fn check_stride(
+    what: &'static str,
+    stride: u64,
+    alignment: u64,
+) -> Result<(), AccelError> {
+    check_address(what, stride, alignment)?;
+    at_most(what, stride, u64::from(u32::MAX))
+}
+
+/// What the strides and the addresses of vertices in a format are
+/// multiples of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VertexAlignment {
+    pub stride: u64,
+    pub address: u64,
+}
+
+/// Runs of formats, as Vulkan numbers them, whose components have one
+/// size. A packed format's components aren't whole bytes, so its strides
+/// go unconstrained, and its addresses align to the whole format.
+const VERTEX_ALIGNMENTS: [(vk::Format, vk::Format, VertexAlignment); 6] = [
+    packed(
+        vk::Format::R4G4B4A4_UNORM_PACK16,
+        vk::Format::A1R5G5B5_UNORM_PACK16,
+        2,
+    ),
+    packed(
+        vk::Format::A8B8G8R8_UNORM_PACK32,
+        vk::Format::A2B10G10R10_SINT_PACK32,
+        4,
+    ),
+    plain(vk::Format::R16_UNORM, vk::Format::R16G16B16A16_SFLOAT, 2),
+    plain(vk::Format::R32_UINT, vk::Format::R32G32B32A32_SFLOAT, 4),
+    plain(vk::Format::R64_UINT, vk::Format::R64G64B64A64_SFLOAT, 8),
+    packed(
+        vk::Format::B10G11R11_UFLOAT_PACK32,
+        vk::Format::E5B9G9R9_UFLOAT_PACK32,
+        4,
+    ),
+];
+
+const fn plain(
+    first: vk::Format,
+    last: vk::Format,
+    component: u64,
+) -> (vk::Format, vk::Format, VertexAlignment) {
+    let alignment = VertexAlignment {
+        stride: component,
+        address: component,
+    };
+    (first, last, alignment)
+}
+
+const fn packed(
+    first: vk::Format,
+    last: vk::Format,
+    size: u64,
+) -> (vk::Format, vk::Format, VertexAlignment) {
+    let alignment = VertexAlignment {
+        stride: 1,
+        address: size,
+    };
+    (first, last, alignment)
+}
+
+/// What vertices in `format` align to; one byte for formats of bytes.
+pub(crate) fn vertex_alignment(format: vk::Format) -> VertexAlignment {
+    let bytes = VertexAlignment {
+        stride: 1,
+        address: 1,
+    };
+    VERTEX_ALIGNMENTS
+        .iter()
+        .find(|(first, last, _)| (*first..=*last).contains(&format))
+        .map_or(bytes, |&(_, _, alignment)| alignment)
+}
+
+/// Checks build `flags` are ones builds here can use, and agree.
+pub(crate) fn check_build_flags(
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+) -> Result<(), AccelError> {
+    use vk::BuildAccelerationStructureFlagsKHR as F;
+    let known = F::ALLOW_UPDATE
+        | F::ALLOW_COMPACTION
+        | F::PREFER_FAST_TRACE
+        | F::PREFER_FAST_BUILD
+        | F::LOW_MEMORY
+        | F::ALLOW_DATA_ACCESS
+        | F::ALLOW_OPACITY_MICROMAP_UPDATE_EXT
+        | F::ALLOW_DISABLE_OPACITY_MICROMAPS_EXT
+        | F::ALLOW_OPACITY_MICROMAP_DATA_UPDATE_EXT;
+    if !known.contains(flags) {
+        return Err(AccelError::Invalid("build flags are ones known here"));
+    }
+    let exclusive = [
+        F::PREFER_FAST_TRACE | F::PREFER_FAST_BUILD,
+        F::ALLOW_OPACITY_MICROMAP_UPDATE_EXT | F::ALLOW_OPACITY_MICROMAP_DATA_UPDATE_EXT,
+    ];
+    if exclusive.iter().any(|pair| flags.contains(*pair)) {
+        return Err(AccelError::Invalid(
+            "build flags don't contradict each other",
+        ));
+    }
+    Ok(())
+}
+
 /// The features build `flags` need, in a fixed order.
 pub fn build_flag_features(flags: vk::BuildAccelerationStructureFlagsKHR) -> Vec<&'static str> {
-    let needs = [(
-        vk::BuildAccelerationStructureFlagsKHR::ALLOW_DATA_ACCESS,
-        "rayTracingPositionFetch",
-    )];
+    use vk::BuildAccelerationStructureFlagsKHR as F;
+    let needs = [
+        (F::ALLOW_DATA_ACCESS, "rayTracingPositionFetch"),
+        (
+            F::ALLOW_OPACITY_MICROMAP_UPDATE_EXT
+                | F::ALLOW_DISABLE_OPACITY_MICROMAPS_EXT
+                | F::ALLOW_OPACITY_MICROMAP_DATA_UPDATE_EXT,
+            "micromap",
+        ),
+    ];
     needs
         .iter()
         .filter(|(bits, _)| flags.intersects(*bits))

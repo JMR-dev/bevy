@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ash::vk;
 
+use super::rules::check_levels;
 use super::{usage_counts, MicromapError, MicromapLimits, MicromapTriangle};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
@@ -143,6 +144,7 @@ pub fn micromap_build_sizes(
     flags: vk::BuildMicromapFlagsEXT,
 ) -> Result<MicromapSizes, VulkanError> {
     let fns = functions(device)?;
+    check_levels(triangles, micromap_limits(device)?)?;
     let counts: Vec<vk::MicromapUsageEXT> = usage_counts(triangles);
     let info = vk::MicromapBuildInfoEXT::default()
         .ty(vk::MicromapTypeEXT::OPACITY_MICROMAP)

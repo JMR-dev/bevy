@@ -11,9 +11,8 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::accel::{
     accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
-    check_shapes, check_update, check_update_forms, functions, raw_geometries, AccelError,
-    AccelerationStructure, BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Geometry, Level,
-    Shape,
+    check_update, check_update_forms, functions, raw_geometries, AccelError, AccelerationStructure,
+    BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Geometry, Level, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -173,7 +172,6 @@ fn check_build<'a>(
     let level = destination.level();
     let shapes: Vec<Shape> = build.geometries.iter().map(Geometry::shape).collect();
     let limits = accel_limits(device)?;
-    check_shapes(level, &shapes, &limits)?;
     check_bottom_levels(level, build.bottom_levels)?;
     let forms: Vec<Form> = build.geometries.iter().map(Form::new).collect();
     let (source, compacted_size) = match build.mode {

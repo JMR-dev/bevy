@@ -2,8 +2,8 @@ use ash::vk;
 
 use super::rules::{
     build_flag_features, check_address, check_compaction, check_index_type, check_scratch,
-    check_shapes, check_update, instance, instance_bytes, AccelError, AccelLimits, BuiltState,
-    Level, Shape,
+    check_shapes, check_stride, check_update, instance, instance_bytes, vertex_alignment,
+    AccelError, AccelLimits, BuiltState, Level, Shape,
 };
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
@@ -267,6 +267,40 @@ fn instance_fields_fit_their_bits() {
             what: "instance shader binding table offset",
             value: 1 << 24,
             max: (1 << 24) - 1,
+        })
+    );
+}
+
+#[test]
+fn vertices_align_to_their_components_or_packed_format() {
+    let cases = [
+        (vk::Format::R8G8B8A8_SNORM, 1, 1),
+        (vk::Format::R5G6B5_UNORM_PACK16, 1, 2),
+        (vk::Format::A2B10G10R10_UNORM_PACK32, 1, 4),
+        (vk::Format::R16G16_SFLOAT, 2, 2),
+        (vk::Format::R32G32B32_SFLOAT, 4, 4),
+        (vk::Format::R64G64B64_SFLOAT, 8, 8),
+        (vk::Format::B10G11R11_UFLOAT_PACK32, 1, 4),
+    ];
+    for (format, stride, address) in cases {
+        let alignment = vertex_alignment(format);
+        assert_eq!(
+            (alignment.stride, alignment.address),
+            (stride, address),
+            "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn strides_fit_32_bits() {
+    assert_eq!(check_stride("box stride", 24, 8), Ok(()));
+    assert_eq!(
+        check_stride("box stride", 1 << 32, 8),
+        Err(AccelError::Limit {
+            what: "box stride",
+            value: 1 << 32,
+            max: u64::from(u32::MAX),
         })
     );
 }

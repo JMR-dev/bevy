@@ -269,6 +269,13 @@ fn refuses_micromaps_that_break_the_rules() {
         subdivision_level: u16::try_from(limits.max_two_state_level + 1).unwrap(),
         ..TRIANGLES[0]
     }];
+    assert!(matches!(
+        micromap_build_sizes(&test.device, &deep, Flags::PREFER_FAST_TRACE),
+        Err(VulkanError::Micromap(MicromapError::Limit {
+            what: "a two-state triangle's subdivision level",
+            ..
+        }))
+    ));
     let pool = QueryPool::new(
         &test.device,
         "compacted",

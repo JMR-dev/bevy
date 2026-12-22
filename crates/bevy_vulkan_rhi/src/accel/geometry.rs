@@ -7,11 +7,15 @@ use core::ptr;
 use ash::vk;
 
 use super::attached::{check_attachments, raw_attachment, RawAttachment};
-use super::object::functions;
-use super::rules::{build_flag_features, check_address, check_index_type};
-use super::{AccelError, Geometry, Level, Triangles};
+use super::object::{accel_limits, functions};
+use super::rules::{
+    build_flag_features, check_address, check_build_flags, check_index_type, check_shapes,
+    check_stride, vertex_alignment,
+};
+use super::{AccelError, Geometry, Level, Shape, Triangles};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
+use crate::image::format::format_features;
 
 /// What a build needs: the structure's size and its scratch memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +37,12 @@ pub fn build_sizes(
     geometries: &[Geometry<'_>],
 ) -> Result<BuildSizes, VulkanError> {
     let fns = functions(device)?;
-    check_build_flags(device, flags)?;
+    check_flags(device, flags)?;
+    let shapes: Vec<Shape> = geometries.iter().map(Geometry::shape).collect();
+    check_shapes(level, &shapes, &accel_limits(device)?)?;
+    geometries
+        .iter()
+        .try_for_each(|geometry| check_layout(device, geometry))?;
     check_attachments(device, geometries)?;
     let raw = raw_geometries(geometries)?;
     let info = build_info(level, flags, &raw.geometries);
@@ -59,11 +68,37 @@ pub fn build_sizes(
     })
 }
 
-/// Checks the device enables the features build `flags` need.
-fn check_build_flags(
+/// Checks a geometry's strides, vertex format and vertex address.
+fn check_layout(device: &DeviceShared, geometry: &Geometry<'_>) -> Result<(), VulkanError> {
+    match geometry {
+        Geometry::Triangles(triangles) => {
+            let needed = vk::FormatFeatureFlags2::ACCELERATION_STRUCTURE_VERTEX_BUFFER_KHR;
+            if !format_features(device, triangles.format)
+                .buffer
+                .contains(needed)
+            {
+                return Err(
+                    AccelError::Invalid("the vertex format is one the device builds from").into(),
+                );
+            }
+            let alignment = vertex_alignment(triangles.format);
+            check_stride("vertex stride", triangles.stride, alignment.stride)?;
+            let start = triangles.vertices.address()?;
+            check_address("vertex address", start, alignment.address)?;
+        }
+        Geometry::Aabbs { stride, .. } => check_stride("box stride", *stride, 8)?,
+        Geometry::Instances { .. } => {}
+    }
+    Ok(())
+}
+
+/// Checks build `flags`, and that the device enables the features they
+/// need.
+fn check_flags(
     device: &DeviceShared,
     flags: vk::BuildAccelerationStructureFlagsKHR,
 ) -> Result<(), AccelError> {
+    check_build_flags(flags)?;
     let features = device.enabled_features();
     match build_flag_features(flags)
         .into_iter()
