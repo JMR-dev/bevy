@@ -14,7 +14,7 @@ use crate::descriptor::{
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
 use crate::test_support::{test_device_offering, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -152,5 +152,59 @@ fn heap_texel_views_of_the_rest_of_a_buffer_end_with_it() {
     });
     assert_eq!(written[0], written[1]);
     drop((heap, layout, whole, explicit, data, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refused_heap_writes_change_nothing() {
+    let Some((test, allocator)) = device("refused_heap_writes_change_nothing") else {
+        return;
+    };
+    let old = buffer(&allocator, addressed_storage());
+    let new = buffer(&allocator, addressed_storage());
+    let unaddressed = buffer(&allocator, vk::BufferUsageFlags::STORAGE_BUFFER);
+    let storage =
+        |binding| BindingDesc::new(binding, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE);
+    let layout = heap_layout(&test, vec![storage(0), storage(1)]);
+    let heap = resource_heap(&allocator);
+    let set = heap.allocate(&layout).unwrap();
+    let write = |first: &Arc<Buffer>, second: &Arc<Buffer>| {
+        let buffers = [
+            [BufferBinding::whole(first)],
+            [BufferBinding::whole(second)],
+        ];
+        // SAFETY: nothing is submitted, so nothing reads the set.
+        unsafe {
+            set.write(&[
+                DescriptorWrite::Buffers {
+                    binding: 0,
+                    first_element: 0,
+                    buffers: &buffers[0],
+                },
+                DescriptorWrite::Buffers {
+                    binding: 1,
+                    first_element: 0,
+                    buffers: &buffers[1],
+                },
+            ])
+        }
+    };
+    write(&old, &old).unwrap();
+    let before = slot_bytes(&set);
+    let refused = write(&new, &unaddressed);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Memory(MemoryError::MissingUsage(
+                "SHADER_DEVICE_ADDRESS"
+            )))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(slot_bytes(&set), before, "the heap still names `old` alone");
+    assert_eq!(Arc::strong_count(&old), 3, "the set still holds it twice");
+    assert_eq!(Arc::strong_count(&new), 1);
+    drop((set, heap, layout, old, new, unaddressed, allocator));
     test.finish();
 }
