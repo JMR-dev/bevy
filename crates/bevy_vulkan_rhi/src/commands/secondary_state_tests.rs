@@ -4,8 +4,13 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{CommandError, CommandPool, CommandRecorder, SecondaryUsage};
+use super::{CommandError, CommandList, CommandPool, CommandRecorder, SecondaryUsage};
 use crate::barrier::{Access, Contents};
+use crate::descriptor::buffer::{DescriptorHeap, HeapKind};
+use crate::descriptor::{
+    BindingDesc, DescriptorError, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc,
+};
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::full_range;
 use crate::pipeline::triangle_scene::{
@@ -14,7 +19,7 @@ use crate::pipeline::triangle_scene::{
 use crate::pipeline::Pipeline;
 use crate::query::{QueryKind, QueryPool};
 use crate::test_fixture::Fixture;
-use crate::test_support::test_device;
+use crate::test_support::{test_device, test_device_offering};
 
 /// Inside rendering to the triangle scene's target.
 const IN_SCENE: SecondaryUsage<'static> = SecondaryUsage::InsideRendering {
@@ -118,5 +123,95 @@ fn a_secondary_list_for_rendering_refuses_commands_banned_there() {
     ));
     drop(recorder.finish().unwrap());
     drop((pool, queries, fixture));
+    test.finish();
+}
+
+/// An empty list to execute outside rendering.
+fn empty_standalone(pool: &mut CommandPool) -> CommandList {
+    let recorder = pool.begin_secondary(&SecondaryUsage::Standalone);
+    recorder.unwrap().finish().unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_draw_after_executing_lists_needs_its_state_again() {
+    let Some(test) = test_device("a_draw_after_executing_lists_needs_its_state_again") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let scene = TriangleScene::new(&test);
+    let pipeline = scene.pipeline(&test, |_| {}).unwrap();
+    let mut secondary_pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let secondary = empty_standalone(&mut secondary_pool);
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    bind_triangle(&mut recorder, &pipeline, &scene);
+    // SAFETY: the target is fresh, and the first draw is refused.
+    unsafe {
+        recorder.execute_commands(vec![secondary]).unwrap();
+        scene.begin(&mut recorder);
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::Invalid(
+                "draws need a bound graphics pipeline or shader objects"
+            )))
+        ));
+        bind_triangle(&mut recorder, &pipeline, &scene);
+        recorder.draw(3, 1, 0, 0).unwrap();
+        scene.end_and_copy(&mut recorder);
+    }
+    submit_and_wait(&fixture.timeline, recorder.finish().unwrap());
+    assert_eq!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);
+    drop((pool, secondary_pool, pipeline, scene, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn executing_lists_unbinds_descriptor_heaps() {
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::descriptor_buffer::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.buffer_device_address(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceDescriptorBufferFeaturesEXT| f.descriptor_buffer(true));
+    let Some(test) = test_device_offering("executing_lists_unbinds_descriptor_heaps", &request)
+    else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let kind = vk::DescriptorType::STORAGE_BUFFER;
+    let desc = SetLayoutDesc {
+        bindings: vec![BindingDesc::new(0, kind, 1, vk::ShaderStageFlags::COMPUTE)],
+        backing: SetBacking::Buffer,
+    };
+    let set_layout = SetLayoutCache::new(&test.device).get(&desc).unwrap();
+    let set_layouts = core::slice::from_ref(&set_layout);
+    let layout = PipelineLayout::new(&test.device, "heap", set_layouts, &[]).unwrap();
+    let heap = DescriptorHeap::new(&fixture.allocator, "heap", HeapKind::Resources, 4096).unwrap();
+    let set = heap.allocate(&set_layout).unwrap();
+    let mut secondary_pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let secondary = empty_standalone(&mut secondary_pool);
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let point = vk::PipelineBindPoint::COMPUTE;
+    recorder.bind_descriptor_heaps(&[set.heap()]).unwrap();
+    recorder
+        .set_descriptor_buffer_offsets(point, &layout, 0, &[&set])
+        .unwrap();
+    // SAFETY: an empty list.
+    unsafe { recorder.execute_commands(vec![secondary]) }.unwrap();
+    assert!(matches!(
+        recorder.set_descriptor_buffer_offsets(point, &layout, 0, &[&set]),
+        Err(VulkanError::Descriptor(DescriptorError::Invalid(
+            "bind the set's heap first"
+        )))
+    ));
+    drop(recorder.finish().unwrap());
+    drop((pool, secondary_pool, set, heap, layout, set_layout, fixture));
     test.finish();
 }

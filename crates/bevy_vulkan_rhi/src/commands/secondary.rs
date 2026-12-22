@@ -5,8 +5,10 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::dynamic_tracker::DynamicTracker;
 use super::pool::CommandPool;
 use super::recorder::{CommandList, CommandRecorder};
+use super::shader_object_commands::BoundShaders;
 use super::CommandError;
 use crate::error::VulkanError;
 
@@ -96,7 +98,10 @@ impl CommandPool {
 
 impl CommandRecorder<'_> {
     /// Executes secondary `lists` in order, keeping them and their resources
-    /// alive until this list's submission finishes.
+    /// alive until this list's submission finishes. Afterwards nothing this
+    /// list bound or set before counts: bind pipelines, shader objects,
+    /// descriptors and buffers and set push constants and dynamic state
+    /// again. Rendering stays in progress.
     ///
     /// # Safety
     /// Lists for use inside rendering must have been recorded with the
@@ -115,7 +120,17 @@ impl CommandRecorder<'_> {
             self.sets.extend(list.sets.iter().cloned());
             self.retain(Arc::new(list));
         }
+        self.forget_state();
         Ok(())
+    }
+
+    /// Forgets the state draws and binds are checked against, which
+    /// Vulkan leaves undefined once secondary lists run.
+    fn forget_state(&mut self) {
+        self.dynamic = DynamicTracker::default();
+        self.shaders = BoundShaders::default();
+        self.pipeline_stages = vk::ShaderStageFlags::empty();
+        self.descriptor_heaps.clear();
     }
 
     fn check_executable(&self, list: &CommandList) -> Result<(), CommandError> {
