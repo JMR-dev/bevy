@@ -38,7 +38,9 @@ fn reads_a_pps_of_a_nonzero_sps_alone() {
         sps: &[sps],
         pps: &[pps],
     };
-    let parameters = VideoSessionParameters::new(&frame.session, "sps 1", &sets, None).unwrap();
+    // SAFETY: the sets' pointers are null, and no flag calls for them.
+    let parameters =
+        unsafe { VideoSessionParameters::new(&frame.session, "sps 1", &sets, None) }.unwrap();
     let alone = parameters.encoded_h264(None, Some(0)).unwrap();
     assert_eq!(nal_types(&alone), [8], "{alone:02x?}");
     let both = parameters.encoded_h264(Some(1), Some(0)).unwrap();

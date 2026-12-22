@@ -30,6 +30,7 @@ pub(crate) mod encode_scope;
 mod encode_test_support;
 mod encode_types;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "makes session parameters in device tests")]
 mod encoded_sets_device_tests;
 mod h264_set_ids;
 pub(crate) mod h264_slice_rules;

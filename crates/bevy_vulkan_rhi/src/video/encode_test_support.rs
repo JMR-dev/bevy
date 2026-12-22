@@ -173,7 +173,8 @@ fn parameters(
         sps: &[sps(SIDE, SIDE)],
         pps: &[pps()],
     };
-    VideoSessionParameters::new(session, "parameters", &sets, quality_level).unwrap()
+    // SAFETY: the sets' pointers are null, and no flag calls for them.
+    unsafe { VideoSessionParameters::new(session, "parameters", &sets, quality_level) }.unwrap()
 }
 
 /// The source picture: a luma ramp with flat chroma, in a 4:2:0 image.

@@ -131,7 +131,9 @@ impl Decoder {
             sps: &[sps(SIDE, SIDE)],
             pps: &[pps()],
         };
-        let parameters = VideoSessionParameters::new(&session, "parameters", &sets, None).unwrap();
+        // SAFETY: the sets' pointers are null, and no flag calls for them.
+        let parameters =
+            unsafe { VideoSessionParameters::new(&session, "parameters", &sets, None) }.unwrap();
         let (image, view) = output(fixture, &desc, usage);
         Some(Self {
             session,
