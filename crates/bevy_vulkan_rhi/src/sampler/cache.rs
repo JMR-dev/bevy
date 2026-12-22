@@ -29,6 +29,11 @@ impl Sampler {
         self.raw
     }
 
+    /// The device it was made on.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// The YCbCr conversion it samples through, if any.
     pub fn ycbcr(&self) -> Option<&Arc<YcbcrConversion>> {
         self.ycbcr.as_ref()
@@ -84,6 +89,8 @@ impl SamplerCache {
         desc: &SamplerDesc,
         conversion: &Arc<YcbcrConversion>,
     ) -> Result<Arc<Sampler>, VulkanError> {
+        let refusal = SamplerError::Invalid("the conversion is from another device");
+        self.device.require_same(conversion.device(), refusal)?;
         check_ycbcr(desc, conversion.chroma_filter())?;
         self.get_or_create(desc, Some(conversion))
     }

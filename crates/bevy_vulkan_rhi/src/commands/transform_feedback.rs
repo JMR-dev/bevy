@@ -57,6 +57,7 @@ impl CommandRecorder<'_> {
             .collect();
         check_feedback_buffers(first, &ranges, &limits)?;
         for bound in buffers {
+            self.require_own_buffer(bound.buffer)?;
             require_usage(
                 bound.buffer,
                 vk::BufferUsageFlags::TRANSFORM_FEEDBACK_BUFFER_EXT,

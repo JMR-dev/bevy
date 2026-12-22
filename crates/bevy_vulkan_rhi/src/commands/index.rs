@@ -46,6 +46,7 @@ impl CommandRecorder<'_> {
         size: Option<u64>,
         index_type: IndexType,
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(buffer)?;
         require_usage(buffer, vk::BufferUsageFlags::INDEX_BUFFER, "INDEX_BUFFER")?;
         if !offset.is_multiple_of(index_type.bytes()) {
             return Err(CommandError::Misaligned(

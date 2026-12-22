@@ -202,6 +202,7 @@ impl<'pool> CommandRecorder<'pool> {
         before: &[Access],
         after: &[Access],
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(buffer)?;
         let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
             return Ok(());
         };
@@ -376,6 +377,12 @@ impl<'pool> CommandRecorder<'pool> {
 
     pub(super) fn timeline(&self) -> TimelineId {
         self.pool.timeline
+    }
+
+    /// Refuses a buffer from a device other than the list's.
+    pub(super) fn require_own_buffer(&self, buffer: &Buffer) -> Result<(), CommandError> {
+        let refusal = CommandError::Invalid("the buffer is from another device");
+        self.device_shared().require_same(buffer.device(), refusal)
     }
 
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {

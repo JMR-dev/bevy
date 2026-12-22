@@ -229,11 +229,8 @@ fn check_desc(
     device: &Arc<DeviceShared>,
     desc: &ShaderObjectDesc<'_>,
 ) -> Result<(), PipelineError> {
-    if !Arc::ptr_eq(desc.layout.device(), device) {
-        return Err(PipelineError::Invalid(
-            "shaders made together share a device",
-        ));
-    }
+    let refusal = PipelineError::Invalid("shaders made together share a device");
+    device.require_same(desc.layout.device(), refusal)?;
     let features = device.enabled_features();
     let is_on = |name: &str| features.is_on(name);
     check_next_stage(desc.stage, desc.next_stage)?;

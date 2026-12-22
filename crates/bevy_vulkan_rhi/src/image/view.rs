@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{full_range, Image};
+use super::{full_range, Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
 
@@ -71,6 +71,8 @@ impl ImageView {
         }
         let mut conversion = vk::SamplerYcbcrConversionInfo::default();
         if let Some(ycbcr) = desc.ycbcr {
+            let refusal = ImageError::Invalid("the conversion is from another device");
+            device.require_same(ycbcr.device(), refusal)?;
             conversion = conversion.conversion(ycbcr.raw());
             info = info.push_next(&mut conversion);
         }

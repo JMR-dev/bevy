@@ -20,7 +20,7 @@ use ash::vk;
 use self::ring::Ring;
 pub use self::ring::RingError;
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::QueueTimeline;
+use crate::commands::{CommandError, QueueTimeline};
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
 
@@ -92,6 +92,10 @@ impl StagingRing {
         timeline: &Arc<QueueTimeline>,
         size: u64,
     ) -> Result<Self, VulkanError> {
+        let refusal = CommandError::Invalid("the allocator and timeline are for different devices");
+        allocator
+            .device()
+            .require_same(timeline.device(), refusal)?;
         let buffer = Buffer::new(
             allocator,
             &BufferDesc {

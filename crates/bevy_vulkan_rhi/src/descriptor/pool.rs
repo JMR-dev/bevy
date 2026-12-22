@@ -169,6 +169,7 @@ impl DescriptorAllocator {
         count: Option<u32>,
         name: &str,
     ) -> Result<Arc<DescriptorSet>, VulkanError> {
+        layout.require_on(&self.device)?;
         check_request(layout, count)?;
         let desc = layout.desc();
         let key = (desc.pool_sizes(count), desc.updates_after_bind());

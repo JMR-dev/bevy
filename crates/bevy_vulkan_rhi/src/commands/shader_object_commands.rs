@@ -136,9 +136,8 @@ fn check_binds(
             if shader.stage() != stage {
                 return Err(PipelineError::Invalid("a shader binds to its own stage"));
             }
-            if !core::ptr::eq(Arc::as_ptr(shader.device()), device) {
-                return Err(PipelineError::Invalid("the shader is from another device"));
-            }
+            let refusal = PipelineError::Invalid("the shader is from another device");
+            device.require_same(shader.device(), refusal)?;
         }
     }
     let features = device.enabled_features();

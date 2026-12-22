@@ -9,7 +9,7 @@ use ash::vk;
 use super::rules::{
     check_framebuffer, check_render_pass, clears_needed, count, FramebufferLimits, RenderPassLimits,
 };
-use super::RenderPassDesc;
+use super::{RenderPassDesc, RenderPassError};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::ImageView;
@@ -79,6 +79,11 @@ impl RenderPass {
         self.raw
     }
 
+    /// The device it was made on.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// How many subpasses the pass has.
     pub fn subpass_count(&self) -> u32 {
         count(self.subpass_colors.len())
@@ -122,6 +127,10 @@ impl Framebuffer {
         layers: u32,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = &render_pass.device;
+        for view in views {
+            let refusal = RenderPassError::Invalid("an image view is from another device");
+            device.require_same(view.image().device(), refusal)?;
+        }
         let limits = device.limits();
         let limits = FramebufferLimits {
             max_width: limits.max_framebuffer_width,

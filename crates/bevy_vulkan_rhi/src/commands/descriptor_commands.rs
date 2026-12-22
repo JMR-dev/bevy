@@ -11,6 +11,7 @@ use crate::descriptor::{
     check_dynamic_offsets, check_push, same_layout, DescriptorError, DescriptorSet, PipelineLayout,
     SetLayout,
 };
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 
@@ -24,6 +25,7 @@ impl CommandRecorder<'_> {
         offset: u32,
         bytes: &[u8],
     ) -> Result<(), VulkanError> {
+        layout.require_on(self.device_shared())?;
         let size = u32::try_from(bytes.len())
             .map_err(|_| DescriptorError::Invalid("push constants are too large"))?;
         check_push(layout.push_constant_ranges(), stages, offset, size)?;
@@ -53,7 +55,8 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorSet>],
         dynamic_offsets: &[u32],
     ) -> Result<(), VulkanError> {
-        let raw = check_bind(layout, first_set, sets, dynamic_offsets)?;
+        let device = self.device_shared();
+        let raw = check_bind(device, layout, first_set, sets, dynamic_offsets)?;
         // SAFETY: the sets match the layout's set layouts, the offsets were
         // checked, and the sets and layout are retained below.
         unsafe {
@@ -87,7 +90,8 @@ impl CommandRecorder<'_> {
         if stages.is_empty() {
             return Err(DescriptorError::Invalid("name at least one stage").into());
         }
-        let raw = check_bind(layout, first_set, sets, dynamic_offsets)?;
+        let device = self.device_shared();
+        let raw = check_bind(device, layout, first_set, sets, dynamic_offsets)?;
         let mut info = vk::BindDescriptorSetsInfoKHR::default()
             .stage_flags(stages)
             .layout(layout.raw())
@@ -110,13 +114,19 @@ impl CommandRecorder<'_> {
 }
 
 /// Checks `sets` and `dynamic_offsets` against `layout` from `first_set`,
-/// and returns the raw sets.
+/// and all of them against `device`, and returns the raw sets.
 fn check_bind(
+    device: &DeviceShared,
     layout: &PipelineLayout,
     first_set: u32,
     sets: &[&Arc<DescriptorSet>],
     dynamic_offsets: &[u32],
 ) -> Result<Vec<vk::DescriptorSet>, DescriptorError> {
+    layout.require_on(device)?;
+    for set in sets {
+        let refusal = DescriptorError::Invalid("the descriptor set is from another device");
+        device.require_same(set.layout().device(), refusal)?;
+    }
     let expected = layouts_from(layout, first_set, sets.len())?;
     if sets
         .iter()

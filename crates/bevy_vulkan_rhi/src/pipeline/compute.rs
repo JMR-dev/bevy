@@ -78,9 +78,7 @@ pub(super) fn create_compute(
     };
     let device = desc.layout.device();
     with_compute_info(desc, extra, info_next.as_mut(), |info, all_flags| {
-        let cache = desc
-            .cache
-            .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+        let cache = PipelineCache::raw_for(desc.cache, device)?;
         // SAFETY: the infos and everything they point to outlive the call;
         // the layout and modules belong to this device.
         let result = unsafe { device.raw().create_compute_pipelines(cache, &[*info], None) };
