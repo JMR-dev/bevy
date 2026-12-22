@@ -7,12 +7,13 @@ use ash::vk;
 use ash::vk::IndirectCommandsLayoutUsageFlagsNV as Usage;
 
 use super::indirect_rules::check_args;
+use super::mesh_rules::{check_vertex_draw_stages, mesh_draw_stages};
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
-use crate::generated_commands::{generated_fns, GeneratedCommands};
+use crate::generated_commands::{generated_fns, GeneratedCommands, IndirectCommandsLayout};
 use crate::pipeline::Pipeline;
 
 type Properties<'a> = vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesNV<'a>;
@@ -57,7 +58,8 @@ impl CommandRecorder<'_> {
     /// # Safety
     ///
     /// The commands' pipeline is the one bound, with every state its
-    /// sequences read, and the inputs hold valid tokens for every
+    /// sequences read and, for mesh draws, a mesh shader of the token's
+    /// extension, and the inputs hold valid tokens for every
     /// sequence; anything they name by address is alive and in bounds.
     pub unsafe fn execute_generated_commands(
         &mut self,
@@ -65,11 +67,7 @@ impl CommandRecorder<'_> {
         preprocessed: bool,
     ) -> Result<(), VulkanError> {
         let fns = generated_fns(self.device_shared())?;
-        if commands.layout.bind_point() == vk::PipelineBindPoint::GRAPHICS {
-            self.require_rendering()?;
-        } else if self.rendering.is_some() {
-            return Err(CommandError::InsideRendering("generated dispatches").into());
-        }
+        self.check_generated_scope(commands.layout)?;
         if preprocessed {
             require_explicit(commands)?;
         }
@@ -117,6 +115,21 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
+    /// Checks the list is where `layout`'s draws or dispatches may run,
+    /// with what its draws need bound.
+    fn check_generated_scope(&self, layout: &IndirectCommandsLayout) -> Result<(), CommandError> {
+        if layout.bind_point() == vk::PipelineBindPoint::GRAPHICS {
+            if layout.draws_meshes() {
+                return self.require_mesh_rendering().map(|_task| ());
+            }
+            return self.require_rendering();
+        }
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("generated dispatches"));
+        }
+        Ok(())
+    }
+
     fn check_generated(&self, commands: &GeneratedCommands<'_>) -> Result<(), VulkanError> {
         let properties = extension_properties::<Properties<'_>>(
             self.device_shared(),
@@ -124,6 +137,7 @@ impl CommandRecorder<'_> {
         )
         .unwrap_or_default();
         check_pipeline(commands)?;
+        check_drawn_stages(commands)?;
         check_streams(commands, &properties)?;
         check_preprocess(commands, &properties)?;
         check_sequence_buffers(commands, &properties)
@@ -199,6 +213,23 @@ fn check_pipeline(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> 
         ));
     }
     Ok(())
+}
+
+/// Checks a graphics layout's pipeline has the shaders its action token
+/// draws with.
+fn check_drawn_stages(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> {
+    let layout = commands.layout;
+    let Some(pipeline) = commands.pipeline else {
+        return Ok(());
+    };
+    if layout.bind_point() != vk::PipelineBindPoint::GRAPHICS {
+        return Ok(());
+    }
+    if layout.draws_meshes() {
+        mesh_draw_stages(pipeline.stages()).map(|_task| ())
+    } else {
+        check_vertex_draw_stages(pipeline.stages())
+    }
 }
 
 fn check_streams(

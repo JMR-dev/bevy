@@ -57,6 +57,7 @@ pub struct IndirectCommandsLayout {
     usage: vk::IndirectCommandsLayoutUsageFlagsNV,
     strides: Vec<u32>,
     first_kind: Kind,
+    action: Kind,
     /// Kept alive for the push constant tokens that name them.
     _push_layouts: Vec<Arc<PipelineLayout>>,
     device: Arc<DeviceShared>,
@@ -97,6 +98,7 @@ impl IndirectCommandsLayout {
             usage: desc.usage,
             strides: desc.strides.to_vec(),
             first_kind: raw_tokens[0].token_type,
+            action: raw_tokens[raw_tokens.len() - 1].token_type,
             _push_layouts: push_layouts(desc.tokens),
             device: device.clone(),
         });
@@ -133,6 +135,11 @@ impl IndirectCommandsLayout {
     /// Whether sequences bind compute pipelines themselves.
     pub fn binds_pipelines(&self) -> bool {
         self.first_kind == Kind::PIPELINE
+    }
+
+    /// Whether sequences draw with mesh shaders, NVIDIA's or EXT's.
+    pub(crate) fn draws_meshes(&self) -> bool {
+        [Kind::DRAW_TASKS, Kind::DRAW_MESH_TASKS].contains(&self.action)
     }
 
     /// The preprocess memory up to `max_sequences` sequences need with

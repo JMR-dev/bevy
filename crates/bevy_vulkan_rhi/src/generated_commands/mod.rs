@@ -13,6 +13,9 @@ mod device_tests;
 #[expect(unsafe_code, reason = "records grouped draws in device tests")]
 mod group_device_tests;
 mod layout;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records generated mesh draws in device tests")]
+mod mesh_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
@@ -66,9 +69,11 @@ pub enum TokenKind<'a> {
     DrawIndexed,
     /// A `VkDrawIndirectCommand`.
     Draw,
-    /// A `VkDrawMeshTasksIndirectCommandNV` (NV mesh shaders).
+    /// A `VkDrawMeshTasksIndirectCommandNV`, for pipelines whose mesh
+    /// shader is written for `VK_NV_mesh_shader`.
     DrawTasks,
-    /// A `VkDrawMeshTasksIndirectCommandEXT`.
+    /// A `VkDrawMeshTasksIndirectCommandEXT`, for pipelines whose mesh
+    /// shader is written for `VK_EXT_mesh_shader`.
     DrawMeshTasks,
     /// A `VkBindPipelineIndirectCommandNV`: a compute pipeline's indirect
     /// address.

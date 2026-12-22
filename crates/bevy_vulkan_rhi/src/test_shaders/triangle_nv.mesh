@@ -1,0 +1,20 @@
+// Device-test shader: triangle.mesh for VK_NV_mesh_shader, whose draws
+// have their own indirect command.
+#version 460
+#extension GL_NV_mesh_shader : require
+
+layout(local_size_x = 1) in;
+layout(triangles, max_vertices = 3, max_primitives = 1) out;
+
+layout(location = 0) out vec4 vertex_color[];
+
+const vec2 POSITIONS[3] = vec2[](vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.0, 0.5));
+
+void main() {
+    for (uint i = 0; i < 3; i++) {
+        gl_MeshVerticesNV[i].gl_Position = vec4(POSITIONS[i], 0.0, 1.0);
+        vertex_color[i] = vec4(0.0, 1.0, 0.0, 1.0);
+        gl_PrimitiveIndicesNV[i] = i;
+    }
+    gl_PrimitiveCountNV = 1;
+}

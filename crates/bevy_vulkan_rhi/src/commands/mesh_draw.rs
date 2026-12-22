@@ -106,16 +106,24 @@ impl CommandRecorder<'_> {
             .mesh_shader
             .clone()
             .ok_or_else(missing)?;
-        if self.rendering.is_none() {
-            return Err(CommandError::OutsideRendering("draws"));
-        }
-        let task = mesh_draw_stages(self.drawn_stages()?)?;
-        self.dynamic.check_draw()?;
+        let task = self.require_mesh_rendering()?;
         let properties = extension_properties::<vk::PhysicalDeviceMeshShaderPropertiesEXT>(
             device,
             ash::ext::mesh_shader::NAME,
         )
         .ok_or_else(missing)?;
         Ok((fns, MeshGroupLimits::new(&properties, task)))
+    }
+
+    /// Checks a mesh draw is inside rendering with a mesh shader bound and
+    /// every dynamic state it needs, and says whether a task shader runs
+    /// first.
+    pub(super) fn require_mesh_rendering(&self) -> Result<bool, CommandError> {
+        if self.rendering.is_none() {
+            return Err(CommandError::OutsideRendering("draws"));
+        }
+        let task = mesh_draw_stages(self.drawn_stages()?)?;
+        self.dynamic.check_draw()?;
+        Ok(task)
     }
 }
