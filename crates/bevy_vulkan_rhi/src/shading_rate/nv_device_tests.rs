@@ -177,6 +177,33 @@ fn a_shading_rate_image_picks_palette_entries() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn palettes_past_the_first_viewport_need_multi_viewport() {
+    let Some(test) = image_device("palettes_past_the_first_viewport_need_multi_viewport") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "palettes").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let palette: &[Entry] = &PALETTE;
+    let cases: [(u32, &[&[Entry]]); 2] = [(1, &[palette]), (0, &[palette, palette])];
+    for (first, palettes) in cases {
+        assert!(matches!(
+            recorder.set_viewport_shading_rate_palettes(first, palettes),
+            Err(VulkanError::Command(CommandError::FeatureNotEnabled(
+                "multiViewport"
+            )))
+        ));
+    }
+    recorder
+        .set_viewport_shading_rate_palettes(0, &[palette])
+        .unwrap();
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}
+
 /// Every pixel of a 2 × 2 fragment at one sample each, column by column.
 const COLUMNS: [vk::CoarseSampleLocationNV; 4] = [
     vk::CoarseSampleLocationNV {

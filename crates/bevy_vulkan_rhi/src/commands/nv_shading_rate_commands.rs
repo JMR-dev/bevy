@@ -8,6 +8,7 @@ use ash::vk;
 use ash::vk::CoarseSampleOrderTypeNV as Order;
 use ash::vk::ShadingRatePaletteEntryNV as Entry;
 
+use super::viewport::{check_slots, ViewportLimits};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::image::ImageView;
@@ -46,7 +47,8 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Sets each viewport's palette, from viewport `first`.
+    /// Sets each viewport's palette, from viewport `first`. Any viewport
+    /// but the first needs `multiViewport`.
     pub fn set_viewport_shading_rate_palettes(
         &mut self,
         first: u32,
@@ -56,12 +58,9 @@ impl CommandRecorder<'_> {
             .shading_rate_image_fns()?
             .cmd_set_viewport_shading_rate_palette_nv;
         let device = self.device_shared();
-        let max = device.limits().max_viewports;
-        let count = u32::try_from(palettes.len()).unwrap_or(u32::MAX);
-        if count == 0 || first.saturating_add(count) > max {
-            return Err(ShadingRateError::Invalid("palettes end within maxViewports").into());
-        }
+        check_slots(first, palettes.len(), &ViewportLimits::of(device))?;
         check_palettes(palettes, &image_rate_support(device))?;
+        let count = u32::try_from(palettes.len()).unwrap_or(u32::MAX);
         let raw = raw_palettes(palettes);
         // SAFETY: the extension is enabled, and `raw` holds `count`
         // checked palettes that outlive the call.
