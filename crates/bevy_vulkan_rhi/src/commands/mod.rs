@@ -68,6 +68,9 @@ mod index_tests;
 mod indirect_rules;
 #[cfg(test)]
 mod indirect_rules_tests;
+mod inheritance_rules;
+#[cfg(test)]
+mod inheritance_rules_tests;
 mod kernel_commands;
 mod labels;
 #[cfg(test)]

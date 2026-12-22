@@ -89,6 +89,10 @@ impl CommandPool {
         self.shared.timestamps
     }
 
+    pub(super) fn device(&self) -> &DeviceShared {
+        &self.shared.device
+    }
+
     /// Starts recording a one-time-submit command list.
     pub fn begin(&mut self) -> Result<CommandRecorder<'_>, VulkanError> {
         let info = vk::CommandBufferBeginInfo::default()

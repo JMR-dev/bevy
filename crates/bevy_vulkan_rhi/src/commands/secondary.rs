@@ -6,12 +6,14 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::dynamic_tracker::DynamicTracker;
+use super::inheritance_rules::{check_inherited, Inherited};
 use super::pool::CommandPool;
 use super::queue_rules::TRANSFERS;
 use super::recorder::{CommandList, CommandRecorder};
 use super::shader_object_commands::BoundShaders;
 use super::CommandError;
 use crate::error::VulkanError;
+use crate::image::format::format_features;
 
 /// Where a secondary list will be executed.
 #[derive(Clone, Copy, Debug)]
@@ -64,7 +66,8 @@ impl ListKind {
 }
 
 impl CommandPool {
-    /// Starts recording a one-time-submit secondary list for `usage`.
+    /// Starts recording a one-time-submit secondary list for `usage`, whose
+    /// formats must be ones the device renders to.
     pub fn begin_secondary(
         &mut self,
         usage: &SecondaryUsage<'_>,
@@ -80,6 +83,13 @@ impl CommandPool {
                 stencil_format,
                 samples,
             } => {
+                let inherited = Inherited {
+                    colors: color_formats,
+                    depth: depth_format,
+                    stencil: stencil_format,
+                    samples,
+                };
+                check_inherited(&inherited, |format| self.potential_features(format))?;
                 rendering = rendering
                     .color_attachment_formats(color_formats)
                     .depth_attachment_format(depth_format)
@@ -94,6 +104,12 @@ impl CommandPool {
             .flags(flags)
             .inheritance_info(&inheritance);
         self.begin_kind(kind, &info)
+    }
+
+    /// What `format` supports with one tiling or another.
+    fn potential_features(&self, format: vk::Format) -> vk::FormatFeatureFlags2 {
+        let features = format_features(self.device(), format);
+        features.linear | features.optimal
     }
 }
 

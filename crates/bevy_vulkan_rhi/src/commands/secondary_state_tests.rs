@@ -193,6 +193,36 @@ fn a_secondary_list_begins_no_render_pass() {
     test.finish();
 }
 
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_inherits_only_formats_it_can_render_to() {
+    let name = "a_secondary_list_inherits_only_formats_it_can_render_to";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let usage = SecondaryUsage::InsideRendering {
+        color_formats: &[vk::Format::D32_SFLOAT],
+        depth_format: vk::Format::UNDEFINED,
+        stencil_format: vk::Format::UNDEFINED,
+        samples: vk::SampleCountFlags::TYPE_1,
+    };
+    let refused = pool.begin_secondary(&usage).map(drop);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::Invalid(
+                "an inherited color format can't be a color attachment"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(pool.begin_secondary(&IN_SCENE).unwrap().finish().unwrap());
+    drop((pool, fixture));
+    test.finish();
+}
+
 /// An empty list to execute outside rendering.
 fn empty_standalone(pool: &mut CommandPool) -> CommandList {
     let recorder = pool.begin_secondary(&SecondaryUsage::Standalone);
