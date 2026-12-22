@@ -4,7 +4,9 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::hash::{BuildHasher, Hasher};
 use std::fs::{self, File, OpenOptions};
+use std::hash::RandomState;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,9 @@ use ash::vk;
 use super::envelope::{self, CacheIdentity, EnvelopeError};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+
+/// How many temporary names a save tries before giving up.
+const NAME_ATTEMPTS: usize = 4;
 
 /// What happened to the file when a cache was loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,13 +182,14 @@ fn read_capped(path: &Path, max_size: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Writes `bytes` to a new file beside `path`, syncs it, and renames it
-/// over `path`. Creating the file exclusively means an existing file or
-/// link at the temporary name is never followed or overwritten.
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(".tmp-{}", std::process::id()));
-    let temporary = PathBuf::from(temporary);
+/// Creates a file beside `path`, readable only by its owner, at the first
+/// of the temporary names `suffixes` make that isn't taken. Creating it
+/// exclusively means an existing file or link is never followed or
+/// overwritten.
+pub(super) fn create_beside(
+    path: &Path,
+    suffixes: impl Iterator<Item = u64>,
+) -> io::Result<(PathBuf, File)> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -191,8 +197,30 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    for suffix in suffixes {
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(format!(".tmp-{suffix:016x}"));
+        let temporary = PathBuf::from(temporary);
+        match options.open(&temporary) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            created => return created.map(|file| (temporary, file)),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// A random number, from the keys the standard library seeds hash maps with.
+fn random_suffix() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
+/// Writes `bytes` to a new file beside `path`, syncs it, and renames it
+/// over `path`. The new file's name is random, so other saves to `path`,
+/// and files left by a process that was killed, don't get in the way.
+pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let suffixes = core::iter::repeat_with(random_suffix).take(NAME_ATTEMPTS);
     // Failing here leaves nothing of ours to clean up.
-    let mut file = options.open(&temporary)?;
+    let (temporary, mut file) = create_beside(path, suffixes)?;
     let finished = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
