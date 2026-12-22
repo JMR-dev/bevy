@@ -355,8 +355,10 @@ impl<'pool> CommandRecorder<'pool> {
     ///
     /// # Safety
     /// Rendering must not already be in progress, whether this list began
-    /// it or inherited it. The attachments must belong to this device, be in the layouts named,
-    /// and outlive the list's submission; barriers must order their accesses.
+    /// it or inherited it, and no video coding scope may be active. The
+    /// attachments must belong to this device, be in the layouts named,
+    /// and outlive the list's submission; barriers must order their
+    /// accesses.
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };

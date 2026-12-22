@@ -11,11 +11,16 @@ use super::device_tests::{
 use super::{video_capabilities, VideoSession};
 use crate::buffer::Buffer;
 use crate::commands::{CommandError, CommandPool, CommandRecorder, SecondaryUsage};
+use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc};
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
 use crate::memory::MemoryUsage;
+use crate::pipeline::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
 use crate::test_fixture::Fixture;
 
+const SCALE: &[u8] = include_bytes!("../test_shaders/scale.comp.spv");
+const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
 const LAYOUT: vk::ImageLayout = vk::ImageLayout::GENERAL;
 
 fn command_error(result: Result<(), VulkanError>) -> CommandError {
@@ -23,6 +28,14 @@ fn command_error(result: Result<(), VulkanError>) -> CommandError {
         Err(VulkanError::Command(error)) => error,
         other => panic!("refused by a check: {other:?}"),
     }
+}
+
+/// Whether `error` refuses a command because a coding scope is active.
+fn in_a_scope(error: &CommandError) -> bool {
+    matches!(
+        error,
+        CommandError::Invalid("transfers and binds record outside video coding")
+    )
 }
 
 fn transfer_image(fixture: &Fixture) -> Arc<Image> {
@@ -86,17 +99,64 @@ fn coding_scopes_refuse_transfers() {
             .enumerate()
         {
             let refused = command_error(result);
-            assert!(
-                matches!(
-                    refused,
-                    CommandError::Invalid("transfers record outside video coding")
-                ),
-                "transfer {index}: {refused:?}"
-            );
+            assert!(in_a_scope(&refused), "transfer {index}: {refused:?}");
         }
         recorder.end_video_coding().unwrap();
     });
     drop((parameters, session, buffer, image, fixture));
+    test.finish();
+}
+
+/// A compute pipeline, which any device can make.
+fn compute_pipeline(device: &Arc<DeviceShared>) -> Arc<Pipeline> {
+    let binding = |number| BindingDesc::new(number, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE);
+    let set_desc = SetLayoutDesc {
+        bindings: alloc::vec![binding(0), binding(1)],
+        backing: SetBacking::Pool,
+    };
+    let set_layout = SetLayoutCache::new(device).get(&set_desc).unwrap();
+    let push = vk::PushConstantRange {
+        stage_flags: COMPUTE,
+        offset: 0,
+        size: 4,
+    };
+    let layout = PipelineLayout::new(device, "layout", &[set_layout], &[push]).unwrap();
+    let module = ShaderModule::new(device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+    let stage = ShaderStage::new(COMPUTE, &module);
+    Pipeline::compute(&ComputePipelineDesc::new("scale", &layout, stage)).unwrap()
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn coding_scopes_refuse_binds() {
+    let Some(test) = video_device("coding_scopes_refuse_binds") else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let desc = session_desc(&test, &caps);
+    let fixture = decode_fixture(&test);
+    let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
+    let parameters = empty_parameters(&session);
+    let pipeline = compute_pipeline(&test.device);
+    fixture.run(|recorder| {
+        // SAFETY: the session is reset before anything else.
+        unsafe {
+            recorder
+                .begin_video_coding(&session, Some(&parameters), &[], None)
+                .unwrap();
+            recorder.control_video_coding(&RESET).unwrap();
+        }
+        let binds = [
+            recorder.bind_pipeline(&pipeline),
+            recorder.bind_shaders(&[(COMPUTE, None)]),
+        ];
+        for (index, result) in binds.into_iter().enumerate() {
+            let refused = command_error(result);
+            assert!(in_a_scope(&refused), "bind {index}: {refused:?}");
+        }
+        recorder.end_video_coding().unwrap();
+    });
+    drop((parameters, session, pipeline, fixture));
     test.finish();
 }
 

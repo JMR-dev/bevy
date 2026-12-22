@@ -35,8 +35,9 @@ impl CommandRecorder<'_> {
     /// DPB layout, and `rate_control` is the session's current one.
     ///
     /// Until the scope ends, the list records only coding commands, video
-    /// queries, timestamps, barriers, events and debug labels. Transfers
-    /// and other queries are refused; the rest is unchecked.
+    /// queries, timestamps, barriers, events and debug labels. Transfers,
+    /// pipeline and shader binds and other queries are refused; the rest
+    /// is unchecked.
     pub unsafe fn begin_video_coding(
         &mut self,
         session: &Arc<VideoSession>,
@@ -212,11 +213,12 @@ fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlag
 }
 
 impl CommandRecorder<'_> {
-    /// Checks no video coding scope is active, as transfers need.
+    /// Checks no video coding scope is active, as transfers and pipeline
+    /// and shader binds need.
     pub(super) fn outside_video_coding(&self) -> Result<(), CommandError> {
         if self.video.is_active() {
             return Err(CommandError::Invalid(
-                "transfers record outside video coding",
+                "transfers and binds record outside video coding",
             ));
         }
         Ok(())

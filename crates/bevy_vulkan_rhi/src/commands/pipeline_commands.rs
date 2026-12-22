@@ -11,9 +11,11 @@ use crate::pipeline::Pipeline;
 impl CommandRecorder<'_> {
     /// Binds `pipeline` at its bind point, in place of any shader objects
     /// bound there, and keeps it alive until the list's submission
-    /// completes. Refused while transform feedback is active, and for a
-    /// ray tracing library's pipeline or another device's.
+    /// completes. Refused while transform feedback or a video coding scope
+    /// is active, and for a ray tracing library's pipeline or another
+    /// device's.
     pub fn bind_pipeline(&mut self, pipeline: &Arc<Pipeline>) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         pipeline.require_on(self.device_shared())?;
         if self.feedback.is_active() {
             return Err(CommandError::AlreadyActive("transform feedback").into());
