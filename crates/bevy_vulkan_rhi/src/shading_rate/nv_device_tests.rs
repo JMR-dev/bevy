@@ -204,6 +204,33 @@ fn palettes_past_the_first_viewport_need_multi_viewport() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn disabled_images_refuse_palettes_past_the_viewports() {
+    let name = "disabled_images_refuse_palettes_past_the_viewports";
+    let Some(test) = image_device(name) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let two = ShadingRateImageState {
+        enable: false,
+        palettes: &[&PALETTE, &PALETTE],
+        ..ShadingRateImageState::enabled()
+    };
+    let made = image_pipeline(&test, &scene, two, |_| {});
+    assert!(
+        matches!(
+            made,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "a shading rate image has a palette per viewport, or none while disabled"
+            )))
+        ),
+        "{made:?}"
+    );
+    drop((made, scene));
+    test.finish();
+}
+
 /// Every pixel of a 2 × 2 fragment at one sample each, column by column.
 const COLUMNS: [vk::CoarseSampleLocationNV; 4] = [
     vk::CoarseSampleLocationNV {

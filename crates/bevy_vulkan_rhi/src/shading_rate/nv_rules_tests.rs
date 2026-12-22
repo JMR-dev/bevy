@@ -297,3 +297,27 @@ fn an_enabled_image_has_a_palette_per_viewport_unless_they_are_dynamic() {
         Ok(())
     );
 }
+
+#[test]
+fn a_disabled_image_has_a_palette_per_viewport_or_none() {
+    let entries = [Entry::TYPE_1_INVOCATION_PER_PIXEL];
+    let disabled = |palettes| ShadingRateImageState {
+        enable: false,
+        palettes,
+        ..ShadingRateImageState::enabled()
+    };
+    let two: &[&[Entry]] = &[&entries, &entries];
+    let mismatch = Err(ShadingRateError::Invalid(
+        "a shading rate image has a palette per viewport, or none while disabled",
+    ));
+    for (palettes, viewports, expected) in [
+        (&two[..0], 1, Ok(())),
+        (&two[..1], 1, Ok(())),
+        (two, 2, Ok(())),
+        (two, 1, mismatch),
+        (&two[..1], 2, mismatch),
+    ] {
+        let checked = check_image_state(&disabled(palettes), viewports, &[], &IMAGE);
+        assert_eq!(checked, expected, "{palettes:?} for {viewports}");
+    }
+}
