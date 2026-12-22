@@ -13,6 +13,7 @@ use super::labels::LabelDepth;
 use super::pool::PoolShared;
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
+use super::timeline::TimelineId;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::barrier::{image_masks, memory_masks, Access, Contents};
 use crate::buffer::Buffer;
@@ -86,8 +87,8 @@ impl CommandList {
         self.raw
     }
 
-    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
-        self.pool.timeline_semaphore
+    pub(super) fn timeline(&self) -> TimelineId {
+        self.pool.timeline
     }
 
     /// Marks every buffer the list uses, and those its descriptor sets
@@ -366,8 +367,8 @@ impl<'pool> CommandRecorder<'pool> {
         self.pool.family
     }
 
-    pub(super) fn timeline_semaphore(&self) -> vk::Semaphore {
-        self.pool.timeline_semaphore
+    pub(super) fn timeline(&self) -> TimelineId {
+        self.pool.timeline
     }
 
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {

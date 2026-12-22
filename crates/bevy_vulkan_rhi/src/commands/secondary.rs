@@ -122,7 +122,7 @@ impl CommandRecorder<'_> {
         if self.kind != ListKind::Primary || list.kind == ListKind::Primary {
             return Err(CommandError::WrongLevel);
         }
-        if list.timeline_semaphore() != self.timeline_semaphore() {
+        if list.timeline() != self.timeline() {
             return Err(CommandError::WrongTimeline);
         }
         let secondary_contents = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS;

@@ -5,6 +5,7 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -24,10 +25,23 @@ use crate::queue_selection::QueueRole;
 /// whole device instead.
 const DROP_WAIT: Duration = Duration::from_secs(5);
 
+/// Names one timeline for as long as the process runs. Its semaphore can't:
+/// drivers give a dropped timeline's handle to the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TimelineId(u64);
+
+impl TimelineId {
+    /// An ID no other timeline has.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// A submission's place on its timeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Submission {
-    semaphore: vk::Semaphore,
+    timeline: TimelineId,
     value: u64,
 }
 
@@ -42,6 +56,7 @@ impl Submission {
 /// the timeline semaphore, and its command lists, with every resource they
 /// recorded, stay alive until [`Self::maintain`] sees that value reached.
 pub struct QueueTimeline {
+    id: TimelineId,
     role: QueueRole,
     semaphore: vk::Semaphore,
     state: Mutex<State>,
@@ -79,6 +94,7 @@ impl QueueTimeline {
             }
         };
         let timeline = Arc::new(Self {
+            id: TimelineId::next(),
             role,
             semaphore,
             labels: LabelDepth::default(),
@@ -107,6 +123,11 @@ impl QueueTimeline {
     /// The timeline semaphore, for waits on other queues or the host.
     pub fn semaphore(&self) -> vk::Semaphore {
         self.semaphore
+    }
+
+    /// Names this timeline in the lists and submissions made for it.
+    pub(super) fn id(&self) -> TimelineId {
+        self.id
     }
 
     /// The highest value the GPU has signaled.
@@ -141,10 +162,7 @@ impl QueueTimeline {
         waits: &[vk::SemaphoreSubmitInfo<'_>],
         signals: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<Submission, VulkanError> {
-        if lists
-            .iter()
-            .any(|list| list.timeline_semaphore() != self.semaphore)
-        {
+        if lists.iter().any(|list| list.timeline() != self.id) {
             return Err(CommandError::WrongTimeline.into());
         }
         if lists.iter().any(|list| list.kind != ListKind::Primary) {
@@ -183,7 +201,7 @@ impl QueueTimeline {
         submitted.map_err(|error| self.noted(error))?;
         state.last_submitted = value;
         let submission = Submission {
-            semaphore: self.semaphore,
+            timeline: self.id,
             value,
         };
         for list in &mut lists {
@@ -208,7 +226,7 @@ impl QueueTimeline {
     ) -> Result<Submission, VulkanError> {
         let mut state = self.lock_state();
         let submission = Submission {
-            semaphore: self.semaphore,
+            timeline: self.id,
             value: state.last_submitted + 1,
         };
         let done = {
@@ -237,7 +255,7 @@ impl QueueTimeline {
         let state = self.lock_state();
         let value = state.pending.front()?.value;
         Some(Submission {
-            semaphore: self.semaphore,
+            timeline: self.id,
             value,
         })
     }
@@ -300,7 +318,7 @@ impl QueueTimeline {
     }
 
     fn check(&self, submission: Submission) -> Result<(), VulkanError> {
-        if submission.semaphore == self.semaphore {
+        if submission.timeline == self.id {
             Ok(())
         } else {
             Err(CommandError::WrongTimeline.into())
