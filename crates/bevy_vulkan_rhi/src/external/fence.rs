@@ -63,9 +63,16 @@ impl ExternalFence {
         self.device.noted(status, "vkGetFenceStatus")
     }
 
-    /// Exports the payload as `handle`. A sync fd copies a pending or
-    /// completed signal, so it needs one first.
-    pub fn export_fd(
+    /// Exports the payload as `handle`. A sync fd copies the signal and
+    /// resets the fence.
+    ///
+    /// # Safety
+    /// - For a sync fd, the fence must be signaled, or a submission that
+    ///   signals it must have been made. Without one, the driver may block
+    ///   forever.
+    /// - An imported payload can only be exported if the device can export
+    ///   `handle` from the type it was imported as.
+    pub unsafe fn export_fd(
         &self,
         handle: vk::ExternalFenceHandleTypeFlags,
     ) -> Result<ExternalFd, VulkanError> {
@@ -73,7 +80,8 @@ impl ExternalFence {
         let info = vk::FenceGetFdInfoKHR::default()
             .fence(self.fence)
             .handle_type(handle);
-        // SAFETY: the fence was made to export `handle`.
+        // SAFETY: the fence was made to export `handle`, and the caller
+        // vouches for its payload.
         let raw = unsafe { self.fns()?.get_fence_fd(&info) }.during("vkGetFenceFdKHR")?;
         // SAFETY: the export just made this descriptor, or -1, for us alone.
         Ok(unsafe { ExternalFd::from_exported(raw) })

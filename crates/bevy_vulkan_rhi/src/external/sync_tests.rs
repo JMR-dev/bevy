@@ -73,7 +73,8 @@ fn shares_a_timeline_semaphore_through_an_opaque_fd() {
         Some(0),
     )
     .unwrap();
-    let fd = exported.export_fd(OPAQUE_SEMAPHORE).unwrap();
+    // SAFETY: an opaque fd shares the semaphore, signaled or not.
+    let fd = unsafe { exported.export_fd(OPAQUE_SEMAPHORE) }.unwrap();
     // SAFETY: exported from a timeline semaphore; neither is in use.
     unsafe { imported.import_fd(OPAQUE_SEMAPHORE, fd, false) }.unwrap();
     let signal = vk::SemaphoreSignalInfo::default()
@@ -108,7 +109,8 @@ fn moves_a_semaphore_signal_through_a_sync_fd() {
     .unwrap();
     // SAFETY: the binary semaphore is unsignaled and nothing else waits on it.
     unsafe { timeline.submit(Vec::new(), &[], &[signal_info(exported.raw())]) }.unwrap();
-    let fd = exported.export_fd(SYNC_SEMAPHORE).unwrap();
+    // SAFETY: its signal was just submitted, and nothing waits on it.
+    let fd = unsafe { exported.export_fd(SYNC_SEMAPHORE) }.unwrap();
     // SAFETY: a sync fd just exported, into a semaphore not yet used.
     unsafe { imported.import_fd(SYNC_SEMAPHORE, fd, true) }.unwrap();
     // SAFETY: the imported payload carries the signal submitted above.
@@ -140,15 +142,16 @@ fn shares_fences_through_opaque_and_sync_fds() {
         };
         let imported = ExternalFence::new(&test.device, none, false).unwrap();
         if handle == vk::ExternalFenceHandleTypeFlags::OPAQUE_FD {
-            // An opaque fd shares the fence, so a later signal shows through.
-            let fd = exported.export_fd(handle).unwrap();
+            // SAFETY: an opaque fd shares the fence, so a later signal shows
+            // through.
+            let fd = unsafe { exported.export_fd(handle) }.unwrap();
             // SAFETY: exported from a fence like this unused one.
             unsafe { imported.import_fd(handle, fd, false) }.unwrap();
             signal_from_queue(&test, &timeline, exported.raw());
         } else {
-            // A sync fd copies one signal, so it needs a pending one first.
             signal_from_queue(&test, &timeline, exported.raw());
-            let fd = exported.export_fd(handle).unwrap();
+            // SAFETY: a sync fd copies one signal, which was just submitted.
+            let fd = unsafe { exported.export_fd(handle) }.unwrap();
             // SAFETY: a sync fd just exported, into a fence not yet used.
             unsafe { imported.import_fd(handle, fd, true) }.unwrap();
         }
@@ -219,7 +222,8 @@ fn refuses_unsupported_sharing() {
         true,
     )
     .unwrap();
-    let refused = fence.export_fd(vk::ExternalFenceHandleTypeFlags::OPAQUE_FD);
+    // SAFETY: refused before Vulkan is called.
+    let refused = unsafe { fence.export_fd(vk::ExternalFenceHandleTypeFlags::OPAQUE_FD) };
     assert!(
         matches!(
             refused,

@@ -67,9 +67,16 @@ impl ExternalSemaphore {
         self.semaphore
     }
 
-    /// Exports the payload as `handle`. A sync fd moves out a pending or
-    /// completed signal, so it needs one first.
-    pub fn export_fd(
+    /// Exports the payload as `handle`. A sync fd moves the signal out,
+    /// leaving the semaphore unsignaled.
+    ///
+    /// # Safety
+    /// - For a sync fd, the signal to export must be done, or submitted
+    ///   along with every signal it depends on, and nothing else may wait on
+    ///   it. Without one, the driver may block forever.
+    /// - An imported payload can only be exported if the device can export
+    ///   `handle` from the type it was imported as.
+    pub unsafe fn export_fd(
         &self,
         handle: vk::ExternalSemaphoreHandleTypeFlags,
     ) -> Result<ExternalFd, VulkanError> {
@@ -77,7 +84,8 @@ impl ExternalSemaphore {
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(self.semaphore)
             .handle_type(handle);
-        // SAFETY: the semaphore was made to export `handle`.
+        // SAFETY: the semaphore was made to export `handle`, and the caller
+        // vouches for its payload.
         let raw = unsafe { self.fns()?.get_semaphore_fd(&info) }.during("vkGetSemaphoreFdKHR")?;
         // SAFETY: the export just made this descriptor, or -1, for us alone.
         Ok(unsafe { ExternalFd::from_exported(raw) })
