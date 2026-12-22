@@ -75,6 +75,7 @@ impl Pipeline {
     /// shader binding table.
     pub fn group_handles(&self, first: u32, count: u32) -> Result<Vec<u8>, VulkanError> {
         self.check_groups(first, count)?;
+        self.check_handles_allowed()?;
         let fns = functions(self.device())?;
         let handle_size = ray_tracing_limits(self.device())?.sbt.handle_size as usize;
         let size = handle_size * count as usize;
@@ -89,6 +90,7 @@ impl Pipeline {
     /// flag.
     pub fn capture_replay_handles(&self, first: u32, count: u32) -> Result<Vec<u8>, VulkanError> {
         self.check_groups(first, count)?;
+        self.check_handles_allowed()?;
         let capture = vk::PipelineCreateFlags2KHR::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY;
         if !self.flags().contains(capture) {
             return Err(RayTracingError::Invalid("the pipeline wasn't made for capture").into());
@@ -115,6 +117,16 @@ impl Pipeline {
         let fns = functions(self.device())?;
         // SAFETY: the group is the pipeline's own.
         Ok(unsafe { fns.get_ray_tracing_shader_group_stack_size(self.raw(), group, shader) })
+    }
+
+    /// Refuses a library's handles unless the device gives them out.
+    fn check_handles_allowed(&self) -> Result<(), PipelineError> {
+        const FEATURE: &str = "pipelineLibraryGroupHandles";
+        let is_library = self.flags().contains(vk::PipelineCreateFlags2KHR::LIBRARY);
+        if is_library && !self.device().enabled_features().is_on(FEATURE) {
+            return Err(PipelineError::FeatureNotEnabled(FEATURE));
+        }
+        Ok(())
     }
 
     fn check_groups(&self, first: u32, count: u32) -> Result<(), RayTracingError> {

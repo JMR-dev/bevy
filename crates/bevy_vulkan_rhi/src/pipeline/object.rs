@@ -24,7 +24,7 @@ pub struct Pipeline {
     /// The libraries it was linked from, kept alive with it.
     libraries: Vec<Arc<PipelineLibrary>>,
     /// The ray tracing libraries it links, kept alive with it.
-    linked: Vec<Arc<Pipeline>>,
+    _linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
     /// Its graphics shader stages; empty for other pipelines.
@@ -60,12 +60,6 @@ impl Pipeline {
     /// The libraries it was linked from; empty unless it was linked.
     pub fn libraries(&self) -> &[Arc<PipelineLibrary>] {
         &self.libraries
-    }
-
-    /// The ray tracing libraries' pipelines it links; empty unless it
-    /// linked some.
-    pub fn linked(&self) -> &[Arc<Pipeline>] {
-        &self.linked
     }
 
     /// The layout it was made with.
@@ -287,7 +281,7 @@ pub(super) fn take_one(
         dynamic_states,
         flags,
         libraries,
-        linked,
+        _linked: linked,
         group_count,
         stages,
         indirect_metadata,
