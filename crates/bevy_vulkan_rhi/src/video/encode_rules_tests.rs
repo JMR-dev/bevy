@@ -3,8 +3,10 @@
 use ash::vk;
 use vk::VideoEncodeRateControlModeFlagsKHR as Mode;
 
-use super::encode_rules::{check_control, check_parameters_level, ScopeQuality};
-use super::{VideoCodingControl, VideoEncodeLimits, VideoRateControl, VideoRateLayer};
+use super::encode_rules::{check_control, check_parameters_level};
+use super::{
+    H264EncodeLimits, VideoCodingControl, VideoEncodeLimits, VideoRateControl, VideoRateLayer,
+};
 use crate::commands::CommandError;
 
 fn limits() -> VideoEncodeLimits {
@@ -77,6 +79,28 @@ fn rate_control_modes_take_their_layers() {
         &control(rate(Mode::VBR, &[LAYER])),
         &unsupported
     )));
+}
+
+#[test]
+fn layered_modes_are_refused_when_they_need_the_gop() {
+    let limits = VideoEncodeLimits {
+        h264: H264EncodeLimits {
+            requires_gop_remaining_frames: true,
+            ..H264EncodeLimits::default()
+        },
+        ..limits()
+    };
+    for mode in [Mode::DEFAULT, Mode::DISABLED] {
+        assert!(check_control(&control(rate(mode, &[])), &limits).is_ok());
+    }
+    for mode in [Mode::CBR, Mode::VBR] {
+        assert!(matches!(
+            check_control(&control(rate(mode, &[LAYER])), &limits),
+            Err(CommandError::Invalid(
+                "CBR and VBR on this encoder need the GOP's remaining frames, which scopes can't give"
+            ))
+        ));
+    }
 }
 
 #[test]
@@ -155,41 +179,6 @@ fn parameters_are_made_for_a_level_the_encoder_has() {
             "only encode session parameters have a quality level"
         ))
     ));
-}
-
-#[test]
-fn encodes_need_the_level_a_scope_set_to_be_the_parameters() {
-    let control = |reset, quality_level| VideoCodingControl {
-        reset,
-        quality_level,
-        ..VideoCodingControl::default()
-    };
-    let after = |parameters, controls: &[VideoCodingControl<'_>]| {
-        let mut scope = ScopeQuality::new(parameters);
-        controls
-            .iter()
-            .for_each(|control| scope.note_control(control));
-        scope.check_encode()
-    };
-    // Earlier lists may have set any level, so the caller vouches for it.
-    assert!(after(1, &[]).is_ok());
-    assert!(after(1, &[control(false, None)]).is_ok());
-    assert!(after(0, &[control(true, None)]).is_ok());
-    assert!(after(1, &[control(true, Some(1))]).is_ok());
-    assert!(after(1, &[control(true, None), control(false, Some(1))]).is_ok());
-    let mismatched = [
-        after(1, &[control(true, None)]),
-        after(0, &[control(true, Some(1))]),
-        after(1, &[control(false, Some(1)), control(true, None)]),
-    ];
-    for result in mismatched {
-        assert!(matches!(
-            result,
-            Err(CommandError::Invalid(
-                "encodes run at the quality level their parameters were made for"
-            ))
-        ));
-    }
 }
 
 #[test]

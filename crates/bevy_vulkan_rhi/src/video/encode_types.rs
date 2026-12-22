@@ -30,6 +30,25 @@ pub struct VideoEncodeLimits {
     pub input_image_granularity: vk::Extent2D,
     /// What encode feedback queries may report.
     pub feedback_flags: vk::VideoEncodeFeedbackFlagsKHR,
+    /// The limits on H.264 pictures; all empty for other codecs.
+    pub h264: H264EncodeLimits,
+}
+
+/// What the device's encoder takes of H.264 pictures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct H264EncodeLimits {
+    /// Slices that start mid-row, with their own QP or type, and the like.
+    pub flags: vk::VideoEncodeH264CapabilityFlagsKHR,
+    /// Most slices in a picture.
+    pub max_slice_count: u32,
+    /// Lowest QP a slice may have with rate control disabled.
+    pub min_qp: i32,
+    /// Highest QP a slice may have with rate control disabled.
+    pub max_qp: i32,
+    /// Whether CBR and VBR need to know how many frames are left in the
+    /// group of pictures. Coding scopes can't say, so they refuse both
+    /// modes on such an encoder.
+    pub requires_gop_remaining_frames: bool,
 }
 
 /// One rate control layer.
@@ -73,7 +92,8 @@ pub struct VideoCodingControl<'a> {
 pub struct H264Slice<'a> {
     /// The slice header.
     pub header: &'a StdVideoEncodeH264SliceHeader,
-    /// The QP with rate control disabled; 0 otherwise.
+    /// The QP with rate control disabled, within [`H264EncodeLimits`];
+    /// 0 otherwise.
     pub constant_qp: i32,
 }
 

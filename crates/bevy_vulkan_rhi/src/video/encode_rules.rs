@@ -48,43 +48,6 @@ pub(crate) fn check_parameters_level(
     }
 }
 
-/// The quality levels a coding scope's encodes must agree on.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ScopeQuality {
-    /// The level the scope's parameters were made for.
-    parameters: u32,
-    /// The session's level, once a control in the scope has set it. Until
-    /// then it is whatever earlier lists left.
-    session: Option<u32>,
-}
-
-impl ScopeQuality {
-    /// A scope begun with parameters made for level `parameters`.
-    pub fn new(parameters: u32) -> Self {
-        Self {
-            parameters,
-            session: None,
-        }
-    }
-
-    /// Notes a control: a reset returns the session to level 0, before
-    /// any level the control sets.
-    pub fn note_control(&mut self, control: &VideoCodingControl<'_>) {
-        let reset = control.reset.then_some(0);
-        self.session = control.quality_level.or(reset).or(self.session);
-    }
-
-    /// Checks an encode's levels agree, as far as the scope knows.
-    pub fn check_encode(&self) -> Result<(), CommandError> {
-        if self.session.is_some_and(|level| level != self.parameters) {
-            return Err(CommandError::Invalid(
-                "encodes run at the quality level their parameters were made for",
-            ));
-        }
-        Ok(())
-    }
-}
-
 /// Checks a rate control's mode, layer count and virtual buffer.
 pub(crate) fn check_rate_control(
     rate_control: &VideoRateControl<'_>,
@@ -96,6 +59,11 @@ pub(crate) fn check_rate_control(
     if !(layered || plain) || !(mode == Mode::DEFAULT || limits.rate_control_modes.contains(mode)) {
         return Err(CommandError::Invalid(
             "the rate control mode is one the encoder offers",
+        ));
+    }
+    if layered && limits.h264.requires_gop_remaining_frames {
+        return Err(CommandError::Invalid(
+            "CBR and VBR on this encoder need the GOP's remaining frames, which scopes can't give",
         ));
     }
     if layered == rate_control.layers.is_empty() {

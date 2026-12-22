@@ -154,6 +154,11 @@ fn reports_h264_capabilities_and_formats() {
     assert!(encode.decode_flags.is_empty());
     assert_eq!(decode.encode, VideoEncodeLimits::default());
     assert!(encode.encode.max_bitrate > 0 && encode.encode.max_quality_levels > 0);
+    let h264 = encode.encode.h264;
+    assert!(
+        h264.max_slice_count > 0 && h264.min_qp < h264.max_qp,
+        "{h264:?}"
+    );
     let disabled = vk::VideoEncodeRateControlModeFlagsKHR::DISABLED;
     assert!(encode.encode.rate_control_modes.contains(disabled));
     let written = vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN;

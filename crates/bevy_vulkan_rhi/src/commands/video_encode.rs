@@ -12,6 +12,7 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 use crate::video::capabilities::encode_fns;
+use crate::video::h264_slice_rules::check_h264_slices;
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
 /// The raw layers of `rate_control`, which [`raw_rate_control`] points
@@ -68,21 +69,20 @@ impl CommandRecorder<'_> {
     /// # Safety
     ///
     /// The source is in its encode source layout, the bitstream range is
-    /// ordered after earlier uses, the session's parameters hold the sets
-    /// the codec parameters name, and each slice's QP suits the session's
-    /// rate control mode: in range when disabled, 0 otherwise. The session
-    /// is at the quality level its parameters were made for, which is
-    /// checked only once the scope has set the level or reset the session.
-    /// A setup picture is in its DPB layout and was bound, with slot index
-    /// -1, when the scope began.
+    /// ordered after earlier uses, and the session's parameters hold the
+    /// sets the codec parameters name. The session is at the quality level
+    /// its parameters were made for, which is checked only once the scope
+    /// has set the level or reset the session. A setup picture is in its
+    /// DPB layout and was bound, with slot index -1, when the scope began.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
         let fns = encode_fns(self.device_shared())?;
         let session = self
             .video_session
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
-        check_encode(encode_session(&session)?, encode)?;
-        self.video_quality.check_encode()?;
+        let mode = self.video_encode.mode();
+        check_encode(encode_session(&session)?, encode, mode)?;
+        self.video_encode.check_quality_level()?;
         let VideoEncodeCodec::H264 {
             picture,
             slices,
@@ -120,8 +120,8 @@ impl CommandRecorder<'_> {
             info = info.setup_reference_slot(setup_slot);
         }
         // SAFETY: a scope with an encode session is active and the encode
-        // checked; the caller vouches for layouts, ordering, QPs and the
-        // setup picture's binding.
+        // checked; the caller vouches for layouts, ordering, the codec's
+        // parameters and the setup picture's binding.
         unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
         self.retain(encode.dst.clone());
         self.retain(encode.src.view.clone());
@@ -132,16 +132,19 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// Checks an encode against its session: the codec, slices, bitstream
-/// range, source extent and setup slot.
-fn check_encode(session: &VideoSession, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
+/// Checks an encode in rate control `mode` against its session: the
+/// codec, slices, bitstream range, source extent and setup slot.
+fn check_encode(
+    session: &VideoSession,
+    encode: &VideoEncode<'_>,
+    mode: vk::VideoEncodeRateControlModeFlagsKHR,
+) -> Result<(), VulkanError> {
     let VideoEncodeCodec::H264 { slices, setup, .. } = encode.codec;
     if !matches!(session.profile().codec, VideoCodec::EncodeH264 { .. }) {
         return Err(CommandError::Invalid("encodes use the session's codec").into());
     }
-    if slices.is_empty() {
-        return Err(CommandError::Invalid("a picture has at least one slice").into());
-    }
+    let limits = &session.capabilities().encode.h264;
+    check_h264_slices(slices, encode.src.coded_extent, mode, limits)?;
     require_usage(
         encode.dst,
         vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR,

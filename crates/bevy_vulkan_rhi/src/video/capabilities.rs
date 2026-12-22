@@ -8,7 +8,9 @@ use ash::vk;
 
 use super::profile::{codec_infos, profile_infos};
 use super::rules::check_profile;
-use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile};
+use super::{
+    H264EncodeLimits, VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile,
+};
 use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -109,11 +111,12 @@ pub fn video_capabilities(
             profile,
             &mut vk::VideoDecodeH265CapabilitiesKHR::default(),
         ),
-        VideoCodec::EncodeH264 { .. } => query(
-            device,
-            profile,
-            &mut vk::VideoEncodeH264CapabilitiesKHR::default(),
-        ),
+        VideoCodec::EncodeH264 { .. } => {
+            let mut h264 = vk::VideoEncodeH264CapabilitiesKHR::default();
+            let mut found = query(device, profile, &mut h264)?;
+            found.encode.h264 = h264_limits(&h264);
+            Ok(found)
+        }
         VideoCodec::EncodeH265 { .. } => query(
             device,
             profile,
@@ -177,6 +180,17 @@ fn encode_limits(encode: &vk::VideoEncodeCapabilitiesKHR<'_>) -> VideoEncodeLimi
         max_quality_levels: encode.max_quality_levels,
         input_image_granularity: encode.encode_input_picture_granularity,
         feedback_flags: encode.supported_encode_feedback_flags,
+        h264: H264EncodeLimits::default(),
+    }
+}
+
+fn h264_limits(h264: &vk::VideoEncodeH264CapabilitiesKHR<'_>) -> H264EncodeLimits {
+    H264EncodeLimits {
+        flags: h264.flags,
+        max_slice_count: h264.max_slice_count,
+        min_qp: h264.min_qp,
+        max_qp: h264.max_qp,
+        requires_gop_remaining_frames: h264.requires_gop_remaining_frames == vk::TRUE,
     }
 }
 

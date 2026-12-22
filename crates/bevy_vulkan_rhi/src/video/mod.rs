@@ -18,9 +18,13 @@ mod encode_device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "reads raw encode feedback words")]
 mod encode_feedback_canary;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records refused encodes in device tests")]
+mod encode_limit_device_tests;
 pub(crate) mod encode_rules;
 #[cfg(test)]
 mod encode_rules_tests;
+pub(crate) mod encode_scope;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records uploads and encodes for device tests")]
 mod encode_test_support;
@@ -28,6 +32,7 @@ mod encode_types;
 #[cfg(test)]
 mod encoded_sets_device_tests;
 mod h264_set_ids;
+pub(crate) mod h264_slice_rules;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "zeroes std-video structs for device tests")]
 pub(crate) mod h264_test_sets;
@@ -48,8 +53,8 @@ use alloc::sync::Arc;
 pub use self::capabilities::{video_capabilities, video_formats};
 pub use self::decode_types::{VideoDecode, VideoDecodeCodec};
 pub use self::encode_types::{
-    H264Slice, VideoCodingControl, VideoEncode, VideoEncodeCodec, VideoEncodeLimits,
-    VideoRateControl, VideoRateLayer,
+    H264EncodeLimits, H264Slice, VideoCodingControl, VideoEncode, VideoEncodeCodec,
+    VideoEncodeLimits, VideoRateControl, VideoRateLayer,
 };
 pub use self::parameters::{VideoParameterSets, VideoSessionParameters};
 pub use self::session::VideoSession;
