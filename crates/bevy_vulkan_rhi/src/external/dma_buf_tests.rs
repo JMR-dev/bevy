@@ -103,7 +103,9 @@ fn shares_an_image_through_a_dma_buf() {
     if let Some(source) = exportable_image(&fixture, test_name) {
         clear_and_release(&fixture, &source);
         let exported = source.export_dma_buf().unwrap();
-        let imported = Image::import_dma_buf(&fixture.allocator, &desc(), exported).unwrap();
+        // SAFETY: the export describes its own dma-buf.
+        let imported =
+            unsafe { Image::import_dma_buf(&fixture.allocator, &desc(), exported) }.unwrap();
         let pixels = acquire_and_read(&fixture, &imported);
         assert!(pixels.chunks(4).all(|pixel| pixel == COLOR_BYTES));
     }
@@ -121,14 +123,16 @@ fn refuses_imports_whose_layout_does_not_fit() {
     if let Some(source) = exportable_image(&fixture, test_name) {
         let mut exported = source.export_dma_buf().unwrap();
         exported.planes.push(exported.planes[0]);
-        let refused = Image::import_dma_buf(&fixture.allocator, &desc(), exported);
+        // SAFETY: refused before Vulkan sees the dma-buf.
+        let refused = unsafe { Image::import_dma_buf(&fixture.allocator, &desc(), exported) };
         assert!(
             matches!(refused, Err(VulkanError::Image(ImageError::Planes(_)))),
             "{refused:?}"
         );
         let mut exported = source.export_dma_buf().unwrap();
         exported.modifier = UNLISTED_MODIFIER;
-        let refused = Image::import_dma_buf(&fixture.allocator, &desc(), exported);
+        // SAFETY: refused before Vulkan sees the dma-buf.
+        let refused = unsafe { Image::import_dma_buf(&fixture.allocator, &desc(), exported) };
         assert!(
             matches!(
                 refused,
@@ -159,9 +163,10 @@ fn refuses_a_dma_buf_smaller_than_the_image() {
             },
             ..desc()
         };
-        let refused = Image::import_dma_buf(&fixture.allocator, &larger, exported).unwrap_err();
+        // SAFETY: refused before the dma-buf is imported.
+        let refused = unsafe { Image::import_dma_buf(&fixture.allocator, &larger, exported) };
         assert_eq!(
-            refused.to_string(),
+            refused.unwrap_err().to_string(),
             "unsupported: imported memory smaller than the resource needs"
         );
     }

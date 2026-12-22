@@ -81,7 +81,12 @@ impl ExternalFence {
 
     /// Replaces the payload with `fd`'s, until the next reset when
     /// `temporary`. Sync fds can only be imported temporarily.
-    pub fn import_fd(
+    ///
+    /// # Safety
+    /// - `fd` must hold a payload of type `handle`; an opaque fd must come
+    ///   from a fence on the same physical device and driver.
+    /// - Every submission that signals this fence must have finished.
+    pub unsafe fn import_fd(
         &self,
         handle: vk::ExternalFenceHandleTypeFlags,
         fd: ExternalFd,
@@ -106,8 +111,8 @@ impl ExternalFence {
             .flags(flags)
             .handle_type(handle)
             .fd(fd.raw());
-        // SAFETY: the checks above match the handle type and payload to the
-        // fence; on success the import owns the descriptor.
+        // SAFETY: the driver can import `handle`, and the caller vouches for
+        // `fd` and for no pending work. A success takes the descriptor.
         unsafe { self.fns()?.import_fence_fd(&info) }.during("vkImportFenceFdKHR")?;
         fd.hand_over();
         Ok(())

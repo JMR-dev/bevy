@@ -75,7 +75,8 @@ pub struct Workarounds {
     /// NVIDIA 620.85.02 closes the descriptor of a memory import even when
     /// `vkAllocateMemory` fails, though only a successful import takes it.
     /// It then counts as taken either way, since closing it again could
-    /// close a file another thread has opened since.
+    /// close a file another thread has opened since. Failed semaphore and
+    /// fence imports leave it open, as they should.
     pub failed_import_closes_fd: bool,
 }
 

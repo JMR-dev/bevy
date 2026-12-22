@@ -77,7 +77,8 @@ fn shares_buffer_memory_through_opaque_fds_and_dma_bufs() {
                 ..desc
             }
         };
-        let imported = Buffer::import_memory(&allocator, &import_desc, exported)
+        // SAFETY: just exported on this device from a buffer like this one.
+        let imported = unsafe { Buffer::import_memory(&allocator, &import_desc, exported) }
             .unwrap_or_else(|error| panic!("{handle:?}: {error}"));
         let read = read_through_gpu(&test, &allocator, &imported);
         assert!(read == pattern, "{handle:?}: the import sees other bytes");
@@ -102,7 +103,8 @@ fn refuses_an_opaque_fd_smaller_than_the_buffer() {
         size: exported.size * 16,
         ..desc
     };
-    let refused = Buffer::import_memory(&allocator, &larger, exported);
+    // SAFETY: refused before Vulkan sees the descriptor.
+    let refused = unsafe { Buffer::import_memory(&allocator, &larger, exported) };
     assert!(
         matches!(
             refused,
