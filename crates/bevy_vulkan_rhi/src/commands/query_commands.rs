@@ -16,8 +16,8 @@ use crate::error::VulkanError;
 use crate::query::{check_range, query_features, QueryError, QueryId, QueryKind, QueryPool};
 
 impl CommandRecorder<'_> {
-    /// Resets `count` queries from `first`, outside rendering and video
-    /// coding.
+    /// Resets `count` queries from `first`, none of them active, outside
+    /// rendering and video coding.
     ///
     /// # Safety
     /// No other pending or recording list may use the queries.
@@ -35,8 +35,11 @@ impl CommandRecorder<'_> {
             return Err(CommandError::Invalid("queries reset outside video coding").into());
         }
         check_range(first, count, pool.size())?;
-        // SAFETY: the range is in the pool, rendering isn't active, and the
-        // caller vouches no other list uses the queries.
+        if self.queries.any_in(pool.raw(), first, count) {
+            return Err(QueryError::Invalid("a query being reset is still active").into());
+        }
+        // SAFETY: the range is in the pool and inactive, rendering isn't
+        // active, and the caller vouches no other list uses the queries.
         unsafe {
             self.device()
                 .cmd_reset_query_pool(self.raw(), pool.raw(), first, count);

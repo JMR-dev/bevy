@@ -67,6 +67,14 @@ impl ActiveQueries {
         Ok(())
     }
 
+    /// Whether one of `count` queries from `first` in `pool` is active.
+    pub fn any_in(&self, pool: vk::QueryPool, first: u32, count: u32) -> bool {
+        let range = first..first.saturating_add(count);
+        self.active
+            .iter()
+            .any(|active| active.id.pool == pool && range.contains(&active.id.query))
+    }
+
     /// How many queries are active.
     pub fn count(&self) -> usize {
         self.active.len()
