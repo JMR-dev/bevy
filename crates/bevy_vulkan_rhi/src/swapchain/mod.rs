@@ -88,7 +88,8 @@ pub struct AcquiredImage {
     pub image: vk::Image,
     /// A color attachment view of the image.
     pub view: vk::ImageView,
-    /// Signal this when rendering is done; presentation waits on it.
+    /// Signal this when rendering is done; presentation waits on it. It is
+    /// free to signal from when the image is acquired, and not before.
     pub render_finished: vk::Semaphore,
 }
 

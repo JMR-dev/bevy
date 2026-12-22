@@ -156,7 +156,10 @@ impl PresentTiming {
     }
 
     /// Presents `image` as present `id`, marking the whole image changed.
-    pub fn present(
+    ///
+    /// # Safety
+    /// As for [`Swapchain::present_with`].
+    pub unsafe fn present(
         &self,
         swapchain: &Swapchain,
         image: &bevy_vulkan_rhi::swapchain::AcquiredImage,
@@ -173,7 +176,8 @@ impl PresentTiming {
             ..PresentOptions::default()
         };
         self.mark(swapchain, id, vk::LatencyMarkerNV::PRESENT_START)?;
-        let rebuild = swapchain.present_with(image, &options)?;
+        // SAFETY: upheld by the caller.
+        let rebuild = unsafe { swapchain.present_with(image, &options) }?;
         self.mark(swapchain, id, vk::LatencyMarkerNV::PRESENT_END)?;
         Ok(rebuild)
     }

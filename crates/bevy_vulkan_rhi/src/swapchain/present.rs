@@ -53,8 +53,13 @@ impl Swapchain {
     }
 
     /// Presents `image`. Returns `true` when the swapchain should be rebuilt.
-    pub fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
-        self.present_with(image, &PresentOptions::default())
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::present_with`].
+    pub unsafe fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
+        // SAFETY: upheld by the caller.
+        unsafe { self.present_with(image, &PresentOptions::default()) }
     }
 
     /// Presents `image` with `options`. Returns `true` when the swapchain
@@ -63,7 +68,19 @@ impl Swapchain {
     /// With `swapchainMaintenance1`, it first waits, for a bounded time, for
     /// the image's last present to finish. If that times out, the image is
     /// still acquired and can be presented again.
-    pub fn present_with(
+    ///
+    /// # Safety
+    ///
+    /// - `image` must come from this swapchain's last acquire of that image.
+    /// - Work submitted after that acquire must signal the image's
+    ///   `render_finished` once, along with every signal the work depends on,
+    ///   and leave the image in `PRESENT_SRC_KHR`. Without a signal the
+    ///   present may block forever, with the graphics queue locked.
+    /// - That signal must not be submitted before the acquire returns: until
+    ///   the image is acquired again, its last present may still be waiting
+    ///   on the semaphore. The wait above doesn't cover this, since it comes
+    ///   after the signal.
+    pub unsafe fn present_with(
         &self,
         image: &AcquiredImage,
         options: &PresentOptions<'_>,
@@ -77,7 +94,7 @@ impl Swapchain {
         self.wait_for_last_present(image.index)?;
         self.acquired().present(image.index)?;
         let fence = self.reset_present_fence(image.index)?;
-        let wait = [image.render_finished];
+        let wait = [self.render_finished[image.index as usize]];
         let swapchains = [self.handle];
         let indices = [image.index];
         let fences = [fence];
@@ -106,9 +123,9 @@ impl Swapchain {
         }
         let queue = self.device.graphics_queue().lock();
         // SAFETY: the image was acquired from this swapchain and not yet given
-        // back, rendering into it was submitted with `render_finished` as a
-        // signal, the fence is unsignaled, the options were checked, and the
-        // queue is locked.
+        // back, the caller submitted the work that signals `render_finished`
+        // and prepares the image, the fence is unsignaled, the options were
+        // checked, and the queue is locked.
         let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
         drop(queue);
         if let Some(id) = options.id {

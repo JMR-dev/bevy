@@ -202,9 +202,12 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     let present_wants_rebuild = match timed {
         Some((timing, id)) => {
             timing.mark(swapchain, id, ash::vk::LatencyMarkerNV::RENDERSUBMIT_END)?;
-            timing.present(swapchain, &image, id)?
+            // SAFETY: the frame just submitted signals the image's semaphore
+            // and leaves the image ready to present.
+            unsafe { timing.present(swapchain, &image, id) }?
         }
-        None => swapchain.present(&image)?,
+        // SAFETY: as above.
+        None => unsafe { swapchain.present(&image) }?,
     };
     if suboptimal {
         state.rebuild_reason = Some("acquire: suboptimal");

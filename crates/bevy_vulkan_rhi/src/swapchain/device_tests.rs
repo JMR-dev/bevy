@@ -67,8 +67,9 @@ const CLEARED: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
 
-/// Acquires an image, clears it, and returns it ready to present; `None`
-/// when no image came within the timeout.
+/// Acquires an image, clears it, and returns it ready to present, as
+/// [`Swapchain::present`] requires; `None` when no image came within the
+/// timeout.
 fn draw_frame(
     test: &TestDevice,
     timeline: &Arc<QueueTimeline>,
@@ -183,7 +184,8 @@ fn presents_to_a_headless_surface() {
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     for _ in 0..3 {
         let image = draw_frame(&test, &timeline, &swapchain).unwrap();
-        swapchain.present(&image).unwrap();
+        // SAFETY: `draw_frame` made the image ready.
+        unsafe { swapchain.present(&image) }.unwrap();
     }
     let held = draw_frame(&test, &timeline, &swapchain).unwrap();
     let changed = [vk::RectLayerKHR::default()];
@@ -211,7 +213,8 @@ fn presents_to_a_headless_surface() {
         ),
     ];
     for (options, what) in refusals {
-        let refused = swapchain.present_with(&held, &options);
+        // SAFETY: `draw_frame` made the image ready.
+        let refused = unsafe { swapchain.present_with(&held, &options) };
         let named = match refused {
             Err(VulkanError::Swapchain(SwapchainError::Invalid(_))) => "switch",
             Err(VulkanError::Swapchain(
@@ -233,8 +236,9 @@ fn presents_to_a_headless_surface() {
             "VK_NV_low_latency2"
         )))
     ));
-    // The refusals left the image acquired, so it can still be presented.
-    swapchain.present(&held).unwrap();
+    // SAFETY: `draw_frame` made the image ready, and the refusals left it
+    // acquired.
+    unsafe { swapchain.present(&held) }.unwrap();
     drop(swapchain);
     test.finish();
 }
@@ -283,13 +287,16 @@ fn switches_modes_and_releases_images_with_maintenance1() {
             mode: Some(mode),
             ..PresentOptions::default()
         };
-        swapchain.present_with(&image, &options).unwrap();
+        // SAFETY: `draw_frame` made the image ready.
+        unsafe { swapchain.present_with(&image, &options) }.unwrap();
     }
     let held = draw_frame(&test, &timeline, &swapchain).unwrap();
     // SAFETY: the frame's submission waited on the acquire and finished.
     unsafe { swapchain.release_images(&[held.index]) }.unwrap();
+    // SAFETY: refused before any call, since the image was released.
+    let refused = unsafe { swapchain.present(&held) };
     assert!(matches!(
-        swapchain.present(&held),
+        refused,
         Err(VulkanError::Swapchain(SwapchainError::NotAcquired(_)))
     ));
     drop(swapchain);
