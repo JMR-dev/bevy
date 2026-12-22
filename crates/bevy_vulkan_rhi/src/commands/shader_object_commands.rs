@@ -36,12 +36,13 @@ impl BoundShaders {
         }
     }
 
-    /// A pipeline at `bind_point` replaces the shaders bound there.
+    /// A pipeline at `bind_point` replaces the shaders bound there. Other
+    /// bind points, such as ray tracing's, have no shader object stages.
     pub(super) fn unbind(&mut self, bind_point: vk::PipelineBindPoint) {
-        let stages = if bind_point == vk::PipelineBindPoint::COMPUTE {
-            Stage::COMPUTE
-        } else {
-            !Stage::COMPUTE
+        let stages = match bind_point {
+            vk::PipelineBindPoint::COMPUTE => Stage::COMPUTE,
+            vk::PipelineBindPoint::GRAPHICS => !Stage::COMPUTE,
+            _ => Stage::empty(),
         };
         self.bound &= !stages;
         self.shown &= !stages;
@@ -144,5 +145,39 @@ fn check_binds(
     match missing_stage_feature(seen, |name| features.is_on(name)) {
         Some(feature) => Err(PipelineError::FeatureNotEnabled(feature)),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What stays bound of a compute, a null vertex and a fragment shader
+    /// after a pipeline binds at `bind_point`.
+    fn left_after(bind_point: vk::PipelineBindPoint) -> (Stage, Stage) {
+        let mut shaders = BoundShaders::default();
+        shaders.bind(Stage::COMPUTE, true);
+        shaders.bind(Stage::VERTEX, false);
+        shaders.bind(Stage::FRAGMENT, true);
+        shaders.unbind(bind_point);
+        (shaders.bound, shaders.shown)
+    }
+
+    #[test]
+    fn a_pipeline_unbinds_only_the_shaders_of_its_bind_point() {
+        let graphics = Stage::VERTEX | Stage::FRAGMENT;
+        assert_eq!(
+            left_after(vk::PipelineBindPoint::GRAPHICS),
+            (Stage::COMPUTE, Stage::COMPUTE)
+        );
+        assert_eq!(
+            left_after(vk::PipelineBindPoint::COMPUTE),
+            (graphics, Stage::FRAGMENT)
+        );
+        assert_eq!(
+            left_after(vk::PipelineBindPoint::RAY_TRACING_KHR),
+            (graphics | Stage::COMPUTE, Stage::FRAGMENT | Stage::COMPUTE),
+            "no shader object has a ray tracing stage"
+        );
     }
 }
