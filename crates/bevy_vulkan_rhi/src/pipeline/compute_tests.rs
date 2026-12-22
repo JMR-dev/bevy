@@ -120,7 +120,7 @@ fn dispatches_a_shader_reading_through_descriptors() {
         specialization: Some(&constants),
         ..ShaderStage::new(COMPUTE, &module)
     };
-    let cache = PipelineCache::new(&test.device, "scale", &[]).unwrap();
+    let cache = PipelineCache::new(&test.device, "scale").unwrap();
     let desc = ComputePipelineDesc::new("scale", &layout, stage).with_cache(&cache);
     let pipeline = Pipeline::compute(&desc).unwrap();
     drop(module);
@@ -203,7 +203,7 @@ fn fails_fast_when_compiling_is_ruled_out() {
     let words = spirv_words(SCALE).unwrap();
     // SAFETY: `glslc` wrote the words.
     let stage = unsafe { ShaderStage::inline(COMPUTE, &words) };
-    let cache = PipelineCache::new(&test.device, "cold", &[]).unwrap();
+    let cache = PipelineCache::new(&test.device, "cold").unwrap();
     let no_compile = vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
     let desc = ComputePipelineDesc {
         flags: no_compile,

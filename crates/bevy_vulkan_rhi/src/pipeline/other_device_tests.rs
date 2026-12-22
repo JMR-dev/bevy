@@ -33,7 +33,7 @@ fn pipelines_refuse_modules_and_caches_of_another_device() {
     let (layouts, layout) = scale_layout(&test);
     let own = test_module(&test.device, "own", SCALE);
     let foreign = test_module(&other.device, "foreign", SCALE);
-    let cache = PipelineCache::new(&other.device, "foreign", &[]).unwrap();
+    let cache = PipelineCache::new(&other.device, "foreign").unwrap();
     let foreign_stage = ShaderStage::new(COMPUTE, &foreign);
     refused(Pipeline::compute(&ComputePipelineDesc::new(
         "foreign module",
@@ -59,8 +59,8 @@ fn caches_refuse_to_merge_with_another_device() {
     let Some((test, other)) = test_device_pair(name) else {
         return;
     };
-    let own = PipelineCache::new(&test.device, "own", &[]).unwrap();
-    let foreign = PipelineCache::new(&other.device, "foreign", &[]).unwrap();
+    let own = PipelineCache::new(&test.device, "own").unwrap();
+    let foreign = PipelineCache::new(&other.device, "foreign").unwrap();
     let merged = own.merge(&[&foreign]);
     assert!(
         matches!(

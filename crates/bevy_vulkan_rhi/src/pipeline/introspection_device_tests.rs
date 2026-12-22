@@ -105,7 +105,7 @@ fn names_shader_modules_by_identifier() {
     let module = test_module(&test.device, "scale", SCALE);
     let identifier = module.identifier().unwrap();
     assert_eq!(test_identifier(&test.device, SCALE).unwrap(), identifier);
-    let cache = PipelineCache::new(&test.device, "warm", &[]).unwrap();
+    let cache = PipelineCache::new(&test.device, "warm").unwrap();
     let stage = ShaderStage::new(COMPUTE, &module);
     let warm = ComputePipelineDesc::new("warm", &layout, stage).with_cache(&cache);
     let compiled = Pipeline::compute(&warm).unwrap();

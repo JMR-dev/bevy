@@ -59,15 +59,33 @@ pub struct PipelineCache {
 }
 
 impl PipelineCache {
-    /// A cache seeded with `initial_data`, which the driver checks; pass
-    /// only data this device produced, or nothing.
-    pub fn new(
+    /// An empty cache. Safe code can't seed one with bytes of its own:
+    ///
+    /// ```compile_fail,E0061
+    /// # use bevy_vulkan_rhi::{device::DeviceShared, pipeline::PipelineCache};
+    /// # fn seeded(device: &std::sync::Arc<DeviceShared>) {
+    /// PipelineCache::new(device, "cache", &[1, 2, 3]);
+    /// # }
+    /// ```
+    pub fn new(device: &Arc<DeviceShared>, name: &str) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: there is no data to vouch for.
+        unsafe { Self::with_data(device, name, &[]) }
+    }
+
+    /// A cache seeded with `initial_data`; [`Self::load`] does it from a file.
+    ///
+    /// # Safety
+    ///
+    /// `initial_data` must be empty, or bytes [`Self::data`] returned, whole
+    /// and unchanged. Drivers may trust the contents past the header.
+    pub unsafe fn with_data(
         device: &Arc<DeviceShared>,
         name: &str,
         initial_data: &[u8],
     ) -> Result<Arc<Self>, VulkanError> {
         let info = vk::PipelineCacheCreateInfo::default().initial_data(initial_data);
-        // SAFETY: the info outlives the call.
+        // SAFETY: the info outlives the call, and the caller vouches for the
+        // data.
         let raw = unsafe { device.raw().create_pipeline_cache(&info, None) }
             .during("vkCreatePipelineCache")?;
         let cache = Self {
@@ -92,7 +110,7 @@ impl PipelineCache {
         let file = match read_capped(path, max_size) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((Self::new(device, name, &[])?, LoadOutcome::Missing));
+                return Ok((Self::new(device, name)?, LoadOutcome::Missing));
             }
             Err(error) => {
                 tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
@@ -100,14 +118,19 @@ impl PipelineCache {
                     io::ErrorKind::FileTooLarge => LoadOutcome::Discarded(EnvelopeError::TooLarge),
                     kind => LoadOutcome::Unreadable(kind),
                 };
-                return Ok((Self::new(device, name, &[])?, outcome));
+                return Ok((Self::new(device, name)?, outcome));
             }
         };
         match envelope::unwrap(&identity(device), &file, max_size) {
-            Ok(payload) => Ok((Self::new(device, name, payload)?, LoadOutcome::Loaded)),
+            Ok(payload) => {
+                // SAFETY: the envelope says this device and driver made the
+                // payload, and its hash that it's whole and unchanged.
+                let cache = unsafe { Self::with_data(device, name, payload) }?;
+                Ok((cache, LoadOutcome::Loaded))
+            }
             Err(error) => {
                 tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
-                Ok((Self::new(device, name, &[])?, LoadOutcome::Discarded(error)))
+                Ok((Self::new(device, name)?, LoadOutcome::Discarded(error)))
             }
         }
     }

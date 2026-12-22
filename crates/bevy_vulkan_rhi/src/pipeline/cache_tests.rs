@@ -116,8 +116,8 @@ fn merges_caches() {
     let Some(test) = test_device("merges_caches") else {
         return;
     };
-    let target = PipelineCache::new(&test.device, "target", &[]).unwrap();
-    let source = PipelineCache::new(&test.device, "source", &[]).unwrap();
+    let target = PipelineCache::new(&test.device, "target").unwrap();
+    let source = PipelineCache::new(&test.device, "source").unwrap();
     target.merge(&[&source]).unwrap();
     assert!(
         target.merge(&[&target]).is_err(),
