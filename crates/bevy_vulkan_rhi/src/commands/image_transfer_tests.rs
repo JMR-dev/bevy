@@ -326,3 +326,47 @@ fn checks_image_transfer_arguments() {
     drop((plain, sampled, pool, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn copies_and_blits_check_sample_counts() {
+    let Some(test) = test_device("copies_and_blits_check_sample_counts") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let one = vk::SampleCountFlags::TYPE_1;
+    let single = fixture.image("single", RGBA8, 4, one, TRANSFER);
+    let many = fixture.image("many", RGBA8, 4, vk::SampleCountFlags::TYPE_4, TRANSFER);
+    let mut pool = CommandPool::new(&fixture.timeline, "samples").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let nearest = vk::Filter::NEAREST;
+    // SAFETY: every call fails its checks before recording anything.
+    let refusals = unsafe {
+        let blit = "blits take single-sampled images";
+        let copy = "copies need the same count in both images";
+        [
+            (
+                recorder.blit_image(&many, SRC, &single, DST, &[], nearest),
+                blit,
+            ),
+            (
+                recorder.blit_image(&single, SRC, &many, DST, &[], nearest),
+                blit,
+            ),
+            (recorder.copy_image(&many, SRC, &single, DST, &[]), copy),
+            (recorder.copy_image(&single, SRC, &many, DST, &[]), copy),
+        ]
+    };
+    for (refused, reason) in refusals {
+        assert!(
+            matches!(
+                refused,
+                Err(VulkanError::Command(CommandError::SampleCount(why))) if why == reason
+            ),
+            "{refused:?}"
+        );
+    }
+    drop(recorder.finish().unwrap());
+    drop((single, many, pool, fixture));
+    test.finish();
+}
