@@ -75,7 +75,9 @@ fn draw_frame(
     swapchain: &Swapchain,
 ) -> Option<AcquiredImage> {
     let available = semaphore(test);
-    let image = match swapchain.acquire(available).unwrap() {
+    // SAFETY: the semaphore is new, and destroyed only once the work that
+    // waits on it finished.
+    let image = match unsafe { swapchain.acquire(available) }.unwrap() {
         Acquire::Ready { image, .. } => image,
         Acquire::NotReady | Acquire::OutOfDate => {
             destroy_semaphore(test, available);
@@ -366,7 +368,8 @@ fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
             .unwrap();
         let ticket = frames.begin().unwrap().unwrap();
         assert_eq!(ticket.signal_value, 1);
-        let acquired = swapchain.acquire(frames.slot(&ticket).image_available);
+        // SAFETY: the frames replace a semaphore that was never waited on.
+        let acquired = unsafe { swapchain.acquire(frames.slot(&ticket).image_available) };
         assert!(matches!(acquired, Ok(Acquire::Ready { .. })));
     }
     drop(frames);

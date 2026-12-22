@@ -12,9 +12,15 @@ use crate::non_empty::non_empty;
 impl Swapchain {
     /// Acquires the next image, signaling `image_available` when it is
     /// ready for rendering. Only [`Acquire::Ready`] signals it.
-    pub fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
-        // SAFETY: the swapchain is live, and `image_available` is unsignaled with no
-        // pending operations (the caller waited for the frame that last used it).
+    ///
+    /// # Safety
+    ///
+    /// `image_available` must be a binary semaphore of this device that is
+    /// unsignaled, with no signal or wait on it still pending. Once an image
+    /// is ready, it must stay alive until work that waits on it finishes.
+    pub unsafe fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
+        // SAFETY: the swapchain is live, and the caller vouches for the
+        // semaphore.
         let result = unsafe {
             self.swapchain_fn.acquire_next_image(
                 self.handle,

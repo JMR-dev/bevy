@@ -174,7 +174,9 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
         None => None,
     };
     let slot = frames.slot(&ticket);
-    let (image, suboptimal) = match swapchain.acquire(slot.image_available)? {
+    // SAFETY: `begin` waited for the slot's last frame, whose submission waited
+    // on this semaphore, and replaces it when a frame wasn't submitted.
+    let (image, suboptimal) = match unsafe { swapchain.acquire(slot.image_available) }? {
         Acquire::Ready { image, suboptimal } => (image, suboptimal),
         Acquire::NotReady => {
             debug!("Swapchain image not ready within the timeout; skipping a frame");
