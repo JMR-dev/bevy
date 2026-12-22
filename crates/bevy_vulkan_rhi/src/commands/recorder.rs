@@ -21,6 +21,7 @@ use crate::descriptor::buffer::DescriptorHeap;
 use crate::descriptor::DescriptorSet;
 use crate::device::{barrier_source_stage, fill_ranges};
 use crate::error::{VkResultExt, VulkanError};
+use crate::memory::MemoryError;
 use crate::query::ActiveQueries;
 use crate::render_pass::{RenderPassError, SubpassProgress};
 use crate::video::encode_scope::EncodeScope;
@@ -94,14 +95,34 @@ impl CommandList {
         self.pool.timeline
     }
 
-    /// Marks every buffer the list uses, and those its descriptor sets
-    /// name now, as used by `submission`, which was just made. A write to
+    /// Claims every buffer the list uses, and those its descriptor sets
+    /// name now, for `submission`, which is about to be made. A write to
     /// a set from here on may only touch descriptors the submission
-    /// doesn't use, so it adds no buffer to mark.
-    pub(super) fn mark_in_flight(&mut self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+    /// doesn't use, so it adds no buffer to claim. When one is refused,
+    /// [`Self::release_claims`] takes the others back.
+    pub(super) fn claim_buffers(
+        &mut self,
+        timeline: &Arc<QueueTimeline>,
+        submission: Submission,
+    ) -> Result<(), MemoryError> {
         for set in &self.sets {
             self.buffers.extend(set.buffers());
         }
+        self.buffers
+            .iter()
+            .try_for_each(|buffer| buffer.claim_for_gpu(timeline, submission))
+    }
+
+    /// Takes back the claims for `submission`, which wasn't made.
+    pub(super) fn release_claims(&self, submission: Submission) {
+        for buffer in &self.buffers {
+            buffer.release_claim(submission);
+        }
+    }
+
+    /// Marks the buffers claimed for `submission`, which was just made, as
+    /// used by it.
+    pub(super) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
         for buffer in &self.buffers {
             buffer.mark_in_flight(timeline, submission);
         }

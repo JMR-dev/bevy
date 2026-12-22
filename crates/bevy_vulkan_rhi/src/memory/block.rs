@@ -3,7 +3,7 @@
 use alloc::sync::Arc;
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use gpu_allocator::vulkan::Allocation;
@@ -15,6 +15,15 @@ use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
+/// What the holder of a mapping may touch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostAccess {
+    /// All of it, so no submission may use the memory meanwhile.
+    Whole,
+    /// Only parts no submission uses, which the holder keeps track of.
+    UnusedParts,
+}
+
 /// Device memory bound to one resource. Dropping it frees the memory, so the
 /// resource must be destroyed first.
 #[derive(Debug)]
@@ -23,8 +32,9 @@ pub struct MemoryBlock {
     /// What the block was requested for. Mapping follows this rather than the
     /// memory type, which on some devices is host visible for every usage.
     usage: MemoryUsage,
-    /// Whether a [`HostMapping`] is alive, so at most one exists at a time.
-    mapped: AtomicBool,
+    /// The access of the [`HostMapping`] alive, if any, so at most one
+    /// exists at a time.
+    mapped: Mutex<Option<HostAccess>>,
     allocator: Arc<MemoryAllocator>,
 }
 
@@ -57,7 +67,7 @@ impl MemoryBlock {
         Self {
             kind,
             usage,
-            mapped: AtomicBool::new(false),
+            mapped: Mutex::new(None),
             allocator,
         }
     }
@@ -156,20 +166,34 @@ impl MemoryBlock {
         }
     }
 
-    /// Maps the block for host access; only one mapping may exist at a time.
-    pub(crate) fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
+    /// Maps the block for host `access`; only one mapping may exist at a
+    /// time.
+    pub(crate) fn map(&self, access: HostAccess) -> Result<HostMapping<'_>, VulkanError> {
         let pointer = self
             .mapped_pointer()
             .filter(|_| self.usage.is_host_visible())
             .ok_or(MemoryError::NotHostVisible)?;
-        if self.mapped.swap(true, Ordering::Acquire) {
+        let mut mapped = self.lock_mapped();
+        if mapped.is_some() {
             return Err(MemoryError::AlreadyMapped.into());
         }
+        *mapped = Some(access);
         Ok(HostMapping::new(self, pointer.cast()))
     }
 
     pub(super) fn release_mapping(&self) {
-        self.mapped.store(false, Ordering::Release);
+        *self.lock_mapped() = None;
+    }
+
+    /// Whether a mapping is alive that submissions must not overlap.
+    pub(crate) fn is_mapped_whole(&self) -> bool {
+        *self.lock_mapped() == Some(HostAccess::Whole)
+    }
+
+    fn lock_mapped(&self) -> MutexGuard<'_, Option<HostAccess>> {
+        // The value is replaced whole, so a poisoned lock still holds a
+        // usable one.
+        self.mapped.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn allocator(&self) -> &MemoryAllocator {

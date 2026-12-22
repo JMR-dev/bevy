@@ -22,7 +22,7 @@ pub use self::ring::RingError;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::QueueTimeline;
 use crate::error::VulkanError;
-use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
+use crate::memory::{HostAccess, Lifetime, MemoryAllocator, MemoryUsage};
 
 /// Why staging space couldn't be had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -152,7 +152,7 @@ impl StagingRing {
             Err(RingError::Full) => return Ok(None),
             Err(error) => return Err(StagingError::from(error).into()),
         };
-        let mut mapping = self.buffer.bound_memory()?.map()?;
+        let mut mapping = self.buffer.bound_memory()?.map(HostAccess::UnusedParts)?;
         mapping.write(offset, data)?;
         mapping.flush(offset, size)?;
         Ok(Some(StagingSlice {
