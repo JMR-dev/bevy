@@ -8,6 +8,7 @@ use ash::vk;
 
 pub use self::backing::check_pipeline_backings;
 use self::backing::{check_buffer_backed, check_embedded};
+use self::samplers::check_immutable_samplers;
 use super::DescriptorError;
 use crate::device::DeviceShared;
 use crate::sampler::Sampler;
@@ -15,6 +16,7 @@ use crate::sampler::Sampler;
 mod backing;
 #[cfg(test)]
 mod backing_tests;
+mod samplers;
 #[cfg(test)]
 mod tests;
 
@@ -283,6 +285,11 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
             ));
         }
     }
+    if desc.updates_after_bind() && desc.bindings.iter().any(BindingDesc::is_dynamic) {
+        return Err(DescriptorError::Invalid(
+            "layouts that update after bind can't hold dynamic buffers",
+        ));
+    }
     match desc.backing {
         SetBacking::Pool => Ok(()),
         SetBacking::Push => check_push(desc, features),
@@ -296,21 +303,13 @@ fn check_binding(
     features: &DescriptorFeatures,
 ) -> Result<(), DescriptorError> {
     check_flags(binding, features)?;
-    if !binding.immutable_samplers.is_empty() {
-        let takes_samplers = matches!(
-            binding.kind,
-            vk::DescriptorType::SAMPLER | vk::DescriptorType::COMBINED_IMAGE_SAMPLER
-        );
-        if !takes_samplers {
-            return Err(DescriptorError::Invalid(
-                "only sampler bindings take immutable samplers",
-            ));
-        }
-        if binding.immutable_samplers.len() != binding.count as usize {
-            return Err(DescriptorError::Invalid(
-                "immutable samplers need one per array element",
-            ));
-        }
+    check_immutable_samplers(binding)?;
+    let beyond_fragment = !vk::ShaderStageFlags::FRAGMENT.contains(binding.stages);
+    if binding.kind == vk::DescriptorType::INPUT_ATTACHMENT && binding.count > 0 && beyond_fragment
+    {
+        return Err(DescriptorError::Invalid(
+            "only fragment shaders read input attachments",
+        ));
     }
     if binding.kind == vk::DescriptorType::INLINE_UNIFORM_BLOCK {
         check_inline_block(binding, features)?;
@@ -392,9 +391,18 @@ fn check_push(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(),
             "push descriptor layouts can't hold dynamic buffers",
         ));
     }
-    if desc.updates_after_bind() || desc.variable_binding().is_some() {
+    let inline = vk::DescriptorType::INLINE_UNIFORM_BLOCK;
+    if desc.bindings.iter().any(|b| b.kind == inline) {
         return Err(DescriptorError::Invalid(
-            "push descriptor layouts can't update after bind or vary in count",
+            "push descriptor layouts can't hold inline uniform blocks",
+        ));
+    }
+    let unpushable = vk::DescriptorBindingFlags::UPDATE_AFTER_BIND
+        | vk::DescriptorBindingFlags::UPDATE_UNUSED_WHILE_PENDING
+        | vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT;
+    if desc.bindings.iter().any(|b| b.flags.intersects(unpushable)) {
+        return Err(DescriptorError::Invalid(
+            "push descriptor layouts can't update after bind or while pending, or vary in count",
         ));
     }
     let total = desc
