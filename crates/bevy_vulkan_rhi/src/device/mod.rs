@@ -270,7 +270,7 @@ mod tests {
 
     use crate::device_request::DeviceRequest;
     use crate::queue_selection::QueueRole;
-    use crate::test_support::{skip, test_device, test_device_with};
+    use crate::test_support::{probe_support, skip, test_device, test_device_with};
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
@@ -302,6 +302,30 @@ mod tests {
         }
         assert!(test.device.queue(QueueRole::VideoDecode).is_none());
         assert!(test.device.wait_idle().is_ok());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_extensions_that_became_features() {
+        let test_name = "opens_with_extensions_that_became_features";
+        let Some(support) = probe_support(test_name) else {
+            return;
+        };
+        let mut request = DeviceRequest::default();
+        request.extensions.extend([
+            ash::khr::draw_indirect_count::NAME,
+            ash::khr::sampler_mirror_clamp_to_edge::NAME,
+            ash::ext::descriptor_indexing::NAME,
+            ash::ext::sampler_filter_minmax::NAME,
+            ash::ext::shader_viewport_index_layer::NAME,
+        ]);
+        let offered = support.extension_names();
+        request.extensions.retain(|name| offered.contains(name));
+        let Some(test) = test_device_with(test_name, &request) else {
+            return;
+        };
+        assert_eq!(test.device.enabled_extensions(), request.extensions);
         test.finish();
     }
 
