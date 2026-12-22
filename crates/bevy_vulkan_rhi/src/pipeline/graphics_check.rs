@@ -210,8 +210,11 @@ pub(crate) fn check_vertex_input(
 
 fn check_multisample(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
     let multisample = &state.multisample;
-    if multisample.samples.as_raw().count_ones() != 1 {
-        return Err(PipelineError::Invalid("a pipeline has one sample count"));
+    let samples = multisample.samples.as_raw();
+    if samples.count_ones() != 1 || samples > vk::SampleCountFlags::TYPE_64.as_raw() {
+        return Err(PipelineError::Invalid(
+            "a pipeline has one sample count, of at most 64",
+        ));
     }
     if multisample
         .min_sample_shading

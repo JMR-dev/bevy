@@ -299,6 +299,11 @@ fn multisample_needs_one_sample_count_and_a_shading_fraction() {
         refused(&state, &limits()),
         PipelineError::Invalid(_)
     ));
+    state.multisample.samples = vk::SampleCountFlags::from_raw(0x80);
+    assert_eq!(
+        refused(&state, &limits()),
+        PipelineError::Invalid("a pipeline has one sample count, of at most 64")
+    );
     state.multisample.samples = vk::SampleCountFlags::TYPE_4;
     state.multisample.min_sample_shading = Some(1.5);
     let mut enabled = limits();
