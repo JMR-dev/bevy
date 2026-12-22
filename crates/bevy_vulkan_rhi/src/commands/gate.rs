@@ -1,11 +1,33 @@
 //! A host-signaled gate for device tests that need a submission held back.
 
 use alloc::sync::Arc;
+use core::time::Duration;
 
 use ash::vk;
 
+use super::{CommandList, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::test_support::TestDevice;
+
+/// Submits `list` behind a closed gate, returns what `probe` finds while
+/// the list is certainly pending, then opens the gate and waits for it.
+/// `probe` returns its findings to check afterward: a panic in it would
+/// leave the submission waiting.
+pub(crate) fn while_pending<R>(
+    test: &TestDevice,
+    timeline: &Arc<QueueTimeline>,
+    list: CommandList,
+    probe: impl FnOnce() -> R,
+) -> R {
+    let gate = Gate::new(test);
+    // SAFETY: the gate is a timeline semaphore the host signals below.
+    let submission = unsafe { timeline.submit(vec![list], &[gate.wait_info()], &[]) }.unwrap();
+    let found = probe();
+    gate.open();
+    assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());
+    timeline.maintain(usize::MAX);
+    found
+}
 
 pub(crate) struct Gate {
     device: Arc<DeviceShared>,

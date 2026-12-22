@@ -6,16 +6,19 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::indirect2_arguments;
 use super::test_pipeline::{
-    bindings, desc, modules, ray_tracing_request, stages, table, trace_scene, EXPECTED,
+    bindings, desc, modules, ray_tracing_request, record_trace, stages, table, trace_scene,
+    EXPECTED, RECORD_VALUE,
 };
+use super::{indirect2_arguments, SbtRegionKind, ShaderBindingTable};
 use crate::accel::test_scene::Scene;
 use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::gate::while_pending;
+use crate::commands::{CommandPool, CommandRecorder};
 use crate::deferred::DeferredOperation;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::memory::{Lifetime, MemoryUsage};
+use crate::memory::{Lifetime, MemoryError, MemoryUsage};
 use crate::pipeline::{Deferral, Pipeline, RayTracingPipelineDesc};
 use crate::test_support::test_device_with;
 
@@ -52,6 +55,14 @@ fn arguments(scene: &Scene, usage: vk::BufferUsageFlags, bytes: &[u8]) -> Arc<Bu
     let buffer = Buffer::new(&scene.allocator, &desc).unwrap();
     buffer.map().unwrap().write(0, bytes).unwrap();
     buffer
+}
+
+/// Arguments launching four rays through `table`: an indirect trace's,
+/// then an indirect trace 2's at [`INDIRECT2_OFFSET`].
+fn four_ray_arguments(scene: &Scene, table: &ShaderBindingTable) -> Arc<Buffer> {
+    let mut bytes = [4_u32, 1, 1, 0].map(u32::to_le_bytes).concat();
+    bytes.extend(indirect2_arguments(&table.regions().unwrap(), [4, 1, 1]));
+    arguments(scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &bytes)
 }
 
 #[test]
@@ -103,10 +114,8 @@ fn traces_rays_with_arguments_in_memory() {
     let stages = stages(&modules);
     let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
-    let mut bytes = [4_u32, 1, 1, 0].map(u32::to_le_bytes).concat();
-    bytes.extend(indirect2_arguments(&table.regions().unwrap(), [4, 1, 1]));
-    let args = arguments(&scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &bytes);
-    let traces: [&dyn Fn(&mut crate::commands::CommandRecorder<'_>); 2] = [
+    let args = four_ray_arguments(&scene, &table);
+    let traces: [&dyn Fn(&mut CommandRecorder<'_>); 2] = [
         &|recorder| {
             // SAFETY: the structures are built, `trace_scene` binds and
             // orders what the trace needs, and the host wrote the
@@ -122,6 +131,55 @@ fn traces_rays_with_arguments_in_memory() {
         scene.hits.map().unwrap().write(0, &[0xff; 16]).unwrap();
         let hits = trace_scene(&scene, &bindings, &pipeline, trace);
         assert_eq!(hits, EXPECTED);
+    }
+    drop((args, table, pipeline, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_table_refuses_writes_while_a_trace_reads_it() {
+    let name = "a_table_refuses_writes_while_a_trace_reads_it";
+    let Some(test) = test_device_with(name, &extras_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let table = table(&scene, &pipeline);
+    let args = four_ray_arguments(&scene, &table);
+    let traces: [(&str, &dyn Fn(&mut CommandRecorder<'_>)); 3] = [
+        ("trace_rays", &|recorder| {
+            // SAFETY: the structures are built, and `record_trace` binds
+            // and orders what the trace needs.
+            unsafe { recorder.trace_rays(&table, [4, 1, 1]) }.unwrap();
+        }),
+        ("trace_rays_indirect", &|recorder| {
+            // SAFETY: as above, and the host wrote the arguments before
+            // submission.
+            unsafe { recorder.trace_rays_indirect(&table, (&args, 0)) }.unwrap();
+        }),
+        ("trace_rays_indirect2", &|recorder| {
+            // SAFETY: as above, with the regions the table reports.
+            unsafe { recorder.trace_rays_indirect2(&table, (&args, INDIRECT2_OFFSET)) }.unwrap();
+        }),
+    ];
+    let write = || table.write_data(SbtRegionKind::Hit, 0, &RECORD_VALUE.to_le_bytes());
+    for (command, trace) in traces {
+        let mut pool = CommandPool::new(&scene.timeline, "trace").unwrap();
+        let mut recorder = pool.begin().unwrap();
+        record_trace(&mut recorder, (&scene, &bindings, &pipeline), trace);
+        let list = recorder.finish().unwrap();
+        let written = while_pending(&test, &scene.timeline, list, write);
+        assert!(
+            matches!(written, Err(VulkanError::Memory(MemoryError::InUseByGpu))),
+            "{command}: {written:?}"
+        );
+        assert_eq!(scene.hits(), EXPECTED, "{command}");
+        write().unwrap();
     }
     drop((args, table, pipeline, bindings, top, bottom, scene));
     test.finish();

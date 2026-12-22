@@ -174,36 +174,42 @@ pub(crate) fn stack_size(pipeline: &Pipeline) -> u32 {
 }
 
 /// Binds `pipeline` and `bindings`, sets its stack size, records the trace
-/// with `trace`, and returns what each of the four rays reported; `trace`
-/// should launch four rays through `pipeline`'s table.
+/// with `trace`, and orders the hits for the host; `trace` should launch
+/// four rays through `pipeline`'s table.
+pub(crate) fn record_trace(
+    recorder: &mut CommandRecorder<'_>,
+    (scene, bindings, pipeline): (&Scene, &Bindings, &Arc<Pipeline>),
+    trace: impl FnOnce(&mut CommandRecorder<'_>),
+) {
+    recorder.bind_pipeline(pipeline);
+    recorder
+        .bind_descriptor_sets(
+            vk::PipelineBindPoint::RAY_TRACING_KHR,
+            &bindings.layout,
+            0,
+            &[&bindings.set],
+            &[],
+        )
+        .unwrap();
+    // SAFETY: the stack covers the groups at a recursion depth of one.
+    unsafe { recorder.set_ray_tracing_stack_size(stack_size(pipeline)) }.unwrap();
+    trace(recorder);
+    recorder
+        .buffer_barrier(
+            &scene.hits,
+            &[Access::ShaderStorageWrite(Shader::RayTracing)],
+            &[Access::HostRead],
+        )
+        .unwrap();
+}
+
+/// Runs [`record_trace`] and returns what each of the four rays reported.
 pub(crate) fn trace_scene(
     scene: &Scene,
     bindings: &Bindings,
     pipeline: &Arc<Pipeline>,
     trace: impl FnOnce(&mut CommandRecorder<'_>),
 ) -> [u32; 4] {
-    let stack = stack_size(pipeline);
-    scene.run(|recorder| {
-        recorder.bind_pipeline(pipeline);
-        recorder
-            .bind_descriptor_sets(
-                vk::PipelineBindPoint::RAY_TRACING_KHR,
-                &bindings.layout,
-                0,
-                &[&bindings.set],
-                &[],
-            )
-            .unwrap();
-        // SAFETY: the stack covers the groups at a recursion depth of one.
-        unsafe { recorder.set_ray_tracing_stack_size(stack) }.unwrap();
-        trace(recorder);
-        recorder
-            .buffer_barrier(
-                &scene.hits,
-                &[Access::ShaderStorageWrite(Shader::RayTracing)],
-                &[Access::HostRead],
-            )
-            .unwrap();
-    });
+    scene.run(|recorder| record_trace(recorder, (scene, bindings, pipeline), trace));
     scene.hits()
 }
