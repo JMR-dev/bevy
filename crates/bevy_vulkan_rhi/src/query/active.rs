@@ -25,6 +25,8 @@ struct Active {
     id: QueryId,
     kind: vk::QueryType,
     scope: Scope,
+    /// Whether it covers a video encode or decode yet.
+    coded: bool,
 }
 
 /// The queries begun and not yet ended in one list.
@@ -47,7 +49,12 @@ impl ActiveQueries {
                 "a query of this type is already active",
             ));
         }
-        self.active.push(Active { id, kind, scope });
+        self.active.push(Active {
+            id,
+            kind,
+            scope,
+            coded: false,
+        });
         Ok(())
     }
 
@@ -64,6 +71,20 @@ impl ActiveQueries {
             ));
         }
         self.active.swap_remove(index);
+        Ok(())
+    }
+
+    /// Records an encode or decode, which the active query, if any, covers.
+    /// A query covers at most one.
+    pub fn note_coding(&mut self) -> Result<(), QueryError> {
+        if self.active.iter().any(|query| query.coded) {
+            return Err(QueryError::Invalid(
+                "a video query covers one encode or decode",
+            ));
+        }
+        for query in &mut self.active {
+            query.coded = true;
+        }
         Ok(())
     }
 

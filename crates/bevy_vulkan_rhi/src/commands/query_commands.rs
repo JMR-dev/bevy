@@ -46,7 +46,8 @@ impl CommandRecorder<'_> {
     /// Begins occlusion, pipeline statistics, mesh primitive or encode
     /// feedback query `query`. `precise` counts samples exactly rather
     /// than reporting only zero or not. Encode feedback queries begin in
-    /// a scope coding their profile; the rest outside video coding.
+    /// a scope coding their profile, with a session made without inline
+    /// queries; the rest outside video coding.
     ///
     /// # Safety
     /// The query was reset since its last use, and no other list uses it

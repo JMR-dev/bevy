@@ -33,6 +33,7 @@ pub struct VideoSession {
     min_coded_extent: vk::Extent2D,
     max_coded_extent: vk::Extent2D,
     capabilities: VideoCapabilities,
+    inline_queries: bool,
     _memory: Vec<MemoryBlock>,
     device: Arc<DeviceShared>,
 }
@@ -76,6 +77,9 @@ impl VideoSession {
             min_coded_extent: caps.min_coded_extent,
             max_coded_extent: desc.max_coded_extent,
             capabilities: caps,
+            inline_queries: desc
+                .flags
+                .contains(vk::VideoSessionCreateFlagsKHR::INLINE_QUERIES),
             _memory: memory,
             device: device.clone(),
         });
@@ -112,6 +116,11 @@ impl VideoSession {
     /// What the device can do with its profile.
     pub fn capabilities(&self) -> &VideoCapabilities {
         &self.capabilities
+    }
+
+    /// Whether it was made for inline queries, so none begin in its scopes.
+    pub(crate) fn inline_queries(&self) -> bool {
+        self.inline_queries
     }
 
     /// Checks `range` bytes of `buffer` from `offset` make a bitstream the

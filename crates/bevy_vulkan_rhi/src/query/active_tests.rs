@@ -7,6 +7,7 @@ use super::QueryError;
 
 const OCCLUSION: vk::QueryType = vk::QueryType::OCCLUSION;
 const STATISTICS: vk::QueryType = vk::QueryType::PIPELINE_STATISTICS;
+const FEEDBACK: vk::QueryType = vk::QueryType::VIDEO_ENCODE_FEEDBACK_KHR;
 
 fn id(pool: u64, query: u32) -> QueryId {
     QueryId {
@@ -58,4 +59,22 @@ fn the_list_finishes_with_no_query_active() {
     assert_eq!(active.check_finished(), Ok(()));
     active.begin(id(1, 0), OCCLUSION, None).unwrap();
     assert_eq!(active.check_finished(), Err(QueryError::StillActive(1)));
+}
+
+#[test]
+fn a_query_covers_one_coding_operation() {
+    let mut active = ActiveQueries::default();
+    assert_eq!(active.note_coding(), Ok(()));
+    assert_eq!(active.note_coding(), Ok(()), "no query is active");
+    active.begin(id(1, 0), FEEDBACK, None).unwrap();
+    assert_eq!(active.note_coding(), Ok(()));
+    assert_eq!(
+        active.note_coding(),
+        Err(QueryError::Invalid(
+            "a video query covers one encode or decode"
+        ))
+    );
+    active.end(id(1, 0), None).unwrap();
+    active.begin(id(1, 1), FEEDBACK, None).unwrap();
+    assert_eq!(active.note_coding(), Ok(()), "a new query");
 }

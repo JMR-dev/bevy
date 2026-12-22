@@ -13,7 +13,8 @@ use crate::video::{VideoCodec, VideoDecode, VideoDecodeCodec, VideoSession};
 impl CommandRecorder<'_> {
     /// Decodes `decode.src` into `decode.dst` with the bound session. The
     /// picture is intra coded, and kept as a reference picture in the
-    /// setup slot its codec names, if any.
+    /// setup slot its codec names, if any. An active query covers one
+    /// decode.
     ///
     /// # Safety
     ///
@@ -24,12 +25,13 @@ impl CommandRecorder<'_> {
     /// its DPB layout and was bound, with slot index -1, when the scope
     /// began.
     pub unsafe fn decode_video(&mut self, decode: &VideoDecode<'_>) -> Result<(), VulkanError> {
-        let fns = decode_fns(self.device_shared())?;
+        let decode_video = decode_fns(self.device_shared())?.cmd_decode_video_khr;
         let session = self
             .video_session
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
         check_decode(&session, decode)?;
+        self.queries.note_coding()?;
         let VideoDecodeCodec::H264 {
             picture,
             slice_offsets,
@@ -60,7 +62,7 @@ impl CommandRecorder<'_> {
         // SAFETY: a scope with a decode session is active and the decode
         // checked; the caller vouches for layouts, ordering, the
         // bitstream's contents and the setup picture's binding.
-        unsafe { (fns.cmd_decode_video_khr)(self.raw(), &info) };
+        unsafe { decode_video(self.raw(), &info) };
         self.track_buffer(decode.src);
         self.retain(decode.dst.view.clone());
         if let Some(setup) = setup {

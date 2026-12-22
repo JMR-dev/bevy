@@ -64,7 +64,8 @@ pub(super) fn encode_session(session: &VideoSession) -> Result<&VideoSession, Co
 impl CommandRecorder<'_> {
     /// Encodes `encode.src` into `encode.dst` with the bound session. The
     /// picture is intra coded, and kept as a reference picture in the
-    /// setup slot its codec names, if any.
+    /// setup slot its codec names, if any. An active query covers one
+    /// encode.
     ///
     /// # Safety
     ///
@@ -83,7 +84,7 @@ impl CommandRecorder<'_> {
     /// many as the counts beside it say, or be null where the flags and
     /// counts call for none.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
-        let fns = encode_fns(self.device_shared())?;
+        let encode_video = encode_fns(self.device_shared())?.cmd_encode_video_khr;
         let session = self
             .video_session
             .clone()
@@ -91,6 +92,7 @@ impl CommandRecorder<'_> {
         let mode = self.video_encode.mode();
         check_encode(encode_session(&session)?, encode, mode)?;
         self.video_encode.check_quality_level()?;
+        self.queries.note_coding()?;
         let VideoEncodeCodec::H264 {
             picture,
             slices,
@@ -130,7 +132,7 @@ impl CommandRecorder<'_> {
         // SAFETY: a scope with an encode session is active and the encode
         // checked; the caller vouches for layouts, ordering, the codec's
         // parameters with their pointers, and the setup picture's binding.
-        unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
+        unsafe { encode_video(self.raw(), &info) };
         self.track_buffer(encode.dst);
         self.retain(encode.src.view.clone());
         if let Some(setup) = setup {

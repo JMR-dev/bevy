@@ -233,13 +233,23 @@ impl CommandRecorder<'_> {
 
     /// Checks a query of `kind` may begin: video queries only in a scope
     /// coding their profile, with no other query active, result status
-    /// queries only on families that report it, and other queries only
-    /// outside video coding.
+    /// queries only on families that report it, no query with an inline
+    /// query session bound, and other queries only outside video coding.
     pub(super) fn check_video_query(&self, kind: QueryKind) -> Result<(), VulkanError> {
         if matches!(kind, QueryKind::ResultStatusOnly { .. })
             && !family_video(self.device_shared(), self.family()).result_status
         {
             return Err(CommandError::Invalid("the queue family reports result status").into());
+        }
+        if self
+            .video_session
+            .as_ref()
+            .is_some_and(|s| s.inline_queries())
+        {
+            return Err(CommandError::Invalid(
+                "queries don't begin with an inline query session bound",
+            )
+            .into());
         }
         match (kind.video_profile(), &self.video_session) {
             (Some(profile), Some(session)) if session.profile() == profile => {

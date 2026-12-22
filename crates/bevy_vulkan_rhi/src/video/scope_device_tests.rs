@@ -5,10 +5,12 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::decode_device_tests::status_pool;
 use super::device_tests::{
-    decode_fixture, decode_profile, empty_parameters, session_desc, video_device, RESET,
+    decode_fixture, decode_profile, empty_parameters, inline_query_device, session_desc,
+    video_device, RESET,
 };
-use super::{video_capabilities, VideoSession};
+use super::{video_capabilities, VideoSession, VideoSessionDesc};
 use crate::buffer::Buffer;
 use crate::commands::{CommandError, CommandPool, CommandRecorder, SecondaryUsage};
 use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc};
@@ -157,6 +159,48 @@ fn coding_scopes_refuse_binds() {
         recorder.end_video_coding().unwrap();
     });
     drop((parameters, session, pipeline, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn inline_query_sessions_refuse_begun_queries() {
+    let name = "inline_query_sessions_refuse_begun_queries";
+    let Some(test) = inline_query_device(name) else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let fixture = decode_fixture(&test);
+    let Some(status) = status_pool(name, &test, &fixture) else {
+        return;
+    };
+    let desc = VideoSessionDesc {
+        flags: vk::VideoSessionCreateFlagsKHR::INLINE_QUERIES,
+        ..session_desc(&test, &caps)
+    };
+    let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
+    let parameters = empty_parameters(&session);
+    fixture.run(|recorder| {
+        // SAFETY: the session and the query are reset before any use.
+        let begun = unsafe {
+            recorder.reset_queries(&status, 0, 1).unwrap();
+            recorder
+                .begin_video_coding(&session, Some(&parameters), &[], None)
+                .unwrap();
+            recorder.control_video_coding(&RESET).unwrap();
+            recorder.begin_query(&status, 0, false)
+        };
+        let refused = command_error(begun);
+        assert!(
+            matches!(
+                refused,
+                CommandError::Invalid("queries don't begin with an inline query session bound")
+            ),
+            "{refused:?}"
+        );
+        recorder.end_video_coding().unwrap();
+    });
+    drop((parameters, session, status, fixture));
     test.finish();
 }
 

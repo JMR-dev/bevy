@@ -340,21 +340,25 @@ fn session_flags_need_their_features() {
     test.finish();
 }
 
-#[test]
-#[ignore = "needs a Vulkan device"]
-fn makes_an_inline_query_session_with_the_feature() {
-    let name = "makes_an_inline_query_session_with_the_feature";
+/// A decode device whose sessions may take inline queries, or `None`
+/// after a SKIP line without them.
+pub(super) fn inline_query_device(name: &'static str) -> Option<TestDevice> {
     let mut extensions = EXTENSIONS.to_vec();
     extensions.push(ash::khr::video_maintenance1::NAME);
-    if support_for(name, &extensions, &["videoMaintenance1"]).is_none() {
-        return;
-    }
+    support_for(name, &extensions, &["videoMaintenance1"])?;
     let mut request = video_request();
     request.extensions = extensions;
     request
         .features
         .enable(|f: vk::PhysicalDeviceVideoMaintenance1FeaturesKHR| f.video_maintenance1(true));
-    let Some(test) = test_device_with(name, &request) else {
+    test_device_with(name, &request)
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn makes_an_inline_query_session_with_the_feature() {
+    let name = "makes_an_inline_query_session_with_the_feature";
+    let Some(test) = inline_query_device(name) else {
         return;
     };
     let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
