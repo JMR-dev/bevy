@@ -25,6 +25,9 @@ use bevy_vulkan_rhi::swapchain::{Swapchain, SwapchainDesc};
 /// Rebuild reason while the surface has no area (minimized on X11).
 const ZERO_AREA: &str = "surface has no area";
 
+/// Rebuild reason after an attempt failed, which left no swapchain.
+const LAST_BUILD_FAILED: &str = "the last build failed";
+
 /// A window copied from the main world each frame.
 #[derive(Component)]
 pub struct ExtractedVulkanWindow {
@@ -155,8 +158,9 @@ pub fn prepare_swapchains(
         let Some(reason) = rebuild_reason(&device.0, window, &state) else {
             continue;
         };
-        // Retries for a zero-area window would log every frame.
-        if state.swapchain.is_some() || reason != ZERO_AREA {
+        // These retry every frame, which would log every frame.
+        let retrying = [ZERO_AREA, LAST_BUILD_FAILED].contains(&reason);
+        if state.swapchain.is_some() || !retrying {
             info!("Building swapchain for window {entity}: {reason}");
         }
         let old = state.swapchain.take();
@@ -183,18 +187,29 @@ pub fn prepare_swapchains(
             }
             Ok(swapchain)
         });
+        state.rebuild_reason = retry_reason(&rebuilt);
         match rebuilt {
             Ok(swapchain) => {
-                // A minimized X11 window keeps its size but reports a zero extent,
-                // so keep retrying until the surface has area again.
-                state.rebuild_reason = swapchain.is_none().then_some(ZERO_AREA);
                 state.swapchain = swapchain;
                 state.built_for_size = window.physical_size;
             }
             // `report_device_loss` logs it, once for all windows.
             Err(_) if device.0.is_lost() => return,
+            Err(_) if reason == LAST_BUILD_FAILED => {}
             Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
         }
+    }
+}
+
+/// Why to build again next frame after a build that gave `built`, if it
+/// left the window without a swapchain.
+fn retry_reason<T, E>(built: &Result<Option<T>, E>) -> Option<&'static str> {
+    match built {
+        Ok(Some(_)) => None,
+        // A minimized X11 window keeps its size but reports a zero extent,
+        // so keep retrying until the surface has area again.
+        Ok(None) => Some(ZERO_AREA),
+        Err(_) => Some(LAST_BUILD_FAILED),
     }
 }
 
@@ -226,5 +241,19 @@ fn rebuild_reason(
             error!("Surface query failed: {error}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_build_that_left_no_swapchain_is_retried() {
+        let built: [Result<Option<()>, ()>; 3] = [Ok(Some(())), Ok(None), Err(())];
+        assert_eq!(
+            built.each_ref().map(retry_reason),
+            [None, Some(ZERO_AREA), Some(LAST_BUILD_FAILED)]
+        );
     }
 }
