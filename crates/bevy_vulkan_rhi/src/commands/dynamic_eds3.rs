@@ -6,6 +6,7 @@ use ash::ext::extended_dynamic_state3::Device as Eds3;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::extension_properties;
@@ -219,6 +220,7 @@ impl CommandRecorder<'_> {
 
     /// The EDS3 table, once `feature` is checked to be on.
     pub(super) fn eds3(&self, feature: &'static str) -> Result<&Eds3, CommandError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature(feature)?;
         self.device_shared()
             .extension_fns

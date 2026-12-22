@@ -42,7 +42,7 @@ unsafe fn record_triangle(
         recorder.bind_pipeline(pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
-        recorder.set_blend_constants([0.0; 4]);
+        recorder.set_blend_constants([0.0; 4]).unwrap();
         recorder
             .set_stencil_reference(vk::StencilFaceFlags::FRONT_AND_BACK, 1)
             .unwrap();

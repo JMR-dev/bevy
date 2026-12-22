@@ -11,6 +11,7 @@ use super::active_scope::ActiveScope;
 use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
+use super::queue_rules::{BARRIERS, TRANSFERS};
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
 use super::timeline::TimelineId;
@@ -185,6 +186,7 @@ impl<'pool> CommandRecorder<'pool> {
         before: &[Access],
         after: &[Access],
     ) -> Result<(), VulkanError> {
+        self.require_queue(BARRIERS)?;
         let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
             return Ok(());
         };
@@ -206,6 +208,7 @@ impl<'pool> CommandRecorder<'pool> {
         before: &[Access],
         after: &[Access],
     ) -> Result<(), VulkanError> {
+        self.require_queue(BARRIERS)?;
         self.require_own_buffer(buffer)?;
         let Some(masks) = memory_masks(before, after).map_err(CommandError::from)? else {
             return Ok(());
@@ -242,6 +245,7 @@ impl<'pool> CommandRecorder<'pool> {
         after: &[Access],
         contents: Contents,
     ) -> Result<(), VulkanError> {
+        self.require_queue(BARRIERS)?;
         let Some(masks) = image_masks(before, after, contents).map_err(CommandError::from)? else {
             return Ok(());
         };
@@ -273,6 +277,7 @@ impl<'pool> CommandRecorder<'pool> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferCopy],
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         for region in regions {
@@ -299,6 +304,7 @@ impl<'pool> CommandRecorder<'pool> {
         size: u64,
         data: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
             return Err(
@@ -328,6 +334,7 @@ impl<'pool> CommandRecorder<'pool> {
         offset: u64,
         data: &[u8],
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4)
             || !data.len().is_multiple_of(4)
@@ -351,9 +358,11 @@ impl<'pool> CommandRecorder<'pool> {
     /// Begins dynamic rendering.
     ///
     /// # Safety
-    /// Rendering must not already be in progress, whether this list began
-    /// it or inherited it. The attachments must belong to this device, be in the layouts named,
-    /// and outlive the list's submission; barriers must order their accesses.
+    /// The list's queue family must support graphics. Rendering must not
+    /// already be in progress, whether this list began it or inherited it.
+    /// The attachments must belong to this device, be in the layouts named,
+    /// and outlive the list's submission; barriers must order their
+    /// accesses.
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
@@ -387,6 +396,10 @@ impl<'pool> CommandRecorder<'pool> {
 
     pub(super) fn family(&self) -> u32 {
         self.pool.family
+    }
+
+    pub(super) fn queue_flags(&self) -> vk::QueueFlags {
+        self.pool.queue_flags
     }
 
     pub(super) fn timeline(&self) -> TimelineId {

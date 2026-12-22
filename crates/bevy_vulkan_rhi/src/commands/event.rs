@@ -122,7 +122,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// Any wait on the event must use the same `dependency` and be recorded
-    /// on the same queue.
+    /// on the same queue. The list's queue family must support graphics,
+    /// compute or video coding.
     pub unsafe fn set_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = vk::DependencyInfo::default().memory_barriers(barrier.as_slice());
@@ -135,7 +136,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// The event must be set earlier on this queue with the same
-    /// `dependency`, or from the host before this list is submitted.
+    /// `dependency`, or from the host before this list is submitted. The
+    /// queue family is as for [`Self::set_event`].
     pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];
@@ -150,7 +152,8 @@ impl CommandRecorder<'_> {
     /// Unsets `event` once `stage` is done.
     ///
     /// # Safety
-    /// No wait on the event may be executing.
+    /// No wait on the event may be executing. The queue family is as for
+    /// [`Self::set_event`].
     pub unsafe fn reset_event(&mut self, event: &Arc<Event>, stage: vk::PipelineStageFlags2) {
         // SAFETY: the caller vouches no wait is executing.
         unsafe { self.device().cmd_reset_event2(self.raw(), event.raw, stage) };

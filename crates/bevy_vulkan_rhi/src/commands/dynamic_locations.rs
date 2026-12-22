@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::{extension_properties, sample_location_grid};
@@ -44,6 +45,7 @@ impl CommandRecorder<'_> {
         &mut self,
         locations: &SampleLocations<'_>,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let device = self.device_shared();
         let supported = extension_properties::<vk::PhysicalDeviceSampleLocationsPropertiesEXT>(
             device,
@@ -132,6 +134,7 @@ impl CommandRecorder<'_> {
     }
 
     fn require_local_read(&self) -> Result<(), CommandError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("dynamicRenderingLocalRead")?;
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("local read mappings"));

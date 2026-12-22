@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::queue_rules::SHADERS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::descriptor::{
@@ -25,6 +26,7 @@ impl CommandRecorder<'_> {
         offset: u32,
         bytes: &[u8],
     ) -> Result<(), VulkanError> {
+        self.require_queue(SHADERS)?;
         layout.require_on(self.device_shared())?;
         let size = u32::try_from(bytes.len())
             .map_err(|_| DescriptorError::Invalid("push constants are too large"))?;
@@ -55,6 +57,7 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorSet>],
         dynamic_offsets: &[u32],
     ) -> Result<(), VulkanError> {
+        self.require_bind_point(bind_point)?;
         let device = self.device_shared();
         let raw = check_bind(device, layout, first_set, sets, dynamic_offsets)?;
         // SAFETY: the sets match the layout's set layouts, the offsets were
@@ -83,6 +86,7 @@ impl CommandRecorder<'_> {
         sets: &[&Arc<DescriptorSet>],
         dynamic_offsets: &[u32],
     ) -> Result<(), VulkanError> {
+        self.require_stages(stages)?;
         let fns = self
             .device_shared()
             .maintenance6()

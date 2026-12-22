@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::indirect_rules::IndirectDraws;
 use super::mesh_rules::{check_mesh_groups, mesh_draw_stages, MeshGroupLimits, DRAW_MESH_TASKS};
+use super::queue_rules::GRAPHICS;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
@@ -119,6 +120,7 @@ impl CommandRecorder<'_> {
     /// every dynamic state it needs, and says whether a task shader runs
     /// first.
     pub(super) fn require_mesh_rendering(&self) -> Result<bool, CommandError> {
+        self.require_queue(GRAPHICS)?;
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("draws"));
         }

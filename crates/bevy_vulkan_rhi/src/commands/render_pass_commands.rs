@@ -7,6 +7,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
@@ -30,6 +31,7 @@ impl CommandRecorder<'_> {
         area: vk::Rect2D,
         clears: &[vk::ClearValue],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("render passes").into());
         }

@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::BARRIERS;
 use super::recorder::CommandRecorder;
 use super::timeline::QueueTimeline;
 use super::CommandError;
@@ -168,6 +169,7 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
         half: Half,
     ) -> Result<HalfBarrier, CommandError> {
+        self.require_queue(BARRIERS)?;
         let masks = ownership_masks(transfer.before, transfer.after, transfer.contents)?;
         let (src_stage, src_access, dst_stage, dst_access) = match half {
             Half::Release => (

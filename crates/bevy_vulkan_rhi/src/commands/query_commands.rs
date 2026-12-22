@@ -8,6 +8,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::{BARRIERS, OPTICAL_FLOW, QUERIES, SHADERS};
 use super::recorder::{require_usage, CommandRecorder};
 use super::CommandError;
 use crate::buffer::Buffer;
@@ -26,6 +27,7 @@ impl CommandRecorder<'_> {
         first: u32,
         count: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(QUERIES | OPTICAL_FLOW)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("query resets").into());
         }
@@ -59,6 +61,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         let flags = scope_flags(pool, precise)?;
         self.check_video_query(pool.kind())?;
+        self.require_query_queue(pool.kind())?;
         check_range(query, 1, pool.size())?;
         let id = QueryId {
             pool: pool.raw(),
@@ -107,6 +110,7 @@ impl CommandRecorder<'_> {
         query: u32,
         stage: vk::PipelineStageFlags2,
     ) -> Result<(), VulkanError> {
+        self.require_queue(BARRIERS)?;
         if pool.kind() != QueryKind::Timestamp {
             return Err(QueryError::Invalid("timestamps are written to timestamp pools").into());
         }
@@ -130,8 +134,9 @@ impl CommandRecorder<'_> {
     /// Copies `count` queries from `first` into `buffer` at `offset`, laid
     /// out as [`QueryPool::results`] reads them: each query's 64-bit values,
     /// then its availability. With `wait`, the copy waits for every result.
-    /// Recorded outside rendering and video coding. Refuses video queries, which report a status in place of
-    /// availability: read those with [`QueryPool::results`].
+    /// Recorded outside rendering and video coding. Refuses video queries,
+    /// which report a status in place of availability: read those with
+    /// [`QueryPool::results`].
     ///
     /// # Safety
     /// Barriers order the copy, a transfer write, against other accesses
@@ -151,6 +156,7 @@ impl CommandRecorder<'_> {
                 CommandError::Invalid("query results are copied outside video coding").into(),
             );
         }
+        self.require_queue(SHADERS)?;
         if pool.kind().reports_status() {
             return Err(QueryError::Invalid("statuses are read on the host, not copied").into());
         }

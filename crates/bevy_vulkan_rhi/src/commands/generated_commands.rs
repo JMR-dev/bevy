@@ -131,6 +131,7 @@ impl CommandRecorder<'_> {
     }
 
     fn check_generated(&self, commands: &GeneratedCommands<'_>) -> Result<(), VulkanError> {
+        self.require_bind_point(commands.layout.bind_point())?;
         let properties = extension_properties::<Properties<'_>>(
             self.device_shared(),
             ash::nv::device_generated_commands::NAME,

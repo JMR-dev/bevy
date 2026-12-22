@@ -8,6 +8,7 @@ use ash::vk;
 use ash::vk::CoarseSampleOrderTypeNV as Order;
 use ash::vk::ShadingRatePaletteEntryNV as Entry;
 
+use super::queue_rules::GRAPHICS;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::image::ImageView;
@@ -99,6 +100,7 @@ impl CommandRecorder<'_> {
         &mut self,
         rate: EnumShadingRate,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let device = self.device_shared();
         let fns = device
             .extension_fns
@@ -122,6 +124,7 @@ impl CommandRecorder<'_> {
     fn shading_rate_image_fns(
         &self,
     ) -> Result<&ash::nv::shading_rate_image::DeviceFn, CommandError> {
+        self.require_queue(GRAPHICS)?;
         self.device_shared()
             .extension_fns
             .shading_rate_image

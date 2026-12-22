@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::TRANSFERS;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::pipeline::{compute_fns, Pipeline};
@@ -20,6 +21,7 @@ impl CommandRecorder<'_> {
         &mut self,
         pipeline: &Arc<Pipeline>,
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         let fns = compute_fns(self.device_shared())?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("pipeline metadata updates").into());

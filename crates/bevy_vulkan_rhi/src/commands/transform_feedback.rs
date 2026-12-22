@@ -13,6 +13,7 @@ use super::feedback_rules::{
     FeedbackRange,
 };
 use super::indirect_rules::check_args;
+use super::queue_rules::GRAPHICS;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -280,6 +281,7 @@ impl CommandRecorder<'_> {
 
     /// The functions and limits; needs `transformFeedback`.
     fn feedback(&self) -> Result<(&DeviceFn, FeedbackLimits), CommandError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("transformFeedback")?;
         let device = self.device_shared();
         let missing = || CommandError::NeedsExtension("VK_EXT_transform_feedback");

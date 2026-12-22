@@ -90,6 +90,9 @@ mod pipeline_metadata;
 mod pool;
 mod push_descriptors;
 mod query_commands;
+mod queue_rules;
+#[cfg(test)]
+mod queue_rules_tests;
 mod ray_tracing_commands;
 mod recorder;
 mod render_pass_commands;
@@ -163,6 +166,9 @@ pub enum CommandError {
     /// A release or acquire was recorded on the wrong queue family.
     #[error("releases record on the source family and acquires on the destination")]
     WrongQueueFamily,
+    /// The list's queue family has none of the capabilities a command needs.
+    #[error("this records on a queue family with one of {0:?}")]
+    WrongQueue(vk::QueueFlags),
     /// A secondary list was submitted, or a primary list executed.
     #[error("primary lists are submitted and secondary lists executed, not the reverse")]
     WrongLevel,

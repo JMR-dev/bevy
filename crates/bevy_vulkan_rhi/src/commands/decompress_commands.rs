@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::decompress_rules::{check_indirect_regions, check_regions, REGION};
 use super::indirect_rules::check_args;
+use super::queue_rules::SHADERS;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
@@ -72,6 +73,7 @@ impl CommandRecorder<'_> {
     }
 
     fn decompression_fns(&self) -> Result<ash::nv::memory_decompression::Device, CommandError> {
+        self.require_queue(SHADERS)?;
         let missing = CommandError::NeedsExtension("VK_NV_memory_decompression");
         let fns = self
             .device_shared()

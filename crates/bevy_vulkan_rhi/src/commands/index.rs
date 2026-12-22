@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::{check_range, require_usage, CommandRecorder};
 use super::CommandError;
 use crate::buffer::Buffer;
@@ -46,6 +47,7 @@ impl CommandRecorder<'_> {
         size: Option<u64>,
         index_type: IndexType,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_own_buffer(buffer)?;
         require_usage(buffer, vk::BufferUsageFlags::INDEX_BUFFER, "INDEX_BUFFER")?;
         if !offset.is_multiple_of(index_type.bytes()) {

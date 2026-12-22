@@ -66,6 +66,9 @@ impl CommandRecorder<'_> {
         let fns = shader_object_fns(device)?;
         check_binds(device, shaders)?;
         let stages: Vec<_> = shaders.iter().map(|&(stage, _)| stage).collect();
+        for &stage in &stages {
+            self.require_stages(stage)?;
+        }
         let raw: Vec<_> = shaders
             .iter()
             .map(|(_, shader)| shader.map_or(vk::ShaderEXT::null(), |s| s.raw()))

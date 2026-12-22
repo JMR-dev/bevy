@@ -5,6 +5,7 @@
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::viewport::{check_scissors, check_viewports, ViewportLimits};
 use super::CommandError;
@@ -17,6 +18,7 @@ impl CommandRecorder<'_> {
         first: u32,
         viewports: &[vk::Viewport],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_viewports(first, viewports, &ViewportLimits::of(self.device_shared()))?;
         // SAFETY: the viewports were checked.
         unsafe { self.device().cmd_set_viewport(self.raw(), first, viewports) };
@@ -26,6 +28,7 @@ impl CommandRecorder<'_> {
 
     /// Sets scissors from slot `first`, checked against the device's limits.
     pub fn set_scissors(&mut self, first: u32, scissors: &[vk::Rect2D]) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_scissors(first, scissors, &ViewportLimits::of(self.device_shared()))?;
         // SAFETY: the scissors were checked.
         unsafe { self.device().cmd_set_scissor(self.raw(), first, scissors) };
@@ -39,6 +42,7 @@ impl CommandRecorder<'_> {
         &mut self,
         viewports: &[vk::Viewport],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_viewports(0, viewports, &ViewportLimits::of(self.device_shared()))?;
         // SAFETY: the viewports were checked.
         unsafe {
@@ -52,6 +56,7 @@ impl CommandRecorder<'_> {
     /// Sets the scissors and their count, for pipelines whose scissor count
     /// is dynamic.
     pub fn set_scissors_with_count(&mut self, scissors: &[vk::Rect2D]) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_scissors(0, scissors, &ViewportLimits::of(self.device_shared()))?;
         // SAFETY: the scissors were checked.
         unsafe {
@@ -65,6 +70,7 @@ impl CommandRecorder<'_> {
     /// Sets the line width: 1.0 unless `wideLines` is on, and within the
     /// device's `lineWidthRange`.
     pub fn set_line_width(&mut self, width: f32) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let device = self.device_shared();
         let wide = device.enabled_features().core().wide_lines == vk::TRUE;
         let [min, max] = device.limits().line_width_range;
@@ -87,6 +93,7 @@ impl CommandRecorder<'_> {
         clamp: f32,
         slope: f32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let clamps = self
             .device_shared()
             .enabled_features()
@@ -106,17 +113,20 @@ impl CommandRecorder<'_> {
     }
 
     /// Sets the blend constant color.
-    pub fn set_blend_constants(&mut self, constants: [f32; 4]) {
+    pub fn set_blend_constants(&mut self, constants: [f32; 4]) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         // SAFETY: any constants are valid.
         unsafe {
             self.device()
                 .cmd_set_blend_constants(self.raw(), &constants);
         }
         self.dynamic.set(S::BLEND_CONSTANTS);
+        Ok(())
     }
 
     /// Sets the depth bounds, each within 0..=1.
     pub fn set_depth_bounds(&mut self, min: f32, max: f32) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         if !(0.0..=1.0).contains(&min) || !(0.0..=1.0).contains(&max) {
             return Err(CommandError::Invalid("depth bounds lie within 0..=1").into());
         }
@@ -132,6 +142,7 @@ impl CommandRecorder<'_> {
         faces: vk::StencilFaceFlags,
         mask: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_faces(faces)?;
         // SAFETY: the face mask was checked.
         unsafe {
@@ -148,6 +159,7 @@ impl CommandRecorder<'_> {
         faces: vk::StencilFaceFlags,
         mask: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_faces(faces)?;
         // SAFETY: the face mask was checked.
         unsafe {
@@ -164,6 +176,7 @@ impl CommandRecorder<'_> {
         faces: vk::StencilFaceFlags,
         reference: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_faces(faces)?;
         // SAFETY: the face mask was checked.
         unsafe {

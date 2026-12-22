@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::descriptor_commands::layouts_from;
+use super::queue_rules::SHADERS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::descriptor::buffer::{DescriptorBufferSet, DescriptorHeap};
@@ -20,6 +21,7 @@ impl CommandRecorder<'_> {
         &mut self,
         heaps: &[&Arc<DescriptorHeap>],
     ) -> Result<(), VulkanError> {
+        self.require_queue(SHADERS)?;
         let functions = self.descriptor_buffer_fns()?;
         for heap in heaps {
             self.require_own_buffer(heap.buffer())?;
@@ -56,6 +58,7 @@ impl CommandRecorder<'_> {
         first_set: u32,
         sets: &[&Arc<DescriptorBufferSet>],
     ) -> Result<(), VulkanError> {
+        self.require_bind_point(bind_point)?;
         let functions = self.descriptor_buffer_fns()?;
         layout.require_on(self.device_shared())?;
         let expected = layouts_from(layout, first_set, sets.len())?;
@@ -103,6 +106,7 @@ impl CommandRecorder<'_> {
         layout: &Arc<PipelineLayout>,
         set: u32,
     ) -> Result<(), VulkanError> {
+        self.require_bind_point(bind_point)?;
         let functions = self.descriptor_buffer_fns()?;
         layout.require_on(self.device_shared())?;
         let embedded = layout

@@ -8,6 +8,7 @@ use super::indirect_rules::{
     check_args, check_counted, check_draws, IndirectDraws, IndirectRules, DISPATCH, DRAW,
     DRAW_INDEXED,
 };
+use super::queue_rules::COMPUTE;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -147,6 +148,7 @@ impl CommandRecorder<'_> {
         buffer: &Arc<Buffer>,
         offset: u64,
     ) -> Result<(), VulkanError> {
+        self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("dispatches").into());
         }

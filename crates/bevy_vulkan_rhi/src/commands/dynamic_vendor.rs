@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::viewport::{check_scissors, rect_fits, ViewportLimits};
 use super::CommandError;
@@ -22,6 +23,7 @@ impl CommandRecorder<'_> {
         first: u32,
         rectangles: &[vk::Rect2D],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let max = extension_properties::<vk::PhysicalDeviceDiscardRectanglePropertiesEXT>(
             self.device_shared(),
             ash::ext::discard_rectangles::NAME,
@@ -46,6 +48,7 @@ impl CommandRecorder<'_> {
     /// Turns discard rectangles on or off. Needs version 2 of
     /// `VK_EXT_discard_rectangles`.
     pub fn set_discard_rectangle_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let set = self.discard_fns_2()?.cmd_set_discard_rectangle_enable_ext;
         // SAFETY: the extension is on, at a version with this command.
         unsafe { set(self.raw(), vk::Bool32::from(enable)) };
@@ -59,6 +62,7 @@ impl CommandRecorder<'_> {
         &mut self,
         mode: vk::DiscardRectangleModeEXT,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let set = self.discard_fns_2()?.cmd_set_discard_rectangle_mode_ext;
         // SAFETY: the extension is on, at a version with this command.
         unsafe { set(self.raw(), mode) };
@@ -73,6 +77,7 @@ impl CommandRecorder<'_> {
         first: u32,
         scalings: &[vk::ViewportWScalingNV],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let max = self.device_shared().limits().max_viewports;
         let count = slot_range(first, scalings.len(), "maxViewports", max)?;
         let set = self
@@ -95,6 +100,7 @@ impl CommandRecorder<'_> {
         first: u32,
         scissors: &[vk::Rect2D],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         check_scissors(first, scissors, &ViewportLimits::of(self.device_shared()))?;
         let set = self.exclusive_fns()?.cmd_set_exclusive_scissor_nv;
         let count = u32::try_from(scissors.len()).unwrap_or(u32::MAX);
@@ -112,6 +118,7 @@ impl CommandRecorder<'_> {
         first: u32,
         enables: &[bool],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let max = self.device_shared().limits().max_viewports;
         let count = slot_range(first, enables.len(), "maxViewports", max)?;
         let raw: Vec<vk::Bool32> = enables.iter().map(|&on| vk::Bool32::from(on)).collect();
@@ -134,6 +141,7 @@ impl CommandRecorder<'_> {
         &mut self,
         aspects: vk::ImageAspectFlags,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let allowed = vk::ImageAspectFlags::COLOR
             | vk::ImageAspectFlags::DEPTH
             | vk::ImageAspectFlags::STENCIL;

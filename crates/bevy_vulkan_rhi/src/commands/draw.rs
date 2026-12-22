@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::{check_range, require_usage, CommandRecorder};
 use super::CommandError;
 use crate::buffer::Buffer;
@@ -90,6 +91,7 @@ impl CommandRecorder<'_> {
         first: u32,
         buffers: &[(&Arc<Buffer>, u64)],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let max = self.device_shared().limits().max_vertex_input_bindings;
         let count = u32::try_from(buffers.len()).unwrap_or(u32::MAX);
         let end = first.saturating_add(count);
@@ -171,6 +173,7 @@ impl CommandRecorder<'_> {
     /// bound pipeline or shader objects need, and any shader objects
     /// bound to the stages a draw needs.
     pub(super) fn require_rendering(&self) -> Result<(), CommandError> {
+        self.require_queue(GRAPHICS)?;
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("draws"));
         }

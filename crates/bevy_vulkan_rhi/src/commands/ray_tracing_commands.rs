@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::indirect_rules::check_args;
+use super::queue_rules::COMPUTE;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -31,6 +32,7 @@ impl CommandRecorder<'_> {
         table: &Arc<ShaderBindingTable>,
         extent: [u32; 3],
     ) -> Result<(), VulkanError> {
+        self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ray traces").into());
         }
@@ -140,6 +142,7 @@ impl CommandRecorder<'_> {
         (buffer, offset): (&Buffer, u64),
         size: u64,
     ) -> Result<vk::DeviceAddress, VulkanError> {
+        self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ray traces").into());
         }
@@ -162,6 +165,7 @@ impl CommandRecorder<'_> {
     /// The size must cover what the pipeline's groups report they need, at
     /// the depth its rays recurse.
     pub unsafe fn set_ray_tracing_stack_size(&mut self, size: u32) -> Result<(), VulkanError> {
+        self.require_queue(COMPUTE)?;
         let fns = functions(self.device_shared())?;
         // SAFETY: the caller vouches for the size.
         unsafe { fns.cmd_set_ray_tracing_pipeline_stack_size(self.raw(), size) };

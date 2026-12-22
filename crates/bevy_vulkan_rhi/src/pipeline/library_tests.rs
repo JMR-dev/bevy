@@ -102,7 +102,7 @@ fn links_libraries_into_pipelines_that_draw() {
     for pipeline in [&optimized, &fast] {
         let scene = TriangleScene::new(&test);
         scene.draw_with(&test, pipeline, |recorder| {
-            recorder.set_cull_mode(vk::CullModeFlags::NONE);
+            recorder.set_cull_mode(vk::CullModeFlags::NONE).unwrap();
         });
         assert_eq!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);
     }

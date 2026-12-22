@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::dynamic_tracker::DynamicTracker;
 use super::pool::CommandPool;
+use super::queue_rules::TRANSFERS;
 use super::recorder::{CommandList, CommandRecorder};
 use super::shader_object_commands::BoundShaders;
 use super::CommandError;
@@ -108,6 +109,7 @@ impl CommandRecorder<'_> {
     /// current rendering's attachment formats and sample count, and their
     /// commands must be synchronized with this list's.
     pub unsafe fn execute_commands(&mut self, lists: Vec<CommandList>) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         for list in &lists {
             self.check_executable(list)?;
         }

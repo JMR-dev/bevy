@@ -342,7 +342,14 @@ fn refuses_sessions_and_executions_the_rules_forbid() {
     graphics.run(|recorder| {
         // SAFETY: the execution is refused before it records.
         let refused = unsafe { recorder.optical_flow_execute(&session, &[]) };
-        assert!(invalid(refused));
+        let needed = vk::QueueFlags::OPTICAL_FLOW_NV;
+        assert!(
+            matches!(
+                refused,
+                Err(VulkanError::Command(CommandError::WrongQueue(flags))) if flags == needed
+            ),
+            "{refused:?}"
+        );
     });
     drop((session, flow, graphics));
     test.finish();
