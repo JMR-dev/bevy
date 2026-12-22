@@ -10,6 +10,7 @@ mod rules;
 #[cfg(test)]
 mod rules_tests;
 
+pub(crate) use self::operation::ClaimedOperation;
 pub use self::operation::DeferredOperation;
 
 /// Why a deferred operation couldn't be used.

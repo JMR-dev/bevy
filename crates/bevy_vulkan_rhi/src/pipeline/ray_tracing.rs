@@ -52,7 +52,7 @@ pub struct RayTracingPipelineDesc<'a> {
 /// threads, the calling one included, before creation returns.
 #[derive(Clone, Copy, Debug)]
 pub struct Deferral<'a> {
-    /// The operation, which must not be in use.
+    /// The operation; creation fails while another command uses it.
     pub operation: &'a DeferredOperation,
     /// The most threads to join on.
     pub threads: usize,
