@@ -8,15 +8,18 @@ use ash::vk;
 use super::triangle_scene::{
     area, pixel, submit_and_wait, vertex_bytes, viewport, TriangleScene, INSIDE, SIZE,
 };
-use super::Pipeline;
+use super::{GraphicsPipelineDesc, Pipeline, Subpass};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::{CommandError, CommandPool, CommandRecorder, FeedbackBuffer, QueueTimeline};
+use crate::commands::{
+    CommandError, CommandPool, CommandRecorder, FeedbackBuffer, QueueTimeline, SecondaryUsage,
+};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
+use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
 const CAPTURE: &[u8] = include_bytes!("../test_shaders/capture.vert.spv");
@@ -282,5 +285,86 @@ fn refuses_misplaced_transform_feedback() {
         recorder.finish(),
         Err(VulkanError::Command(CommandError::StillActive(_)))
     ));
+    test.finish();
+}
+
+/// A render pass of two subpasses, each with one unused color attachment.
+fn two_unused_subpasses(test: &TestDevice) -> Arc<RenderPass> {
+    let unused = [vk::AttachmentReference2::default().attachment(vk::ATTACHMENT_UNUSED)];
+    let subpasses = [SubpassDesc::colors(&unused); 2];
+    let desc = RenderPassDesc {
+        name: "two subpasses",
+        attachments: &[],
+        subpasses: &subpasses,
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    RenderPass::new(&test.device, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn active_transform_feedback_refuses_subpasses_and_secondary_lists() {
+    let name = "active_transform_feedback_refuses_subpasses_and_secondary_lists";
+    let Some(test) = feedback_device(name) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let render_pass = two_unused_subpasses(&test);
+    let build = |desc: &GraphicsPipelineDesc<'_>| {
+        let subpass = Some(Subpass {
+            render_pass: &render_pass,
+            index: 0,
+        });
+        Pipeline::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
+    };
+    let pipeline = scene
+        .with_vertex_desc(&test, CAPTURE, |_| {}, build)
+        .unwrap();
+    let extent = vk::Extent2D {
+        width: SIZE,
+        height: SIZE,
+    };
+    let framebuffer = Framebuffer::new(&render_pass, "no targets", &[], extent, 1).unwrap();
+    let capture = Capture::new(&test);
+    let whole = FeedbackBuffer {
+        buffer: &capture.vertices,
+        offset: 0,
+        size: None,
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut secondary_pool = CommandPool::new(&timeline, "secondary").unwrap();
+    let secondary = secondary_pool.begin_secondary(&SecondaryUsage::Standalone);
+    let secondary = secondary.unwrap().finish().unwrap();
+    let mut pool = CommandPool::new(&timeline, "subpasses").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    recorder
+        .bind_transform_feedback_buffers(0, &[whole])
+        .unwrap();
+    // SAFETY: there are no attachments to order, nothing is captured, and
+    // the refused calls record nothing.
+    unsafe {
+        recorder
+            .begin_render_pass(&framebuffer, area(), &[])
+            .unwrap();
+        bind_triangle(&mut recorder, &pipeline, &scene.vertices);
+        recorder.begin_transform_feedback(0, &[None]).unwrap();
+        for result in [
+            recorder.next_subpass(),
+            recorder.execute_commands(vec![secondary]),
+        ] {
+            let refusal = refused(result);
+            assert!(
+                matches!(refusal, CommandError::StillActive("transform feedback")),
+                "{refusal:?}"
+            );
+        }
+        recorder.end_transform_feedback(0, &[None]).unwrap();
+        recorder.next_subpass().unwrap();
+        recorder.end_render_pass().unwrap();
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, secondary_pool, timeline, capture));
+    drop((framebuffer, pipeline, render_pass, scene));
     test.finish();
 }

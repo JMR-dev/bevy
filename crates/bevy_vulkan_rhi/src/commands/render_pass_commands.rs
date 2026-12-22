@@ -66,12 +66,13 @@ impl CommandRecorder<'_> {
     }
 
     /// Moves to the render pass's next subpass. Queries begun in a subpass
-    /// must end in it.
+    /// must end in it, and transform feedback must have ended.
     ///
     /// # Safety
     ///
     /// The pass's dependencies must order the subpasses' accesses.
     pub unsafe fn next_subpass(&mut self) -> Result<(), VulkanError> {
+        self.feedback.check_finished()?;
         self.subpass.as_mut().ok_or(NO_RENDER_PASS)?.advance()?;
         let begin = vk::SubpassBeginInfo::default().contents(vk::SubpassContents::INLINE);
         let end = vk::SubpassEndInfo::default();
