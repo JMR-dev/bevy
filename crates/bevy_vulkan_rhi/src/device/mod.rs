@@ -270,7 +270,9 @@ mod tests {
 
     use crate::device_request::DeviceRequest;
     use crate::queue_selection::QueueRole;
-    use crate::test_support::{probe_support, skip, test_device, test_device_with};
+    use crate::test_support::{
+        probe_support, skip, test_device, test_device_offering, test_device_with,
+    };
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
@@ -323,6 +325,19 @@ mod tests {
         let offered = support.extension_names();
         request.extensions.retain(|name| offered.contains(name));
         let Some(test) = test_device_with(test_name, &request) else {
+            return;
+        };
+        assert_eq!(test.device.enabled_extensions(), request.extensions);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_an_extension_whose_instance_dependency_is_core() {
+        let mut request = DeviceRequest::default();
+        request.extensions.push(ash::khr::external_fence::NAME);
+        let test_name = "opens_with_an_extension_whose_instance_dependency_is_core";
+        let Some(test) = test_device_offering(test_name, &request) else {
             return;
         };
         assert_eq!(test.device.enabled_extensions(), request.extensions);

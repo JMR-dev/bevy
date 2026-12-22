@@ -165,11 +165,11 @@ fn plan_extension(
     enabled: &[&'static CStr],
 ) -> Option<Vec<&'static CStr>> {
     let info = extension(name)?;
-    if info.kind != request.kind {
-        return request.instance_extensions.contains(&name).then(Vec::new);
-    }
     if enabled.contains(&name) || promoted(info, request.api_version) {
         return Some(Vec::new());
+    }
+    if info.kind != request.kind {
+        return request.instance_extensions.contains(&name).then(Vec::new);
     }
     check_enableable(info, request).ok()?;
     Some(alloc::vec![name])
@@ -210,6 +210,23 @@ mod tests {
         let names = [ash::khr::swapchain::NAME];
         let resolved = resolve_extensions(&device_request(&names, &names, vk::API_VERSION_1_3));
         assert_eq!(resolved.unwrap().enabled, names);
+    }
+
+    #[test]
+    fn accepts_an_instance_dependency_that_became_core() {
+        let names = [
+            ash::khr::external_fence::NAME,
+            ash::khr::external_semaphore::NAME,
+            ash::khr::device_group::NAME,
+        ];
+        let mut request = device_request(&names, &names, vk::API_VERSION_1_3);
+        request.instance_extensions = &[];
+        assert_eq!(resolve_extensions(&request).unwrap().enabled, names);
+        request.api_version = vk::API_VERSION_1_0;
+        assert_eq!(
+            resolve_extensions(&request),
+            Err(ResolveError::Unsatisfiable(ash::khr::external_fence::NAME))
+        );
     }
 
     #[test]
