@@ -74,6 +74,14 @@ impl CommandRecorder<'_> {
     /// its parameters were made for, which is checked only once the scope
     /// has set the level or reset the session. A setup picture is in its
     /// DPB layout and was bound, with slot index -1, when the scope began.
+    ///
+    /// The driver follows the raw pointers in the codec parameters: the
+    /// picture's `pRefLists`, and in what that points to,
+    /// `pRefList0ModOperations`, `pRefList1ModOperations` and
+    /// `pRefPicMarkingOperations`; and each slice header's `pWeightTable`.
+    /// Each must point to values that stay alive through this call, as
+    /// many as the counts beside it say, or be null where the flags and
+    /// counts call for none.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
         let fns = encode_fns(self.device_shared())?;
         let session = self
@@ -121,9 +129,9 @@ impl CommandRecorder<'_> {
         }
         // SAFETY: a scope with an encode session is active and the encode
         // checked; the caller vouches for layouts, ordering, the codec's
-        // parameters and the setup picture's binding.
+        // parameters with their pointers, and the setup picture's binding.
         unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
-        self.retain(encode.dst.clone());
+        self.track_buffer(encode.dst);
         self.retain(encode.src.view.clone());
         if let Some(setup) = setup {
             self.retain(setup.picture.view.clone());

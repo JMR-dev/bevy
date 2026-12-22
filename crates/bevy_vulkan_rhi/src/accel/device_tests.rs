@@ -6,7 +6,8 @@ use ash::vk;
 
 use super::test_scene::{ray_device, Scene, Tracer, BUILD, HITS};
 use super::{
-    build_sizes, AccelError, AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Level,
+    build_sizes, AccelError, AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry,
+    Indices, Level, Triangles,
 };
 use crate::barrier::Access;
 use crate::commands::CopyMode;
@@ -184,6 +185,91 @@ fn updates_a_top_level_in_place() {
     test.finish();
 }
 
+/// `triangle` with each part an update must keep changed in turn.
+fn changed_forms(triangle: Triangles<'_>) -> [Triangles<'_>; 5] {
+    let slice = triangle.vertices;
+    let index_type = vk::IndexType::UINT32;
+    [
+        Triangles {
+            flags: vk::GeometryFlagsKHR::empty(),
+            ..triangle
+        },
+        Triangles {
+            format: vk::Format::R32G32_SFLOAT,
+            ..triangle
+        },
+        Triangles {
+            max_vertex: 1,
+            ..triangle
+        },
+        Triangles {
+            indices: Some(Indices { slice, index_type }),
+            ..triangle
+        },
+        Triangles {
+            transform: Some(slice),
+            ..triangle
+        },
+    ]
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn updates_keep_each_geometrys_form() {
+    let Some(test) = ray_device("updates_keep_each_geometrys_form") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let flags = BUILD | Flags::ALLOW_UPDATE;
+    let Geometry::Triangles(triangle) = scene.triangle() else {
+        unreachable!("the scene's geometry is a triangle");
+    };
+    let geometries = [Geometry::Triangles(triangle)];
+    let built = scene.structure(Level::Bottom, flags, geometries[0]);
+    let copy = scene.structure(Level::Bottom, flags, geometries[0]);
+    let build = BuildDesc {
+        destination: &built,
+        mode: BuildMode::Build,
+        flags,
+        geometries: &geometries,
+        scratch: BufferSlice::whole(&scene.scratch),
+        bottom_levels: &[],
+    };
+    let writes = [Access::AccelerationStructureWrite];
+    scene.run(|recorder| {
+        // SAFETY: the vertices were written before submission, the barrier
+        // orders the build before the copy, and each update is refused
+        // before recording.
+        unsafe {
+            recorder.build_acceleration_structure(&build).unwrap();
+            recorder.memory_barrier(&writes, &writes).unwrap();
+            recorder
+                .copy_acceleration_structure(&built, &copy, CopyMode::Clone)
+                .unwrap();
+            for (index, changed) in changed_forms(triangle).into_iter().enumerate() {
+                for source in [&built, &copy] {
+                    let result = recorder.build_acceleration_structure(&BuildDesc {
+                        mode: BuildMode::Update { source },
+                        geometries: &[Geometry::Triangles(changed)],
+                        ..build
+                    });
+                    let expected = "an update keeps each geometry's flags, format, max vertex, \
+                                    index type and use of a transform";
+                    assert!(
+                        matches!(
+                            &result,
+                            Err(VulkanError::Accel(AccelError::Invalid(why))) if *why == expected
+                        ),
+                        "change {index}: {result:?}"
+                    );
+                }
+            }
+        }
+    });
+    drop((copy, built, scene));
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_builds_copies_and_writes_that_break_the_rules() {
@@ -254,6 +340,14 @@ fn refuses_builds_copies_and_writes_that_break_the_rules() {
                 &top,
                 CopyMode::Clone
             )));
+            for mode in [CopyMode::Clone, CopyMode::Compact] {
+                assert!(matches!(
+                    recorder.copy_acceleration_structure(&bottom, &bottom, mode),
+                    Err(VulkanError::Accel(AccelError::Invalid(
+                        "a copy's source and destination differ"
+                    )))
+                ));
+            }
         }
     });
     let tracer_layout_refuses = Tracer::try_new(&test, &scene, &bottom);

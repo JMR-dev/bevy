@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::gate::assert_unmappable_while_pending;
 use super::CommandError;
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
@@ -183,6 +184,58 @@ fn copies_memory_into_an_image() {
     });
     assert_eq!(read(&readback), sequence());
     drop((image, source, commands, readback, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn copy_commands_stay_unmapped_until_the_gpu_reads_them() {
+    let Some(test) = copy_device("copy_commands_stay_unmapped_until_the_gpu_reads_them") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let none = vk::BufferUsageFlags::empty();
+    let source = fixture.buffer(&sequence(), none, MemoryUsage::Upload);
+    let target = fixture.buffer(&[0; 64], none, MemoryUsage::Readback);
+    let indirect = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let command = copy_command(address(&source), address(&target), 16);
+    let commands = fixture.buffer(&command, indirect, MemoryUsage::Upload);
+    assert_unmappable_while_pending(&test, &fixture.timeline, &[&commands], |recorder| {
+        // SAFETY: the command's ranges lie inside `source` and `target`,
+        // which outlive the wait.
+        unsafe { recorder.copy_memory_indirect(&commands, 0, 1, COPY) }.unwrap();
+    });
+
+    let image = copy_target(&fixture);
+    let command = image_command(address(&source));
+    let commands = fixture.buffer(&command, indirect, MemoryUsage::Upload);
+    let target_layers = [vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        layer_count: 1,
+        ..Default::default()
+    }];
+    assert_unmappable_while_pending(&test, &fixture.timeline, &[&commands], |recorder| {
+        let write = [Access::TransferWrite];
+        // SAFETY: the barrier readies the image, and the command reads
+        // only `source`, which outlives the wait.
+        unsafe {
+            recorder
+                .image_barrier_on(&image, full_range(&image), &[], &write, Contents::Discard)
+                .unwrap();
+            let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+            recorder
+                .copy_memory_to_image_indirect(
+                    &commands,
+                    0,
+                    COPY_TO_IMAGE,
+                    &image,
+                    layout,
+                    &target_layers,
+                )
+                .unwrap();
+        }
+    });
+    drop((image, source, target, commands, fixture));
     test.finish();
 }
 

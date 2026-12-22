@@ -30,6 +30,7 @@ pub(crate) mod encode_scope;
 mod encode_test_support;
 mod encode_types;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "makes session parameters in device tests")]
 mod encoded_sets_device_tests;
 mod h264_set_ids;
 pub(crate) mod h264_slice_rules;
@@ -184,7 +185,10 @@ pub struct VideoSessionDesc<'a> {
     pub name: &'a str,
     /// The profile it codes.
     pub profile: VideoProfile,
-    /// Protected content and inline queries.
+    /// Protected content, which needs the `protectedMemory` feature and
+    /// the profile's capability; inline queries, which need
+    /// `videoMaintenance1`; and, for encode sessions, letting the driver
+    /// optimize parameters.
     pub flags: vk::VideoSessionCreateFlagsKHR,
     /// The format of decode output or encode input pictures.
     pub picture_format: vk::Format,

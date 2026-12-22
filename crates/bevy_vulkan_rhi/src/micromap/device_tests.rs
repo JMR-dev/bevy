@@ -303,6 +303,14 @@ fn refuses_micromaps_that_break_the_rules() {
                 }),
                 Err(VulkanError::Micromap(MicromapError::Limit { .. }))
             ));
+            for mode in [CopyMode::Clone, CopyMode::Compact] {
+                assert!(matches!(
+                    recorder.copy_micromap(&built, &built, mode),
+                    Err(VulkanError::Micromap(MicromapError::Invalid(
+                        "a copy's source and destination differ"
+                    )))
+                ));
+            }
             assert!(invalid(recorder.copy_micromap(
                 &built,
                 &unbuilt,

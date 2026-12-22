@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::MemoryDecompressionMethodFlagsNV as Method;
 
+use super::gate::assert_unmappable_while_pending;
 use super::CommandError;
 use crate::barrier::Access;
 use crate::buffer::Buffer;
@@ -120,6 +121,30 @@ fn decompresses_regions_the_gpu_lists() {
             .unwrap();
     });
     assert_eq!(read(&target), sample());
+    drop((source, target, commands, count, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn listed_regions_stay_unmapped_until_the_gpu_reads_them() {
+    let Some(test) = decompress_device("listed_regions_stay_unmapped_until_the_gpu_reads_them")
+    else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let (source, target) = source_and_target(&fixture);
+    let listed = region_bytes(&region(&source, &target));
+    let usage = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let commands = fixture.buffer(&listed, usage, MemoryUsage::Upload);
+    let count = fixture.buffer(&1_u32.to_le_bytes(), usage, MemoryUsage::Upload);
+    let read = [&commands, &count];
+    assert_unmappable_while_pending(&test, &fixture.timeline, &read, |recorder| {
+        // SAFETY: the listed region lies inside the two buffers, which
+        // outlive the wait.
+        unsafe { recorder.decompress_memory_indirect_count(&commands, 0, &count, 0, REGION) }
+            .unwrap();
+    });
     drop((source, target, commands, count, fixture));
     test.finish();
 }

@@ -7,6 +7,7 @@ mod compacted_update_tests;
 mod desc;
 #[cfg(test)]
 mod device_tests;
+mod form;
 mod geometry;
 mod object;
 mod rules;
@@ -22,10 +23,11 @@ pub(crate) mod test_scene;
 
 pub(crate) use self::attached::attached_micromaps;
 pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
+pub(crate) use self::form::{check_update_forms, Form};
 pub(crate) use self::geometry::{build_info, raw_geometries};
 pub use self::geometry::{build_sizes, BuildSizes};
 pub use self::object::AccelerationStructure;
-pub(crate) use self::object::{accel_limits, functions};
+pub(crate) use self::object::{accel_limits, functions, BuildRecord};
 pub(crate) use self::rules::{
     check_address, check_compaction, check_scratch, check_shapes, check_update,
 };

@@ -31,7 +31,10 @@ pub fn check_extent(extent: [u32; 3], limits: &TraceLimits) -> Result<(), RayTra
             });
         }
     }
-    let rays = extent.into_iter().map(u64::from).product::<u64>();
+    let rays = extent
+        .into_iter()
+        .map(u64::from)
+        .fold(1, u64::saturating_mul);
     let max = u64::from(limits.max_invocations);
     if rays > max {
         return Err(RayTracingError::Limit {

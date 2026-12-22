@@ -163,6 +163,9 @@ impl OpticalFlowSession {
         view: &Arc<ImageView>,
     ) -> Result<(), VulkanError> {
         let fns = optical_flow_fns(&self.device)?;
+        // Held across the call, so the views kept are always the ones the
+        // driver has bound.
+        let mut bound = self.bound.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the session and view are alive and on this device; the
         // caller vouches no pending execution uses the binding.
         unsafe {
@@ -176,7 +179,6 @@ impl OpticalFlowSession {
         }
         .result()
         .during("vkBindOpticalFlowSessionImageNV")?;
-        let mut bound = self.bound.lock().unwrap_or_else(PoisonError::into_inner);
         bound.retain(|(at, _)| *at != point);
         bound.push((point, view.clone()));
         Ok(())

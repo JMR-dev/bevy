@@ -60,6 +60,7 @@ impl CommandRecorder<'_> {
                 depth,
             );
         }
+        self.track_buffer(table.buffer());
         self.retain(table.clone());
         Ok(())
     }
@@ -90,6 +91,7 @@ impl CommandRecorder<'_> {
         unsafe {
             fns.cmd_trace_rays_indirect(self.raw(), &raygen, &miss, &hit, &callable, address);
         }
+        self.track_buffer(table.buffer());
         self.retain(table.clone());
         self.track_buffer(buffer);
         Ok(())
@@ -124,6 +126,7 @@ impl CommandRecorder<'_> {
         // SAFETY: the argument's place and usage were checked; the caller
         // vouches for its contents, the bound state and the ordering.
         unsafe { fns.cmd_trace_rays_indirect2(self.raw(), address) };
+        self.track_buffer(table.buffer());
         self.retain(table.clone());
         self.track_buffer(buffer);
         Ok(())

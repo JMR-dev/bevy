@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
-use super::{AccelError, AccelLimits, BuiltState, Level, SerializedHeader};
+use super::{AccelError, AccelLimits, BuiltState, Form, Level, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
@@ -27,11 +27,20 @@ pub struct AccelerationStructure {
     buffer: Arc<Buffer>,
 }
 
+/// What a recorded build or copy leaves in a structure.
+#[derive(Clone, Debug)]
+pub(crate) struct BuildRecord {
+    pub state: BuiltState,
+    /// Each geometry's form, which updates keep.
+    pub forms: Vec<Form>,
+    /// Bytes that hold it in compacted form, if a compacting copy made it
+    /// or the source it was updated or cloned from.
+    pub compacted_size: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 struct State {
-    built: Option<BuiltState>,
-    /// Bytes that hold it, if it is in compacted form.
-    compacted_size: Option<u64>,
+    built: Option<BuildRecord>,
     /// Every bottom level a build of this top level named, kept until it
     /// is destroyed, since a later build can't tell when the GPU stops
     /// tracing through an earlier one.
@@ -132,26 +141,22 @@ impl AccelerationStructure {
 
     /// How the last recorded build made it, if one was recorded.
     pub(crate) fn built(&self) -> Option<BuiltState> {
+        self.record().map(|record| record.state)
+    }
+
+    /// All that the last recorded build or copy left, if there was one.
+    pub(crate) fn record(&self) -> Option<BuildRecord> {
         self.lock().built.clone()
     }
 
-    /// The bytes that hold it in compacted form, if a compacting copy
-    /// made it or the source it was updated or cloned from.
-    pub(crate) fn compacted_size(&self) -> Option<u64> {
-        self.lock().compacted_size
-    }
-
-    /// Notes a recorded build: its state, the [`Self::compacted_size`] it
-    /// leaves, and the bottom levels it names.
+    /// Notes a recorded build and the bottom levels it names.
     pub(crate) fn note_build(
         &self,
-        built: BuiltState,
-        compacted_size: Option<u64>,
+        built: BuildRecord,
         bottom_levels: &[&Arc<AccelerationStructure>],
     ) {
         let mut state = self.lock();
         state.built = Some(built);
-        state.compacted_size = compacted_size;
         for bottom in bottom_levels {
             if !state
                 .bottom_levels
@@ -180,25 +185,22 @@ impl AccelerationStructure {
     /// Notes a recorded copy from `source`, `compacting` or whole: its
     /// build, and the bottom levels and micromaps it keeps.
     pub(crate) fn note_copy(&self, source: &AccelerationStructure, compacting: bool) {
-        let (built, source_size, bottom_levels, micromaps) = {
+        let (built, bottom_levels, micromaps) = {
             let state = source.lock();
             (
                 state.built.clone(),
-                state.compacted_size,
                 state.bottom_levels.clone(),
                 state.micromaps.clone(),
             )
         };
-        let Some(built) = built else {
+        let Some(mut built) = built else {
             return;
         };
         let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
-        let compacted_size = if compacting {
-            Some(self.size)
-        } else {
-            source_size
-        };
-        self.note_build(built, compacted_size, &bottom_levels);
+        if compacting {
+            built.compacted_size = Some(self.size);
+        }
+        self.note_build(built, &bottom_levels);
         self.keep_micromaps(micromaps.iter());
     }
 

@@ -9,8 +9,8 @@ use ash::vk;
 use super::capabilities::{family_video, video_capabilities, video_fns, video_formats};
 use super::profile::{codec_infos, profile_infos};
 use super::rules::{
-    check_bitstream, check_coded_extent, check_session, check_setup, session_memory_usage,
-    Bitstream,
+    check_bitstream, check_coded_extent, check_session, check_session_flags, check_setup,
+    session_memory_usage, Bitstream,
 };
 use super::{VideoCapabilities, VideoPicture, VideoProfile, VideoSessionDesc};
 use crate::buffer::Buffer;
@@ -50,6 +50,8 @@ impl VideoSession {
         let fns = video_fns(device)?;
         let caps = video_capabilities(device, &desc.profile)?;
         check_session(desc, &caps)?;
+        let features = device.enabled_features();
+        check_session_flags(desc, &caps, |feature| features.is_on(feature))?;
         let family = timeline.queue().slot().family;
         check_family(device, family, &desc.profile)?;
         check_formats(device, desc)?;
@@ -237,7 +239,7 @@ fn create(
         .std_header_version(&caps.std_header_version);
     let mut raw = vk::VideoSessionKHR::null();
     // SAFETY: the extensions are on and `info` is checked against the
-    // profile's capabilities, formats and the queue family.
+    // features, the profile's capabilities, formats and the queue family.
     unsafe {
         (fns.create_video_session_khr)(device.raw().handle(), &info, core::ptr::null(), &mut raw)
     }

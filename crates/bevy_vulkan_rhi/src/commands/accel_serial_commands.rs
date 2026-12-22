@@ -9,8 +9,8 @@ use ash::vk;
 use super::accel_commands::check_bottom_levels;
 use super::recorder::CommandRecorder;
 use crate::accel::{
-    check_address, functions, AccelError, AccelerationStructure, BufferSlice, BuiltState,
-    SERIAL_ALIGNMENT,
+    check_address, functions, AccelError, AccelerationStructure, BufferSlice, BuildRecord,
+    BuiltState, SERIAL_ALIGNMENT,
 };
 use crate::error::VulkanError;
 
@@ -83,11 +83,16 @@ impl CommandRecorder<'_> {
         self.retain(destination.clone());
         // How the original was built isn't known, so neither updates nor
         // compaction are allowed.
-        let built = BuiltState {
+        let state = BuiltState {
             flags: vk::BuildAccelerationStructureFlagsKHR::empty(),
             shapes: Vec::new(),
         };
-        destination.note_build(built, None, bottom_levels);
+        let built = BuildRecord {
+            state,
+            forms: Vec::new(),
+            compacted_size: None,
+        };
+        destination.note_build(built, bottom_levels);
         Ok(())
     }
 }

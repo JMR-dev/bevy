@@ -56,7 +56,10 @@ pub(crate) fn check_mesh_groups(
             });
         }
     }
-    let total = groups.into_iter().map(u64::from).product::<u64>();
+    let total = groups
+        .into_iter()
+        .map(u64::from)
+        .fold(1, u64::saturating_mul);
     if total > u64::from(limits.total) {
         return Err(CommandError::OverLimit {
             what: limits.total_name,

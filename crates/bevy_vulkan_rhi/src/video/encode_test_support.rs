@@ -173,7 +173,8 @@ fn parameters(
         sps: &[sps(SIDE, SIDE)],
         pps: &[pps()],
     };
-    VideoSessionParameters::new(session, "parameters", &sets, quality_level).unwrap()
+    // SAFETY: the sets' pointers are null, and no flag calls for them.
+    unsafe { VideoSessionParameters::new(session, "parameters", &sets, quality_level) }.unwrap()
 }
 
 /// The source picture: a luma ramp with flat chroma, in a 4:2:0 image.
@@ -386,9 +387,12 @@ impl Frame {
     }
 
     /// Uploads the source and encodes it with rate control disabled,
-    /// measured by `feedback`'s query 0, then readies the output for the
-    /// host and waits.
-    pub(super) fn encode_with_feedback(&self, fixture: &Fixture, feedback: &Arc<QueryPool>) {
+    /// measured by `feedback`'s query 0, if any.
+    pub(super) fn record(
+        &self,
+        recorder: &mut CommandRecorder<'_>,
+        feedback: Option<&Arc<QueryPool>>,
+    ) {
         let slices = self.slices();
         let encode = self.encode(&slices);
         let slots = self.bound_slots();
@@ -396,22 +400,34 @@ impl Frame {
             quality_level: self.quality_level,
             ..disabled_rate_control()
         };
-        fixture.run(|recorder| {
-            upload(recorder, &self.image, &self.staging);
-            self.ready_dpb(recorder);
-            // SAFETY: the session is reset first, the source and any DPB
-            // picture are ready, and the query is reset before it begins.
-            unsafe {
+        upload(recorder, &self.image, &self.staging);
+        self.ready_dpb(recorder);
+        // SAFETY: the session is reset first, the source and any DPB
+        // picture are ready, and the query is reset before it begins.
+        unsafe {
+            if let Some(feedback) = feedback {
                 recorder.reset_queries(feedback, 0, 1).unwrap();
-                recorder
-                    .begin_video_coding(&self.session, Some(&self.parameters), &slots, None)
-                    .unwrap();
-                recorder.control_video_coding(&control).unwrap();
+            }
+            recorder
+                .begin_video_coding(&self.session, Some(&self.parameters), &slots, None)
+                .unwrap();
+            recorder.control_video_coding(&control).unwrap();
+            if let Some(feedback) = feedback {
                 recorder.begin_query(feedback, 0, false).unwrap();
-                recorder.encode_video(&encode).unwrap();
+            }
+            recorder.encode_video(&encode).unwrap();
+            if let Some(feedback) = feedback {
                 recorder.end_query(feedback, 0).unwrap();
             }
-            recorder.end_video_coding().unwrap();
+        }
+        recorder.end_video_coding().unwrap();
+    }
+
+    /// Runs [`Self::record`] with `feedback`, readies the output for the
+    /// host and waits.
+    pub(super) fn encode_with_feedback(&self, fixture: &Fixture, feedback: &Arc<QueryPool>) {
+        fixture.run(|recorder| {
+            self.record(recorder, Some(feedback));
             recorder
                 .buffer_barrier(
                     &self.output,

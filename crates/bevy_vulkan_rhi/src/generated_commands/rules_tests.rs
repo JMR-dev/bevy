@@ -197,6 +197,30 @@ fn counts_strides_and_offsets_stay_in_limits() {
 }
 
 #[test]
+fn strides_keep_every_input_aligned() {
+    let draw = [token(Kind::DRAW, 0, 0)];
+    let vertices = [token(Kind::VERTEX_BUFFER, 0, 0), token(Kind::DRAW, 0, 16)];
+    let strict = GeneratedLimits {
+        min_alignment: 8,
+        ..LIMITS
+    };
+    assert!(check_layout(Bind::GRAPHICS, &draw, &[20], &strict).is_ok());
+    assert!(check_layout(Bind::GRAPHICS, &vertices, &[40], &strict).is_ok());
+    for (tokens, stride) in [(&draw[..], 17), (&vertices[..], 36)] {
+        let result = check_layout(Bind::GRAPHICS, tokens, &[stride], &strict);
+        assert!(
+            matches!(
+                result,
+                Err(CommandError::Misaligned(
+                    "stream strides meet their inputs' alignment"
+                ))
+            ),
+            "{stride}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn offsets_meet_the_lesser_alignment() {
     let loose = GeneratedLimits {
         min_alignment: 16,

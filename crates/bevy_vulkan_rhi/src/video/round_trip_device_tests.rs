@@ -22,6 +22,7 @@ use super::{
 };
 use crate::barrier::{Access, Contents};
 use crate::buffer::Buffer;
+use crate::commands::gate::assert_unmappable_while_pending;
 use crate::commands::CommandRecorder;
 use crate::device_request::DeviceRequest;
 use crate::image::{full_range, Image, ImageView};
@@ -130,7 +131,9 @@ impl Decoder {
             sps: &[sps(SIDE, SIDE)],
             pps: &[pps()],
         };
-        let parameters = VideoSessionParameters::new(&session, "parameters", &sets, None).unwrap();
+        // SAFETY: the sets' pointers are null, and no flag calls for them.
+        let parameters =
+            unsafe { VideoSessionParameters::new(&session, "parameters", &sets, None) }.unwrap();
         let (image, view) = output(fixture, &desc, usage);
         Some(Self {
             session,
@@ -314,6 +317,32 @@ fn decodes_a_frame_encoded_at_the_top_quality_level() {
     let top = caps.encode.max_quality_levels - 1;
     assert!(top > 0, "a level above 0");
     check_round_trip(test_name, &test, Some(top));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_decodes_source_stays_unmapped_until_it_is_read() {
+    let test_name = "a_decodes_source_stays_unmapped_until_it_is_read";
+    let Some(test) = round_trip_device(test_name) else {
+        return;
+    };
+    let fixture = decode_fixture(&test);
+    let Some(decoder) = Decoder::new(test_name, &test, &fixture) else {
+        return;
+    };
+    let encoded = encoded_frame(&test, None);
+    let (src, range) = upload_bitstream(&test, &fixture, &encoded);
+    let offsets = slice_offsets(&encoded);
+    let decode = decoder.decode(&src, range, &offsets);
+    assert_unmappable_while_pending(&test, &fixture.timeline, &[&src], |recorder| {
+        // SAFETY: the DPB picture is readied before the decode.
+        unsafe {
+            ready_dpb(recorder, &decoder.image);
+            decoder.record(recorder, &decode, None);
+        }
+    });
+    drop((decoder, src, fixture));
     test.finish();
 }
 

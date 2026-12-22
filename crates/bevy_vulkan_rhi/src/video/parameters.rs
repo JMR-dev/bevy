@@ -48,7 +48,17 @@ impl VideoSessionParameters {
     /// which the session is set to by
     /// [`crate::commands::CommandRecorder::control_video_coding`]; `None`
     /// is level 0, and the only choice for decode sessions.
-    pub fn new(
+    ///
+    /// # Safety
+    ///
+    /// The driver follows the raw pointers in `sets`: each sequence
+    /// parameter set's `pOffsetForRefFrame`, `pScalingLists` and
+    /// `pSequenceParameterSetVui`, that last one's `pHrdParameters`, and
+    /// each picture parameter set's `pScalingLists`. Each must point to
+    /// values that stay alive through this call, as many as the set's
+    /// counts say, or be null where the set's flags and counts call for
+    /// none.
+    pub unsafe fn new(
         session: &Arc<VideoSession>,
         name: &str,
         sets: &VideoParameterSets<'_>,
@@ -88,7 +98,8 @@ impl VideoSessionParameters {
                     .max_std_sps_count(max_sps)
                     .max_std_pps_count(max_pps)
                     .parameters_add_info(&add);
-                create(session, fns, &info.push_next(&mut codec))?
+                // SAFETY: the caller vouches for the sets' pointers.
+                unsafe { create(session, fns, &info.push_next(&mut codec)) }?
             }
             VideoCodec::EncodeH264 { .. } => {
                 let add = encode_h264_sets(sps, pps);
@@ -96,7 +107,8 @@ impl VideoSessionParameters {
                     .max_std_sps_count(max_sps)
                     .max_std_pps_count(max_pps)
                     .parameters_add_info(&add);
-                create(session, fns, &info.push_next(&mut codec))?
+                // SAFETY: the caller vouches for the sets' pointers.
+                unsafe { create(session, fns, &info.push_next(&mut codec)) }?
             }
             VideoCodec::DecodeH265 { .. } | VideoCodec::EncodeH265 { .. } => {
                 return Err(
@@ -211,7 +223,12 @@ fn encode_h264_sets<'a>(
     add
 }
 
-fn create(
+/// Makes the raw parameters.
+///
+/// # Safety
+///
+/// As for [`VideoSessionParameters::new`], for the sets `info` chains.
+unsafe fn create(
     session: &VideoSession,
     fns: &ash::khr::video_queue::DeviceFn,
     info: &vk::VideoSessionParametersCreateInfoKHR<'_>,
@@ -219,7 +236,8 @@ fn create(
     let mut raw = vk::VideoSessionParametersKHR::null();
     let device = session.device().raw().handle();
     // SAFETY: the session is alive, and `info` chains the create info its
-    // codec needs, with counts within their maxima.
+    // codec needs, with counts within their maxima; the caller vouches for
+    // the pointers in its sets.
     unsafe { (fns.create_video_session_parameters_khr)(device, info, core::ptr::null(), &mut raw) }
         .result()
         .during("vkCreateVideoSessionParametersKHR")?;

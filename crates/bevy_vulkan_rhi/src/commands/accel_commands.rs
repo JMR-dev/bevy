@@ -11,8 +11,9 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::accel::{
     accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
-    check_shapes, check_update, functions, raw_geometries, AccelError, AccelerationStructure,
-    BuildDesc, BuildMode, BuiltState, Geometry, Level, Shape,
+    check_shapes, check_update, check_update_forms, functions, raw_geometries, AccelError,
+    AccelerationStructure, BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Geometry, Level,
+    Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -36,6 +37,9 @@ impl CommandRecorder<'_> {
     /// - The inputs must hold what the geometries describe: positions up to
     ///   `max_vertex`, indices below it, and instances naming only
     ///   `bottom_levels`, which must be built before this runs.
+    /// - An update's indices must be the ones its source was last built
+    ///   with, and it must keep active primitives active and inactive
+    ///   ones inactive.
     /// - Barriers must order writes of the inputs before the build, and
     ///   the build before any use of the structure or the scratch memory.
     pub unsafe fn build_acceleration_structure(
@@ -45,7 +49,7 @@ impl CommandRecorder<'_> {
         self.outside_rendering()?;
         let device = self.device_shared();
         let fns = functions(device)?;
-        let (shapes, source) = check_build(device, build)?;
+        let (built, source) = check_build(device, build)?;
         let scratch = build.scratch.address()?;
         let raw = raw_geometries(build.geometries)?;
         let destination = build.destination;
@@ -73,12 +77,7 @@ impl CommandRecorder<'_> {
         if let Some(source) = source {
             self.retain(source.clone());
         }
-        let built = BuiltState {
-            flags: build.flags,
-            shapes,
-        };
-        let compacted_size = source.and_then(|source| source.compacted_size());
-        destination.note_build(built, compacted_size, build.bottom_levels);
+        destination.note_build(built, build.bottom_levels);
         for micromap in attached_micromaps(build.geometries) {
             self.retain(micromap.clone());
         }
@@ -90,8 +89,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// Barriers must order the source's build before the copy, and the copy
-    /// before any use of the destination.
+    /// - A compacting copy's destination must be at least the compacted size
+    ///   a query reported for the source.
+    /// - Barriers must order the source's build before the copy, and the
+    ///   copy before any use of the destination.
     pub unsafe fn copy_acceleration_structure(
         &mut self,
         source: &Arc<AccelerationStructure>,
@@ -162,29 +163,29 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// Checks a build, returning its shapes and, for an update, its source.
+/// Checks a build, returning what it leaves in its destination and, for
+/// an update, its source.
 fn check_build<'a>(
     device: &DeviceShared,
     build: &BuildDesc<'a>,
-) -> Result<(Vec<Shape>, Option<&'a Arc<AccelerationStructure>>), VulkanError> {
+) -> Result<(BuildRecord, Option<&'a Arc<AccelerationStructure>>), VulkanError> {
     let destination = build.destination;
     let level = destination.level();
     let shapes: Vec<Shape> = build.geometries.iter().map(Geometry::shape).collect();
     let limits = accel_limits(device)?;
     check_shapes(level, &shapes, &limits)?;
     check_bottom_levels(level, build.bottom_levels)?;
-    let source = match build.mode {
-        BuildMode::Build => None,
-        BuildMode::Update { source } => {
-            check_update(source.built().as_ref(), build.flags, &shapes)?;
-            Some(source)
-        }
+    let forms: Vec<Form> = build.geometries.iter().map(Form::new).collect();
+    let (source, compacted_size) = match build.mode {
+        BuildMode::Build => (None, None),
+        BuildMode::Update { source } => (
+            Some(source),
+            check_source(source, build.flags, &shapes, &forms)?,
+        ),
     };
     let sizes = build_sizes(device, level, build.flags, build.geometries)?;
     // Updating a compacted structure needs no more than its compacted size.
-    let needed = source
-        .and_then(|source| source.compacted_size())
-        .map_or(sizes.structure, |size| size.min(sizes.structure));
+    let needed = compacted_size.map_or(sizes.structure, |size| size.min(sizes.structure));
     if destination.size() < needed {
         return Err(AccelError::TooSmall {
             what: "the structure",
@@ -207,7 +208,33 @@ fn check_build<'a>(
     };
     let address = scratch.address()?;
     check_scratch(address, scratch.len(), needed, limits.scratch_alignment)?;
-    Ok((shapes, source))
+    let state = BuiltState {
+        flags: build.flags,
+        shapes,
+    };
+    let built = BuildRecord {
+        state,
+        forms,
+        compacted_size,
+    };
+    Ok((built, source))
+}
+
+/// Checks an update of `source`, returning its compacted size if it is in
+/// compacted form.
+fn check_source(
+    source: &AccelerationStructure,
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+    shapes: &[Shape],
+    forms: &[Form],
+) -> Result<Option<u64>, AccelError> {
+    let record = source.record();
+    check_update(record.as_ref().map(|record| &record.state), flags, shapes)?;
+    let Some(record) = record else {
+        unreachable!("an update of a source never built was refused");
+    };
+    check_update_forms(&record.forms, forms)?;
+    Ok(record.compacted_size)
 }
 
 /// Checks that only a top level names bottom levels, and only those.
@@ -234,6 +261,11 @@ fn check_copy(
     destination: &AccelerationStructure,
     mode: CopyMode,
 ) -> Result<(), AccelError> {
+    if source.raw() == destination.raw() {
+        return Err(AccelError::Invalid(
+            "a copy's source and destination differ",
+        ));
+    }
     if source.level() != destination.level() {
         return Err(AccelError::Invalid("a copy keeps the structure's level"));
     }
