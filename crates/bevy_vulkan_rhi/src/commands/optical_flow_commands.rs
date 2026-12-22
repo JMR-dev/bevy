@@ -23,6 +23,11 @@ impl CommandRecorder<'_> {
     ///
     /// The session's bound images hold its inputs, in the general layout,
     /// and nothing else uses its outputs while it runs.
+    ///
+    /// Every point the session uses has an image bound: always the input,
+    /// the reference and the flow vectors, and with their session flags
+    /// the hints, the costs, the global flow and, for both directions, the
+    /// backward flow vectors and costs.
     pub unsafe fn optical_flow_execute(
         &mut self,
         session: &Arc<OpticalFlowSession>,
