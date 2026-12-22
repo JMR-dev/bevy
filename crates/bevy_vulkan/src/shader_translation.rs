@@ -1,6 +1,9 @@
 //! Turns `ShaderCache` output into SPIR-V words, without touching the GPU.
 
 use bevy_shader::{ShaderCacheError, ValidateShader};
+use naga::back::spv::Capability;
+
+use crate::adapter::ShaderSupport;
 
 /// First word of every SPIR-V module.
 pub const SPIRV_MAGIC: u32 = 0x0723_0203;
@@ -23,24 +26,35 @@ pub struct Translated {
     pub entry_points: Vec<EntryPoint>,
 }
 
-/// Parses and validates WGSL with naga against `capabilities`, then writes
-/// SPIR-V 1.3 for Vulkan 1.3.
+/// Parses and validates WGSL with naga, then writes SPIR-V 1.3 for Vulkan
+/// 1.3, using only what `support` allows.
 ///
-/// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code.
+/// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code,
+/// except for indices into a `binding_array`, which are never checked.
 /// naga's static validation always runs, whatever `validate` says.
 pub fn wgsl_to_spirv(
     source: &str,
     validate: &ValidateShader,
-    capabilities: naga::valid::Capabilities,
+    support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
     let module = naga::front::wgsl::parse_str(source)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
-    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+    let flags = naga::valid::ValidationFlags::all();
+    let info = naga::valid::Validator::new(flags, support.validation)
         .validate(&module)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
-    let options = spirv_options(validate);
-    let words = naga::back::spv::write_vec(&module, &info, &options, None)
+    let unsized_arrays = has_unsized_binding_array(&module);
+    if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
+        return Err(module_error(
+            "an unsized binding_array needs the runtimeDescriptorArray feature".to_string(),
+        ));
+    }
+    let options = spirv_options(validate, support);
+    let mut words = naga::back::spv::write_vec(&module, &info, &options, None)
         .map_err(|error| module_error(error.to_string()))?;
+    if unsized_arrays {
+        declare_runtime_descriptor_arrays(&mut words);
+    }
     let entry_points = module
         .entry_points
         .iter()
@@ -53,6 +67,47 @@ pub fn wgsl_to_spirv(
         words,
         entry_points,
     })
+}
+
+/// Whether `module` has a `binding_array` that names no size.
+fn has_unsized_binding_array(module: &naga::Module) -> bool {
+    module.global_variables.iter().any(|(_, global)| {
+        matches!(
+            module.types[global.ty].inner,
+            naga::TypeInner::BindingArray {
+                size: naga::ArraySize::Dynamic,
+                ..
+            }
+        )
+    })
+}
+
+/// Adds the capability and extension unsized binding arrays need to naga's
+/// SPIR-V. naga leaves them out, since it expects sizes from the layout, which
+/// isn't known when a shader is translated here.
+fn declare_runtime_descriptor_arrays(words: &mut Vec<u32>) {
+    const HEADER_WORDS: usize = 5;
+    // Each instruction's first word is its length in words, then its opcode.
+    const OP_CAPABILITY: u32 = (2 << 16) | 17;
+    const OP_EXTENSION: u32 = (8 << 16) | 10;
+    const EXTENSION: &[u8; 28] = b"SPV_EXT_descriptor_indexing\0";
+
+    let (instructions, _) = words[HEADER_WORDS..].as_chunks::<2>();
+    let capabilities = instructions
+        .iter()
+        .take_while(|instruction| instruction[0] == OP_CAPABILITY)
+        .count();
+    let (name, _) = EXTENSION.as_chunks::<4>();
+    let added = [
+        OP_CAPABILITY,
+        Capability::RuntimeDescriptorArray as u32,
+        OP_EXTENSION,
+    ]
+    .into_iter()
+    .chain(name.iter().map(|chunk| u32::from_le_bytes(*chunk)));
+    // Extensions come right after the capabilities.
+    let end = HEADER_WORDS + 2 * capabilities;
+    words.splice(end..end, added);
 }
 
 /// Reinterprets a SPIR-V byte blob as little-endian words and checks its magic number.
@@ -76,19 +131,28 @@ pub fn spirv_bytes_to_words(bytes: &[u8]) -> Result<Vec<u32>, ShaderCacheError> 
 }
 
 /// naga's defaults, which also flip Y so clip space matches WGSL's convention,
-/// raised to SPIR-V 1.3 and optionally with runtime bounds checks.
-fn spirv_options(validate: &ValidateShader) -> naga::back::spv::Options<'static> {
+/// raised to SPIR-V 1.3, limited to what the device allows, and optionally
+/// with runtime bounds checks.
+fn spirv_options(
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> naga::back::spv::Options<'static> {
     let mut options = naga::back::spv::Options {
         lang_version: (1, 3),
+        capabilities: Some(support.spirv.clone()),
+        use_storage_input_output_16: support.storage_input_output_16,
         ..Default::default()
     };
+    // WGSL has no point size, and Vulkan needs one to draw points.
+    options.flags |= naga::back::spv::WriterFlags::FORCE_POINT_SIZE;
     if matches!(validate, ValidateShader::Enabled) {
         let restrict = naga::proc::BoundsCheckPolicy::Restrict;
         options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
             index: restrict,
             buffer: restrict,
             image_load: restrict,
-            binding_array: restrict,
+            // naga would need the array's size, which only the layout has.
+            binding_array: naga::proc::BoundsCheckPolicy::Unchecked,
         };
     }
     options
@@ -101,7 +165,9 @@ fn module_error(message: String) -> ShaderCacheError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::ALWAYS;
+    use ash::vk;
+    use bevy_vulkan_rhi::capabilities::feature_set::FeatureSet;
+    use bevy_vulkan_rhi::device_request::baseline_features;
 
     const TRIANGLE: &str = r#"
         @vertex
@@ -115,6 +181,16 @@ mod tests {
             return vec4<f32>(1.0, 0.0, 0.0, 1.0);
         }
     "#;
+
+    fn baseline() -> ShaderSupport {
+        ShaderSupport::new(&baseline_features())
+    }
+
+    /// Whether the SPIR-V in `words` has `OpCapability capability`.
+    fn declares(words: &[u32], capability: Capability) -> bool {
+        let instruction = [0x0002_0011, capability as u32];
+        words.windows(2).any(|pair| pair == instruction)
+    }
 
     fn assert_create_module_error_mentions<T: core::fmt::Debug>(
         result: Result<T, ShaderCacheError>,
@@ -133,7 +209,7 @@ mod tests {
 
     #[test]
     fn valid_wgsl_becomes_spirv() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS)
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, &baseline())
             .unwrap()
             .words;
         assert_eq!(words.first(), Some(&SPIRV_MAGIC));
@@ -141,7 +217,7 @@ mod tests {
 
     #[test]
     fn bounds_checked_wgsl_becomes_spirv() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, ALWAYS)
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, &baseline())
             .unwrap()
             .words;
         assert_eq!(words.first(), Some(&SPIRV_MAGIC));
@@ -149,7 +225,7 @@ mod tests {
 
     #[test]
     fn parse_error_carries_naga_message() {
-        let result = wgsl_to_spirv("fn broken( {", &ValidateShader::Disabled, ALWAYS);
+        let result = wgsl_to_spirv("fn broken( {", &ValidateShader::Disabled, &baseline());
         assert_create_module_error_mentions(result, "expected");
     }
 
@@ -157,13 +233,13 @@ mod tests {
     fn validation_error_is_reported() {
         // Parses, but returning a bool from a function declared to return f32 fails validation.
         let source = "fn wrong() -> f32 { return true; }";
-        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, ALWAYS);
+        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
         assert_create_module_error_mentions(result, "wrong");
     }
 
     #[test]
     fn spirv_bytes_round_trip_to_words() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS)
+        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, &baseline())
             .unwrap()
             .words;
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
@@ -185,7 +261,7 @@ mod tests {
 
     #[test]
     fn entry_points_are_reported_by_stage() {
-        let translated = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, ALWAYS).unwrap();
+        let translated = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, &baseline()).unwrap();
         let found: Vec<_> = translated
             .entry_points
             .iter()
@@ -204,10 +280,53 @@ mod tests {
     fn capabilities_the_device_lacks_fail_validation() {
         let source =
             "enable wgpu_f64; @compute @workgroup_size(1) fn main() { var x: f64 = 1.0lf; }";
-        let missing = wgsl_to_spirv(source, &ValidateShader::Disabled, ALWAYS);
+        let missing = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
         assert_create_module_error_mentions(missing, "FLOAT64");
-        let enabled = ALWAYS | naga::valid::Capabilities::FLOAT64;
-        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, enabled);
+        let mut features = FeatureSet::default();
+        features.enable_core(|f| f.shader_float64(true));
+        let enabled = ShaderSupport::new(&features);
+        let result = wgsl_to_spirv(source, &ValidateShader::Disabled, &enabled);
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn packed_dot_products_use_the_instruction_only_where_enabled() {
+        let source = "@group(0) @binding(0) var<storage, read_write> v: array<u32>;
+            @compute @workgroup_size(1) fn main() { v[0] = dot4U8Packed(v[1], v[2]); }";
+        let mut features = baseline_features();
+        for enabled in [false, true] {
+            features.enable(|f: vk::PhysicalDeviceVulkan13Features| {
+                f.shader_integer_dot_product(enabled)
+            });
+            let support = ShaderSupport::new(&features);
+            let translated = wgsl_to_spirv(source, &ValidateShader::Enabled, &support);
+            assert_eq!(
+                declares(&translated.unwrap().words, Capability::DotProduct),
+                enabled
+            );
+        }
+    }
+
+    #[test]
+    fn half_float_inputs_are_16_bit_only_where_enabled() {
+        let source = "enable f16;
+            @fragment fn main(@location(0) x: f16) -> @location(0) vec4<f32> {
+                return vec4<f32>(f32(x));
+            }";
+        let mut features = baseline_features();
+        features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_float16(true));
+        for enabled in [false, true] {
+            features.enable(|f: vk::PhysicalDeviceVulkan11Features| {
+                f.storage_buffer16_bit_access(true)
+                    .uniform_and_storage_buffer16_bit_access(true)
+                    .storage_input_output16(enabled)
+            });
+            let support = ShaderSupport::new(&features);
+            let translated = wgsl_to_spirv(source, &ValidateShader::Enabled, &support);
+            assert_eq!(
+                declares(&translated.unwrap().words, Capability::StorageInputOutput16),
+                enabled
+            );
+        }
     }
 }

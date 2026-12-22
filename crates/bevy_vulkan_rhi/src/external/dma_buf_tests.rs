@@ -3,9 +3,13 @@
 //! family and exported; a second imports it, acquires it and copies it out.
 
 use alloc::sync::Arc;
+use core::cell::Cell;
+use std::os::fd::{AsRawFd, IntoRawFd};
 
 use ash::vk;
 
+use super::memory_fd::hand_over_on_success;
+use super::support::{dma_buf_size, fd_type_bits};
 use super::ExternalError;
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
@@ -13,7 +17,10 @@ use crate::commands::{CommandPool, QueueTimeline, QueueTransfer};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{drm_format_modifiers, full_range, Image, ImageDesc, ImageError};
-use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::memory::{
+    AllocationRequest, AllocatorConfig, DedicatedRequirements, Lifetime, MemoryAllocator,
+    MemoryBlock, MemoryTarget, MemoryUsage, RawExternal,
+};
 use crate::pipeline::triangle_scene::submit_and_wait;
 use crate::queue_selection::QueueRole;
 use crate::test_support::{skip, test_device_offering, TestDevice};
@@ -132,6 +139,116 @@ fn refuses_imports_whose_layout_does_not_fit() {
     }
     drop((fixture.timeline, fixture.allocator));
     fixture.test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_a_dma_buf_smaller_than_the_image() {
+    let test_name = "refuses_a_dma_buf_smaller_than_the_image";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let mut exported = source.export_dma_buf().unwrap();
+        exported.planes[0].row_pitch *= 16;
+        let larger = ImageDesc {
+            extent: vk::Extent3D {
+                width: SIDE * 16,
+                height: SIDE * 16,
+                depth: 1,
+            },
+            ..desc()
+        };
+        let refused = Image::import_dma_buf(&fixture.allocator, &larger, exported).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "unsupported: imported memory smaller than the resource needs"
+        );
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+/// Asks the driver itself for more memory than a dma-buf has. The standard
+/// library aborts the test when a descriptor is closed twice.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn closes_the_descriptor_of_a_failed_import_once() {
+    let test_name = "closes_the_descriptor_of_a_failed_import_once";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let exported = source.export_dma_buf().unwrap();
+        let imported = hand_over_on_success(exported.fd, |fd, taken| {
+            import_bytes(&fixture.allocator, fd, 4 << 20, taken)
+        });
+        assert!(
+            matches!(
+                imported,
+                Err(VulkanError::Call {
+                    call: "vkAllocateMemory",
+                    ..
+                })
+            ),
+            "{imported:?}"
+        );
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn an_import_takes_the_descriptor_once_memory_is_allocated() {
+    let test_name = "an_import_takes_the_descriptor_once_memory_is_allocated";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let fd = source.export_dma_buf().unwrap().fd;
+        let size = dma_buf_size(&fd).unwrap();
+        let taken = Cell::new(false);
+        let imported = import_bytes(&fixture.allocator, fd.as_raw_fd(), size, &taken).unwrap();
+        let _owned_by_vulkan = fd.into_raw_fd();
+        assert!(taken.get());
+        drop(imported);
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+/// `size` bytes of memory imported from the dma-buf `fd`, for no resource.
+fn import_bytes(
+    allocator: &Arc<MemoryAllocator>,
+    fd: i32,
+    size: u64,
+    taken: &Cell<bool>,
+) -> Result<MemoryBlock, VulkanError> {
+    let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+    let type_bits = fd_type_bits(allocator.device(), handle_type, fd)?;
+    let request = AllocationRequest {
+        name: "imported",
+        requirements: vk::MemoryRequirements {
+            size,
+            alignment: 1,
+            memory_type_bits: type_bits,
+        },
+        dedicated: DedicatedRequirements::default(),
+        usage: MemoryUsage::DeviceLocal,
+        lifetime: Lifetime::General,
+        priority: None,
+        target: MemoryTarget::Sparse { linear: true },
+        device_address: false,
+    };
+    let external = RawExternal::ImportFd {
+        handle_type,
+        fd,
+        type_bits,
+        size: None,
+        taken,
+    };
+    allocator.allocate_external(&request, external)
 }
 
 /// An image tiled by any offered modifier and exportable as a dma-buf, or

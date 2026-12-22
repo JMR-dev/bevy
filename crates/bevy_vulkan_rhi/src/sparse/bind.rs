@@ -28,6 +28,11 @@ impl QueueTimeline {
     /// Binds or unbinds memory for sparse resources, signaling the returned
     /// submission and `signals` when done.
     ///
+    /// A resource keeps every block ever bound to it until the resource is
+    /// destroyed, so unbinding a block doesn't free its memory. To page data
+    /// in and out without using ever more memory, bind the same blocks again
+    /// instead of allocating new ones.
+    ///
     /// # Safety
     ///
     /// - Binds aren't ordered against other work on the queue: `waits` must

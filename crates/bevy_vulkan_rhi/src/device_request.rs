@@ -7,6 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use crate::capabilities::extension_info::{ExtensionKind, Platform};
+use crate::capabilities::feature_rules::{enable_needed_features, exclusive_pair};
 use crate::capabilities::feature_set::{FeatureConflict, FeatureSet, MissingFeature};
 use crate::capabilities::query::DeviceSupport;
 use crate::capabilities::registry::feature_struct;
@@ -26,7 +27,8 @@ pub const MIN_API_VERSION: u32 = vk::API_VERSION_1_3;
 pub struct DeviceRequest {
     /// Device extensions to enable; their dependencies are added.
     pub extensions: Vec<&'static CStr>,
-    /// Features to enable, on top of [`baseline_features`].
+    /// Features to enable, on top of [`baseline_features`]; those that an
+    /// extension or another feature needs are added.
     pub features: FeatureSet,
     /// Queue roles to create queues for; graphics is always included.
     pub queue_roles: Vec<QueueRole>,
@@ -75,6 +77,9 @@ pub enum DeviceRequestError {
     /// Version structs chained with structs their version absorbed.
     #[error("conflicting feature structs: {0:?}")]
     FeatureConflicts(Vec<FeatureConflict>),
+    /// Two extensions or features Vulkan doesn't allow on one device.
+    #[error("{0} and {1} can't be enabled together")]
+    Exclusive(&'static str, &'static str),
     /// A queue role no family serves.
     #[error(transparent)]
     Queues(#[from] QueueSelectionError),
@@ -116,6 +121,7 @@ pub fn validate_request(
     let extensions = resolve(context)?;
     let mut features = baseline_features();
     features.union_with(&context.request.features);
+    enable_needed_features(&mut features, &extensions.enabled);
     check_structs_enabled(&features, support.api_version, &extensions.enabled)?;
     let missing = features.missing_from(&support.features);
     if !missing.is_empty() {
@@ -124,6 +130,9 @@ pub fn validate_request(
     let conflicts = features.conflicts();
     if !conflicts.is_empty() {
         return Err(DeviceRequestError::FeatureConflicts(conflicts));
+    }
+    if let Some((first, second)) = exclusive_pair(&features, &extensions.enabled) {
+        return Err(DeviceRequestError::Exclusive(first, second));
     }
     let mut roles = context.request.queue_roles.clone();
     roles.push(QueueRole::Graphics);
@@ -313,6 +322,47 @@ mod tests {
         assert!(
             matches!(error, DeviceRequestError::FeatureConflicts(ref conflicts) if conflicts.len() == 1),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_extension_that_became_a_feature_needs_it_supported() {
+        let name = ash::khr::draw_indirect_count::NAME;
+        let mut request = DeviceRequest::default();
+        request.extensions.push(name);
+        let mut device = support(vk::API_VERSION_1_3, &[name]);
+        let error = validate(&request, &device, Presentation::NotNeeded).unwrap_err();
+        assert_eq!(
+            error,
+            DeviceRequestError::MissingFeatures(vec![MissingFeature {
+                structure: "VkPhysicalDeviceVulkan12Features",
+                member: "drawIndirectCount",
+            }])
+        );
+        device
+            .features
+            .enable(|f: vk::PhysicalDeviceVulkan12Features| f.draw_indirect_count(true));
+        let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
+        assert!(validated.features.is_on("drawIndirectCount"));
+    }
+
+    #[test]
+    fn refuses_extensions_that_exclude_each_other() {
+        let names = [
+            ash::khr::buffer_device_address::NAME,
+            ash::ext::buffer_device_address::NAME,
+        ];
+        let request = DeviceRequest {
+            extensions: names.to_vec(),
+            ..DeviceRequest::default()
+        };
+        let device = support(vk::API_VERSION_1_3, &names);
+        assert_eq!(
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+            DeviceRequestError::Exclusive(
+                "VK_KHR_buffer_device_address",
+                "VK_EXT_buffer_device_address"
+            )
         );
     }
 

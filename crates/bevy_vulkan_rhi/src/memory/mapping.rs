@@ -108,8 +108,8 @@ impl<'a> HostMapping<'a> {
     ) -> Result<vk::MappedMemoryRange<'static>, VulkanError> {
         self.checked_start(offset, usize::try_from(len).unwrap_or(usize::MAX))?;
         let atom = self.block.allocator().non_coherent_atom;
-        // gpu-allocator only hands out coherent host memory, where any range in
-        // the allocation is valid; only raw memory needs the end clamped.
+        // gpu-allocator is asked for whole atoms; only raw memory can end
+        // inside one and needs the end clamped.
         let memory_size = self.block.memory_size().unwrap_or(u64::MAX);
         let (start, size) = atom_range(self.block.offset() + offset, len, atom, memory_size);
         Ok(vk::MappedMemoryRange::default()

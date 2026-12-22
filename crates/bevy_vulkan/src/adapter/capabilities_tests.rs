@@ -54,3 +54,25 @@ fn half_floats_need_shader_support_and_16_bit_storage() {
     });
     assert!(naga_capabilities(&float16).contains(Caps::SHADER_FLOAT16));
 }
+
+#[test]
+fn short_integers_need_shader_support_and_16_bit_storage() {
+    let mut int16 = FeatureSet::default();
+    int16.enable_core(|f| f.shader_int16(true));
+    assert!(!naga_capabilities(&int16).contains(Caps::SHADER_INT16));
+    int16.enable(|f: vk::PhysicalDeviceVulkan11Features| {
+        f.storage_buffer16_bit_access(true)
+            .uniform_and_storage_buffer16_bit_access(true)
+    });
+    assert!(naga_capabilities(&int16).contains(Caps::SHADER_INT16));
+}
+
+#[test]
+fn long_atomics_need_buffer_and_workgroup_support() {
+    let atomics = Caps::SHADER_INT64_ATOMIC_MIN_MAX | Caps::SHADER_INT64_ATOMIC_ALL_OPS;
+    let mut int64 = FeatureSet::default();
+    int64.enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_buffer_int64_atomics(true));
+    assert!(!naga_capabilities(&int64).intersects(atomics));
+    int64.enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_shared_int64_atomics(true));
+    assert!(naga_capabilities(&int64).contains(atomics));
+}

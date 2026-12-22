@@ -20,6 +20,8 @@ use crate::error::VulkanError;
 #[derive(Debug)]
 pub struct MemoryBlock {
     kind: Kind,
+    /// The size asked for; gpu-allocator's may be rounded up from it.
+    size: u64,
     /// What the block was requested for. Mapping follows this rather than the
     /// memory type, which on some devices is host visible for every usage.
     usage: MemoryUsage,
@@ -42,7 +44,7 @@ impl MemoryBlock {
         request: &AllocationRequest<'_>,
     ) -> Self {
         let kind = Kind::Managed(Some(allocation), request.lifetime);
-        Self::new(allocator, kind, request.usage)
+        Self::new(allocator, kind, request.requirements.size, request.usage)
     }
 
     pub(super) fn raw(
@@ -50,12 +52,14 @@ impl MemoryBlock {
         raw: RawMemory,
         request: &AllocationRequest<'_>,
     ) -> Self {
-        Self::new(allocator, Kind::Raw(raw), request.usage)
+        let size = raw.size;
+        Self::new(allocator, Kind::Raw(raw), size, request.usage)
     }
 
-    fn new(allocator: Arc<MemoryAllocator>, kind: Kind, usage: MemoryUsage) -> Self {
+    fn new(allocator: Arc<MemoryAllocator>, kind: Kind, size: u64, usage: MemoryUsage) -> Self {
         Self {
             kind,
+            size,
             usage,
             mapped: AtomicBool::new(false),
             allocator,
@@ -92,10 +96,7 @@ impl MemoryBlock {
 
     /// Size of the block in bytes.
     pub fn size(&self) -> u64 {
-        match &self.kind {
-            Kind::Managed(..) => self.allocation().size(),
-            Kind::Raw(raw) => raw.size,
-        }
+        self.size
     }
 
     /// Property flags of the block's memory type.

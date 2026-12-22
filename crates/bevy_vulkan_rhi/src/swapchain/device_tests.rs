@@ -14,6 +14,7 @@ use super::{
 use crate::commands::{CommandPool, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::frame::FrameSync;
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
 use crate::test_support::{skip, support_for, test_device_with, TestDevice};
@@ -342,5 +343,32 @@ fn refuses_what_the_surface_or_device_lacks() {
         Err(VulkanError::Swapchain(SwapchainError::FeatureNotEnabled(_)))
     ));
     drop(swapchain);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
+    let Some((test, surface)) = presenting(
+        "a_frame_that_fails_after_acquiring_leaves_its_slot_usable",
+        &[],
+        false,
+    ) else {
+        return;
+    };
+    let mut frames = FrameSync::new(&test.device).unwrap();
+    // The second frame takes the slot of the first, which was never
+    // submitted, so nothing waited on the semaphore its acquire signaled.
+    for _ in 0..2 {
+        // As after a failed frame, the swapchain is new and the frames aren't.
+        let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+            .unwrap()
+            .unwrap();
+        let ticket = frames.begin().unwrap().unwrap();
+        assert_eq!(ticket.signal_value, 1);
+        let acquired = swapchain.acquire(frames.slot(&ticket).image_available);
+        assert!(matches!(acquired, Ok(Acquire::Ready { .. })));
+    }
+    drop(frames);
     test.finish();
 }

@@ -2,6 +2,7 @@
 //! structures it doesn't chain, such as a memory priority or an external
 //! handle to export or import.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
@@ -26,19 +27,19 @@ pub(super) struct RawMemory {
 
 /// What to chain to a raw allocation besides the dedicated resource.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RawOptions {
+pub(crate) struct RawOptions<'a> {
     pub(crate) priority: Option<f32>,
-    pub(crate) external: RawExternal,
+    pub(crate) external: RawExternal<'a>,
 }
 
 /// An external handle a raw allocation exports or imports.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) enum RawExternal {
+pub(crate) enum RawExternal<'a> {
     #[default]
     None,
     /// Memory that can be exported as these handle types.
     Export(vk::ExternalMemoryHandleTypeFlags),
-    /// Memory imported from `fd`, which the allocation owns on success.
+    /// Memory imported from `fd`, which Vulkan owns once `taken` is set.
     /// `type_bits` limits the memory types; `size` overrides the
     /// requirement, as an opaque fd needs its exporter's size.
     ImportFd {
@@ -46,6 +47,9 @@ pub(crate) enum RawExternal {
         fd: i32,
         type_bits: u32,
         size: Option<u64>,
+        /// Set once `fd` is no longer the caller's to close, even if the
+        /// allocation fails later, as when mapping it does.
+        taken: &'a Cell<bool>,
     },
     /// Memory imported from the `size` bytes of a host allocation at
     /// `pointer`, which must outlive it.
@@ -54,6 +58,13 @@ pub(crate) enum RawExternal {
         type_bits: u32,
         size: u64,
     },
+}
+
+impl RawExternal<'_> {
+    /// Whether this imports a descriptor that can't be used again.
+    pub(super) fn is_spent(&self) -> bool {
+        matches!(self, Self::ImportFd { taken, .. } if taken.get())
+    }
 }
 
 // SAFETY: the mapped pointer is only dereferenced through `HostMapping`,
@@ -66,7 +77,7 @@ unsafe impl Sync for RawMemory {}
 pub(super) fn allocate(
     allocator: &MemoryAllocator,
     request: &AllocationRequest<'_>,
-    options: &RawOptions,
+    options: &RawOptions<'_>,
 ) -> Result<RawMemory, VulkanError> {
     let (type_bits, size) = match options.external {
         RawExternal::ImportFd {
@@ -129,7 +140,7 @@ fn choose_type(
 fn allocate_chained(
     allocator: &MemoryAllocator,
     request: &AllocationRequest<'_>,
-    options: &RawOptions,
+    options: &RawOptions<'_>,
     type_index: u32,
     size: u64,
 ) -> Result<vk::DeviceMemory, VulkanError> {
@@ -174,7 +185,12 @@ fn allocate_chained(
     }
     // SAFETY: the type index is in range for this device, and the chained
     // structures' features, extensions and handles were checked by the caller.
-    unsafe { allocator.device.device.allocate_memory(&info, None) }.during("vkAllocateMemory")
+    let memory = unsafe { allocator.device.device.allocate_memory(&info, None) };
+    if let RawExternal::ImportFd { taken, .. } = options.external {
+        let failure_closes_it = allocator.device.workarounds().failed_import_closes_fd;
+        taken.set(memory.is_ok() || failure_closes_it);
+    }
+    memory.during("vkAllocateMemory")
 }
 
 /// The resource the memory is dedicated to, if any. Host memory is
@@ -182,7 +198,7 @@ fn allocate_chained(
 /// dedicated to one resource.
 fn dedicated_to(
     target: MemoryTarget,
-    external: RawExternal,
+    external: RawExternal<'_>,
 ) -> Option<vk::MemoryDedicatedAllocateInfo<'static>> {
     let info = vk::MemoryDedicatedAllocateInfo::default();
     match (target, external) {
