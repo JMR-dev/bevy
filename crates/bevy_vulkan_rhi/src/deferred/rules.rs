@@ -11,6 +11,8 @@ pub enum JoinStep {
     ThreadDone,
     /// No work for this thread now, but the operation isn't complete.
     Idle,
+    /// The join failed, which doesn't say whether work is left.
+    Failed(vk::Result),
 }
 
 /// How a command given a deferred operation came back.
@@ -25,13 +27,19 @@ pub enum Creation {
 }
 
 /// Reads one join's result.
-pub fn join_step(result: Result<(), vk::Result>) -> Result<JoinStep, vk::Result> {
+pub fn join_step(result: Result<(), vk::Result>) -> JoinStep {
     match result {
-        Ok(()) => Ok(JoinStep::Complete),
-        Err(vk::Result::THREAD_DONE_KHR) => Ok(JoinStep::ThreadDone),
-        Err(vk::Result::THREAD_IDLE_KHR) => Ok(JoinStep::Idle),
-        Err(code) => Err(code),
+        Ok(()) => JoinStep::Complete,
+        Err(vk::Result::THREAD_DONE_KHR) => JoinStep::ThreadDone,
+        Err(vk::Result::THREAD_IDLE_KHR) => JoinStep::Idle,
+        Err(code) => JoinStep::Failed(code),
     }
+}
+
+/// Whether an operation whose result reads as `result` has finished, well
+/// or not.
+pub fn is_finished(result: Result<(), vk::Result>) -> bool {
+    result != Err(vk::Result::NOT_READY)
 }
 
 /// Reads the code a deferrable command returned in place of success.

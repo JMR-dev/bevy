@@ -1,22 +1,26 @@
 use ash::vk;
 
-use super::rules::{creation_outcome, join_step, join_threads, Creation, JoinStep};
+use super::rules::{creation_outcome, is_finished, join_step, join_threads, Creation, JoinStep};
 
 #[test]
-fn joins_report_completion_a_finished_thread_or_idleness() {
-    assert_eq!(join_step(Ok(())), Ok(JoinStep::Complete));
+fn joins_report_completion_a_finished_thread_idleness_or_failure() {
+    assert_eq!(join_step(Ok(())), JoinStep::Complete);
     assert_eq!(
         join_step(Err(vk::Result::THREAD_DONE_KHR)),
-        Ok(JoinStep::ThreadDone)
+        JoinStep::ThreadDone
     );
-    assert_eq!(
-        join_step(Err(vk::Result::THREAD_IDLE_KHR)),
-        Ok(JoinStep::Idle)
-    );
+    assert_eq!(join_step(Err(vk::Result::THREAD_IDLE_KHR)), JoinStep::Idle);
     assert_eq!(
         join_step(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)),
-        Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)
+        JoinStep::Failed(vk::Result::ERROR_OUT_OF_HOST_MEMORY)
     );
+}
+
+#[test]
+fn an_operation_is_finished_once_it_has_a_result() {
+    assert!(!is_finished(Err(vk::Result::NOT_READY)));
+    assert!(is_finished(Ok(())));
+    assert!(is_finished(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)));
 }
 
 #[test]

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::rules::{creation_outcome, join_step, join_threads, Creation, JoinStep};
+use super::rules::{creation_outcome, is_finished, join_step, join_threads, Creation, JoinStep};
 use super::DeferredError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -75,42 +75,50 @@ impl DeferredOperation {
         // SAFETY: the operation belongs to this device.
         let concurrency = unsafe { fns.get_deferred_operation_max_concurrency(self.raw) };
         let count = join_threads(concurrency, threads);
-        let joined = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let helpers: Vec<_> = (1..count)
                 .filter_map(|_| spawn_helper(scope, || self.join_until_done(fns)))
                 .collect();
-            let mut outcome = if count > 0 {
-                self.join_until_done(fns)
-            } else {
-                Ok(())
-            };
-            for helper in helpers {
-                let helped = helper.join().unwrap_or(Err(vk::Result::ERROR_UNKNOWN));
-                outcome = outcome.and(helped);
+            if count > 0 {
+                self.join_until_done(fns);
             }
-            outcome
+            for helper in helpers {
+                if helper.join().is_err() {
+                    tracing::error!("a thread joining a deferred operation panicked");
+                }
+            }
         });
-        joined?;
         // SAFETY: every join has returned, so the operation is complete.
         unsafe { fns.get_deferred_operation_result(self.raw) }
     }
 
-    /// Joins on this thread until it has no more work.
-    fn join_until_done(
-        &self,
-        fns: &ash::khr::deferred_host_operations::Device,
-    ) -> Result<(), vk::Result> {
+    /// Joins on this thread until it has no more work. A failed join is
+    /// logged and tried again while the operation is unfinished: its own
+    /// result says how the work ended.
+    fn join_until_done(&self, fns: &ash::khr::deferred_host_operations::Device) {
         // Unbounded by design: the command's parameters must outlive its
         // work, so this can't give up early. The driver ends it by
         // finishing; an idle thread only waits on the threads still
-        // working.
+        // working, and work left by a failed join needs another to run.
+        let mut warned = false;
         loop {
             // SAFETY: the operation belongs to this device and its command
             // was deferred, so joining it is allowed from any thread.
-            match join_step(unsafe { fns.deferred_operation_join(self.raw) })? {
-                JoinStep::Complete | JoinStep::ThreadDone => return Ok(()),
-                JoinStep::Idle => std::thread::yield_now(),
+            match join_step(unsafe { fns.deferred_operation_join(self.raw) }) {
+                JoinStep::Complete | JoinStep::ThreadDone => return,
+                JoinStep::Idle => {}
+                JoinStep::Failed(code) => {
+                    if !warned {
+                        tracing::warn!("joining a deferred operation failed, retrying: {code}");
+                        warned = true;
+                    }
+                    // SAFETY: the operation belongs to this device.
+                    if is_finished(unsafe { fns.get_deferred_operation_result(self.raw) }) {
+                        return;
+                    }
+                }
             }
+            std::thread::yield_now();
         }
     }
 }
@@ -131,9 +139,9 @@ impl Drop for DeferredOperation {
 fn spawn_helper<'scope, 'env, F>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     join: F,
-) -> Option<std::thread::ScopedJoinHandle<'scope, Result<(), vk::Result>>>
+) -> Option<std::thread::ScopedJoinHandle<'scope, ()>>
 where
-    F: FnOnce() -> Result<(), vk::Result> + Send + 'scope,
+    F: FnOnce() + Send + 'scope,
 {
     match std::thread::Builder::new()
         .name("vulkan deferred join".into())
