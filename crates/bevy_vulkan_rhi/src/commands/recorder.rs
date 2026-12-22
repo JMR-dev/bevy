@@ -46,6 +46,9 @@ pub struct CommandRecorder<'pool> {
     /// The flags of the rendering in progress, if any: begun in this list,
     /// or inherited, as [`ListKind::inherited_rendering`] says.
     pub(super) rendering: Option<vk::RenderingFlags>,
+    /// The color attachments of the dynamic rendering this list began, while
+    /// it is in progress.
+    pub(super) dynamic_colors: Option<u32>,
     /// The subpass in progress, when rendering is a render pass.
     pub(super) subpass: Option<SubpassProgress>,
     /// The descriptor heaps bound now, in binding order.
@@ -120,6 +123,7 @@ impl<'pool> CommandRecorder<'pool> {
             labels: LabelDepth::default(),
             kind,
             rendering: kind.inherited_rendering(),
+            dynamic_colors: None,
             subpass: None,
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),
@@ -367,6 +371,7 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
         self.rendering = Some(info.flags);
+        self.dynamic_colors = Some(info.color_attachment_count);
         self.rendering_count = self.rendering_count.wrapping_add(1);
     }
 
@@ -384,6 +389,7 @@ impl<'pool> CommandRecorder<'pool> {
         // SAFETY: the caller guarantees rendering is active.
         unsafe { self.device().cmd_end_rendering(self.raw) };
         self.rendering = None;
+        self.dynamic_colors = None;
     }
 
     fn inherits_rendering(&self) -> bool {

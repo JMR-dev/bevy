@@ -77,12 +77,13 @@ impl CommandRecorder<'_> {
 
     /// Sets the fragment output location of each color attachment, or
     /// `vk::ATTACHMENT_UNUSED`. Needs `dynamicRenderingLocalRead`, inside
-    /// rendering, with one entry per color attachment.
+    /// dynamic rendering this list began, with one entry per color
+    /// attachment.
     pub fn set_rendering_attachment_locations(
         &mut self,
         locations: &[u32],
     ) -> Result<(), VulkanError> {
-        self.require_local_read()?;
+        self.require_local_read(locations.len())?;
         let max = self.device_shared().limits().max_color_attachments;
         check_indices(locations, max, "maxColorAttachments")?;
         let mut info = vk::RenderingAttachmentLocationInfoKHR::default();
@@ -97,13 +98,13 @@ impl CommandRecorder<'_> {
     }
 
     /// Sets the input attachment index of each attachment. Needs
-    /// `dynamicRenderingLocalRead`, inside rendering, with one color entry
-    /// per color attachment.
+    /// `dynamicRenderingLocalRead`, inside dynamic rendering this list
+    /// began, with one color entry per color attachment.
     pub fn set_rendering_input_attachment_indices(
         &mut self,
         indices: &InputAttachmentIndices<'_>,
     ) -> Result<(), VulkanError> {
-        self.require_local_read()?;
+        self.require_local_read(indices.colors.len())?;
         let max = self
             .device_shared()
             .limits()
@@ -133,11 +134,22 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    fn require_local_read(&self) -> Result<(), CommandError> {
+    /// Checks a mapping of `colors` color attachments can be set now.
+    fn require_local_read(&self, colors: usize) -> Result<(), CommandError> {
         self.require_queue(GRAPHICS)?;
         self.require_feature("dynamicRenderingLocalRead")?;
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("local read mappings"));
+        }
+        let Some(attachments) = self.dynamic_colors else {
+            return Err(CommandError::Invalid(
+                "local read mappings are set in dynamic rendering that this list began",
+            ));
+        };
+        if u32::try_from(colors) != Ok(attachments) {
+            return Err(CommandError::Invalid(
+                "local read mappings have one entry per color attachment",
+            ));
         }
         Ok(())
     }
