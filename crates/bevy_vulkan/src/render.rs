@@ -127,6 +127,8 @@ pub fn render_windows(
                 // `report_device_loss` logs it, once for all windows.
                 return;
             }
+            // The rebuild replaces an image acquired but never presented, and
+            // `FrameSync::begin` the semaphore its acquire signaled.
             error!("Rendering window {entity} failed: {error}");
             state.rebuild_reason = Some("render error");
         }

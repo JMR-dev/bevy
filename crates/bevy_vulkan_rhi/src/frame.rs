@@ -32,6 +32,8 @@ pub struct FrameSync {
     pub timeline: vk::Semaphore,
     /// Timeline value of the last submitted frame.
     submitted: u64,
+    /// Whether the last ticket's frame hasn't been submitted.
+    ticket_unused: bool,
 }
 
 /// A slot that is free to record into, and the timeline value its submission must signal.
@@ -50,6 +52,7 @@ impl FrameSync {
             slots: Vec::with_capacity(FRAMES_IN_FLIGHT),
             timeline: vk::Semaphore::null(),
             submitted: 0,
+            ticket_unused: false,
         };
         // On failure, `sync`'s Drop releases whatever was created so far.
         sync.timeline = create_timeline_semaphore(&device.device)?;
@@ -63,6 +66,11 @@ impl FrameSync {
     /// Waits until the next slot's previous frame is done, then resets its commands.
     ///
     /// Returns `None` if the GPU did not finish within the timeout; skip the frame.
+    ///
+    /// A frame may be given up at any point before its submission, by not
+    /// calling [`Self::mark_submitted`]. The next call then hands out the same
+    /// slot with a new `image_available`, since an acquire may have signaled
+    /// the old one.
     pub fn begin(&mut self) -> Result<Option<FrameTicket>, VulkanError> {
         let signal_value = self.submitted + 1;
         let slot = (signal_value % FRAMES_IN_FLIGHT as u64) as usize;
@@ -79,7 +87,25 @@ impl FrameSync {
                 .reset_command_pool(pool, vk::CommandPoolResetFlags::empty())
         }
         .during("vkResetCommandPool")?;
+        if self.ticket_unused {
+            self.replace_image_available(slot)?;
+        }
+        self.ticket_unused = true;
         Ok(Some(FrameTicket { slot, signal_value }))
+    }
+
+    /// Gives `slot`, whose last submission is done, an unsignaled semaphore.
+    fn replace_image_available(&mut self, slot: usize) -> Result<(), VulkanError> {
+        let device = &self.device.device;
+        // SAFETY: plain object creation on a live device.
+        let unsignaled =
+            unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                .during("vkCreateSemaphore")?;
+        let old = core::mem::replace(&mut self.slots[slot].image_available, unsignaled);
+        // SAFETY: the slot's last submission is done, and the frame that
+        // signaled this semaphore was never submitted.
+        unsafe { device.destroy_semaphore(old, None) };
+        Ok(())
     }
 
     /// The slot named by a ticket.
@@ -90,6 +116,7 @@ impl FrameSync {
     /// Records that the ticket's frame was submitted.
     pub fn mark_submitted(&mut self, ticket: &FrameTicket) {
         self.submitted = ticket.signal_value;
+        self.ticket_unused = false;
     }
 
     /// Waits for the timeline to reach `value`. Returns `false` on timeout.
