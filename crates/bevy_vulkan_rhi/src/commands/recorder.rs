@@ -1,5 +1,6 @@
 //! Recording commands, and retaining every resource they use.
 
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
@@ -74,6 +75,8 @@ pub struct CommandRecorder<'pool> {
     pub(super) conditional: ActiveScope,
     /// Whether transform feedback is active, and where it began.
     pub(super) feedback: ActiveScope,
+    /// The transform feedback slots with buffers bound.
+    pub(super) feedback_slots: BTreeSet<u32>,
     /// Whether a video coding scope is active.
     pub(super) video: ActiveScope,
     /// The session the active video coding scope codes with.
@@ -140,6 +143,7 @@ impl<'pool> CommandRecorder<'pool> {
             pipeline_stages: vk::ShaderStageFlags::empty(),
             conditional: ActiveScope::new("conditional rendering"),
             feedback: ActiveScope::new("transform feedback"),
+            feedback_slots: BTreeSet::new(),
             video: ActiveScope::new("video coding"),
             video_session: None,
             video_encode: EncodeScope::default(),

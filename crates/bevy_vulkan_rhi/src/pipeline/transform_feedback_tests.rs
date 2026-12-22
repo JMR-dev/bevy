@@ -20,6 +20,7 @@ use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
+use crate::test_fixture::empty_framebuffer_of_views;
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
 const CAPTURE: &[u8] = include_bytes!("../test_shaders/capture.vert.spv");
@@ -35,6 +36,9 @@ fn feedback_device(test_name: &'static str) -> Option<TestDevice> {
     request
         .features
         .enable(|f: vk::PhysicalDeviceTransformFeedbackFeaturesEXT| f.transform_feedback(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
     test_device_with(test_name, &request)
 }
 
@@ -366,5 +370,101 @@ fn active_transform_feedback_refuses_subpasses_and_secondary_lists() {
     drop(recorder.finish().unwrap());
     drop((pool, secondary_pool, timeline, capture));
     drop((framebuffer, pipeline, render_pass, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn transform_feedback_needs_a_pipeline_and_bound_buffers() {
+    let name = "transform_feedback_needs_a_pipeline_and_bound_buffers";
+    let Some(test) = feedback_device(name) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let pipeline = scene
+        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .unwrap();
+    let capture = Capture::new(&test);
+    let whole = FeedbackBuffer {
+        buffer: &capture.vertices,
+        offset: 0,
+        size: None,
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "feedback needs").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh, nothing is captured, and the refused
+    // calls record nothing.
+    unsafe {
+        scene.begin(&mut recorder);
+        let unbound = refused(recorder.begin_transform_feedback(0, &[]));
+        assert!(
+            matches!(
+                unbound,
+                CommandError::Invalid("transform feedback needs a bound graphics pipeline")
+            ),
+            "{unbound:?}"
+        );
+        bind_triangle(&mut recorder, &pipeline, &scene.vertices);
+        let no_buffers = refused(recorder.begin_transform_feedback(0, &[None]));
+        assert!(
+            matches!(
+                no_buffers,
+                CommandError::Invalid("transform feedback counters reach past the buffers bound")
+            ),
+            "{no_buffers:?}"
+        );
+        recorder
+            .bind_transform_feedback_buffers(0, &[whole])
+            .unwrap();
+        recorder.begin_transform_feedback(0, &[None]).unwrap();
+        recorder.end_transform_feedback(0, &[None]).unwrap();
+        recorder.end_rendering();
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline, capture, pipeline, scene));
+    test.finish();
+}
+
+/// Asserts transform feedback can't begin in the multiview rendering in
+/// progress.
+fn assert_multiview_refused(recorder: &mut CommandRecorder<'_>) {
+    // SAFETY: refused before it records anything.
+    let refusal = refused(unsafe { recorder.begin_transform_feedback(0, &[]) });
+    assert!(
+        matches!(
+            refusal,
+            CommandError::InsideRendering("transform feedback with multiview")
+        ),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn transform_feedback_refuses_multiview() {
+    let Some(test) = feedback_device("transform_feedback_refuses_multiview") else {
+        return;
+    };
+    let scene = TriangleScene::with_views(&test, 2);
+    let framebuffer = empty_framebuffer_of_views(&test, 0b11);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "two views").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh.
+    unsafe { scene.begin(&mut recorder) };
+    assert_multiview_refused(&mut recorder);
+    // SAFETY: rendering began above, and the pass has no attachments.
+    unsafe {
+        recorder.end_rendering();
+        recorder
+            .begin_render_pass(&framebuffer, area(), &[])
+            .unwrap();
+    }
+    assert_multiview_refused(&mut recorder);
+    // SAFETY: nothing begun inside the pass is active.
+    unsafe { recorder.end_render_pass() }.unwrap();
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline, framebuffer, scene));
     test.finish();
 }

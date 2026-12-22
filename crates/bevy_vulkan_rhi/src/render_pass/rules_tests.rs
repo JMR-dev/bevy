@@ -189,7 +189,7 @@ fn color_attachments_stay_within_the_limit() {
 
 #[test]
 fn subpasses_advance_one_at_a_time_and_end_on_the_last() {
-    let mut progress = SubpassProgress::new(2);
+    let mut progress = SubpassProgress::new(2, false);
     assert!(invalid(progress.check_last()));
     assert_eq!(progress.advance(), Ok(()));
     assert_eq!(progress.check_last(), Ok(()));

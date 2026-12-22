@@ -154,6 +154,7 @@ impl CommandRecorder<'_> {
         self.shaders = BoundShaders::default();
         self.pipeline_stages = vk::ShaderStageFlags::empty();
         self.descriptor_heaps.clear();
+        self.feedback_slots.clear();
     }
 
     fn check_executable(&self, list: &CommandList) -> Result<(), CommandError> {

@@ -64,10 +64,20 @@ impl Fixture {
 
 /// A framebuffer of a render pass with one subpass and no attachments.
 pub(crate) fn empty_framebuffer(test: &TestDevice) -> Arc<Framebuffer> {
+    empty_framebuffer_of_views(test, 0)
+}
+
+/// As [`empty_framebuffer`], its subpass rendering the views in
+/// `view_mask`.
+pub(crate) fn empty_framebuffer_of_views(test: &TestDevice, view_mask: u32) -> Arc<Framebuffer> {
+    let subpass = SubpassDesc {
+        view_mask,
+        ..SubpassDesc::default()
+    };
     let desc = RenderPassDesc {
         name: "empty",
         attachments: &[],
-        subpasses: &[SubpassDesc::default()],
+        subpasses: &[subpass],
         dependencies: &[],
         correlated_view_masks: &[],
     };
