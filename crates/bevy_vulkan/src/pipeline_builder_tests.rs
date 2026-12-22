@@ -307,3 +307,14 @@ fn builds_render_pipelines_from_bevy_descriptors() {
         .unwrap();
     setup.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn builds_a_point_list_from_a_shader_without_a_point_size() {
+    let mut setup = Setup::new();
+    let shader = setup.shader(MESH_WGSL, 3);
+    let mut desc = mesh_descriptor(&shader, wgt::TextureFormat::Depth32Float);
+    desc.primitive.topology = wgt::PrimitiveTopology::PointList;
+    setup.builder.render(&mut setup.shaders, 0, &desc).unwrap();
+    setup.finish();
+}

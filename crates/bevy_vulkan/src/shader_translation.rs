@@ -91,6 +91,8 @@ fn spirv_options(
         use_storage_input_output_16: support.storage_input_output_16,
         ..Default::default()
     };
+    // WGSL has no point size, and Vulkan needs one to draw points.
+    options.flags |= naga::back::spv::WriterFlags::FORCE_POINT_SIZE;
     if matches!(validate, ValidateShader::Enabled) {
         let restrict = naga::proc::BoundsCheckPolicy::Restrict;
         options.bounds_check_policies = naga::proc::BoundsCheckPolicies {
