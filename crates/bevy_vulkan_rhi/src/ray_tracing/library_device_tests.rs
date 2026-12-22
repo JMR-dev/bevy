@@ -9,6 +9,7 @@ use super::test_pipeline::{
 };
 use super::{LibraryInterface, RayTracingError, ShaderGroup};
 use crate::accel::test_scene::Scene;
+use crate::commands::{CommandError, CommandPool};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::{Pipeline, PipelineError, RayTracingLibrary, RayTracingPipelineDesc};
@@ -140,6 +141,16 @@ fn refuses_links_that_break_the_rules() {
         replay_handles: Some(&[0; 96]),
         ..linked
     }));
+    let mut pool = CommandPool::new(&scene.timeline, "libraries").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    assert!(matches!(
+        recorder.bind_pipeline(libraries[0].pipeline()),
+        Err(VulkanError::Command(CommandError::Invalid(
+            "a library's pipeline is linked into others, not bound"
+        )))
+    ));
+    drop(recorder.finish().unwrap());
+    drop(pool);
     drop((libraries, other, bindings, top, bottom, scene));
     test.finish();
 }

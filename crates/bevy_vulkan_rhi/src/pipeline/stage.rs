@@ -153,15 +153,17 @@ pub enum ShaderCode<'a> {
 }
 
 /// What the device allows for stage code, and the pipeline's flags.
-pub(super) struct StageSupport {
+pub(super) struct StageSupport<'d> {
+    pub device: &'d DeviceShared,
     pub maintenance5: bool,
     pub module_identifier: bool,
     pub flags: vk::PipelineCreateFlags2KHR,
 }
 
-impl StageSupport {
-    pub fn of(device: &DeviceShared, flags: vk::PipelineCreateFlags2KHR) -> Self {
+impl<'d> StageSupport<'d> {
+    pub fn of(device: &'d DeviceShared, flags: vk::PipelineCreateFlags2KHR) -> Self {
         Self {
+            device,
             maintenance5: device.maintenance5().is_some(),
             module_identifier: device.enabled_features().is_on("shaderModuleIdentifier"),
             flags,
@@ -235,7 +237,7 @@ impl<'a> RawStages<'a> {
     /// Checks `stages` and gathers what their infos point to.
     pub fn new(
         stages: &'a [ShaderStage<'a>],
-        support: &StageSupport,
+        support: &StageSupport<'_>,
     ) -> Result<Self, PipelineError> {
         check_identifier_stages(stages, support.flags)?;
         let mut specializations = Vec::new();
@@ -250,7 +252,11 @@ impl<'a> RawStages<'a> {
                 );
             }
             match stage.code {
-                ShaderCode::Module(_) => {}
+                ShaderCode::Module(module) => {
+                    let refusal =
+                        PipelineError::Invalid("the shader module is from another device");
+                    support.device.require_same(module.device(), refusal)?;
+                }
                 ShaderCode::Words(words) => {
                     if !support.maintenance5 {
                         return Err(PipelineError::NeedsExtension("VK_KHR_maintenance5"));

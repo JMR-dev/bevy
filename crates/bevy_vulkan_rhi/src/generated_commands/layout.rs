@@ -163,6 +163,9 @@ impl IndirectCommandsLayout {
             }
             .into());
         }
+        if let Some(pipeline) = pipeline {
+            pipeline.require_on(&self.device)?;
+        }
         let raw_pipeline = pipeline.map_or(vk::Pipeline::null(), Pipeline::raw);
         if self.binds_pipelines() == pipeline.is_some() {
             return Err(
@@ -229,7 +232,10 @@ fn check_desc(
                 stages,
                 offset,
                 size,
-            } => check_push(layout.push_constant_ranges(), stages, offset, size)?,
+            } => {
+                layout.require_on(device)?;
+                check_push(layout.push_constant_ranges(), stages, offset, size)?;
+            }
             TokenKind::IndexBuffer {
                 index_types,
                 values,

@@ -191,6 +191,31 @@ fn a_full_ring_waits_for_the_gpu_then_times_out() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn a_write_can_wait_without_a_limit() {
+    let Some(test) = test_device("a_write_can_wait_without_a_limit") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let ring = StagingRing::new(&allocator, &timeline, 256).unwrap();
+    let target = buffer(&allocator, "target", MemoryUsage::DeviceLocal);
+    let held = ring.write(&[1; 200], 4, Duration::MAX).unwrap();
+    let mut pool = CommandPool::new(&timeline, "upload").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: nothing else touches the target.
+    unsafe { recorder.upload_to_buffer(&held, &target, 0) }.unwrap();
+    drop(held);
+    let list = recorder.finish().unwrap();
+    // SAFETY: no semaphores.
+    unsafe { timeline.submit(vec![list], &[], &[]) }.unwrap();
+    let freed = ring.write(&[2; 100], 4, Duration::MAX).unwrap();
+    assert_eq!(freed.offset(), 0);
+    drop((freed, ring, target, pool, timeline, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn a_waiting_write_doesnt_hold_up_other_threads() {
     let Some(test) = test_device("a_waiting_write_doesnt_hold_up_other_threads") else {
         return;

@@ -77,7 +77,7 @@ fn draws_with_state_set_while_recording() {
     unsafe {
         recorder.reset_queries(&occlusion, 0, 2).unwrap();
         scene.begin(&mut recorder);
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         assert_eq!(unset(recorder.draw(3, 1, 0, 0)), Some(S::LINE_WIDTH));
         recorder.set_line_width(1.0).unwrap();
         recorder.set_depth_bias(0.0, 0.0, 0.0).unwrap();
@@ -120,8 +120,8 @@ fn draws_with_state_set_while_recording() {
         scene.end_and_copy(&mut recorder);
     }
     submit_and_wait(&timeline, recorder.finish().unwrap());
-    let samples: Vec<u64> = occlusion
-        .results(0, 2)
+    // SAFETY: the finished submission reset both queries first.
+    let samples: Vec<u64> = unsafe { occlusion.results(0, 2) }
         .unwrap()
         .into_iter()
         .map(|values| values.unwrap()[0])
@@ -170,7 +170,7 @@ fn refuses_state_the_pipeline_or_device_lacks() {
         assert!(recorder.set_depth_bounds_test_enable(true).is_err());
         assert!(recorder.set_patch_control_points(3).is_err());
         assert!(recorder.set_color_write_enable(&[true]).is_err());
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder
@@ -185,7 +185,7 @@ fn refuses_state_the_pipeline_or_device_lacks() {
         ));
         // Binding a pipeline drops the state it keeps static, and keeps the
         // viewport and scissor, which stay dynamic.
-        recorder.bind_pipeline(&twin);
+        recorder.bind_pipeline(&twin).unwrap();
         recorder.draw(3, 1, 0, 0).unwrap();
         scene.end_and_copy(&mut recorder);
     }
@@ -262,7 +262,7 @@ fn draws_with_extension_state() {
         assert!(recorder.set_patch_control_points(0).is_err());
         assert!(recorder.set_color_write_enable(&[]).is_err());
         recorder.set_patch_control_points(3).unwrap();
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder.set_logic_op(vk::LogicOp::COPY).unwrap();

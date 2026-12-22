@@ -181,7 +181,7 @@ pub(crate) fn record_trace(
     (scene, bindings, pipeline): (&Scene, &Bindings, &Arc<Pipeline>),
     trace: impl FnOnce(&mut CommandRecorder<'_>),
 ) {
-    recorder.bind_pipeline(pipeline);
+    recorder.bind_pipeline(pipeline).unwrap();
     recorder
         .bind_descriptor_sets(
             vk::PipelineBindPoint::RAY_TRACING_KHR,

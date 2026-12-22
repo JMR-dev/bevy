@@ -39,7 +39,7 @@ unsafe fn record_triangle(
             recorder.dispatch(1, 1, 1),
             Err(VulkanError::Command(CommandError::InsideRendering(_)))
         ));
-        recorder.bind_pipeline(pipeline);
+        recorder.bind_pipeline(pipeline).unwrap();
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
         recorder.set_blend_constants([0.0; 4]);
@@ -108,7 +108,10 @@ fn draws_an_indexed_triangle_and_reads_it_back() {
         .iter()
         .filter(|p| p[3] != 0)
         .count();
-    let samples = occlusion.results(0, 1).unwrap()[0].clone().unwrap()[0];
+    // SAFETY: the finished submission reset the query first.
+    let samples = unsafe { occlusion.results(0, 1) }.unwrap()[0]
+        .clone()
+        .unwrap()[0];
     assert_eq!(samples, covered as u64);
     timeline.maintain(usize::MAX);
     drop((pool, timeline, occlusion, scene));

@@ -332,7 +332,7 @@ impl Tracer {
                 &[Access::AccelerationStructureTrace(Shader::Compute)],
             )
             .unwrap();
-        recorder.bind_pipeline(&self.pipeline);
+        recorder.bind_pipeline(&self.pipeline).unwrap();
         recorder
             .bind_descriptor_sets(
                 vk::PipelineBindPoint::COMPUTE,

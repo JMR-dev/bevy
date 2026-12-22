@@ -226,7 +226,7 @@ fn dispatches_from_indirect_arguments() {
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "indirect dispatch").unwrap();
     let mut recorder = pool.begin().unwrap();
-    recorder.bind_pipeline(&pipeline);
+    recorder.bind_pipeline(&pipeline).unwrap();
     recorder
         .bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, &layout, 0, &[&set], &[])
         .unwrap();

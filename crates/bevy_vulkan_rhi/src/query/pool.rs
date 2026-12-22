@@ -89,7 +89,8 @@ impl QueryPool {
     /// Resets `count` queries from `first` on the host.
     ///
     /// # Safety
-    /// No pending submission may use the queries.
+    /// No pending submission may use the queries, and no other thread may
+    /// be resetting or reading them.
     pub unsafe fn reset(&self, first: u32, count: u32) -> Result<(), VulkanError> {
         if !query_features(&self.device).host_reset {
             return Err(QueryError::FeatureNotEnabled("hostQueryReset").into());
@@ -103,7 +104,17 @@ impl QueryPool {
 
     /// Each of `count` queries from `first`: its values, or `None` until
     /// the device has written them. Never waits.
-    pub fn results(&self, first: u32, count: u32) -> Result<Vec<Option<Vec<u64>>>, VulkanError> {
+    ///
+    /// # Safety
+    /// Each query must have been reset since the pool was made, by
+    /// [`Self::reset`] or by a submitted
+    /// [`crate::commands::CommandRecorder::reset_queries`] the device has
+    /// run. No other thread may be resetting them.
+    pub unsafe fn results(
+        &self,
+        first: u32,
+        count: u32,
+    ) -> Result<Vec<Option<Vec<u64>>>, VulkanError> {
         check_range(first, count, self.size)?;
         let values = self.kind.values();
         let words = (values + 1) * count as usize;

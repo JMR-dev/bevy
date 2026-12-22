@@ -20,7 +20,7 @@ use ash::vk;
 use self::ring::Ring;
 pub use self::ring::RingError;
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::QueueTimeline;
+use crate::commands::{CommandError, QueueTimeline};
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
 
@@ -92,6 +92,10 @@ impl StagingRing {
         timeline: &Arc<QueueTimeline>,
         size: u64,
     ) -> Result<Self, VulkanError> {
+        let refusal = CommandError::Invalid("the allocator and timeline are for different devices");
+        allocator
+            .device()
+            .require_same(timeline.device(), refusal)?;
         let buffer = Buffer::new(
             allocator,
             &BufferDesc {
@@ -119,7 +123,8 @@ impl StagingRing {
         align: u64,
         timeout: Duration,
     ) -> Result<StagingSlice, VulkanError> {
-        let deadline = Instant::now() + timeout;
+        // `None` is too far off to reach, so the write waits without limit.
+        let deadline = Instant::now().checked_add(timeout);
         let mut expired = false;
         // The deadline bounds the passes, with one more try after it.
         loop {
@@ -136,7 +141,7 @@ impl StagingRing {
                 return Err(StagingError::Timeout(timeout).into());
             }
             self.timeline.release_oldest(deadline)?;
-            expired = Instant::now() >= deadline;
+            expired = deadline.is_some_and(|deadline| Instant::now() >= deadline);
         }
     }
 

@@ -16,7 +16,7 @@ use super::{
     VideoSession, VideoSessionDesc, VideoSetup,
 };
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::{CommandPool, QueueTimeline};
+use crate::commands::{CommandError, CommandPool, QueueTimeline};
 use crate::error::VulkanError;
 use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{Lifetime, MemoryUsage};
@@ -119,6 +119,8 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
     let src = bitstream(&fixture, size);
     let (_image, view) = output(&fixture, &intra, OUTPUT_USAGE);
     let occlusion = QueryPool::new(&test.device, "occlusion", QueryKind::Occlusion, 1).unwrap();
+    let transfer_dst = vk::BufferUsageFlags::TRANSFER_DST;
+    let results = fixture.buffer(&[0; 16], transfer_dst, MemoryUsage::Readback);
     let status = status_pool(
         "refuses_decodes_and_queries_the_rules_forbid",
         &test,
@@ -192,6 +194,16 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
             }
             assert!(invalid(recorder.begin_query(&occlusion, 0, false)));
             assert!(invalid(recorder.reset_queries(&occlusion, 0, 1)));
+            let copied = recorder.copy_query_results(&occlusion, (0, 1), (&results, 0), false);
+            assert!(
+                matches!(
+                    copied,
+                    Err(VulkanError::Command(CommandError::Invalid(
+                        "query results are copied outside video coding"
+                    )))
+                ),
+                "{copied:?}"
+            );
             if let Some(status) = &status {
                 recorder.begin_query(status, 0, false).unwrap();
                 assert!(recorder.end_video_coding().is_err(), "a query is active");
@@ -213,6 +225,7 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
         dpb_session,
         view,
         src,
+        results,
         fixture,
     ));
     test.finish();

@@ -3,10 +3,14 @@
 mod extension_fns;
 mod extension_versions;
 mod maintain;
+#[cfg(test)]
+mod maintain_tests;
 mod multisample;
 mod open;
 mod properties;
 mod queue;
+#[cfg(test)]
+mod same_device_tests;
 mod workarounds;
 
 use alloc::sync::Arc;
@@ -59,6 +63,16 @@ impl DeviceShared {
     /// The ash device, for calls this crate doesn't wrap yet.
     pub fn raw(&self) -> &ash::Device {
         &self.device
+    }
+
+    /// Fails with `refusal` unless `object_device`, the device an object was
+    /// made on, is this one: Vulkan forbids mixing devices' objects.
+    pub(crate) fn require_same<E>(&self, object_device: &Self, refusal: E) -> Result<(), E> {
+        if core::ptr::eq(self, object_device) {
+            Ok(())
+        } else {
+            Err(refusal)
+        }
     }
 
     /// Whether a call has reported `VK_ERROR_DEVICE_LOST`.

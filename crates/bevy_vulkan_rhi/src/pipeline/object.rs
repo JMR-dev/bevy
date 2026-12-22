@@ -94,6 +94,12 @@ impl Pipeline {
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
     }
+
+    /// Refuses the pipeline for use on another device.
+    pub(crate) fn require_on(&self, device: &DeviceShared) -> Result<(), PipelineError> {
+        let refusal = PipelineError::Invalid("the pipeline is from another device");
+        device.require_same(&self.device, refusal)
+    }
 }
 
 impl Drop for Pipeline {

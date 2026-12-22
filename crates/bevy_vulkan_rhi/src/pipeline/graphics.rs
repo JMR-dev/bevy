@@ -19,7 +19,7 @@ use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
-    PipelineCache, Rasterization, ShaderStage,
+    PipelineCache, PipelineError, Rasterization, ShaderStage,
 };
 use crate::error::VulkanError;
 use crate::render_pass::check_subpass_target;
@@ -207,9 +207,7 @@ fn make_graphics(
     traits: PipelineTraits,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let device = desc.layout.device();
-    let cache = desc
-        .cache
-        .map_or(vk::PipelineCache::null(), PipelineCache::raw);
+    let cache = PipelineCache::raw_for(desc.cache, device)?;
     // SAFETY: the state was checked against the device's features and
     // limits; the infos and what they point to outlive the call.
     let result = unsafe {
@@ -239,6 +237,8 @@ fn check_graphics(
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
     if let Some(subpass) = desc.subpass {
+        let refusal = PipelineError::Invalid("the render pass is from another device");
+        device.require_same(subpass.render_pass.device(), refusal)?;
         let blended = u32::try_from(desc.state.targets.colors.len()).unwrap_or(u32::MAX);
         check_subpass_target(
             subpass.render_pass.subpass_colors(),

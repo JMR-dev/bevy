@@ -47,6 +47,8 @@ impl VideoSession {
         desc: &VideoSessionDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
         let device = allocator.device();
+        let refusal = CommandError::Invalid("the allocator and timeline are for different devices");
+        device.require_same(timeline.device(), refusal)?;
         let fns = video_fns(device)?;
         let caps = video_capabilities(device, &desc.profile)?;
         check_session(desc, &caps)?;

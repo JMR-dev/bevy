@@ -2,10 +2,17 @@
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::time::Duration;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use super::{DeviceShared, Workarounds};
 use crate::commands::QueueTimeline;
+
+/// How long [`DeviceShared::release_finished`] waits for other threads. It
+/// needs a limit: the caller may itself be part of a release, or hold a lock
+/// that one needs.
+const RELEASE_WAIT: Duration = Duration::from_millis(500);
 
 /// Weak references to a device's queue timelines. Weak, because each
 /// timeline holds the device.
@@ -47,6 +54,17 @@ impl DeviceShared {
             released += timeline.maintain(budget - released);
         }
         released
+    }
+
+    /// Releases the resources of every finished submission, and waits a
+    /// moment for those that other threads are already releasing.
+    pub(crate) fn release_finished(&self) {
+        let deadline = Instant::now() + RELEASE_WAIT;
+        for timeline in self.timelines.live() {
+            timeline.maintain(usize::MAX);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            timeline.wait_for_releases(remaining);
+        }
     }
 
     /// Driver bugs this device works around.

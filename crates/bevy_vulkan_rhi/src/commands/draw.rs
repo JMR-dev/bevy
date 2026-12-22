@@ -102,6 +102,7 @@ impl CommandRecorder<'_> {
             .into());
         }
         for &(buffer, offset) in buffers {
+            self.require_own_buffer(buffer)?;
             require_usage(buffer, vk::BufferUsageFlags::VERTEX_BUFFER, "VERTEX_BUFFER")?;
             check_range(buffer, offset, 1)?;
         }

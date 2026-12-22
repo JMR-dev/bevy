@@ -61,6 +61,12 @@ impl PipelineLayout {
         &self.device
     }
 
+    /// Refuses the layout for use on another device.
+    pub(crate) fn require_on(&self, device: &DeviceShared) -> Result<(), DescriptorError> {
+        let refusal = DescriptorError::Invalid("the pipeline layout is from another device");
+        device.require_same(&self.device, refusal)
+    }
+
     /// The set layouts, by set number.
     pub fn set_layouts(&self) -> &[Arc<SetLayout>] {
         &self.set_layouts
@@ -97,6 +103,9 @@ fn check(
     set_layouts: &[Arc<SetLayout>],
     ranges: &[vk::PushConstantRange],
 ) -> Result<(), DescriptorError> {
+    for layout in set_layouts {
+        layout.require_on(device)?;
+    }
     let limits = device.limits();
     check_ranges(ranges, limits.max_push_constants_size)?;
     let sets = u32::try_from(set_layouts.len()).unwrap_or(u32::MAX);

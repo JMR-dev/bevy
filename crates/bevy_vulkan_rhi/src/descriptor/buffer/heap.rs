@@ -90,6 +90,7 @@ impl DescriptorHeap {
         self: &Arc<Self>,
         layout: &Arc<SetLayout>,
     ) -> Result<Arc<DescriptorBufferSet>, VulkanError> {
+        layout.require_on(self.buffer.device())?;
         let buffer_layout = layout.buffer_layout().ok_or(DescriptorError::Invalid(
             "only buffer-backed layouts have sets in descriptor heaps",
         ))?;

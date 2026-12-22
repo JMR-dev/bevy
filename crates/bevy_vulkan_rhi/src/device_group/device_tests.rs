@@ -74,7 +74,7 @@ fn dispatches_from_a_base_workgroup_on_the_masked_device() {
         ))
     ));
     recorder.set_device_mask(0b1).unwrap();
-    recorder.bind_pipeline(&pipeline);
+    recorder.bind_pipeline(&pipeline).unwrap();
     recorder
         .bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, &layout, 0, &[&set], &[])
         .unwrap();

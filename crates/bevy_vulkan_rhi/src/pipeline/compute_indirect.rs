@@ -57,7 +57,10 @@ impl Pipeline {
         desc: &ComputePipelineDesc<'_>,
         (buffer, offset): (&Arc<Buffer>, u64),
     ) -> Result<Arc<Self>, VulkanError> {
-        compute_fns(desc.layout.device())?;
+        let device = desc.layout.device();
+        compute_fns(device)?;
+        let refusal = CommandError::Invalid("the metadata buffer is from another device");
+        device.require_same(buffer.device(), refusal)?;
         let usage = vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::INDIRECT_BUFFER;
         if !buffer.usage().contains(usage) {
             return Err(CommandError::MissingUsage("TRANSFER_DST and INDIRECT_BUFFER").into());

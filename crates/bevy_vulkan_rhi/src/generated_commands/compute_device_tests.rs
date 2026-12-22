@@ -174,7 +174,7 @@ fn dispatches_push_constants_the_gpu_reads() {
     let streams = [(&inputs, 0)];
     let commands = GeneratedCommands::new(&generated, Some(&pipeline), &streams, 1, &preprocess);
     let output = scaled_by(&test, &layout, |recorder| {
-        recorder.bind_pipeline(&pipeline);
+        recorder.bind_pipeline(&pipeline).unwrap();
         update_metadata(recorder, &pipeline);
         // SAFETY: the stream holds a push and a dispatch of the bound
         // pipeline, whose set is bound.
@@ -265,7 +265,7 @@ fn refuses_pipelines_without_metadata() {
             refused,
             Err(VulkanError::Command(CommandError::Invalid(_)))
         ));
-        recorder.bind_pipeline(&plain);
+        recorder.bind_pipeline(&plain).unwrap();
         // SAFETY: refused before recording.
         let refused = unsafe { recorder.execute_generated_commands(&commands, false) };
         assert!(matches!(

@@ -217,7 +217,10 @@ impl MemoryAllocator {
     ) -> Result<MemoryBlock, VulkanError> {
         retry::retry_after_release(
             || self.allocate_once(request),
-            || self.device.maintain(usize::MAX),
+            || {
+                self.device.release_finished();
+                true
+            },
         )
     }
 
@@ -241,10 +244,11 @@ impl MemoryAllocator {
                 Ok(MemoryBlock::raw(self.clone(), raw, request))
             },
             || {
-                if external.is_spent() {
-                    return 0;
+                let retry = !external.is_spent();
+                if retry {
+                    self.device.release_finished();
                 }
-                self.device.maintain(usize::MAX)
+                retry
             },
         )
     }

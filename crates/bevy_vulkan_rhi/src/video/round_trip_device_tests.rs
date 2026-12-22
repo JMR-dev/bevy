@@ -54,7 +54,8 @@ fn encoded_frame(test: &TestDevice, quality_level: Option<u32>) -> Vec<u8> {
     let frame = Frame::with_reference(test, &fixture, quality_level);
     let feedback = feedback_pool(test);
     frame.encode_with_feedback(&fixture, &feedback);
-    let results = feedback.results(0, 1).unwrap();
+    // SAFETY: the finished submission reset the query first.
+    let results = unsafe { feedback.results(0, 1) }.unwrap();
     let [offset, written, status] = results[0].as_deref().unwrap() else {
         panic!("three values: {results:?}");
     };
@@ -374,7 +375,9 @@ fn check_round_trip(test_name: &str, test: &TestDevice, quality_level: Option<u3
         }
     });
     if let Some(status) = &status {
-        assert_eq!(status.results(0, 1).unwrap(), [Some(alloc::vec![1])]);
+        // SAFETY: the finished submission reset the query first.
+        let results = unsafe { status.results(0, 1) }.unwrap();
+        assert_eq!(results, [Some(alloc::vec![1])]);
     }
     check_close(&read(&readback), &source, encoded.len());
 }

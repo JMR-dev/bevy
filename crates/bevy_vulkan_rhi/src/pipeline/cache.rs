@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use ash::vk;
 
 use super::envelope::{self, CacheIdentity, EnvelopeError};
+use super::PipelineError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
@@ -115,6 +116,24 @@ impl PipelineCache {
         self.raw
     }
 
+    /// The handle `device` creates pipelines with: `cache`'s, or null
+    /// without one.
+    pub(super) fn raw_for(
+        cache: Option<&Self>,
+        device: &DeviceShared,
+    ) -> Result<vk::PipelineCache, PipelineError> {
+        let Some(cache) = cache else {
+            return Ok(vk::PipelineCache::null());
+        };
+        cache.require_on(device)?;
+        Ok(cache.raw)
+    }
+
+    fn require_on(&self, device: &DeviceShared) -> Result<(), PipelineError> {
+        let refusal = PipelineError::Invalid("the pipeline cache is from another device");
+        device.require_same(&self.device, refusal)
+    }
+
     /// The driver's cache data.
     pub fn data(&self) -> Result<Vec<u8>, VulkanError> {
         // SAFETY: the cache is alive; the driver synchronizes cache access.
@@ -137,6 +156,9 @@ impl PipelineCache {
     pub fn merge(&self, sources: &[&PipelineCache]) -> Result<(), VulkanError> {
         if sources.iter().any(|source| source.raw == self.raw) {
             return Err(PipelineCacheError::MergeIntoSelf.into());
+        }
+        for source in sources {
+            source.require_on(&self.device)?;
         }
         let raw: Vec<_> = sources.iter().map(|source| source.raw).collect();
         // SAFETY: the caches are alive and distinct from the destination.
