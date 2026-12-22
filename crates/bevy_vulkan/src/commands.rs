@@ -71,12 +71,15 @@ pub fn submit_frame(
     // SAFETY: the command buffer was fully recorded; `image_available` will be
     // signaled by the acquire that produced `image`; the timeline value increases;
     // the queue's lock is held.
-    unsafe {
+    let submitted = unsafe {
         device
             .raw()
             .queue_submit2(*queue, &[submit], vk::Fence::null())
-    }
-    .during("vkQueueSubmit2")
+    };
+    drop(queue);
+    submitted
+        .during("vkQueueSubmit2")
+        .map_err(|error| device.note_error(error))
 }
 
 /// # Safety

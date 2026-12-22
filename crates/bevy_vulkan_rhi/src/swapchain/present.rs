@@ -28,12 +28,7 @@ impl Swapchain {
             Ok(acquired) => acquired,
             Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => return Ok(Acquire::NotReady),
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(Acquire::OutOfDate),
-            Err(result) => {
-                return Err(VulkanError::Call {
-                    call: "vkAcquireNextImageKHR",
-                    result,
-                })
-            }
+            Err(result) => return self.device.noted(Err(result), "vkAcquireNextImageKHR"),
         };
         self.acquired().acquire(index)?;
         self.wait_for_last_present(index)?;
@@ -106,16 +101,14 @@ impl Swapchain {
         // signal, the fence is unsignaled, the options were checked, and the
         // queue is locked.
         let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
+        drop(queue);
         if let Some(id) = options.id {
             ids.record(id);
         }
         match result {
             Ok(suboptimal) => Ok(suboptimal),
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(true),
-            Err(result) => Err(VulkanError::Call {
-                call: "vkQueuePresentKHR",
-                result,
-            }),
+            Err(result) => self.device.noted(Err(result), "vkQueuePresentKHR"),
         }
     }
 
@@ -164,12 +157,12 @@ impl Swapchain {
             return Ok(());
         };
         // SAFETY: the fence belongs to this device.
-        unsafe {
+        let result = unsafe {
             self.device
                 .device
                 .wait_for_fences(&[fence], true, ACQUIRE_TIMEOUT_NS)
-        }
-        .during("vkWaitForFences (present fence)")
+        };
+        self.device.noted(result, "vkWaitForFences (present fence)")
     }
 
     /// The fence the present of image `index` signals, reset, or null

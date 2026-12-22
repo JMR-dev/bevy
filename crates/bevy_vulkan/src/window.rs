@@ -191,6 +191,8 @@ pub fn prepare_swapchains(
                 state.swapchain = swapchain;
                 state.built_for_size = window.physical_size;
             }
+            // `report_device_loss` logs it, once for all windows.
+            Err(_) if device.0.is_lost() => return,
             Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
         }
     }

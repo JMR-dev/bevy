@@ -51,7 +51,8 @@ impl Swapchain {
         );
         let swapchain_fn = device.swapchain_fn()?.clone();
         let old = old.map_or(vk::SwapchainKHR::null(), |old| old.handle);
-        let handle = create_raw(&swapchain_fn, surface, desc, &chosen, old)?;
+        let created = create_raw(&swapchain_fn, surface, desc, &chosen, old);
+        let handle = device.noted(created, "vkCreateSwapchainKHR")?;
         let mut swapchain = Self {
             device: device.clone(),
             swapchain_fn,
@@ -182,7 +183,7 @@ fn create_raw(
     desc: &SwapchainDesc<'_>,
     chosen: &Chosen,
     old: vk::SwapchainKHR,
-) -> Result<vk::SwapchainKHR, VulkanError> {
+) -> Result<vk::SwapchainKHR, vk::Result> {
     let mut modes =
         vk::SwapchainPresentModesCreateInfoEXT::default().present_modes(desc.switchable_modes);
     let mut scaling =
@@ -219,5 +220,5 @@ fn create_raw(
     }
     // SAFETY: the surface and device are alive, and every parameter was
     // checked against the surface's reported support.
-    unsafe { swapchain_fn.create_swapchain(&info, None) }.during("vkCreateSwapchainKHR")
+    unsafe { swapchain_fn.create_swapchain(&info, None) }
 }

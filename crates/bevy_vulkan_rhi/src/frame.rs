@@ -111,10 +111,7 @@ impl FrameSync {
         match result {
             Ok(()) => Ok(true),
             Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(result) => Err(VulkanError::Call {
-                call: "vkWaitSemaphores",
-                result,
-            }),
+            Err(result) => self.device.noted(Err(result), "vkWaitSemaphores"),
         }
     }
 }

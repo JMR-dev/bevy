@@ -218,10 +218,10 @@ impl PresentTiming {
         // SAFETY: the semaphore belongs to this device.
         match unsafe { self.device.raw().wait_semaphores(&info, WAIT_TIMEOUT_NS) } {
             Ok(()) | Err(vk::Result::TIMEOUT) => Ok(()),
-            Err(result) => Err(VulkanError::Call {
+            Err(result) => Err(self.device.note_error(VulkanError::Call {
                 call: "vkWaitSemaphores (latency sleep)",
                 result,
-            }),
+            })),
         }
     }
 }

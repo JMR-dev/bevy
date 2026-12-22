@@ -150,10 +150,8 @@ impl Swapchain {
                 .device
                 .wait_for_fences(&self.present_fences, true, 1_000_000_000)
         };
-        result.map_err(|result| VulkanError::Call {
-            call: "vkWaitForFences (present fences)",
-            result,
-        })
+        self.device
+            .noted(result, "vkWaitForFences (present fences)")
     }
 }
 

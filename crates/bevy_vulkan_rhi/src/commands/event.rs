@@ -53,7 +53,8 @@ impl Event {
     pub fn is_set(&self) -> Result<bool, VulkanError> {
         self.require_host_access()?;
         // SAFETY: the event belongs to this device and allows host access.
-        unsafe { self.device.raw().get_event_status(self.raw) }.during("vkGetEventStatus")
+        let status = unsafe { self.device.raw().get_event_status(self.raw) };
+        self.device.noted(status, "vkGetEventStatus")
     }
 
     /// Sets the event from the host.

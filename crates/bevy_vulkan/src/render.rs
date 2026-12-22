@@ -123,6 +123,10 @@ pub fn render_windows(
     };
     for (entity, mut state) in &mut windows {
         if let Err(error) = render_window(&device.0, &mut state) {
+            if device.0.is_lost() {
+                // `report_device_loss` logs it, once for all windows.
+                return;
+            }
             error!("Rendering window {entity} failed: {error}");
             state.rebuild_reason = Some("render error");
         }

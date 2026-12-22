@@ -59,7 +59,8 @@ impl ExternalFence {
     /// Whether the fence is signaled.
     pub fn is_signaled(&self) -> Result<bool, VulkanError> {
         // SAFETY: the fence belongs to this device and lives until drop.
-        unsafe { self.device.raw().get_fence_status(self.fence) }.during("vkGetFenceStatus")
+        let status = unsafe { self.device.raw().get_fence_status(self.fence) };
+        self.device.noted(status, "vkGetFenceStatus")
     }
 
     /// Exports the payload as `handle`. A sync fd copies a pending or

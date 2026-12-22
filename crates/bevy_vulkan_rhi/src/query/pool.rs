@@ -155,7 +155,8 @@ impl QueryPool {
         // NOT_READY only means some queries aren't available yet, which
         // their availability values or statuses say.
         if result != vk::Result::NOT_READY {
-            result.result().during("vkGetQueryPoolResults")?;
+            self.device
+                .noted(result.result(), "vkGetQueryPoolResults")?;
         }
         Ok(())
     }

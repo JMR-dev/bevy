@@ -20,7 +20,8 @@ impl EventFence {
     /// Whether the event has happened.
     pub fn is_signaled(&self) -> Result<bool, VulkanError> {
         // SAFETY: the fence belongs to this device and lives until drop.
-        unsafe { self.device.raw().get_fence_status(self.fence) }.during("vkGetFenceStatus")
+        let status = unsafe { self.device.raw().get_fence_status(self.fence) };
+        self.device.noted(status, "vkGetFenceStatus")
     }
 
     /// The fence handle, to wait on with other fences.

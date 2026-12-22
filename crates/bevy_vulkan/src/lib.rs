@@ -14,6 +14,7 @@ extern crate alloc;
 
 pub mod adapter;
 pub mod commands;
+mod device_loss;
 pub mod entry_point;
 pub mod extract;
 pub mod pipeline;
@@ -148,9 +149,13 @@ impl Plugin for VulkanPlugin {
                         render::prepare_pipelines,
                     )
                         .chain()
+                        .run_if(device_loss::device_usable)
                         .in_set(VulkanSystems::Prepare),
-                    render::render_windows.in_set(VulkanSystems::Render),
-                    render::finish_frame_timer.in_set(VulkanSystems::Cleanup),
+                    render::render_windows
+                        .run_if(device_loss::device_usable)
+                        .in_set(VulkanSystems::Render),
+                    (device_loss::report_device_loss, render::finish_frame_timer)
+                        .in_set(VulkanSystems::Cleanup),
                 ),
             );
     }

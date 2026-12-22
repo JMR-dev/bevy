@@ -66,16 +66,32 @@ impl DeviceShared {
 
     /// Passes `error` through, marking the device lost if it says so. The
     /// first loss logs the device's fault report, when it has one.
-    pub(crate) fn note_error(&self, error: VulkanError) -> VulkanError {
+    ///
+    /// This crate's own calls already do this. Pass the errors of calls
+    /// made through [`Self::raw`] here, so that [`Self::is_lost`] sees them.
+    pub fn note_error(&self, error: VulkanError) -> VulkanError {
         let first_loss =
             crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel);
         if first_loss {
             match crate::diagnostics::fault_report(self) {
-                Ok(report) => error!("{}: device lost: {report:?}", self.name),
-                Err(reason) => error!("{}: device lost; no fault report: {reason}", self.name),
+                Ok(report) => error!("{}: device lost: {error}: {report:?}", self.name),
+                Err(reason) => error!(
+                    "{}: device lost: {error}; no fault report: {reason}",
+                    self.name
+                ),
             }
         }
         error
+    }
+
+    /// Like [`VkResultExt::during`], also passing the error through
+    /// [`Self::note_error`].
+    pub(crate) fn noted<T>(
+        &self,
+        result: Result<T, vk::Result>,
+        call: &'static str,
+    ) -> Result<T, VulkanError> {
+        result.during(call).map_err(|error| self.note_error(error))
     }
 
     /// What the physical device offers: API version, extensions and features.
@@ -169,9 +185,11 @@ impl DeviceShared {
     /// Waits until the GPU is idle, holding every queue's lock as
     /// `vkDeviceWaitIdle` requires.
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
-        let _locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
+        let locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
         // SAFETY: every queue of the device is locked, as the call requires.
-        unsafe { self.device.device_wait_idle() }.during("vkDeviceWaitIdle")
+        let idle = unsafe { self.device.device_wait_idle() };
+        drop(locks);
+        self.noted(idle, "vkDeviceWaitIdle")
     }
 
     /// The swapchain functions, or an error on a headless device.
