@@ -9,7 +9,7 @@ use ash::vk;
 
 use super::recorder::CommandRecorder;
 use super::CopyMode;
-use crate::accel::BufferSlice;
+use crate::accel::{accel_limits, check_scratch, BufferSlice};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::micromap::{
@@ -156,9 +156,14 @@ fn check_build(device: &DeviceShared, build: &MicromapBuildDesc<'_>) -> Result<(
     if !scratch.buffer.usage().contains(storage) {
         return Err(MicromapError::Invalid("scratch needs STORAGE_BUFFER usage").into());
     }
-    if scratch.len() < sizes.build_scratch {
-        return Err(MicromapError::Invalid("scratch is smaller than the build needs").into());
-    }
+    // Micromap scratch follows the acceleration structure limit.
+    let alignment = accel_limits(device)?.scratch_alignment;
+    check_scratch(
+        scratch.address()?,
+        scratch.len(),
+        sizes.build_scratch,
+        alignment,
+    )?;
     Ok(())
 }
 
