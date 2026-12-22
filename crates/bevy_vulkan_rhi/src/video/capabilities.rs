@@ -125,6 +125,24 @@ pub fn video_capabilities(
     }
 }
 
+/// What picture offsets are multiples of with `profile`: 0, so only an
+/// offset of 0 will do, except where H.264 decodes put the fields of
+/// interlaced pictures in separate planes.
+pub(crate) fn picture_offset_granularity(
+    device: &DeviceShared,
+    profile: &VideoProfile,
+) -> Result<vk::Offset2D, VulkanError> {
+    let separate = vk::VideoDecodeH264PictureLayoutFlagsKHR::INTERLACED_SEPARATE_PLANES;
+    match profile.codec {
+        VideoCodec::DecodeH264 { picture_layout, .. } if picture_layout == separate => {
+            let mut h264 = vk::VideoDecodeH264CapabilitiesKHR::default();
+            query(device, profile, &mut h264)?;
+            Ok(h264.field_offset_granularity)
+        }
+        _ => Ok(vk::Offset2D::default()),
+    }
+}
+
 /// Queries `profile`'s capabilities with its codec's struct `codec`, and
 /// the decode or encode struct, chained as the query requires.
 fn query<C: vk::ExtendsVideoCapabilitiesKHR>(

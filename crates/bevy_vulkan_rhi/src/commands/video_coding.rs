@@ -16,8 +16,9 @@ use crate::query::QueryKind;
 use crate::video::capabilities::{family_video, video_fns};
 use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::encode_scope::EncodeScope;
-use crate::video::picture_rules::check_reference_images;
+use crate::video::picture_rules::{check_distinct, check_reference_images};
 use crate::video::rules::{check_slots, SlotUse};
+use crate::video::session::PictureRole;
 use crate::video::{
     VideoCodingControl, VideoRateControl, VideoReferenceSlot, VideoSession, VideoSessionParameters,
 };
@@ -33,7 +34,8 @@ impl CommandRecorder<'_> {
     ///
     /// The session was reset before any other use, each non-negative slot
     /// is active in it with the picture named, the pictures are in their
-    /// DPB layout, and `rate_control` is the session's current one.
+    /// DPB layout and their images were made for its profile, and
+    /// `rate_control` is the session's current one.
     ///
     /// Until the scope ends, the list records only coding commands, video
     /// queries, timestamps, barriers, events and debug labels. Transfers,
@@ -130,11 +132,13 @@ impl CommandRecorder<'_> {
             .collect();
         let (min, max) = session.coded_extents();
         check_slots(&uses, session.max_dpb_slots(), min, max)?;
-        let images: Vec<_> = slots
-            .iter()
-            .filter_map(|slot| slot.picture)
-            .map(|picture| picture.view.image().raw())
-            .collect();
+        let mut places = Vec::new();
+        for picture in slots.iter().filter_map(|slot| slot.picture) {
+            session.check_picture(PictureRole::Reference, &picture)?;
+            places.push(picture.place());
+        }
+        check_distinct(&places)?;
+        let images: Vec<_> = places.iter().map(|place| place.image).collect();
         check_reference_images(session.capabilities().flags, &images)?;
         Ok(())
     }

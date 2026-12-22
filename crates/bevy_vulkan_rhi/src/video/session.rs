@@ -6,7 +6,10 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::capabilities::{family_video, video_capabilities, video_fns, video_formats};
+use super::capabilities::{
+    family_video, picture_offset_granularity, video_capabilities, video_fns, video_formats,
+};
+use super::picture_rules::{check_picture, PictureNeeds};
 use super::profile::{codec_infos, profile_infos};
 use super::rules::{
     check_bitstream, check_coded_extent, check_session, check_session_flags, check_setup,
@@ -23,6 +26,29 @@ use crate::memory::{
 };
 use crate::two_call::enumerate;
 
+/// What an operation uses a picture for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PictureRole {
+    /// A decode's output or an encode's source.
+    Coded,
+    /// A picture for a DPB slot.
+    Reference,
+}
+
+impl PictureRole {
+    /// The image usage the role needs in a session that decodes or
+    /// doesn't, with its name.
+    fn usage(self, decodes: bool) -> (vk::ImageUsageFlags, &'static str) {
+        use vk::ImageUsageFlags as U;
+        match (self, decodes) {
+            (Self::Coded, true) => (U::VIDEO_DECODE_DST_KHR, "VIDEO_DECODE_DST_KHR"),
+            (Self::Coded, false) => (U::VIDEO_ENCODE_SRC_KHR, "VIDEO_ENCODE_SRC_KHR"),
+            (Self::Reference, true) => (U::VIDEO_DECODE_DPB_KHR, "VIDEO_DECODE_DPB_KHR"),
+            (Self::Reference, false) => (U::VIDEO_ENCODE_DPB_KHR, "VIDEO_ENCODE_DPB_KHR"),
+        }
+    }
+}
+
 /// A video session, which owns the memory bound to it.
 #[derive(Debug)]
 pub struct VideoSession {
@@ -34,6 +60,9 @@ pub struct VideoSession {
     max_coded_extent: vk::Extent2D,
     capabilities: VideoCapabilities,
     inline_queries: bool,
+    picture_format: vk::Format,
+    reference_picture_format: vk::Format,
+    picture_offset_granularity: vk::Offset2D,
     _memory: Vec<MemoryBlock>,
     device: Arc<DeviceShared>,
 }
@@ -58,6 +87,7 @@ impl VideoSession {
         let family = timeline.queue().slot().family;
         check_family(device, family, &desc.profile)?;
         check_formats(device, desc)?;
+        let picture_offset_granularity = picture_offset_granularity(device, &desc.profile)?;
         let raw = create(device, fns, desc, &caps, family)?;
         let memory = match bind_memory(allocator, fns, raw, desc.name) {
             Ok(memory) => memory,
@@ -80,6 +110,9 @@ impl VideoSession {
             inline_queries: desc
                 .flags
                 .contains(vk::VideoSessionCreateFlagsKHR::INLINE_QUERIES),
+            picture_format: desc.picture_format,
+            reference_picture_format: desc.reference_picture_format,
+            picture_offset_granularity,
             _memory: memory,
             device: device.clone(),
         });
@@ -145,6 +178,25 @@ impl VideoSession {
         check_coded_extent(extent, self.min_coded_extent, self.max_coded_extent)
     }
 
+    /// Checks a picture lies in its view, and that the view has the
+    /// format and usage the session needs for `role`.
+    pub(crate) fn check_picture(
+        &self,
+        role: PictureRole,
+        picture: &VideoPicture<'_>,
+    ) -> Result<(), CommandError> {
+        let format = match role {
+            PictureRole::Coded => self.picture_format,
+            PictureRole::Reference => self.reference_picture_format,
+        };
+        let needs = PictureNeeds {
+            format,
+            usage: role.usage(self.profile.codec.is_decode()),
+            offset_granularity: self.picture_offset_granularity,
+        };
+        check_picture(&picture.viewed(), &needs)
+    }
+
     /// Checks an operation's setup slot index and picture, `None` when it
     /// sets none up, against the session's DPB slots and extents.
     pub(crate) fn check_setup(
@@ -153,7 +205,10 @@ impl VideoSession {
     ) -> Result<(), CommandError> {
         check_setup(setup.map(|(index, _)| index), self.max_dpb_slots)?;
         match setup {
-            Some((_, picture)) => self.check_coded_extent(picture.coded_extent),
+            Some((_, picture)) => {
+                self.check_coded_extent(picture.coded_extent)?;
+                self.check_picture(PictureRole::Reference, picture)
+            }
             None => Ok(()),
         }
     }
@@ -201,17 +256,9 @@ fn check_family(
 /// Checks the picture and reference formats are ones the profile takes
 /// for those uses.
 fn check_formats(device: &DeviceShared, desc: &VideoSessionDesc<'_>) -> Result<(), VulkanError> {
-    let (picture_usage, reference_usage) = if desc.profile.codec.is_decode() {
-        (
-            vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR,
-            vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR,
-        )
-    } else {
-        (
-            vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR,
-            vk::ImageUsageFlags::VIDEO_ENCODE_DPB_KHR,
-        )
-    };
+    let decodes = desc.profile.codec.is_decode();
+    let (picture_usage, _) = PictureRole::Coded.usage(decodes);
+    let (reference_usage, _) = PictureRole::Reference.usage(decodes);
     let mut uses = alloc::vec![(picture_usage, desc.picture_format)];
     if desc.max_active_reference_pictures > 0 {
         uses.push((reference_usage, desc.reference_picture_format));

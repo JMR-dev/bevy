@@ -8,6 +8,7 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::video::capabilities::decode_fns;
 use crate::video::rules::{check_decode_output, check_slice_offsets};
+use crate::video::session::PictureRole;
 use crate::video::{VideoCodec, VideoDecode, VideoDecodeCodec, VideoSession};
 
 impl CommandRecorder<'_> {
@@ -21,9 +22,10 @@ impl CommandRecorder<'_> {
     /// The output is in its decode output layout, or its DPB layout when
     /// it is also the setup picture; the bitstream range is ordered after
     /// its writes and holds the slices the offsets name; the session's
-    /// parameters hold the sets the picture names. A setup picture is in
-    /// its DPB layout and was bound, with slot index -1, when the scope
-    /// began.
+    /// parameters hold the sets the picture names. The buffer and the
+    /// pictures' images were made for the session's profile. A setup
+    /// picture is in its DPB layout and was bound, with slot index -1,
+    /// when the scope began.
     pub unsafe fn decode_video(&mut self, decode: &VideoDecode<'_>) -> Result<(), VulkanError> {
         let decode_video = decode_fns(self.device_shared())?.cmd_decode_video_khr;
         let session = self
@@ -91,14 +93,7 @@ fn check_decode(session: &VideoSession, decode: &VideoDecode<'_>) -> Result<(), 
     )?;
     session.check_bitstream(decode.src, decode.src_offset, decode.src_range)?;
     session.check_coded_extent(decode.dst.coded_extent)?;
-    if !decode
-        .dst
-        .view
-        .usage()
-        .contains(vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR)
-    {
-        return Err(CommandError::MissingUsage("VIDEO_DECODE_DST_KHR").into());
-    }
+    session.check_picture(PictureRole::Coded, &decode.dst)?;
     session.check_setup(
         setup
             .as_ref()

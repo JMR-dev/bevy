@@ -13,6 +13,7 @@ use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 use crate::video::capabilities::encode_fns;
 use crate::video::h264_slice_rules::check_h264_slices;
+use crate::video::session::PictureRole;
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
 /// The raw layers of `rate_control`, which [`raw_rate_control`] points
@@ -71,7 +72,8 @@ impl CommandRecorder<'_> {
     ///
     /// The source is in its encode source layout, the bitstream range is
     /// ordered after earlier uses, and the session's parameters hold the
-    /// sets the codec parameters name. The session is at the quality level
+    /// sets the codec parameters name. The buffer and the pictures' images
+    /// were made for the session's profile. The session is at the quality level
     /// its parameters were made for, which is checked only once the scope
     /// has set the level or reset the session. A setup picture is in its
     /// DPB layout and was bound, with slot index -1, when the scope began.
@@ -162,6 +164,7 @@ fn check_encode(
     )?;
     session.check_bitstream(encode.dst, encode.dst_offset, encode.dst_range)?;
     session.check_coded_extent(encode.src.coded_extent)?;
+    session.check_picture(PictureRole::Coded, &encode.src)?;
     session.check_setup(
         setup
             .as_ref()
