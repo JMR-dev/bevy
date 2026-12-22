@@ -39,6 +39,9 @@ pub(crate) mod h264_slice_rules;
 pub(crate) mod h264_test_sets;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]
 mod parameters;
+pub(crate) mod picture_rules;
+#[cfg(test)]
+mod picture_rules_tests;
 pub(crate) mod profile;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records an encode and a decode in device tests")]

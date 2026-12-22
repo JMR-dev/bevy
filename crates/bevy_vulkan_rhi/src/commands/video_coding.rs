@@ -16,6 +16,7 @@ use crate::query::QueryKind;
 use crate::video::capabilities::{family_video, video_fns};
 use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::encode_scope::EncodeScope;
+use crate::video::picture_rules::check_reference_images;
 use crate::video::rules::{check_slots, SlotUse};
 use crate::video::{
     VideoCodingControl, VideoRateControl, VideoReferenceSlot, VideoSession, VideoSessionParameters,
@@ -129,6 +130,12 @@ impl CommandRecorder<'_> {
             .collect();
         let (min, max) = session.coded_extents();
         check_slots(&uses, session.max_dpb_slots(), min, max)?;
+        let images: Vec<_> = slots
+            .iter()
+            .filter_map(|slot| slot.picture)
+            .map(|picture| picture.view.image().raw())
+            .collect();
+        check_reference_images(session.capabilities().flags, &images)?;
         Ok(())
     }
 
