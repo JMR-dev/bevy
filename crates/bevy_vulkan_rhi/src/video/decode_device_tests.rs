@@ -16,9 +16,12 @@ use super::{
     VideoSession, VideoSessionDesc, VideoSetup,
 };
 use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::{CommandPool, QueueTimeline};
+use crate::error::VulkanError;
 use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{Lifetime, MemoryUsage};
-use crate::query::{QueryKind, QueryPool};
+use crate::query::{QueryError, QueryKind, QueryPool};
+use crate::queue_selection::QueueRole;
 use crate::test_fixture::Fixture;
 use crate::test_support::{skip, TestDevice};
 
@@ -212,5 +215,42 @@ fn refuses_decodes_and_queries_the_rules_forbid() {
         src,
         fixture,
     ));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_to_copy_statuses_to_a_buffer() {
+    let name = "refuses_to_copy_statuses_to_a_buffer";
+    let Some(test) = video_device(name) else {
+        return;
+    };
+    let fixture = decode_fixture(&test);
+    let Some(status) = status_pool(name, &test, &fixture) else {
+        return;
+    };
+    let desc = BufferDesc {
+        name: "copied",
+        size: 64,
+        usage: vk::BufferUsageFlags::TRANSFER_DST,
+        memory: MemoryUsage::Readback,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    let copied = Buffer::new(&fixture.allocator, &desc).unwrap();
+    let graphics = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&graphics, "copies").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: nothing else uses the query or the buffer, and the list is
+    // never submitted.
+    let copy = unsafe { recorder.copy_query_results(&status, (0, 1), (&copied, 0), false) };
+    assert!(matches!(
+        copy,
+        Err(VulkanError::Query(QueryError::Invalid(
+            "statuses are read on the host, not copied"
+        )))
+    ));
+    drop(recorder.finish().unwrap());
+    drop((pool, graphics, copied, status, fixture));
     test.finish();
 }
