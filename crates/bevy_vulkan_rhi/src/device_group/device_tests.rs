@@ -16,7 +16,8 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
-use crate::pipeline::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
 use crate::test_support::{skip, test_device, test_device_with};
@@ -57,7 +58,7 @@ fn dispatches_from_a_base_workgroup_on_the_masked_device() {
     let (layouts, layout) = scale_layout(&test);
     let descriptors = DescriptorAllocator::new(&test.device);
     let set = scale_set(&descriptors, &layout, (&source, &destination));
-    let module = ShaderModule::new(&test.device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let desc = ComputePipelineDesc {
         flags: vk::PipelineCreateFlags2KHR::DISPATCH_BASE,
         ..ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module))

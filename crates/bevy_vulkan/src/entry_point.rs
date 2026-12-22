@@ -25,8 +25,7 @@ pub enum EntryPointError {
 }
 
 /// The entry point for `stage`: `requested` if `known` has it, otherwise the
-/// only one `known` has for the stage. An empty `known`, as for SPIR-V given
-/// directly, accepts any requested name and can't choose one itself.
+/// only one `known` has for the stage.
 pub fn choose_entry_point(
     known: &[EntryPoint],
     stage: naga::ShaderStage,
@@ -34,9 +33,7 @@ pub fn choose_entry_point(
 ) -> Result<CString, EntryPointError> {
     let mut candidates = known.iter().filter(|entry| entry.stage == stage);
     let name = match requested {
-        Some(name) if known.is_empty() || candidates.any(|entry| entry.name == name) => {
-            String::from(name)
-        }
+        Some(name) if candidates.any(|entry| entry.name == name) => String::from(name),
         Some(name) => {
             return Err(EntryPointError::NotFound {
                 stage,
@@ -104,19 +101,21 @@ mod tests {
     }
 
     #[test]
-    fn spirv_without_known_entry_points_needs_a_name() {
+    fn a_module_without_entry_points_has_none_to_choose() {
         assert_eq!(
-            choose_entry_point(&[], Vertex, Some("main"))
-                .unwrap()
-                .as_c_str(),
-            c"main"
+            choose_entry_point(&[], Vertex, Some("main")),
+            Err(EntryPointError::NotFound {
+                stage: Vertex,
+                name: "main".to_string(),
+            })
         );
         assert_eq!(
             choose_entry_point(&[], Vertex, None),
             Err(EntryPointError::Ambiguous(Vertex))
         );
+        let nul = [entry(Vertex, "a\0b")];
         assert_eq!(
-            choose_entry_point(&[], Vertex, Some("a\0b")),
+            choose_entry_point(&nul, Vertex, Some("a\0b")),
             Err(EntryPointError::Nul)
         );
     }

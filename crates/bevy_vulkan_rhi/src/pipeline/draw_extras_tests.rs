@@ -8,13 +8,14 @@ use ash::vk;
 
 use super::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
 use super::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE};
-use super::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
+use super::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, IndexType, IndirectDraws, QueueTimeline};
 use crate::descriptor::DescriptorAllocator;
 use crate::device_request::DeviceRequest;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_modules::test_module;
 use crate::queue_selection::QueueRole;
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
@@ -213,7 +214,7 @@ fn dispatches_from_indirect_arguments() {
     let (_layouts, layout) = scale_layout(&test);
     let descriptors = DescriptorAllocator::new(&test.device);
     let set = scale_set(&descriptors, &layout, (&source, &destination));
-    let module = ShaderModule::new(&test.device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
     let pipeline = Pipeline::compute(&ComputePipelineDesc::new("scale", &layout, stage)).unwrap();
     let args = words_buffer(

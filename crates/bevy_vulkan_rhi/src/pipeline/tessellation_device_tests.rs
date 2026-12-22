@@ -3,10 +3,10 @@
 
 use ash::vk;
 
-use super::stage::spirv_words;
 use super::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE, VERTEX};
-use super::{Pipeline, ShaderModule, ShaderStage, Tessellation};
+use super::{Pipeline, ShaderStage, Tessellation};
 use crate::device_request::DeviceRequest;
+use crate::pipeline::test_modules::test_module;
 use crate::test_support::test_device_with;
 
 const CONTROL: &[u8] = include_bytes!("../test_shaders/passthrough.tesc.spv");
@@ -23,8 +23,7 @@ fn draws_the_triangle_as_a_tessellated_patch() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let module =
-        |name, bytes| ShaderModule::new(&test.device, name, &spirv_words(bytes).unwrap()).unwrap();
+    let module = |name, bytes| test_module(&test.device, name, bytes);
     let control = module("passthrough.tesc", CONTROL);
     let evaluation = module("passthrough.tese", EVALUATION);
     let extra = [

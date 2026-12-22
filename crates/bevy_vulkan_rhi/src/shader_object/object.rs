@@ -90,8 +90,17 @@ pub struct ShaderObject {
 
 impl ShaderObject {
     /// One shader, compiled alone. Needs `shaderObject`.
-    pub fn new(desc: &ShaderObjectDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        let mut made = create(core::slice::from_ref(desc), F::empty())?;
+    ///
+    /// # Safety
+    ///
+    /// The code must be valid for the device: SPIR-V as a compiler or
+    /// `spirv-val` leaves it, or a binary's bytes as
+    /// [`ShaderObject::binary`] gave them. Only the SPIR-V header is
+    /// checked, and drivers trust the rest: malformed code can crash one
+    /// or use up its memory.
+    pub unsafe fn new(desc: &ShaderObjectDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the caller vouches for the code.
+        let mut made = unsafe { create(core::slice::from_ref(desc), F::empty()) }?;
         made.pop()
             .ok_or_else(|| PipelineError::Invalid("the driver returned no shader").into())
     }
@@ -99,7 +108,11 @@ impl ShaderObject {
     /// Shaders compiled together, which drivers may optimize across, in
     /// the order of `descs`. They are each a different graphics or mesh
     /// stage, and all SPIR-V or all binaries.
-    pub fn linked(descs: &[ShaderObjectDesc<'_>]) -> Result<Vec<Arc<Self>>, VulkanError> {
+    ///
+    /// # Safety
+    ///
+    /// As for [`ShaderObject::new`], for the code of each.
+    pub unsafe fn linked(descs: &[ShaderObjectDesc<'_>]) -> Result<Vec<Arc<Self>>, VulkanError> {
         let entries: Vec<_> = descs
             .iter()
             .map(|desc| LinkEntry {
@@ -108,7 +121,8 @@ impl ShaderObject {
             })
             .collect();
         check_link(&entries)?;
-        create(descs, F::LINK_STAGE)
+        // SAFETY: the caller vouches for the code.
+        unsafe { create(descs, F::LINK_STAGE) }
     }
 
     /// The raw handle.
@@ -172,7 +186,14 @@ pub(crate) fn shader_object_fns(
 }
 
 /// Makes the shaders of `descs` in one call, with `link` added to each.
-fn create(descs: &[ShaderObjectDesc<'_>], link: F) -> Result<Vec<Arc<ShaderObject>>, VulkanError> {
+///
+/// # Safety
+///
+/// As for [`ShaderObject::new`], for the code of each.
+unsafe fn create(
+    descs: &[ShaderObjectDesc<'_>],
+    link: F,
+) -> Result<Vec<Arc<ShaderObject>>, VulkanError> {
     let first = descs
         .first()
         .ok_or(PipelineError::Invalid("no shaders to make"))?;
@@ -202,7 +223,8 @@ fn create(descs: &[ShaderObjectDesc<'_>], link: F) -> Result<Vec<Arc<ShaderObjec
         .map(|((desc, sets), constants)| create_info(desc, sets, constants.as_ref(), link))
         .collect();
     // SAFETY: the infos and everything they point to outlive the call; the
-    // layouts belong to this device, and the descriptions were checked.
+    // layouts belong to this device, the descriptions were checked, and the
+    // caller vouches for the code.
     let result = unsafe { fns.create_shaders(&infos, None) };
     let raws = take_all(fns, result)?;
     let made: Vec<_> = descs

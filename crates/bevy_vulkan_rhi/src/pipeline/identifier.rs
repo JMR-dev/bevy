@@ -41,12 +41,18 @@ impl ShaderModuleIdentifier {
 
     /// The identifier a module made from SPIR-V `words` would have,
     /// without making it. Needs `shaderModuleIdentifier`.
-    pub fn of_spirv(device: &DeviceShared, words: &[u32]) -> Result<Self, VulkanError> {
+    ///
+    /// # Safety
+    ///
+    /// `words` must be valid SPIR-V for the device, as a compiler or
+    /// `spirv-val` leaves it. Only the header is checked, and drivers trust
+    /// the rest: a malformed module can crash one or use up its memory.
+    pub unsafe fn of_spirv(device: &DeviceShared, words: &[u32]) -> Result<Self, VulkanError> {
         check_spirv(words)?;
         let get = identifier_fns(device)?.get_shader_module_create_info_identifier_ext;
         let info = vk::ShaderModuleCreateInfo::default().code(words);
         let mut raw = vk::ShaderModuleIdentifierEXT::default();
-        // SAFETY: the feature is on, and `info` holds checked SPIR-V.
+        // SAFETY: the feature is on, and the caller vouches for the SPIR-V.
         unsafe { get(device.raw().handle(), &info, &mut raw) };
         Ok(from_raw(&raw)?)
     }

@@ -6,11 +6,12 @@ use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::compute_tests::{scale_layout, COMPUTE, SCALE};
 use super::{
-    spirv_words, ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderCode,
-    ShaderModule, ShaderModuleIdentifier, ShaderStage,
+    ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderCode,
+    ShaderModuleIdentifier, ShaderStage,
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::pipeline::test_modules::{test_identifier, test_module};
 use crate::test_support::{support_for, test_device, test_device_with};
 
 fn refused_for(result: Result<impl core::fmt::Debug, VulkanError>, feature: &str) -> bool {
@@ -39,8 +40,7 @@ fn reports_what_a_pipeline_compiled_into() {
         return;
     };
     let (layouts, layout) = scale_layout(&test);
-    let words = spirv_words(SCALE).unwrap();
-    let module = ShaderModule::new(&test.device, "scale", &words).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
     let captured = Pipeline::compute(&ComputePipelineDesc {
         flags: F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
@@ -102,13 +102,9 @@ fn names_shader_modules_by_identifier() {
     };
     assert!(ShaderModuleIdentifier::algorithm(&test.device).is_some());
     let (layouts, layout) = scale_layout(&test);
-    let words = spirv_words(SCALE).unwrap();
-    let module = ShaderModule::new(&test.device, "scale", &words).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let identifier = module.identifier().unwrap();
-    assert_eq!(
-        ShaderModuleIdentifier::of_spirv(&test.device, &words).unwrap(),
-        identifier
-    );
+    assert_eq!(test_identifier(&test.device, SCALE).unwrap(), identifier);
     let cache = PipelineCache::new(&test.device, "warm", &[]).unwrap();
     let stage = ShaderStage::new(COMPUTE, &module);
     let warm = ComputePipelineDesc::new("warm", &layout, stage).with_cache(&cache);
@@ -149,14 +145,13 @@ fn refuses_pipeline_introspection_the_device_lacks() {
         return;
     };
     let (layouts, layout) = scale_layout(&test);
-    let words = spirv_words(SCALE).unwrap();
-    let module = ShaderModule::new(&test.device, "scale", &words).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
     let plain = Pipeline::compute(&ComputePipelineDesc::new("plain", &layout, stage)).unwrap();
     assert!(refused_for(plain.executables(), "pipelineExecutableInfo"));
     assert!(refused_for(module.identifier(), "shaderModuleIdentifier"));
     assert!(refused_for(
-        ShaderModuleIdentifier::of_spirv(&test.device, &words),
+        test_identifier(&test.device, SCALE),
         "shaderModuleIdentifier"
     ));
     let capturing = Pipeline::compute(&ComputePipelineDesc {

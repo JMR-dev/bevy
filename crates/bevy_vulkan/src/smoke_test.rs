@@ -44,3 +44,23 @@ fn builds_a_pipeline_headless() {
     drop((pipeline, module, device, instance));
     assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn loads_a_spirv_file() {
+    let vertex = include_bytes!("../../bevy_vulkan_rhi/src/test_shaders/triangle.vert.spv");
+    let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+    let log = instance.validation_log().clone();
+    let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
+    let module = load_module(
+        &ShaderContext::new(&device),
+        ShaderCacheSource::SpirV(vertex),
+        &ValidateShader::Disabled,
+    )
+    .expect("shader module");
+    let entry = module.entry_point(naga::ShaderStage::Vertex, None);
+    assert_eq!(entry.as_deref(), Ok(c"main"));
+
+    drop((module, device, instance));
+    assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
+}

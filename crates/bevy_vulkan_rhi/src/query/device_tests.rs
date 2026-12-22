@@ -14,7 +14,8 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
-use crate::pipeline::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{offers, test_device, test_device_with, TestDevice};
 
@@ -59,7 +60,7 @@ fn scale_pipeline(
     test: &TestDevice,
     layout: &Arc<crate::descriptor::PipelineLayout>,
 ) -> Arc<Pipeline> {
-    let module = ShaderModule::new(&test.device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
     Pipeline::compute(&ComputePipelineDesc::new("scale", layout, stage)).unwrap()
 }

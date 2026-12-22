@@ -7,6 +7,7 @@ use super::{
     Blend, BlendComponent, ColorTarget, DepthBias, GraphicsState, PipelineError, ShaderStage,
     Targets,
 };
+use crate::pipeline::test_modules::empty_stage;
 
 const VERTEX: vk::ShaderStageFlags = vk::ShaderStageFlags::VERTEX;
 const FRAGMENT: vk::ShaderStageFlags = vk::ShaderStageFlags::FRAGMENT;
@@ -17,10 +18,7 @@ const COLOR: [ColorTarget; 1] = [ColorTarget {
 }];
 
 fn stages() -> [ShaderStage<'static>; 2] {
-    [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(FRAGMENT, &[]),
-    ]
+    [empty_stage(VERTEX), empty_stage(FRAGMENT)]
 }
 
 pub(super) fn targets() -> Targets<'static> {
@@ -66,30 +64,27 @@ fn defaults_pass() {
 
 #[test]
 fn stages_need_one_vertex_shader_and_no_repeats() {
-    let fragment_only = [ShaderStage::inline(FRAGMENT, &[])];
+    let fragment_only = [empty_stage(FRAGMENT)];
     assert!(matches!(
         refused(&GraphicsState::new(&fragment_only, targets()), &limits()),
         PipelineError::Invalid(_)
     ));
-    let twice = [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(VERTEX, &[]),
-    ];
+    let twice = [empty_stage(VERTEX), empty_stage(VERTEX)];
     assert!(matches!(
         refused(&GraphicsState::new(&twice, targets()), &limits()),
         PipelineError::Invalid(_)
     ));
     let compute = [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(vk::ShaderStageFlags::COMPUTE, &[]),
+        empty_stage(VERTEX),
+        empty_stage(vk::ShaderStageFlags::COMPUTE),
     ];
     assert!(matches!(
         refused(&GraphicsState::new(&compute, targets()), &limits()),
         PipelineError::Invalid(_)
     ));
     let tessellation = [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(vk::ShaderStageFlags::TESSELLATION_CONTROL, &[]),
+        empty_stage(VERTEX),
+        empty_stage(vk::ShaderStageFlags::TESSELLATION_CONTROL),
     ];
     assert!(matches!(
         refused(&GraphicsState::new(&tessellation, targets()), &limits()),
@@ -100,8 +95,8 @@ fn stages_need_one_vertex_shader_and_no_repeats() {
 #[test]
 fn geometry_shaders_need_their_feature() {
     let with_geometry = [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(vk::ShaderStageFlags::GEOMETRY, &[]),
+        empty_stage(VERTEX),
+        empty_stage(vk::ShaderStageFlags::GEOMETRY),
     ];
     let state = GraphicsState::new(&with_geometry, targets());
     assert_eq!(
@@ -327,7 +322,7 @@ fn attachment_formats_match_their_aspects() {
 #[test]
 fn libraries_without_pre_rasterization_need_no_vertex_stage() {
     use vk::GraphicsPipelineLibraryFlagsEXT as P;
-    let fragment = [ShaderStage::inline(FRAGMENT, &[])];
+    let fragment = [empty_stage(FRAGMENT)];
     let state = GraphicsState::new(&fragment, targets());
     let parts = P::FRAGMENT_SHADER | P::FRAGMENT_OUTPUT_INTERFACE;
     assert_eq!(check_part_state(&state, &limits(), parts), Ok(()));

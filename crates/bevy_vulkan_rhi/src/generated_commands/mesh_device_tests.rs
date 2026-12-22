@@ -13,8 +13,9 @@ use super::{
 use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::pipeline::test_modules::test_module;
 use crate::pipeline::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE};
-use crate::pipeline::{spirv_words, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::{Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
@@ -49,7 +50,7 @@ fn mesh_device(test_name: &'static str, nv: bool) -> Option<TestDevice> {
 }
 
 fn mesh_pipeline(test: &TestDevice, scene: &TriangleScene, spirv: &[u8]) -> Arc<Pipeline> {
-    let mesh = ShaderModule::new(&test.device, "mesh", &spirv_words(spirv).unwrap()).unwrap();
+    let mesh = test_module(&test.device, "mesh", spirv);
     let front = [ShaderStage::new(vk::ShaderStageFlags::MESH_EXT, &mesh)];
     scene
         .with_front_desc(test, &front, |_| {}, Pipeline::graphics)

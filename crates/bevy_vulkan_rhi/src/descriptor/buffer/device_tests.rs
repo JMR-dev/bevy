@@ -17,7 +17,8 @@ use crate::descriptor::{
 use crate::device_request::DeviceRequest;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
-use crate::pipeline::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::staging::StagingRing;
@@ -62,7 +63,7 @@ fn storage(
 }
 
 fn compute(test: &TestDevice, layout: &Arc<PipelineLayout>, spirv: &[u8]) -> Arc<Pipeline> {
-    let module = ShaderModule::new(&test.device, "shader", &spirv_words(spirv).unwrap()).unwrap();
+    let module = test_module(&test.device, "shader", spirv);
     let stage = ShaderStage::new(COMPUTE, &module);
     Pipeline::compute(&ComputePipelineDesc::new(
         "descriptor buffer",
