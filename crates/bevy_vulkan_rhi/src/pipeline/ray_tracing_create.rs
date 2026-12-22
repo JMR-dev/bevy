@@ -94,11 +94,14 @@ fn call_create(
         .map_or(vk::DeferredOperationKHR::null(), |deferred| {
             deferred.operation.raw()
         });
-    // SAFETY: the info and everything it points to outlive the call and
+    // Deferred work may read the array until `complete` returns, so it can't
+    // be a temporary of the call.
+    let infos = [info];
+    // SAFETY: the infos and everything they point to outlive the call and
     // any deferred work, which `complete` finishes before returning; the
     // description was checked, and the layout, modules and libraries
     // belong to this device.
-    let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &[info], None) };
+    let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &infos, None) };
     match desc.deferred {
         Some(deferred) => deferred.operation.complete(result, deferred.threads),
         None => result,
