@@ -2,15 +2,19 @@
 //! template updates and copies.
 
 use alloc::sync::Arc;
+use core::time::Duration;
+use std::sync::mpsc;
 
 use ash::vk::{self, Handle};
 
 use super::{
-    BindingDesc, BufferBinding, DescriptorAllocator, DescriptorSet, DescriptorUpdateTemplate,
-    DescriptorWrite, PipelineLayout, SetBacking, SetCopy, SetLayout, SetLayoutCache, SetLayoutDesc,
+    BindingDesc, BufferBinding, DescriptorAllocator, DescriptorError, DescriptorSet,
+    DescriptorUpdateTemplate, DescriptorWrite, PipelineLayout, SetBacking, SetCopy, SetLayout,
+    SetLayoutCache, SetLayoutDesc,
 };
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device, TestDevice};
@@ -177,5 +181,96 @@ fn copies_replace_what_the_target_remembers() {
     unsafe { target.copy_from(&source, &both) }.unwrap();
     assert_eq!(checked_sizes(&target), [None, Some(RANGE)]);
     drop((source, target, descriptors, layout, small, large));
+    test.finish();
+}
+
+/// A copy of element `from` of binding 0 to element `to` of binding 0.
+fn one_element(from: u32, to: u32) -> SetCopy {
+    SetCopy {
+        src_binding: 0,
+        src_element: from,
+        dst_binding: 0,
+        dst_element: to,
+        count: 1,
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn sets_copy_onto_themselves_without_overlap() {
+    let Some(test) = test_device("sets_copy_onto_themselves_without_overlap") else {
+        return;
+    };
+    let Setup {
+        small,
+        large,
+        layout,
+        descriptors,
+    } = setup(&test);
+    let set = descriptors.allocate(&layout, "set").unwrap();
+    write(&set, 0, &small);
+    write(&set, 1, &large);
+    // SAFETY: nothing is submitted, so no submission uses the set.
+    let (overlapping, apart) = unsafe {
+        (
+            set.copy_from(&set, &one_element(0, 0)),
+            set.copy_from(&set, &one_element(0, 1)),
+        )
+    };
+    assert!(
+        matches!(
+            overlapping,
+            Err(VulkanError::Descriptor(DescriptorError::Invalid(
+                "a set can't copy descriptors onto themselves"
+            )))
+        ),
+        "{overlapping:?}"
+    );
+    apart.unwrap();
+    assert_eq!(checked_sizes(&set), [Some(RANGE), Some(RANGE)]);
+    drop((set, descriptors, layout, small, large));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn threads_copy_between_two_sets_both_ways() {
+    const COPIES: usize = 1000;
+    let Some(test) = test_device("threads_copy_between_two_sets_both_ways") else {
+        return;
+    };
+    let Setup {
+        small,
+        large,
+        layout,
+        descriptors,
+    } = setup(&test);
+    let sets = ["first", "second"].map(|name| descriptors.allocate(&layout, name).unwrap());
+    for set in &sets {
+        write(set, 0, &small);
+        write(set, 1, &small);
+    }
+    let (done, finished) = mpsc::channel();
+    let threads = [(0, 1), (1, 0)].map(|(from, to)| {
+        let (source, target) = (sets[from].clone(), sets[to].clone());
+        let done = done.clone();
+        std::thread::spawn(move || {
+            for _ in 0..COPIES {
+                // SAFETY: nothing is submitted, so no submission uses either
+                // set.
+                unsafe { target.copy_from(&source, &one_element(0, 1)) }.unwrap();
+            }
+            done.send(()).unwrap();
+        })
+    });
+    for _ in &threads {
+        finished
+            .recv_timeout(Duration::from_secs(10))
+            .expect("copies in opposite directions wait on each other");
+    }
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    drop((sets, descriptors, layout, small, large));
     test.finish();
 }
