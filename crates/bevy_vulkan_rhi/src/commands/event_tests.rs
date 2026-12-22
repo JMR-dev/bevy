@@ -66,9 +66,11 @@ fn orders_work_split_by_an_event() {
     // hold the event as in use just after it, which an idle device rules out.
     // SAFETY: no other thread uses the device.
     unsafe { test.device.raw().device_wait_idle() }.unwrap();
-    event.reset().unwrap();
+    // SAFETY: the one list that waits on the event has finished.
+    unsafe { event.reset() }.unwrap();
     assert!(!event.is_set().unwrap());
-    event.set().unwrap();
+    // SAFETY: as above.
+    unsafe { event.set() }.unwrap();
     assert!(event.is_set().unwrap());
     let mut bytes = [0_u8; 64];
     readback.map().unwrap().read(0, &mut bytes).unwrap();
@@ -83,12 +85,38 @@ fn orders_work_split_by_an_event() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn two_threads_change_one_event() {
+    let Some(test) = test_device("two_threads_change_one_event") else {
+        return;
+    };
+    let event = Event::new(&test.device, "shared", false).unwrap();
+    let change = || {
+        for _ in 0..20_000 {
+            // SAFETY: no list waits on the event.
+            unsafe { event.set() }.unwrap();
+            event.is_set().unwrap();
+            // SAFETY: as above.
+            unsafe { event.reset() }.unwrap();
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(change);
+        scope.spawn(change);
+    });
+    drop(event);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn device_only_events_refuse_host_access() {
     let Some(test) = test_device("device_only_events_refuse_host_access") else {
         return;
     };
     let event = Event::new(&test.device, "device only", true).unwrap();
-    for result in [event.is_set().map(|_| ()), event.set(), event.reset()] {
+    // SAFETY: no list waits on the event.
+    let (set, reset) = unsafe { (event.set(), event.reset()) };
+    for result in [event.is_set().map(|_| ()), set, reset] {
         assert!(matches!(
             result,
             Err(VulkanError::Command(CommandError::DeviceOnlyEvent))

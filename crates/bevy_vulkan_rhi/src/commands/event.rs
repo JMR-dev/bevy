@@ -1,6 +1,7 @@
 //! Events: split barriers within a queue, and host-visible flags.
 
 use alloc::sync::Arc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
@@ -16,6 +17,8 @@ use crate::error::{VkResultExt, VulkanError};
 pub struct Event {
     raw: vk::Event,
     device_only: bool,
+    /// Held for each host call on the event, as Vulkan requires.
+    host_calls: Mutex<()>,
     device: Arc<DeviceShared>,
 }
 
@@ -37,6 +40,7 @@ impl Event {
         let event = Arc::new(Self {
             raw,
             device_only,
+            host_calls: Mutex::new(()),
             device: device.clone(),
         });
         // SAFETY: the event belongs to this device.
@@ -51,31 +55,41 @@ impl Event {
 
     /// Whether the event is set.
     pub fn is_set(&self) -> Result<bool, VulkanError> {
-        self.require_host_access()?;
-        // SAFETY: the event belongs to this device and allows host access.
+        let _calls = self.lock_host_calls()?;
+        // SAFETY: the event belongs to this device, allows host access and
+        // is locked.
         unsafe { self.device.raw().get_event_status(self.raw) }.during("vkGetEventStatus")
     }
 
     /// Sets the event from the host.
-    pub fn set(&self) -> Result<(), VulkanError> {
-        self.require_host_access()?;
-        // SAFETY: as for `is_set`; host commands on events need no lock.
+    ///
+    /// # Safety
+    /// No pending submission may wait on the event.
+    pub unsafe fn set(&self) -> Result<(), VulkanError> {
+        let _calls = self.lock_host_calls()?;
+        // SAFETY: as for `is_set`; the caller vouches nothing pending waits.
         unsafe { self.device.raw().set_event(self.raw) }.during("vkSetEvent")
     }
 
     /// Unsets the event from the host.
-    pub fn reset(&self) -> Result<(), VulkanError> {
-        self.require_host_access()?;
+    ///
+    /// # Safety
+    /// No pending submission may wait on the event.
+    pub unsafe fn reset(&self) -> Result<(), VulkanError> {
+        let _calls = self.lock_host_calls()?;
         // SAFETY: as for `set`.
         unsafe { self.device.raw().reset_event(self.raw) }.during("vkResetEvent")
     }
 
-    fn require_host_access(&self) -> Result<(), CommandError> {
+    /// Locks the event for a host call, which device-only events refuse.
+    fn lock_host_calls(&self) -> Result<MutexGuard<'_, ()>, CommandError> {
         if self.device_only {
-            Err(CommandError::DeviceOnlyEvent)
-        } else {
-            Ok(())
+            return Err(CommandError::DeviceOnlyEvent);
         }
+        Ok(self
+            .host_calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -120,7 +134,7 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// The event must be set earlier on this queue with the same
-    /// `dependency`, or from the host before the wait executes.
+    /// `dependency`, or from the host before this list is submitted.
     pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];
