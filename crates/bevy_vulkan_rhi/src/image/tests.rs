@@ -184,6 +184,42 @@ fn rejects_images_the_device_cannot_make() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_views_that_dont_fit_their_image() {
+    let Some(test) = test_device("rejects_views_that_dont_fit_their_image") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let image = Image::new(&allocator, &ImageDesc::new("image", RGBA8, SAMPLED)).unwrap();
+    let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+    let past_the_end = ImageViewDesc {
+        range: vk::ImageSubresourceRange {
+            base_mip_level: 3,
+            base_array_layer: 5,
+            ..whole.range
+        },
+        ..whole
+    };
+    let wider_format = ImageViewDesc {
+        format: vk::Format::R32G32B32A32_SFLOAT,
+        ..whole
+    };
+    let more_usage = ImageViewDesc {
+        usage: Some(vk::ImageUsageFlags::STORAGE),
+        ..whole
+    };
+    for desc in [past_the_end, wider_format, more_usage] {
+        let refused = ImageView::new(&image, &desc);
+        assert!(
+            matches!(refused, Err(VulkanError::Image(ImageError::Invalid(_)))),
+            "{desc:?}: {refused:?}"
+        );
+    }
+    drop((image, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn clears_an_image_and_reads_it_back() {
     let Some(test) = test_device("clears_an_image_and_reads_it_back") else {
         return;

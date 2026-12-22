@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::view_rules::check_view;
 use super::{full_range, Image};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
@@ -16,6 +17,8 @@ pub struct ImageViewDesc<'a> {
     /// 1D, 2D, 3D, cube, or an array of these.
     pub view_type: vk::ImageViewType,
     /// Format to view the texels as; the image's unless it is `MUTABLE_FORMAT`.
+    /// Then it must be one of the image's view formats if it lists any, and
+    /// otherwise compatible with the image's, which only validation checks.
     pub format: vk::Format,
     /// Swizzle applied when reading.
     pub components: vk::ComponentMapping,
@@ -55,8 +58,9 @@ pub struct ImageView {
 }
 
 impl ImageView {
-    /// Creates a view of `image`.
+    /// Checks `desc` against `image`, then creates the view.
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        check_view(&image.viewed(), desc)?;
         let device = image.device();
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()
@@ -74,7 +78,8 @@ impl ImageView {
             conversion = conversion.conversion(ycbcr.raw());
             info = info.push_next(&mut conversion);
         }
-        // SAFETY: the image is alive and belongs to this device.
+        // SAFETY: the image is alive and belongs to this device, and the
+        // view's type, range, format and usage fit it.
         let raw =
             unsafe { device.raw().create_image_view(&info, None) }.during("vkCreateImageView")?;
         let view = Arc::new(Self {

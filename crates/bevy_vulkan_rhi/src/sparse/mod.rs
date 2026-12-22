@@ -15,5 +15,6 @@ mod support;
 pub(crate) use self::backing::Backing;
 pub use self::backing::SparseMemory;
 pub use self::bind_desc::{BlockBind, PageMemory, RangeBind, SparseBinds};
+pub(crate) use self::rules::mip_extent;
 pub use self::rules::{SparseError, SparseFeatures, SparseKind, SparseUse};
 pub use self::support::sparse_image_format_properties;

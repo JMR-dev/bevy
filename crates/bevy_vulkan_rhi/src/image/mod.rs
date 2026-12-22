@@ -14,14 +14,19 @@ mod host_copy_tests;
 mod nvx_handle;
 #[cfg(test)]
 mod nvx_handle_tests;
+mod range_rules;
 mod shape_rules;
 #[cfg(test)]
 mod shape_rules_tests;
 #[cfg(test)]
 mod tests;
 mod view;
+mod view_rules;
+#[cfg(test)]
+mod view_rules_tests;
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use ash::vk;
 
@@ -35,6 +40,7 @@ use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
 use self::shape_rules::check_shape;
 pub use self::view::{ImageView, ImageViewDesc};
+use self::view_rules::ViewedImage;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
@@ -150,6 +156,9 @@ pub struct Image {
     array_layers: u32,
     samples: vk::SampleCountFlags,
     usage: vk::ImageUsageFlags,
+    flags: vk::ImageCreateFlags,
+    /// The only formats views may use; empty for any that fit the flags.
+    view_formats: Vec<vk::Format>,
     tiling: vk::ImageTiling,
     memory: Backing,
 }
@@ -209,9 +218,12 @@ impl Image {
             array_layers: desc.array_layers,
             samples: desc.samples,
             usage: desc.usage,
+            flags: desc.flags,
+            view_formats: desc.view_formats.to_vec(),
             memory,
         })
     }
+
     /// Makes an image from `desc` with `tiling` and no memory bound yet,
     /// whose memory may use the `external` handle types.
     pub(crate) fn create_raw(
@@ -270,6 +282,21 @@ impl Image {
     /// The usage flags the image was created with.
     pub fn usage(&self) -> vk::ImageUsageFlags {
         self.usage
+    }
+
+    /// What a view of the image has to fit.
+    fn viewed(&self) -> ViewedImage<'_> {
+        ViewedImage {
+            image_type: self.image_type,
+            format: self.format,
+            extent: self.extent,
+            mip_levels: self.mip_levels,
+            array_layers: self.array_layers,
+            samples: self.samples,
+            usage: self.usage,
+            flags: self.flags,
+            view_formats: &self.view_formats,
+        }
     }
 
     /// The memory bound to the image, or `None` for a sparse image.
