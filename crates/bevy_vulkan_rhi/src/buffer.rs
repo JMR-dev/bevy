@@ -12,8 +12,8 @@ use crate::commands::{QueueTimeline, Submission};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
-    AllocationRequest, HostMapping, Lifetime, MemoryAllocator, MemoryBlock, MemoryError,
-    MemoryTarget, MemoryUsage, ResourceRequirements,
+    AllocationRequest, HostAccess, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
+    MemoryError, MemoryTarget, MemoryUsage, ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
 use crate::video::profile::{codec_infos, profile_infos};
@@ -133,7 +133,14 @@ impl Buffer {
         self.usage
     }
 
-    /// The memory bound to the buffer, or `None` for a sparse buffer.
+    /// The memory bound to the buffer, or `None` for a sparse buffer. Only
+    /// [`Buffer::map`], which knows what the GPU is using, maps it:
+    ///
+    /// ```compile_fail,E0624
+    /// # fn map_around(buffer: &bevy_vulkan_rhi::buffer::Buffer) {
+    /// buffer.memory().unwrap().map();
+    /// # }
+    /// ```
     pub fn memory(&self) -> Option<&MemoryBlock> {
         self.memory.block()
     }
@@ -153,15 +160,50 @@ impl Buffer {
         self.memory.device()
     }
 
-    /// Maps the buffer's memory for host access.
+    /// Maps the buffer's memory for host access. Refused while a submission
+    /// that uses the buffer is running; submitting one is refused in turn
+    /// while the mapping lives.
     pub fn map(&self) -> Result<HostMapping<'_>, VulkanError> {
-        if self.in_use_by_gpu()? {
+        // Held until the block is mapped, so no submission claims the buffer
+        // in between.
+        let mut uses = self.lock_gpu_uses();
+        forget_finished(&mut uses)?;
+        if !uses.is_empty() {
             return Err(MemoryError::InUseByGpu.into());
         }
-        self.memory.bound()?.map()
+        self.memory.bound()?.map(HostAccess::Whole)
     }
 
-    /// Records that `submission` on `timeline` uses the buffer.
+    /// Records that `submission`, about to be made on `timeline`, uses the
+    /// buffer. Refused while the host has it mapped.
+    pub(crate) fn claim_for_gpu(
+        &self,
+        timeline: &Arc<QueueTimeline>,
+        submission: Submission,
+    ) -> Result<(), MemoryError> {
+        let mut uses = self.lock_gpu_uses();
+        if self
+            .memory
+            .block()
+            .is_some_and(MemoryBlock::is_mapped_whole)
+        {
+            return Err(MemoryError::AlreadyMapped);
+        }
+        uses.push(GpuUse {
+            timeline: Arc::downgrade(timeline),
+            submission,
+        });
+        Ok(())
+    }
+
+    /// Takes back a claim for `submission`, which wasn't made after all.
+    pub(crate) fn release_claim(&self, submission: Submission) {
+        self.lock_gpu_uses()
+            .retain(|used| used.submission != submission);
+    }
+
+    /// Records that `submission`, just made on `timeline`, is the last there
+    /// to use the buffer.
     pub(crate) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
         let mut uses = self.lock_gpu_uses();
         uses.retain(|used| !used.timeline.ptr_eq(&Arc::downgrade(timeline)));
@@ -169,27 +211,6 @@ impl Buffer {
             timeline: Arc::downgrade(timeline),
             submission,
         });
-    }
-
-    /// Whether a submission that uses the buffer may still be running.
-    /// Forgets the ones that finished.
-    fn in_use_by_gpu(&self) -> Result<bool, VulkanError> {
-        let mut uses = self.lock_gpu_uses();
-        let mut index = 0;
-        while index < uses.len() {
-            // A timeline waits for its submissions when dropped, so a gone
-            // timeline has nothing running.
-            let running = match uses[index].timeline.upgrade() {
-                Some(timeline) => !timeline.is_complete(uses[index].submission)?,
-                None => false,
-            };
-            if running {
-                index += 1;
-            } else {
-                uses.swap_remove(index);
-            }
-        }
-        Ok(!uses.is_empty())
     }
 
     fn lock_gpu_uses(&self) -> MutexGuard<'_, Vec<GpuUse>> {
@@ -222,6 +243,25 @@ impl Drop for Buffer {
         // buffer; its memory is freed after this, when the field drops.
         unsafe { device.raw().destroy_buffer(self.raw, None) };
     }
+}
+
+/// Removes the uses whose submission has finished.
+fn forget_finished(uses: &mut Vec<GpuUse>) -> Result<(), VulkanError> {
+    let mut index = 0;
+    while index < uses.len() {
+        // A timeline waits for its submissions when dropped, so a gone
+        // timeline has nothing running.
+        let running = match uses[index].timeline.upgrade() {
+            Some(timeline) => !timeline.is_complete(uses[index].submission)?,
+            None => false,
+        };
+        if running {
+            index += 1;
+        } else {
+            uses.swap_remove(index);
+        }
+    }
+    Ok(())
 }
 
 /// Calls `use_info` with the create info for a buffer of `size` bytes for

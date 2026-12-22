@@ -17,15 +17,20 @@ pub struct ShaderModule {
 
 impl ShaderModule {
     /// A module from SPIR-V `words`.
-    pub fn new(
+    ///
+    /// # Safety
+    ///
+    /// `words` must be valid SPIR-V for the device, as a compiler or
+    /// `spirv-val` leaves it. Only the header is checked, and drivers trust
+    /// the rest: a malformed module can crash one or use up its memory.
+    pub unsafe fn new(
         device: &Arc<DeviceShared>,
         name: &str,
         words: &[u32],
     ) -> Result<Arc<Self>, VulkanError> {
         check_spirv(words)?;
         let info = vk::ShaderModuleCreateInfo::default().code(words);
-        // SAFETY: the words start with a SPIR-V header; the driver and the
-        // layer check the rest.
+        // SAFETY: the caller vouches for the SPIR-V.
         let raw = unsafe { device.raw().create_shader_module(&info, None) }
             .during("vkCreateShaderModule")?;
         let module = Self {

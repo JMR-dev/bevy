@@ -12,7 +12,13 @@ use crate::error::VulkanError;
 use crate::ray_tracing::{LibraryInterface, LinkedLibrary};
 
 /// Shader groups of a ray tracing pipeline, to link into others. It can't
-/// be bound or traced, only linked.
+/// be bound or traced, only linked, so its pipeline stays private:
+///
+/// ```compile_fail,E0624
+/// # fn pipeline_of(library: &bevy_vulkan_rhi::pipeline::RayTracingLibrary) {
+/// library.pipeline();
+/// # }
+/// ```
 #[derive(Debug)]
 pub struct RayTracingLibrary {
     pipeline: Arc<Pipeline>,
@@ -48,7 +54,7 @@ impl RayTracingLibrary {
     }
 
     /// The library's pipeline, made with `LIBRARY`.
-    pub fn pipeline(&self) -> &Arc<Pipeline> {
+    pub(crate) fn pipeline(&self) -> &Arc<Pipeline> {
         &self.pipeline
     }
 

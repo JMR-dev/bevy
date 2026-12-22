@@ -6,16 +6,16 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::stage::spirv_words;
 use super::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, BINDINGS, INSIDE, SIZE,
 };
-use super::{Pipeline, PipelineError, ShaderModule, ShaderStage};
+use super::{Pipeline, PipelineError, ShaderStage};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandError, CommandPool, IndirectDraws, QueueTimeline};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_modules::{empty_stage, test_module};
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
@@ -66,8 +66,7 @@ fn mesh_pipeline(
     scene: &TriangleScene,
     task: bool,
 ) -> Result<Arc<Pipeline>, VulkanError> {
-    let module =
-        |name, bytes| ShaderModule::new(&test.device, name, &spirv_words(bytes).unwrap()).unwrap();
+    let module = |name, bytes| test_module(&test.device, name, bytes);
     let mesh = module("triangle.mesh", MESH);
     let task_module = module("triangle.task", TASK);
     let mut front = Vec::new();
@@ -83,7 +82,7 @@ fn mesh_pipeline(
 
 /// A mesh stage with no code, for pipelines refused before any is read.
 fn inline_mesh() -> ShaderStage<'static> {
-    ShaderStage::inline(vk::ShaderStageFlags::MESH_EXT, &[])
+    empty_stage(vk::ShaderStageFlags::MESH_EXT)
 }
 
 fn assert_drew_the_triangle(scene: &TriangleScene) {

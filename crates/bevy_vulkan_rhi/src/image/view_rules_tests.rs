@@ -1,0 +1,244 @@
+//! Tests for the rules image views meet.
+
+use ash::vk;
+use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, ImageViewType as V};
+
+use super::range_rules::{covered, has_aspect};
+use super::view_rules::{check_view, ImageFacts};
+use super::{ImageError, ImageViewDesc};
+
+const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const SRGB: vk::Format = vk::Format::R8G8B8A8_SRGB;
+const NV12: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
+const DEPTH: vk::Format = vk::Format::D32_SFLOAT;
+const SAMPLED: vk::ImageUsageFlags = vk::ImageUsageFlags::SAMPLED;
+const REST: u32 = vk::REMAINING_MIP_LEVELS;
+
+const TYPE: &str = "the view's type doesn't fit the image's type, flags and samples";
+const ASPECT: &str = "the image's format lacks the view's aspects";
+const RANGE: &str = "the view's levels and layers don't fit the image or the view's type";
+const FORMAT: &str = "the image can't be viewed in this format";
+const USAGE: &str = "the view's usage isn't one the image has and views can use";
+
+/// A sampled 16x16 image of 3 levels and 12 layers.
+fn array() -> ImageFacts<'static> {
+    ImageFacts {
+        image_type: I::TYPE_2D,
+        format: RGBA8,
+        extent: vk::Extent3D {
+            width: 16,
+            height: 16,
+            depth: 1,
+        },
+        mip_levels: 3,
+        array_layers: 12,
+        samples: vk::SampleCountFlags::TYPE_1,
+        usage: SAMPLED,
+        flags: F::empty(),
+        view_formats: &[],
+    }
+}
+
+/// A 16x16x16 image of 3 levels.
+fn volume(flags: F) -> ImageFacts<'static> {
+    ImageFacts {
+        image_type: I::TYPE_3D,
+        extent: vk::Extent3D {
+            width: 16,
+            height: 16,
+            depth: 16,
+        },
+        array_layers: 1,
+        flags,
+        ..array()
+    }
+}
+
+fn formatted(format: vk::Format, flags: F) -> ImageFacts<'static> {
+    ImageFacts {
+        format,
+        flags,
+        ..array()
+    }
+}
+
+/// A color view of `levels` and `layers`, each a base and a count.
+fn view(view_type: V, levels: (u32, u32), layers: (u32, u32)) -> ImageViewDesc<'static> {
+    ImageViewDesc {
+        name: "view",
+        view_type,
+        format: RGBA8,
+        components: vk::ComponentMapping::default(),
+        range: vk::ImageSubresourceRange {
+            aspect_mask: A::COLOR,
+            base_mip_level: levels.0,
+            level_count: levels.1,
+            base_array_layer: layers.0,
+            layer_count: layers.1,
+        },
+        usage: None,
+        ycbcr: None,
+    }
+}
+
+/// A view of one layer's `aspect` as `format`.
+fn viewed_as(format: vk::Format, aspect: A) -> ImageViewDesc<'static> {
+    let mut desc = view(V::TYPE_2D, (0, 1), (0, 1));
+    desc.format = format;
+    desc.range.aspect_mask = aspect;
+    desc
+}
+
+fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]) {
+    for (image, desc, refusal) in cases {
+        let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
+        assert_eq!(check_view(image, desc), expected, "{image:?} {desc:?}");
+    }
+}
+
+#[test]
+fn counts_cover_levels_and_layers_that_exist() {
+    assert_eq!(covered(0, 3, 3), Some(3));
+    assert_eq!(covered(2, 1, 3), Some(1));
+    assert_eq!(covered(1, REST, 3), Some(2));
+    for (base, count) in [(0, 0), (0, 4), (3, 1), (3, REST), (4, REST), (1, REST - 1)] {
+        assert_eq!(covered(base, count, 3), None, "{count} from {base}");
+    }
+}
+
+#[test]
+fn aspects_are_the_formats_or_one_plane() {
+    let both = A::DEPTH | A::STENCIL;
+    let depth_stencil = vk::Format::D24_UNORM_S8_UINT;
+    let present = [
+        (RGBA8, A::COLOR),
+        (depth_stencil, both),
+        (depth_stencil, A::STENCIL),
+        (NV12, A::COLOR),
+        (NV12, A::PLANE_1),
+    ];
+    for (format, aspect) in present {
+        assert!(has_aspect(format, aspect), "{format:?} {aspect:?}");
+    }
+    let absent = [
+        (RGBA8, A::empty()),
+        (RGBA8, A::DEPTH),
+        (RGBA8, A::PLANE_0),
+        (DEPTH, both),
+        (NV12, A::PLANE_2),
+        (NV12, A::PLANE_0 | A::PLANE_1),
+        (NV12, A::COLOR | A::PLANE_0),
+    ];
+    for (format, aspect) in absent {
+        assert!(!has_aspect(format, aspect), "{format:?} {aspect:?}");
+    }
+}
+
+#[test]
+fn view_types_fit_their_images() {
+    let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
+    let multisampled = ImageFacts {
+        samples: vk::SampleCountFlags::TYPE_4,
+        mip_levels: 1,
+        ..cube
+    };
+    let slices = volume(F::TYPE_2D_ARRAY_COMPATIBLE);
+    let one_slice = volume(F::TYPE_2D_VIEW_COMPATIBLE_EXT);
+    let one = (0, 1);
+    check_all(&[
+        (array(), view(V::TYPE_2D, one, one), None),
+        (array(), view(V::TYPE_1D, one, one), Some(TYPE)),
+        (array(), view(V::TYPE_3D, one, one), Some(TYPE)),
+        (array(), view(V::CUBE, one, (0, 6)), Some(TYPE)),
+        (cube, view(V::CUBE, one, (0, 6)), None),
+        (multisampled, view(V::TYPE_2D_ARRAY, one, (0, 12)), None),
+        (multisampled, view(V::CUBE, one, (0, 6)), Some(TYPE)),
+        (volume(F::empty()), view(V::TYPE_3D, (0, 3), one), None),
+        (volume(F::empty()), view(V::TYPE_2D, one, one), Some(TYPE)),
+        (one_slice, view(V::TYPE_2D, one, (15, 1)), None),
+        (one_slice, view(V::TYPE_2D_ARRAY, one, one), Some(TYPE)),
+        (slices, view(V::TYPE_2D_ARRAY, one, (0, 16)), None),
+    ]);
+}
+
+#[test]
+fn view_ranges_stay_in_their_images() {
+    let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
+    let slices = volume(F::TYPE_2D_ARRAY_COMPATIBLE);
+    let one = (0, 1);
+    check_all(&[
+        (array(), view(V::TYPE_2D_ARRAY, (0, REST), (0, REST)), None),
+        (array(), view(V::TYPE_2D_ARRAY, (2, 1), (4, 8)), None),
+        (array(), view(V::TYPE_2D, (3, 1), one), Some(RANGE)),
+        (array(), view(V::TYPE_2D, (0, 4), one), Some(RANGE)),
+        (array(), view(V::TYPE_2D, (0, 0), one), Some(RANGE)),
+        (array(), view(V::TYPE_2D, one, (12, 1)), Some(RANGE)),
+        (array(), view(V::TYPE_2D_ARRAY, one, (4, 9)), Some(RANGE)),
+        (array(), view(V::TYPE_2D, one, (0, 2)), Some(RANGE)),
+        (array(), view(V::TYPE_2D, one, (0, REST)), Some(RANGE)),
+        (array(), view(V::TYPE_2D, one, (11, REST)), None),
+        (cube, view(V::CUBE, one, (0, 5)), Some(RANGE)),
+        (cube, view(V::CUBE_ARRAY, one, (0, 12)), None),
+        (cube, view(V::CUBE_ARRAY, one, (0, 7)), Some(RANGE)),
+        (slices, view(V::TYPE_2D_ARRAY, (2, 1), (0, 4)), None),
+        (slices, view(V::TYPE_2D_ARRAY, (2, 1), (0, 5)), Some(RANGE)),
+        (slices, view(V::TYPE_2D, (0, 2), one), Some(RANGE)),
+        (array(), viewed_as(RGBA8, A::DEPTH), Some(ASPECT)),
+    ]);
+}
+
+#[test]
+fn view_formats_are_the_images_unless_it_is_mutable() {
+    let fixed = array();
+    let mutable = formatted(RGBA8, F::MUTABLE_FORMAT);
+    let listed = ImageFacts {
+        view_formats: &[RGBA8, SRGB],
+        ..mutable
+    };
+    let mutable_depth = formatted(DEPTH, F::MUTABLE_FORMAT);
+    let planar = formatted(NV12, F::MUTABLE_FORMAT);
+    let r32 = vk::Format::R32_UINT;
+    let r8 = vk::Format::R8_UNORM;
+    check_all(&[
+        (fixed, viewed_as(RGBA8, A::COLOR), None),
+        (fixed, viewed_as(SRGB, A::COLOR), Some(FORMAT)),
+        (mutable, viewed_as(SRGB, A::COLOR), None),
+        (mutable, viewed_as(DEPTH, A::COLOR), Some(FORMAT)),
+        (listed, viewed_as(SRGB, A::COLOR), None),
+        (listed, viewed_as(r32, A::COLOR), Some(FORMAT)),
+        (mutable_depth, viewed_as(DEPTH, A::DEPTH), None),
+        (mutable_depth, viewed_as(r32, A::DEPTH), Some(FORMAT)),
+        (planar, viewed_as(NV12, A::COLOR), None),
+        (planar, viewed_as(r8, A::PLANE_0), None),
+        (planar, viewed_as(r8, A::COLOR), Some(FORMAT)),
+        (planar, viewed_as(NV12, A::PLANE_0), Some(FORMAT)),
+        (
+            formatted(NV12, F::empty()),
+            viewed_as(r8, A::PLANE_0),
+            Some(FORMAT),
+        ),
+    ]);
+}
+
+#[test]
+fn view_usages_are_the_images() {
+    let copied = ImageFacts {
+        usage: vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST,
+        ..array()
+    };
+    let both = ImageFacts {
+        usage: SAMPLED | vk::ImageUsageFlags::STORAGE,
+        ..array()
+    };
+    let used = |usage| ImageViewDesc {
+        usage: Some(usage),
+        ..view(V::TYPE_2D, (0, 1), (0, 1))
+    };
+    let plain = view(V::TYPE_2D, (0, 1), (0, 1));
+    check_all(&[
+        (both, used(SAMPLED), None),
+        (array(), used(vk::ImageUsageFlags::STORAGE), Some(USAGE)),
+        (array(), used(vk::ImageUsageFlags::empty()), Some(USAGE)),
+        (copied, plain, Some(USAGE)),
+    ]);
+}

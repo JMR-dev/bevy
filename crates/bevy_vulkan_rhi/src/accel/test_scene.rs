@@ -22,7 +22,8 @@ use crate::descriptor::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
-use crate::pipeline::{spirv_words, ComputePipelineDesc, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device_with, TestDevice};
 
@@ -307,8 +308,7 @@ impl Tracer {
                 },
             ])
         }?;
-        let module =
-            ShaderModule::new(&test.device, "trace", &spirv_words(spirv).unwrap()).unwrap();
+        let module = test_module(&test.device, "trace", spirv);
         let desc = ComputePipelineDesc::new("trace", &layout, ShaderStage::new(COMPUTE, &module));
         let pipeline = Pipeline::compute(&desc).unwrap();
         Ok(Self {

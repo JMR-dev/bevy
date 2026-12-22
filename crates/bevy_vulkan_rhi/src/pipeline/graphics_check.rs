@@ -10,7 +10,7 @@ use super::mesh::check_mesh;
 use super::shading_rate_state::check_shading_rates;
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
-use super::{GraphicsState, PipelineError, VertexInput};
+use super::{GraphicsState, PipelineError, ShaderStage, VertexInput};
 use crate::device::DeviceShared;
 use crate::image::aspects;
 use crate::shading_rate::{
@@ -122,6 +122,24 @@ fn check_stages(
     state: &GraphicsState<'_>,
     parts: vk::GraphicsPipelineLibraryFlagsEXT,
 ) -> Result<(), PipelineError> {
+    let kinds = one_of_each(state.stages)?;
+    for group in state.shader_groups {
+        one_of_each(group)?;
+    }
+    let pre_rasterization =
+        parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::PRE_RASTERIZATION_SHADERS);
+    let geometry = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::MESH_EXT;
+    if pre_rasterization && !kinds.intersects(geometry) {
+        return Err(PipelineError::Invalid(
+            "a graphics pipeline needs a vertex or mesh stage",
+        ));
+    }
+    Ok(())
+}
+
+/// The kinds of graphics stage `stages` holds, refusing any other kind and
+/// any that appears twice.
+fn one_of_each(stages: &[ShaderStage<'_>]) -> Result<vk::ShaderStageFlags, PipelineError> {
     let allowed = vk::ShaderStageFlags::VERTEX
         | vk::ShaderStageFlags::TESSELLATION_CONTROL
         | vk::ShaderStageFlags::TESSELLATION_EVALUATION
@@ -130,7 +148,7 @@ fn check_stages(
         | vk::ShaderStageFlags::MESH_EXT
         | vk::ShaderStageFlags::FRAGMENT;
     let mut seen = vk::ShaderStageFlags::empty();
-    for stage in state.stages {
+    for stage in stages {
         if stage.stage.as_raw().count_ones() != 1 || !allowed.contains(stage.stage) {
             return Err(PipelineError::Invalid(
                 "graphics stages are vertex, tessellation, geometry, task, mesh and fragment",
@@ -141,15 +159,7 @@ fn check_stages(
         }
         seen |= stage.stage;
     }
-    let pre_rasterization =
-        parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::PRE_RASTERIZATION_SHADERS);
-    let geometry = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::MESH_EXT;
-    if pre_rasterization && !seen.intersects(geometry) {
-        return Err(PipelineError::Invalid(
-            "a graphics pipeline needs a vertex or mesh stage",
-        ));
-    }
-    Ok(())
+    Ok(seen)
 }
 
 pub(crate) fn check_vertex_input(
@@ -200,8 +210,11 @@ pub(crate) fn check_vertex_input(
 
 fn check_multisample(state: &GraphicsState<'_>) -> Result<(), PipelineError> {
     let multisample = &state.multisample;
-    if multisample.samples.as_raw().count_ones() != 1 {
-        return Err(PipelineError::Invalid("a pipeline has one sample count"));
+    let samples = multisample.samples.as_raw();
+    if samples.count_ones() != 1 || samples > vk::SampleCountFlags::TYPE_64.as_raw() {
+        return Err(PipelineError::Invalid(
+            "a pipeline has one sample count, of at most 64",
+        ));
     }
     if multisample
         .min_sample_shading

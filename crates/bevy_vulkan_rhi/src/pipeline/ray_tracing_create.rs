@@ -12,6 +12,7 @@ use super::object::{check_flags, take_one, PipelineTraits};
 use super::ray_tracing_library::require_pipeline_library;
 use super::stage::{RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, RayTracingPipelineDesc};
+use crate::deferred::ClaimedOperation;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::ray_tracing::{
@@ -66,8 +67,9 @@ pub(super) fn create_ray_tracing(
     if let Some(extended) = flags.extended.as_mut() {
         info = info.push_next(extended);
     }
-    let cache = PipelineCache::raw_for(desc.cache, device)?;
-    let result = call_create(fns, desc, cache, info);
+    let cache = PipelineCache::in_use(desc.cache, device)?;
+    let deferral = claim_deferral(desc)?;
+    let result = call_create(fns, info, cache.raw(), deferral);
     let mut traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);
     traits.linked = desc
         .libraries
@@ -81,28 +83,47 @@ pub(super) fn create_ray_tracing(
     Ok(pipeline)
 }
 
+/// Claims the operation `desc` defers to, if any, with the threads to join
+/// it on.
+fn claim_deferral<'a>(
+    desc: &RayTracingPipelineDesc<'a>,
+) -> Result<Option<(ClaimedOperation<'a>, usize)>, PipelineError> {
+    let Some(deferral) = desc.deferred else {
+        return Ok(None);
+    };
+    let refusal = PipelineError::Invalid("the deferred operation is from another device");
+    desc.layout
+        .device()
+        .require_same(deferral.operation.device(), refusal)?;
+    let claimed = deferral
+        .operation
+        .claim()
+        .ok_or(PipelineError::Invalid("the deferred operation is in use"))?;
+    Ok(Some((claimed, deferral.threads)))
+}
+
 /// Runs the creation call, joining any deferred work before returning.
 fn call_create(
     fns: &ash::khr::ray_tracing_pipeline::Device,
-    desc: &RayTracingPipelineDesc<'_>,
-    cache: vk::PipelineCache,
     info: vk::RayTracingPipelineCreateInfoKHR<'_>,
+    cache: vk::PipelineCache,
+    deferral: Option<(ClaimedOperation<'_>, usize)>,
 ) -> CreateResult {
-    let operation = desc
-        .deferred
-        .map_or(vk::DeferredOperationKHR::null(), |deferred| {
-            deferred.operation.raw()
+    let operation = deferral
+        .as_ref()
+        .map_or(vk::DeferredOperationKHR::null(), |(operation, _)| {
+            operation.raw()
         });
     // Deferred work may read the array until `complete` returns, so it can't
     // be a temporary of the call.
     let infos = [info];
     // SAFETY: the infos and everything they point to outlive the call and
     // any deferred work, which `complete` finishes before returning; the
-    // description was checked, and the layout, modules and libraries
-    // belong to this device.
+    // description was checked, the layout, modules and libraries belong to
+    // this device, and no other command uses the claimed operation.
     let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &infos, None) };
-    match desc.deferred {
-        Some(deferred) => deferred.operation.complete(result, deferred.threads),
+    match deferral {
+        Some((operation, threads)) => operation.complete(result, threads),
         None => result,
     }
 }

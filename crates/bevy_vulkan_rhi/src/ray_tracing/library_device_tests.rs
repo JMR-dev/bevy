@@ -67,7 +67,22 @@ fn links_a_library_into_a_pipeline_that_traces() {
         ..base
     };
     let library = RayTracingLibrary::new(&library_desc, INTERFACE).unwrap();
-    assert_eq!(library.pipeline().group_count(), 2);
+    let library_pipeline = library.pipeline();
+    assert_eq!(library_pipeline.group_count(), 2);
+    for handles in [
+        library_pipeline.group_handles(0, 2),
+        library_pipeline.capture_replay_handles(0, 2),
+    ] {
+        assert!(
+            matches!(
+                handles,
+                Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
+                    "pipelineLibraryGroupHandles"
+                )))
+            ),
+            "{handles:?}"
+        );
+    }
     assert!(!library.has_raygen());
     let libraries = [library];
     let pipeline = Pipeline::ray_tracing(&RayTracingPipelineDesc {
@@ -78,7 +93,9 @@ fn links_a_library_into_a_pipeline_that_traces() {
         ..base
     })
     .unwrap();
-    assert_eq!((pipeline.group_count(), pipeline.linked().len()), (3, 1));
+    assert_eq!(pipeline.group_count(), 3);
+    // The pipeline keeps what it linked alive.
+    drop(libraries);
     let table = table(&scene, &pipeline);
     let hits = trace_scene(&scene, &bindings, &pipeline, |recorder| {
         // SAFETY: the structures are built, and `trace_scene` binds and
@@ -86,7 +103,7 @@ fn links_a_library_into_a_pipeline_that_traces() {
         unsafe { recorder.trace_rays(&table, [4, 1, 1]) }.unwrap();
     });
     assert_eq!(hits, EXPECTED);
-    drop((table, pipeline, libraries, bindings, top, bottom, scene));
+    drop((table, pipeline, bindings, top, bottom, scene));
     test.finish();
 }
 

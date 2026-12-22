@@ -17,13 +17,11 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
+use crate::pipeline::test_modules::test_module;
 use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, ATTRIBUTES, BINDINGS, SIZE, VERTEX,
 };
-use crate::pipeline::{
-    spirv_words, GraphicsPipelineDesc, GraphicsState, Pipeline, PipelineError, ShaderModule,
-    ShaderStage,
-};
+use crate::pipeline::{GraphicsPipelineDesc, GraphicsState, Pipeline, PipelineError, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::shading_rate::ShadingRateError;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
@@ -75,7 +73,7 @@ pub(super) fn rate_pipeline_with(
     flags: vk::PipelineCreateFlags2KHR,
     adjust: impl FnOnce(&mut GraphicsState<'_>),
 ) -> Result<Arc<Pipeline>, VulkanError> {
-    let vertex = ShaderModule::new(&test.device, "triangle.vert", &spirv_words(VERTEX).unwrap())?;
+    let vertex = test_module(&test.device, "triangle.vert", VERTEX);
     let front = [ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex)];
     let with_vertices = |state: &mut GraphicsState<'_>| {
         state.vertex_input.bindings = &BINDINGS;

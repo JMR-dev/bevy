@@ -156,7 +156,65 @@ fn rejects_images_the_device_cannot_make() {
             desc.name
         );
     }
+    let small = extent(4, 4, 1);
+    let too_small = ImageDesc {
+        extent: small,
+        mip_levels: 10,
+        ..ImageDesc::new("small", RGBA8, SAMPLED)
+    };
+    let no_layers = ImageDesc {
+        array_layers: 0,
+        ..ImageDesc::new("no layers", RGBA8, SAMPLED)
+    };
+    let one_face = ImageDesc {
+        flags: vk::ImageCreateFlags::CUBE_COMPATIBLE,
+        ..ImageDesc::new("one face", RGBA8, SAMPLED)
+    };
+    for desc in [too_small, no_layers, one_face] {
+        let refused = Image::new(&allocator, &desc);
+        assert!(
+            matches!(refused, Err(VulkanError::Image(ImageError::Invalid(_)))),
+            "{}: {refused:?}",
+            desc.name
+        );
+    }
     drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_views_that_dont_fit_their_image() {
+    let Some(test) = test_device("rejects_views_that_dont_fit_their_image") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let image = Image::new(&allocator, &ImageDesc::new("image", RGBA8, SAMPLED)).unwrap();
+    let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+    let past_the_end = ImageViewDesc {
+        range: vk::ImageSubresourceRange {
+            base_mip_level: 3,
+            base_array_layer: 5,
+            ..whole.range
+        },
+        ..whole
+    };
+    let wider_format = ImageViewDesc {
+        format: vk::Format::R32G32B32A32_SFLOAT,
+        ..whole
+    };
+    let more_usage = ImageViewDesc {
+        usage: Some(vk::ImageUsageFlags::STORAGE),
+        ..whole
+    };
+    for desc in [past_the_end, wider_format, more_usage] {
+        let refused = ImageView::new(&image, &desc);
+        assert!(
+            matches!(refused, Err(VulkanError::Image(ImageError::Invalid(_)))),
+            "{desc:?}: {refused:?}"
+        );
+    }
+    drop((image, allocator));
     test.finish();
 }
 

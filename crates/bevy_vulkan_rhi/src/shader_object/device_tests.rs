@@ -88,6 +88,18 @@ fn descs<'a>(
     ]
 }
 
+/// A shader from a test shader's SPIR-V or a binary the driver made.
+fn make(desc: &ShaderObjectDesc<'_>) -> Result<Arc<ShaderObject>, VulkanError> {
+    // SAFETY: the code comes from `glslc` or from the driver.
+    unsafe { ShaderObject::new(desc) }
+}
+
+/// The same for shaders made together.
+fn make_linked(descs: &[ShaderObjectDesc<'_>]) -> Result<Vec<Arc<ShaderObject>>, VulkanError> {
+    // SAFETY: as for `make`.
+    unsafe { ShaderObject::linked(descs) }
+}
+
 /// Sets every state the triangle's shaders read.
 fn set_triangle_state(recorder: &mut CommandRecorder<'_>) -> Result<(), VulkanError> {
     recorder.set_viewports_with_count(&[viewport()])?;
@@ -158,8 +170,8 @@ fn draws_with_separate_and_linked_shader_objects() {
     let (vertex_words, fragment_words) = words();
     let separate_scene = TriangleScene::new(&test);
     let [vertex, fragment] = descs(&separate_scene, &vertex_words, &fragment_words);
-    let vertex = ShaderObject::new(&vertex).unwrap();
-    let fragment = ShaderObject::new(&fragment).unwrap();
+    let vertex = make(&vertex).unwrap();
+    let fragment = make(&fragment).unwrap();
     assert!(!vertex.is_linked());
     assert_eq!(
         draw_center(&test, &separate_scene, &vertex, &fragment),
@@ -167,8 +179,7 @@ fn draws_with_separate_and_linked_shader_objects() {
     );
 
     let linked_scene = TriangleScene::new(&test);
-    let linked =
-        ShaderObject::linked(&descs(&linked_scene, &vertex_words, &fragment_words)).unwrap();
+    let linked = make_linked(&descs(&linked_scene, &vertex_words, &fragment_words)).unwrap();
     assert_eq!(linked.len(), 2);
     assert!(linked.iter().all(|shader| shader.is_linked()));
     assert_eq!(linked[1].stage(), Stage::FRAGMENT);
@@ -190,18 +201,18 @@ fn remakes_shaders_from_their_binaries() {
     let scene = TriangleScene::new(&test);
     let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
     let binaries = [
-        ShaderObject::new(&vertex).unwrap().binary().unwrap(),
-        ShaderObject::new(&fragment).unwrap().binary().unwrap(),
+        make(&vertex).unwrap().binary().unwrap(),
+        make(&fragment).unwrap().binary().unwrap(),
     ];
     assert!(binaries.iter().all(|binary| !binary.bytes().is_empty()));
     let copy = ShaderBinary::from_bytes(binaries[0].bytes());
     assert_eq!(copy.bytes(), binaries[0].bytes());
-    let vertex = ShaderObject::new(&ShaderObjectDesc {
+    let vertex = make(&ShaderObjectDesc {
         code: ShaderObjectCode::Binary(&copy),
         ..vertex
     })
     .unwrap();
-    let fragment = ShaderObject::new(&ShaderObjectDesc {
+    let fragment = make(&ShaderObjectDesc {
         code: ShaderObjectCode::Binary(&binaries[1]),
         ..fragment
     })
@@ -219,8 +230,8 @@ fn refuses_draws_missing_state_or_stages() {
     let (vertex_words, fragment_words) = words();
     let scene = TriangleScene::new(&test);
     let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
-    let vertex = ShaderObject::new(&vertex).unwrap();
-    let fragment = ShaderObject::new(&fragment).unwrap();
+    let vertex = make(&vertex).unwrap();
+    let fragment = make(&fragment).unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "refusals").unwrap();
     let mut recorder = pool.begin().unwrap();
@@ -286,16 +297,16 @@ fn refuses_shaders_and_binds_that_break_the_rules() {
         )
     };
     assert!(invalid(
-        ShaderObject::new(&fragment.followed_by(Stage::VERTEX)).map(drop)
+        make(&fragment.followed_by(Stage::VERTEX)).map(drop)
     ));
     assert!(matches!(
-        ShaderObject::new(&vertex.followed_by(Stage::GEOMETRY)),
+        make(&vertex.followed_by(Stage::GEOMETRY)),
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
             "geometryShader"
         )))
     ));
-    assert!(invalid(ShaderObject::linked(&[vertex, vertex]).map(drop)));
-    let vertex = ShaderObject::new(&vertex).unwrap();
+    assert!(invalid(make_linked(&[vertex, vertex]).map(drop)));
+    let vertex = make(&vertex).unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "bind refusals").unwrap();
     let mut recorder = pool.begin().unwrap();
@@ -325,7 +336,7 @@ fn refuses_shader_objects_the_device_lacks() {
     let scene = TriangleScene::new(&test);
     let [vertex, _] = descs(&scene, &vertex_words, &fragment_words);
     assert!(matches!(
-        ShaderObject::new(&vertex),
+        make(&vertex),
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(
             "shaderObject"
         )))

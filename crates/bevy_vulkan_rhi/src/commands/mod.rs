@@ -66,6 +66,8 @@ mod kernel_commands;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
+#[cfg(test)]
+mod mapping_tests;
 mod marker_commands;
 mod mesh_draw;
 mod mesh_rules;

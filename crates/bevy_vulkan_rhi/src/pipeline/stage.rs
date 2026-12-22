@@ -14,8 +14,9 @@ const SPIRV_MAGIC: u32 = 0x0723_0203;
 /// Words in a SPIR-V module header.
 const SPIRV_HEADER_WORDS: usize = 5;
 
-/// Checks `words` start with a SPIR-V header. The driver and validation
-/// layer check the rest; this catches the wrong file or a byte-swapped one.
+/// Checks `words` start with a SPIR-V header, which catches the wrong file
+/// or a byte-swapped one. Nothing checks the rest: Vulkan leaves passing
+/// valid SPIR-V to the caller.
 pub fn check_spirv(words: &[u32]) -> Result<(), PipelineError> {
     if words.len() < SPIRV_HEADER_WORDS {
         return Err(PipelineError::InvalidSpirv("shorter than a SPIR-V header"));
@@ -144,7 +145,13 @@ pub enum ShaderCode<'a> {
     /// A shader module.
     Module(&'a Arc<ShaderModule>),
     /// SPIR-V words given straight to the pipeline, which needs
-    /// `VK_KHR_maintenance5`.
+    /// `VK_KHR_maintenance5`. Made with [`ShaderStage::inline`], whose
+    /// caller vouches for them; naming the variant doesn't compile:
+    ///
+    /// ```compile_fail,E0603
+    /// let code = bevy_vulkan_rhi::pipeline::ShaderCode::Words(&[]);
+    /// ```
+    #[non_exhaustive]
     Words(&'a [u32]),
     /// A module the driver may already have compiled, named by its
     /// identifier. Needs `shaderModuleIdentifier` and
@@ -153,15 +160,15 @@ pub enum ShaderCode<'a> {
 }
 
 /// What the device allows for stage code, and the pipeline's flags.
-pub(super) struct StageSupport<'d> {
-    pub device: &'d DeviceShared,
+pub(super) struct StageSupport<'a> {
+    pub device: &'a DeviceShared,
     pub maintenance5: bool,
     pub module_identifier: bool,
     pub flags: vk::PipelineCreateFlags2KHR,
 }
 
-impl<'d> StageSupport<'d> {
-    pub fn of(device: &'d DeviceShared, flags: vk::PipelineCreateFlags2KHR) -> Self {
+impl<'a> StageSupport<'a> {
+    pub fn of(device: &'a DeviceShared, flags: vk::PipelineCreateFlags2KHR) -> Self {
         Self {
             device,
             maintenance5: device.maintenance5().is_some(),
@@ -215,7 +222,13 @@ impl<'a> ShaderStage<'a> {
 
     /// The `main` entry point of SPIR-V `words` given straight to the
     /// pipeline for `stage`, unspecialized; needs `VK_KHR_maintenance5`.
-    pub fn inline(stage: vk::ShaderStageFlags, words: &'a [u32]) -> Self {
+    ///
+    /// # Safety
+    ///
+    /// `words` must be valid SPIR-V for the device, as a compiler or
+    /// `spirv-val` leaves it. Only the header is checked, and drivers trust
+    /// the rest: a malformed module can crash one or use up its memory.
+    pub unsafe fn inline(stage: vk::ShaderStageFlags, words: &'a [u32]) -> Self {
         Self {
             stage,
             code: ShaderCode::Words(words),

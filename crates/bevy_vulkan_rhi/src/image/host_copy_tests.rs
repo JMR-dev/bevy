@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::host_copy::{check_level, HostImageRegion};
+use super::host_copy::HostImageRegion;
 use super::{full_range, Image, ImageDesc, ImageError};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -20,34 +20,6 @@ const EXTENT: vk::Extent3D = vk::Extent3D {
 const COLOR: vk::ImageAspectFlags = vk::ImageAspectFlags::COLOR;
 const DEPTH: vk::ImageAspectFlags = vk::ImageAspectFlags::DEPTH;
 const STENCIL: vk::ImageAspectFlags = vk::ImageAspectFlags::STENCIL;
-
-#[test]
-fn whole_levels_are_one_aspect_of_a_level_the_image_has() {
-    const D32S8: vk::Format = vk::Format::D32_SFLOAT_S8_UINT;
-    for (format, aspect) in [(RGBA8, COLOR), (D32S8, DEPTH), (D32S8, STENCIL)] {
-        assert_eq!(check_level(format, 3, 2, aspect), Ok(()), "{format:?}");
-    }
-    let no_level = "the image has no such mip level";
-    let one_aspect = "a host copy moves one aspect of the image's format";
-    let planes = "the planes of a multi-planar image are copied by their own regions";
-    let nv12 = vk::Format::G8_B8R8_2PLANE_420_UNORM;
-    let refusals = [
-        (RGBA8, 3, COLOR, no_level),
-        (RGBA8, 32, COLOR, no_level),
-        (RGBA8, 0, DEPTH, one_aspect),
-        (D32S8, 0, DEPTH | STENCIL, one_aspect),
-        (D32S8, 0, vk::ImageAspectFlags::empty(), one_aspect),
-        (nv12, 0, COLOR, planes),
-        (nv12, 0, vk::ImageAspectFlags::PLANE_1, planes),
-    ];
-    for (format, level, aspect, reason) in refusals {
-        assert_eq!(
-            check_level(format, 3, level, aspect),
-            Err(ImageError::Invalid(reason)),
-            "{format:?} level {level} {aspect:?}"
-        );
-    }
-}
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
@@ -122,6 +94,28 @@ fn copies_between_host_memory_and_images() {
         second.read_to_host(general, &mut read, &region).unwrap();
     }
     assert_eq!(read, texels);
+    let shifted = HostImageRegion {
+        offset: vk::Offset3D { x: 1, y: 0, z: 0 },
+        ..region
+    };
+    let two_levels = vk::ImageSubresourceRange {
+        level_count: 2,
+        ..full_range(&first)
+    };
+    // SAFETY: as above, and the calls refuse what lies outside the image.
+    let refusals = unsafe {
+        [
+            first.write_from_host(general, &texels, &shifted),
+            first.read_to_host(general, &mut read, &shifted),
+            first.transition_on_host(general, general, two_levels),
+        ]
+    };
+    for refused in refusals {
+        assert!(
+            matches!(refused, Err(VulkanError::Image(ImageError::Invalid(_)))),
+            "{refused:?}"
+        );
+    }
     let plain = Image::new(&allocator, &desc("plain", vk::ImageUsageFlags::SAMPLED)).unwrap();
     // SAFETY: the call fails its usage check before touching the image.
     let refused = unsafe { plain.write_from_host(general, &texels, &region) };

@@ -3,6 +3,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
 
@@ -15,6 +16,8 @@ use crate::error::{VkResultExt, VulkanError};
 #[derive(Debug)]
 pub struct DeferredOperation {
     raw: vk::DeferredOperationKHR,
+    /// Whether a command may be running on it.
+    in_use: AtomicBool,
     device: Arc<DeviceShared>,
 }
 
@@ -27,6 +30,7 @@ impl DeferredOperation {
             .during("vkCreateDeferredOperationKHR")?;
         Ok(Self {
             raw,
+            in_use: AtomicBool::new(false),
             device: device.clone(),
         })
     }
@@ -36,36 +40,23 @@ impl DeferredOperation {
         self.raw
     }
 
+    /// The operation for one command to use, or `None` while another does:
+    /// Vulkan allows one at a time.
+    pub(crate) fn claim(&self) -> Option<ClaimedOperation<'_>> {
+        let was_in_use = self.in_use.swap(true, Ordering::Acquire);
+        (!was_in_use).then(|| ClaimedOperation(self))
+    }
+
+    /// The device it was made on.
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// How many threads can usefully join now; zero once no work is left.
     pub fn max_concurrency(&self) -> Result<u32, VulkanError> {
         let fns = functions(&self.device)?;
         // SAFETY: the operation belongs to this device.
         Ok(unsafe { fns.get_deferred_operation_max_concurrency(self.raw) })
-    }
-
-    /// Completes a deferrable command's `result`: when the command was
-    /// deferred, joins its work on up to `threads` threads, the calling
-    /// one included, and reports how the work ended.
-    ///
-    /// Call this while everything the command's parameters point to is
-    /// alive: it returns only once the work is complete.
-    pub(crate) fn complete<T>(
-        &self,
-        result: Result<T, (T, vk::Result)>,
-        threads: usize,
-    ) -> Result<T, (T, vk::Result)> {
-        let (value, code) = match result {
-            Ok(value) => return Ok(value),
-            Err(failure) => failure,
-        };
-        match creation_outcome(code) {
-            Creation::Complete => Ok(value),
-            Creation::Failed(code) => Err((value, code)),
-            Creation::Deferred => match self.join_all(threads) {
-                Ok(()) => Ok(value),
-                Err(code) => Err((value, code)),
-            },
-        }
     }
 
     /// Joins on up to `threads` threads until the work is complete, then
@@ -120,6 +111,49 @@ impl DeferredOperation {
             }
             std::thread::yield_now();
         }
+    }
+}
+
+/// A deferred operation while one command uses it; no other can claim it
+/// until this drops.
+#[derive(Debug)]
+pub(crate) struct ClaimedOperation<'a>(&'a DeferredOperation);
+
+impl ClaimedOperation<'_> {
+    /// The raw handle.
+    pub fn raw(&self) -> vk::DeferredOperationKHR {
+        self.0.raw
+    }
+
+    /// Completes a deferrable command's `result`: when the command was
+    /// deferred, joins its work on up to `threads` threads, the calling
+    /// one included, and reports how the work ended.
+    ///
+    /// Call this while everything the command's parameters point to is
+    /// alive: it returns only once the work is complete.
+    pub(crate) fn complete<T>(
+        &self,
+        result: Result<T, (T, vk::Result)>,
+        threads: usize,
+    ) -> Result<T, (T, vk::Result)> {
+        let (value, code) = match result {
+            Ok(value) => return Ok(value),
+            Err(failure) => failure,
+        };
+        match creation_outcome(code) {
+            Creation::Complete => Ok(value),
+            Creation::Failed(code) => Err((value, code)),
+            Creation::Deferred => match self.0.join_all(threads) {
+                Ok(()) => Ok(value),
+                Err(code) => Err((value, code)),
+            },
+        }
+    }
+}
+
+impl Drop for ClaimedOperation<'_> {
+    fn drop(&mut self) {
+        self.0.in_use.store(false, Ordering::Release);
     }
 }
 

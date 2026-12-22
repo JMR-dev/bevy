@@ -7,8 +7,8 @@ use core::time::Duration;
 use ash::vk;
 
 use super::{
-    spirv_words, ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderModule,
-    ShaderStage, Specialization,
+    spirv_words, ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderStage,
+    Specialization,
 };
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
@@ -21,6 +21,7 @@ use crate::descriptor::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_modules::test_module;
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device, test_device_offering, TestDevice};
 
@@ -113,13 +114,13 @@ fn dispatches_a_shader_reading_through_descriptors() {
     let (layouts, layout) = scale_layout(&test);
     let descriptors = DescriptorAllocator::new(&test.device);
     let set = scale_set(&descriptors, &layout, (&source, &destination));
-    let module = ShaderModule::new(&test.device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let constants = Specialization::default().u32(0, 7);
     let stage = ShaderStage {
         specialization: Some(&constants),
         ..ShaderStage::new(COMPUTE, &module)
     };
-    let cache = PipelineCache::new(&test.device, "scale", &[]).unwrap();
+    let cache = PipelineCache::new(&test.device, "scale").unwrap();
     let desc = ComputePipelineDesc::new("scale", &layout, stage).with_cache(&cache);
     let pipeline = Pipeline::compute(&desc).unwrap();
     drop(module);
@@ -200,8 +201,9 @@ fn fails_fast_when_compiling_is_ruled_out() {
     };
     let (layouts, layout) = scale_layout(&test);
     let words = spirv_words(SCALE).unwrap();
-    let stage = ShaderStage::inline(COMPUTE, &words);
-    let cache = PipelineCache::new(&test.device, "cold", &[]).unwrap();
+    // SAFETY: `glslc` wrote the words.
+    let stage = unsafe { ShaderStage::inline(COMPUTE, &words) };
+    let cache = PipelineCache::new(&test.device, "cold").unwrap();
     let no_compile = vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
     let desc = ComputePipelineDesc {
         flags: no_compile,
@@ -232,7 +234,7 @@ fn needs_cache_control_to_rule_out_compiling() {
     };
     let (layouts, layout) = scale_layout(&test);
     let words = spirv_words(SCALE).unwrap();
-    let module = ShaderModule::new(&test.device, "scale", &words).unwrap();
+    let module = test_module(&test.device, "scale", SCALE);
     let desc = ComputePipelineDesc {
         flags: vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED,
         ..ComputePipelineDesc::new("refused", &layout, ShaderStage::new(COMPUTE, &module))
@@ -242,7 +244,8 @@ fn needs_cache_control_to_rule_out_compiling() {
         refused,
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(_)))
     ));
-    let inline = ShaderStage::inline(COMPUTE, &words);
+    // SAFETY: `glslc` wrote the words.
+    let inline = unsafe { ShaderStage::inline(COMPUTE, &words) };
     let no_maintenance5 = Pipeline::compute(&ComputePipelineDesc::new("inline", &layout, inline));
     assert!(matches!(
         no_maintenance5,

@@ -77,11 +77,15 @@ pub(super) fn create_compute(
         vk::PipelineCreateFlags2KHR::empty()
     };
     let device = desc.layout.device();
+    let cache = PipelineCache::in_use(desc.cache, device)?;
     with_compute_info(desc, extra, info_next.as_mut(), |info, all_flags| {
-        let cache = PipelineCache::raw_for(desc.cache, device)?;
         // SAFETY: the infos and everything they point to outlive the call;
         // the layout and modules belong to this device.
-        let result = unsafe { device.raw().create_compute_pipelines(cache, &[*info], None) };
+        let result = unsafe {
+            device
+                .raw()
+                .create_compute_pipelines(cache.raw(), &[*info], None)
+        };
         let traits = PipelineTraits::compute(all_flags).with_metadata(buffer);
         let pipeline = take_one(
             device,

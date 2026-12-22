@@ -29,11 +29,12 @@ fn dispatches_a_compute_shader_object() {
     let set = scale_set(&descriptors, &layout, (&source, &destination));
     let words = spirv_words(SCALE).unwrap();
     let constants = Specialization::default().u32(0, 7);
-    let shader = ShaderObject::new(&ShaderObjectDesc {
+    let desc = ShaderObjectDesc {
         specialization: Some(&constants),
         ..ShaderObjectDesc::new("scale", COMPUTE, ShaderObjectCode::Spirv(&words), &layout)
-    })
-    .unwrap();
+    };
+    // SAFETY: `glslc` wrote the words.
+    let shader = unsafe { ShaderObject::new(&desc) }.unwrap();
 
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "compute shader object").unwrap();

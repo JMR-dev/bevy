@@ -207,13 +207,13 @@ fn make_graphics(
     traits: PipelineTraits,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let device = desc.layout.device();
-    let cache = PipelineCache::raw_for(desc.cache, device)?;
+    let cache = PipelineCache::in_use(desc.cache, device)?;
     // SAFETY: the state was checked against the device's features and
     // limits; the infos and what they point to outlive the call.
     let result = unsafe {
         device
             .raw()
-            .create_graphics_pipelines(cache, core::slice::from_ref(info), None)
+            .create_graphics_pipelines(cache.raw(), core::slice::from_ref(info), None)
     };
     let pipeline = take_one(
         device,

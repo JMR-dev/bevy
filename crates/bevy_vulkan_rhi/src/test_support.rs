@@ -98,6 +98,15 @@ pub(crate) fn test_device(test_name: &'static str) -> Option<TestDevice> {
     test_device_with(test_name, &DeviceRequest::default())
 }
 
+/// Two devices for `test_name`, as from [`test_device`]. Pairs open one at
+/// a time: tests each holding one slot and waiting for a second would
+/// block each other.
+pub(crate) fn test_device_pair(test_name: &'static str) -> Option<(TestDevice, TestDevice)> {
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    Some((test_device(test_name)?, test_device(test_name)?))
+}
+
 /// Like [`test_device`], for a device that meets `request`.
 pub(crate) fn test_device_with(
     test_name: &'static str,

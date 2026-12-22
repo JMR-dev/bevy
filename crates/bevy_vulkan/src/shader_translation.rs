@@ -5,9 +5,6 @@ use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 
-/// First word of every SPIR-V module.
-pub const SPIRV_MAGIC: u32 = 0x0723_0203;
-
 /// A shader entry point naga found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryPoint {
@@ -17,7 +14,7 @@ pub struct EntryPoint {
     pub name: String,
 }
 
-/// SPIR-V for a WGSL module, and its entry points.
+/// SPIR-V naga wrote, and its entry points.
 #[derive(Debug)]
 pub struct Translated {
     /// The SPIR-V words.
@@ -39,18 +36,55 @@ pub fn wgsl_to_spirv(
 ) -> Result<Translated, ShaderCacheError> {
     let module = naga::front::wgsl::parse_str(source)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
-    let flags = naga::valid::ValidationFlags::all();
-    let info = naga::valid::Validator::new(flags, support.validation)
+    let info = validator(support)
         .validate(&module)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
-    let unsized_arrays = has_unsized_binding_array(&module);
+    write_spirv(&module, &info, &spirv_options(validate, support), support)
+}
+
+/// Parses and validates SPIR-V with naga, then writes it again as
+/// [`wgsl_to_spirv`] does, using only what `support` allows, so drivers never
+/// see the bytes given. SPIR-V that uses what naga can't express is refused,
+/// and so is loading texels from an array of textures, which it can't read.
+pub fn translate_spirv(
+    bytes: &[u8],
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    let parsing = naga::front::spv::Options {
+        adjust_coordinate_space: false,
+        ..Default::default()
+    };
+    let module = naga::front::spv::parse_u8_slice(bytes, &parsing)
+        .map_err(|error| module_error(format!("can't read the SPIR-V: {error}")))?;
+    let info = validator(support)
+        .validate(&module)
+        .map_err(|error| module_error(format!("invalid SPIR-V: {:?}", error.as_inner())))?;
+    let mut options = spirv_options(validate, support);
+    // The file already follows Vulkan's clip space.
+    options
+        .flags
+        .remove(naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE);
+    write_spirv(&module, &info, &options, support)
+}
+
+fn validator(support: &ShaderSupport) -> naga::valid::Validator {
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), support.validation)
+}
+
+fn write_spirv(
+    module: &naga::Module,
+    info: &naga::valid::ModuleInfo,
+    options: &naga::back::spv::Options<'_>,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    let unsized_arrays = has_unsized_binding_array(module);
     if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
         return Err(module_error(
             "an unsized binding_array needs the runtimeDescriptorArray feature".to_string(),
         ));
     }
-    let options = spirv_options(validate, support);
-    let mut words = naga::back::spv::write_vec(&module, &info, &options, None)
+    let mut words = naga::back::spv::write_vec(module, info, options, None)
         .map_err(|error| module_error(error.to_string()))?;
     if unsized_arrays {
         declare_runtime_descriptor_arrays(&mut words);
@@ -110,26 +144,6 @@ fn declare_runtime_descriptor_arrays(words: &mut Vec<u32>) {
     words.splice(end..end, added);
 }
 
-/// Reinterprets a SPIR-V byte blob as little-endian words and checks its magic number.
-pub fn spirv_bytes_to_words(bytes: &[u8]) -> Result<Vec<u32>, ShaderCacheError> {
-    if !bytes.len().is_multiple_of(4) {
-        return Err(module_error(format!(
-            "SPIR-V length {} is not a multiple of 4",
-            bytes.len()
-        )));
-    }
-    // The length check above leaves no remainder.
-    let (chunks, _remainder) = bytes.as_chunks::<4>();
-    let words: Vec<u32> = chunks
-        .iter()
-        .map(|chunk| u32::from_le_bytes(*chunk))
-        .collect();
-    if words.first() != Some(&SPIRV_MAGIC) {
-        return Err(module_error("SPIR-V magic number is missing".to_string()));
-    }
-    Ok(words)
-}
-
 /// naga's defaults, which also flip Y so clip space matches WGSL's convention,
 /// raised to SPIR-V 1.3, limited to what the device allows, and optionally
 /// with runtime bounds checks.
@@ -168,6 +182,9 @@ mod tests {
     use ash::vk;
     use bevy_vulkan_rhi::capabilities::feature_set::FeatureSet;
     use bevy_vulkan_rhi::device_request::baseline_features;
+
+    /// First word of every SPIR-V module.
+    const SPIRV_MAGIC: u32 = 0x0723_0203;
 
     const TRIANGLE: &str = r#"
         @vertex
@@ -237,26 +254,81 @@ mod tests {
         assert_create_module_error_mentions(result, "wrong");
     }
 
-    #[test]
-    fn spirv_bytes_round_trip_to_words() {
-        let words = wgsl_to_spirv(TRIANGLE, &ValidateShader::Disabled, &baseline())
+    fn spirv_bytes(source: &str, support: &ShaderSupport) -> Vec<u8> {
+        let words = wgsl_to_spirv(source, &ValidateShader::Disabled, support)
             .unwrap()
             .words;
-        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-        assert_eq!(spirv_bytes_to_words(&bytes).unwrap(), words);
+        words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    fn triangle_spirv() -> Vec<u8> {
+        spirv_bytes(TRIANGLE, &baseline())
+    }
+
+    #[test]
+    fn spirv_files_declare_unsized_arrays_only_where_enabled() {
+        let source = "enable wgpu_binding_array;
+            @group(0) @binding(0) var t: binding_array<texture_2d<f32>>;
+            @group(0) @binding(1) var s: sampler;
+            @fragment fn main() -> @location(0) vec4<f32> {
+                return textureSample(t[1], s, vec2<f32>(0.5, 0.5));
+            }";
+        let mut features = baseline_features();
+        features.enable_core(|f| f.shader_sampled_image_array_dynamic_indexing(true));
+        let without = ShaderSupport::new(&features);
+        features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.runtime_descriptor_array(true));
+        let with = ShaderSupport::new(&features);
+        let bytes = spirv_bytes(source, &with);
+        let translated = translate_spirv(&bytes, &ValidateShader::Disabled, &with).unwrap();
+        assert!(declares(
+            &translated.words,
+            Capability::RuntimeDescriptorArray
+        ));
+        let refused = translate_spirv(&bytes, &ValidateShader::Disabled, &without);
+        assert_create_module_error_mentions(refused, "runtimeDescriptorArray");
+    }
+
+    fn translated_spirv(bytes: &[u8]) -> Result<Translated, ShaderCacheError> {
+        translate_spirv(bytes, &ValidateShader::Disabled, &baseline())
+    }
+
+    #[test]
+    fn spirv_files_keep_their_entry_points() {
+        let translated = translated_spirv(&triangle_spirv()).unwrap();
+        assert_eq!(translated.words.first(), Some(&SPIRV_MAGIC));
+        let names: Vec<_> = translated
+            .entry_points
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["vertex", "fragment"]);
+    }
+
+    #[test]
+    fn spirv_with_nonsense_after_its_header_is_refused() {
+        let mut bytes = triangle_spirv();
+        bytes.truncate(20);
+        bytes.extend_from_slice(&[0xff; 64]);
+        assert_create_module_error_mentions(translated_spirv(&bytes), "instruction");
+    }
+
+    #[test]
+    fn spirv_cut_short_is_refused() {
+        let mut bytes = triangle_spirv();
+        bytes.truncate(bytes.len() - 8);
+        assert_create_module_error_mentions(translated_spirv(&bytes), "SPIR-V");
     }
 
     #[test]
     fn spirv_bytes_with_partial_word_are_rejected() {
-        let mut bytes = SPIRV_MAGIC.to_le_bytes().to_vec();
+        let mut bytes = triangle_spirv();
         bytes.push(0);
-        assert_create_module_error_mentions(spirv_bytes_to_words(&bytes), "multiple of 4");
+        assert_create_module_error_mentions(translated_spirv(&bytes), "SPIR-V");
     }
 
     #[test]
     fn spirv_bytes_without_magic_are_rejected() {
-        let bytes = [0_u8; 8];
-        assert_create_module_error_mentions(spirv_bytes_to_words(&bytes), "magic");
+        assert_create_module_error_mentions(translated_spirv(&[0; 20]), "SPIR-V");
     }
 
     #[test]

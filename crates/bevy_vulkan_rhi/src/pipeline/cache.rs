@@ -5,10 +5,12 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::hash::{BuildHasher, Hasher};
+use core::ptr;
 use std::fs::{self, File, OpenOptions};
 use std::hash::RandomState;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use ash::vk;
 
@@ -52,25 +54,44 @@ pub enum PipelineCacheError {
 /// A pipeline cache.
 #[derive(Debug)]
 pub struct PipelineCache {
-    raw: vk::PipelineCache,
+    /// Written to while merging, the one use that needs the cache to itself.
+    raw: RwLock<vk::PipelineCache>,
     identity: CacheIdentity,
     device: Arc<DeviceShared>,
 }
 
 impl PipelineCache {
-    /// A cache seeded with `initial_data`, which the driver checks; pass
-    /// only data this device produced, or nothing.
-    pub fn new(
+    /// An empty cache. Safe code can't seed one with bytes of its own:
+    ///
+    /// ```compile_fail,E0061
+    /// # use bevy_vulkan_rhi::{device::DeviceShared, pipeline::PipelineCache};
+    /// # fn seeded(device: &std::sync::Arc<DeviceShared>) {
+    /// PipelineCache::new(device, "cache", &[1, 2, 3]);
+    /// # }
+    /// ```
+    pub fn new(device: &Arc<DeviceShared>, name: &str) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: there is no data to vouch for.
+        unsafe { Self::with_data(device, name, &[]) }
+    }
+
+    /// A cache seeded with `initial_data`; [`Self::load`] does it from a file.
+    ///
+    /// # Safety
+    ///
+    /// `initial_data` must be empty, or bytes [`Self::data`] returned, whole
+    /// and unchanged. Drivers may trust the contents past the header.
+    pub unsafe fn with_data(
         device: &Arc<DeviceShared>,
         name: &str,
         initial_data: &[u8],
     ) -> Result<Arc<Self>, VulkanError> {
         let info = vk::PipelineCacheCreateInfo::default().initial_data(initial_data);
-        // SAFETY: the info outlives the call.
+        // SAFETY: the info outlives the call, and the caller vouches for the
+        // data.
         let raw = unsafe { device.raw().create_pipeline_cache(&info, None) }
             .during("vkCreatePipelineCache")?;
         let cache = Self {
-            raw,
+            raw: RwLock::new(raw),
             identity: identity(device),
             device: device.clone(),
         };
@@ -91,7 +112,7 @@ impl PipelineCache {
         let file = match read_capped(path, max_size) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((Self::new(device, name, &[])?, LoadOutcome::Missing));
+                return Ok((Self::new(device, name)?, LoadOutcome::Missing));
             }
             Err(error) => {
                 tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
@@ -99,34 +120,33 @@ impl PipelineCache {
                     io::ErrorKind::FileTooLarge => LoadOutcome::Discarded(EnvelopeError::TooLarge),
                     kind => LoadOutcome::Unreadable(kind),
                 };
-                return Ok((Self::new(device, name, &[])?, outcome));
+                return Ok((Self::new(device, name)?, outcome));
             }
         };
         match envelope::unwrap(&identity(device), &file, max_size) {
-            Ok(payload) => Ok((Self::new(device, name, payload)?, LoadOutcome::Loaded)),
+            Ok(payload) => {
+                // SAFETY: the envelope says this device and driver made the
+                // payload, and its hash that it's whole and unchanged.
+                let cache = unsafe { Self::with_data(device, name, payload) }?;
+                Ok((cache, LoadOutcome::Loaded))
+            }
             Err(error) => {
                 tracing::warn!("ignoring pipeline cache {}: {error}", path.display());
-                Ok((Self::new(device, name, &[])?, LoadOutcome::Discarded(error)))
+                Ok((Self::new(device, name)?, LoadOutcome::Discarded(error)))
             }
         }
     }
 
-    /// The raw handle.
+    /// The raw handle. [`Self::merge`] needs the cache to itself, so don't
+    /// pass the handle to Vulkan while another thread may be merging into
+    /// this cache; pipelines made through the RHI see to that themselves.
     pub fn raw(&self) -> vk::PipelineCache {
-        self.raw
+        *self.read()
     }
 
-    /// The handle `device` creates pipelines with: `cache`'s, or null
-    /// without one.
-    pub(super) fn raw_for(
-        cache: Option<&Self>,
-        device: &DeviceShared,
-    ) -> Result<vk::PipelineCache, PipelineError> {
-        let Some(cache) = cache else {
-            return Ok(vk::PipelineCache::null());
-        };
-        cache.require_on(device)?;
-        Ok(cache.raw)
+    /// The handle, held so that nothing merges into the cache.
+    fn read(&self) -> RwLockReadGuard<'_, vk::PipelineCache> {
+        self.raw.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn require_on(&self, device: &DeviceShared) -> Result<(), PipelineError> {
@@ -136,9 +156,9 @@ impl PipelineCache {
 
     /// The driver's cache data.
     pub fn data(&self) -> Result<Vec<u8>, VulkanError> {
-        // SAFETY: the cache is alive; the driver synchronizes cache access.
-        unsafe { self.device.raw().get_pipeline_cache_data(self.raw) }
-            .during("vkGetPipelineCacheData")
+        let raw = self.read();
+        // SAFETY: the cache is alive, and nothing merges into it meanwhile.
+        unsafe { self.device.raw().get_pipeline_cache_data(*raw) }.during("vkGetPipelineCacheData")
     }
 
     /// Writes the cache to `path` in its envelope: to a new file beside it
@@ -152,26 +172,63 @@ impl PipelineCache {
         Ok(())
     }
 
-    /// Merges `sources` into this cache.
+    /// `cache`, if any, held for making a pipeline on `device` with it.
+    pub(super) fn in_use<'a>(
+        cache: Option<&'a Self>,
+        device: &DeviceShared,
+    ) -> Result<CacheInUse<'a>, PipelineError> {
+        let Some(cache) = cache else {
+            return Ok(CacheInUse(None));
+        };
+        cache.require_on(device)?;
+        Ok(CacheInUse(Some(cache.read())))
+    }
+
+    /// Merges `sources`, caches of the same device, into this cache.
     pub fn merge(&self, sources: &[&PipelineCache]) -> Result<(), VulkanError> {
-        if sources.iter().any(|source| source.raw == self.raw) {
+        if sources.iter().any(|source| ptr::eq(*source, self)) {
             return Err(PipelineCacheError::MergeIntoSelf.into());
         }
         for source in sources {
             source.require_on(&self.device)?;
         }
-        let raw: Vec<_> = sources.iter().map(|source| source.raw).collect();
-        // SAFETY: the caches are alive and distinct from the destination.
-        unsafe { self.device.raw().merge_pipeline_caches(self.raw, &raw) }
+        let mut sources = sources.to_vec();
+        sources.sort_by_key(|source| ptr::from_ref(*source));
+        sources.dedup_by(|a, b| ptr::eq(*a, *b));
+        // Every merge takes its locks in address order, its target's in its
+        // place, so caches merging into each other never block each other.
+        let below = sources.partition_point(|source| ptr::from_ref(*source) < ptr::from_ref(self));
+        let mut locked: Vec<_> = sources[..below]
+            .iter()
+            .map(|source| source.read())
+            .collect();
+        let target = self.raw.write().unwrap_or_else(PoisonError::into_inner);
+        locked.extend(sources[below..].iter().map(|source| source.read()));
+        let raw: Vec<_> = locked.iter().map(|handle| **handle).collect();
+        // SAFETY: the caches are alive, of this device and distinct from
+        // the destination, whose lock keeps every other use of it away.
+        unsafe { self.device.raw().merge_pipeline_caches(*target, &raw) }
             .during("vkMergePipelineCaches")
+    }
+}
+
+/// The cache a pipeline is being made with, if any. Nothing merges into
+/// it until this drops.
+pub(super) struct CacheInUse<'a>(Option<RwLockReadGuard<'a, vk::PipelineCache>>);
+
+impl CacheInUse<'_> {
+    /// The handle, null without a cache.
+    pub fn raw(&self) -> vk::PipelineCache {
+        self.0.as_deref().copied().unwrap_or_default()
     }
 }
 
 impl Drop for PipelineCache {
     fn drop(&mut self) {
+        let raw = *self.raw.get_mut().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the last `Arc` is gone; pipeline creation borrows caches
         // only for the call.
-        unsafe { self.device.raw().destroy_pipeline_cache(self.raw, None) };
+        unsafe { self.device.raw().destroy_pipeline_cache(raw, None) };
     }
 }
 

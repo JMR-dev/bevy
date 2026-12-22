@@ -6,10 +6,7 @@ use core::time::Duration;
 
 use ash::vk;
 
-use super::{
-    spirv_words, ColorTarget, GraphicsPipelineDesc, GraphicsState, Pipeline, ShaderModule,
-    ShaderStage, Targets,
-};
+use super::{ColorTarget, GraphicsPipelineDesc, GraphicsState, Pipeline, ShaderStage, Targets};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandList, CommandPool, CommandRecorder, QueueTimeline};
@@ -17,6 +14,7 @@ use crate::descriptor::PipelineLayout;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_modules::test_module;
 use crate::queue_selection::QueueRole;
 use crate::test_support::TestDevice;
 
@@ -178,11 +176,7 @@ impl TriangleScene {
         adjust: impl FnOnce(&mut GraphicsState<'_>),
         build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
     ) -> Result<T, VulkanError> {
-        let vertex = ShaderModule::new(
-            &test.device,
-            "triangle vertex",
-            &spirv_words(vertex_spirv).unwrap(),
-        )?;
+        let vertex = test_module(&test.device, "triangle vertex", vertex_spirv);
         let mut front = vec![ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex)];
         front.extend_from_slice(extra);
         let with_vertices = |state: &mut GraphicsState<'_>| {
@@ -216,11 +210,7 @@ impl TriangleScene {
         adjust: impl FnOnce(&mut GraphicsState<'_>),
         build: impl FnOnce(&GraphicsPipelineDesc<'_>) -> Result<T, VulkanError>,
     ) -> Result<T, VulkanError> {
-        let fragment = ShaderModule::new(
-            &test.device,
-            "triangle fragment",
-            &spirv_words(fragment_spirv).unwrap(),
-        )?;
+        let fragment = test_module(&test.device, "triangle fragment", fragment_spirv);
         let mut stages = front.to_vec();
         stages.push(ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &fragment));
         let colors = [ColorTarget::new(RGBA8)];

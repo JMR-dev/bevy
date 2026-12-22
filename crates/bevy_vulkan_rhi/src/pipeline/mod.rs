@@ -74,6 +74,8 @@ mod mesh_tests;
 mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
 mod object;
+#[cfg(test)]
+mod other_device_tests;
 #[expect(unsafe_code, reason = "reads ray tracing pipelines' group handles")]
 mod ray_tracing;
 #[expect(unsafe_code, reason = "creates ray tracing pipelines and libraries")]
@@ -83,6 +85,7 @@ mod ray_tracing_library;
 mod shader;
 mod shader_groups;
 mod shading_rate_state;
+#[expect(unsafe_code, reason = "has callers vouch for inline SPIR-V")]
 mod stage;
 #[cfg(test)]
 mod stage_tests;
@@ -91,6 +94,9 @@ mod tessellation;
 mod tessellation_device_tests;
 #[cfg(test)]
 mod tessellation_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "vouches for the test shaders")]
+pub(crate) mod test_modules;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records transform feedback captures and draws")]
 mod transform_feedback_tests;

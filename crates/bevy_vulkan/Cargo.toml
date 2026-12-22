@@ -25,7 +25,7 @@ bevy_vulkan_rhi = { path = "../bevy_vulkan_rhi", version = "0.20.0-dev" }
 
 # other
 ash = "0.38"
-naga = { version = "31", features = ["wgsl-in", "spv-out"] }
+naga = { version = "31", features = ["spv-in", "spv-out", "wgsl-in"] }
 raw-window-handle = "0.6"
 thiserror = { version = "2", default-features = false }
 wgpu-types = { version = "31", default-features = false }

@@ -20,6 +20,7 @@ use super::CommandError;
 use crate::device::{DeviceShared, Queue};
 use crate::diagnostics::{is_device_lost, queue_checkpoints};
 use crate::error::{VkResultExt, VulkanError};
+use crate::memory::MemoryError;
 use crate::queue_selection::QueueRole;
 
 /// How long `Drop` waits for the last submission before waiting for the
@@ -157,7 +158,9 @@ impl QueueTimeline {
     }
 
     /// Submits `lists` in order, waiting on `waits` and signaling `signals`
-    /// and the next timeline value.
+    /// and the next timeline value. Refused with
+    /// [`MemoryError::AlreadyMapped`] while the host has a buffer the lists
+    /// use mapped.
     ///
     /// # Safety
     /// The semaphores must be valid to wait on and signal: each binary wait
@@ -178,6 +181,11 @@ impl QueueTimeline {
         }
         let mut state = self.lock_state();
         let value = state.last_submitted + 1;
+        let submission = Submission {
+            timeline: self.id,
+            value,
+        };
+        self.claim_buffers(&mut lists, submission)?;
         let mut all_signals = signals.to_vec();
         all_signals.push(
             vk::SemaphoreSubmitInfo::default()
@@ -206,13 +214,12 @@ impl QueueTimeline {
             .during("vkQueueSubmit2")
         };
         // `noted` locks the queue again, so the lock must be gone by now.
-        submitted.map_err(|error| self.noted(error))?;
+        submitted.map_err(|error| {
+            release_claims(&lists, submission);
+            self.noted(error)
+        })?;
         state.last_submitted = value;
-        let submission = Submission {
-            timeline: self.id,
-            value,
-        };
-        for list in &mut lists {
+        for list in &lists {
             list.mark_in_flight(self, submission);
         }
         state.pending.push_back(Pending {
@@ -221,6 +228,21 @@ impl QueueTimeline {
             _retained: Vec::new(),
         });
         Ok(submission)
+    }
+
+    /// Claims every buffer `lists` use for `submission`, or none of them.
+    fn claim_buffers(
+        self: &Arc<Self>,
+        lists: &mut [CommandList],
+        submission: Submission,
+    ) -> Result<(), MemoryError> {
+        let claimed = lists
+            .iter_mut()
+            .try_for_each(|list| list.claim_buffers(self, submission));
+        if claimed.is_err() {
+            release_claims(lists, submission);
+        }
+        claimed
     }
 
     /// Runs a queue operation other than a submission, such as a sparse
@@ -388,6 +410,13 @@ impl core::fmt::Debug for QueueTimeline {
             .field("role", &self.role)
             .field("semaphore", &self.semaphore)
             .finish_non_exhaustive()
+    }
+}
+
+/// Takes back what `lists` claimed for `submission`, which wasn't made.
+fn release_claims(lists: &[CommandList], submission: Submission) {
+    for list in lists {
+        list.release_claims(submission);
     }
 }
 

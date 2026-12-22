@@ -26,6 +26,7 @@ use gpu_allocator::vulkan::{
 };
 use gpu_allocator::{AllocationSizes, AllocatorDebugSettings};
 
+pub(crate) use self::block::HostAccess;
 pub use self::block::MemoryBlock;
 pub use self::budget::HeapBudget;
 pub use self::mapping::HostMapping;
@@ -82,7 +83,8 @@ pub enum MemoryError {
     /// No memory type allowed by the resource has the required flags.
     #[error("no memory type with {0:?} fits the resource")]
     NoMemoryType(vk::MemoryPropertyFlags),
-    /// The memory is already mapped through another [`HostMapping`].
+    /// The memory is mapped through a live [`HostMapping`], so it can't be
+    /// mapped again or used by a new submission.
     #[error("the memory is already mapped")]
     AlreadyMapped,
     /// The memory isn't host visible.

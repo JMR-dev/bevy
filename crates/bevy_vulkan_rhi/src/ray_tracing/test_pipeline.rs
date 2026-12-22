@@ -16,7 +16,8 @@ use crate::descriptor::{
     PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc,
 };
 use crate::device_request::DeviceRequest;
-use crate::pipeline::{spirv_words, Pipeline, RayTracingPipelineDesc, ShaderModule, ShaderStage};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{Pipeline, RayTracingPipelineDesc, ShaderModule, ShaderStage};
 use crate::test_support::TestDevice;
 
 type S = vk::ShaderStageFlags;
@@ -60,9 +61,7 @@ pub(crate) fn ray_tracing_request() -> DeviceRequest {
 
 /// The three stages' modules, in group order.
 pub(crate) fn modules(test: &TestDevice) -> [Arc<ShaderModule>; 3] {
-    [RAYGEN, MISS, CLOSEST_HIT].map(|bytes| {
-        ShaderModule::new(&test.device, "trace", &spirv_words(bytes).unwrap()).unwrap()
-    })
+    [RAYGEN, MISS, CLOSEST_HIT].map(|bytes| test_module(&test.device, "trace", bytes))
 }
 
 /// The three stages, in group order.

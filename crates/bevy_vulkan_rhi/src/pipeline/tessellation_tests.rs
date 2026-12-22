@@ -5,6 +5,7 @@ use ash::vk;
 use super::graphics_check::{check_part_state, check_state, GraphicsLimits};
 use super::graphics_check_tests::{limits, targets};
 use super::{GraphicsState, PipelineError, ShaderStage, Tessellation};
+use crate::pipeline::test_modules::empty_stage;
 
 const VERTEX: vk::ShaderStageFlags = vk::ShaderStageFlags::VERTEX;
 const CONTROL: vk::ShaderStageFlags = vk::ShaderStageFlags::TESSELLATION_CONTROL;
@@ -14,10 +15,10 @@ const PATCHES: vk::PrimitiveTopology = vk::PrimitiveTopology::PATCH_LIST;
 
 fn tessellated() -> [ShaderStage<'static>; 4] {
     [
-        ShaderStage::inline(VERTEX, &[]),
-        ShaderStage::inline(CONTROL, &[]),
-        ShaderStage::inline(EVALUATION, &[]),
-        ShaderStage::inline(FRAGMENT, &[]),
+        empty_stage(VERTEX),
+        empty_stage(CONTROL),
+        empty_stage(EVALUATION),
+        empty_stage(FRAGMENT),
     ]
 }
 
@@ -112,7 +113,7 @@ fn patches_hold_one_to_the_largest_patch_size() {
 
 #[test]
 fn a_fragment_library_ignores_tessellation() {
-    let fragment_only = [ShaderStage::inline(FRAGMENT, &[])];
+    let fragment_only = [empty_stage(FRAGMENT)];
     let state = patch_state(&fragment_only);
     let fragment = vk::GraphicsPipelineLibraryFlagsEXT::FRAGMENT_SHADER;
     assert_eq!(check_part_state(&state, &limits(), fragment), Ok(()));

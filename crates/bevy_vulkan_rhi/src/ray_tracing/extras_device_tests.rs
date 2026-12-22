@@ -19,7 +19,7 @@ use crate::deferred::DeferredOperation;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryError, MemoryUsage};
-use crate::pipeline::{Deferral, Pipeline, RayTracingPipelineDesc};
+use crate::pipeline::{Deferral, Pipeline, PipelineError, RayTracingPipelineDesc};
 use crate::test_support::test_device_with;
 
 /// Where the second trace's arguments start in the argument buffer.
@@ -78,14 +78,27 @@ fn compiles_a_pipeline_on_deferred_threads() {
     let modules = modules(&test);
     let stages = stages(&modules);
     let operation = DeferredOperation::new(&test.device).unwrap();
-    let pipeline = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+    let deferring = RayTracingPipelineDesc {
         deferred: Some(Deferral {
             operation: &operation,
             threads: 4,
         }),
         ..desc(&bindings.layout, &stages)
-    })
-    .unwrap();
+    };
+    let claim = operation.claim().unwrap();
+    assert!(operation.claim().is_none());
+    let refused = Pipeline::ray_tracing(&deferring);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "the deferred operation is in use"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(claim);
+    let pipeline = Pipeline::ray_tracing(&deferring).unwrap();
     // A driver may compile before returning, leaving the operation unused,
     // so its concurrency is only defined to be readable.
     operation.max_concurrency().unwrap();

@@ -29,6 +29,15 @@ pub struct DescriptorHeap {
 
 impl DescriptorHeap {
     /// A heap of `size` bytes holding descriptors of `kind`.
+    ///
+    /// Its buffer stays private, since host writes to it would replace
+    /// descriptors the GPU may be reading:
+    ///
+    /// ```compile_fail,E0624
+    /// # fn write_around(heap: &bevy_vulkan_rhi::descriptor::buffer::DescriptorHeap) {
+    /// heap.buffer().map();
+    /// # }
+    /// ```
     pub fn new(
         allocator: &Arc<MemoryAllocator>,
         name: &str,
@@ -65,7 +74,7 @@ impl DescriptorHeap {
     }
 
     /// The buffer the descriptors live in.
-    pub fn buffer(&self) -> &Arc<Buffer> {
+    pub(crate) fn buffer(&self) -> &Arc<Buffer> {
         &self.buffer
     }
 

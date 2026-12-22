@@ -15,7 +15,7 @@ use bevy_vulkan_rhi::pipeline::ShaderModule;
 
 use crate::adapter::ShaderSupport;
 use crate::entry_point::{choose_entry_point, EntryPointError};
-use crate::shader_translation::{spirv_bytes_to_words, wgsl_to_spirv, EntryPoint};
+use crate::shader_translation::{translate_spirv, wgsl_to_spirv, EntryPoint};
 
 /// What the shader cache compiles for: the device and what its shaders may use.
 pub struct ShaderContext {
@@ -37,8 +37,7 @@ impl ShaderContext {
 pub struct CompiledShader {
     /// The module.
     pub module: Arc<ShaderModule>,
-    /// Entry points, or empty for SPIR-V given directly, whose entry
-    /// points must then be named.
+    /// Its entry points.
     entry_points: Vec<EntryPoint>,
 }
 
@@ -88,30 +87,32 @@ impl VulkanShaderCache {
 }
 
 /// The `ShaderCache` hook: translates composed source to SPIR-V and creates the module.
+///
+/// SPIR-V sources are translated too, so naga validates and writes every
+/// module a driver sees.
 pub(crate) fn load_module(
     context: &ShaderContext,
     source: ShaderCacheSource,
     validate: &ValidateShader,
 ) -> Result<CompiledShader, ShaderCacheError> {
     let started = Instant::now();
-    let (words, entry_points) = match source {
-        ShaderCacheSource::Wgsl(wgsl) => {
-            let translated = wgsl_to_spirv(&wgsl, validate, &context.support)?;
-            (translated.words, translated.entry_points)
-        }
-        ShaderCacheSource::SpirV(bytes) => (spirv_bytes_to_words(bytes)?, Vec::new()),
+    let shader = match source {
+        ShaderCacheSource::Wgsl(wgsl) => wgsl_to_spirv(&wgsl, validate, &context.support)?,
+        ShaderCacheSource::SpirV(bytes) => translate_spirv(bytes, validate, &context.support)?,
     };
     let translated = started.elapsed();
-    let module = ShaderModule::new(&context.device, "bevy shader", &words)
+    // SAFETY: either way, naga wrote the words from a module it validated
+    // against what the device enables.
+    let module = unsafe { ShaderModule::new(&context.device, "bevy shader", &shader.words) }
         .map_err(|error| ShaderCacheError::CreateShaderModule(error.to_string()))?;
     info!(
         "Shader module: {} words, translated in {:?}, created in {:?}",
-        words.len(),
+        shader.words.len(),
         translated,
         started.elapsed() - translated
     );
     Ok(CompiledShader {
         module,
-        entry_points,
+        entry_points: shader.entry_points,
     })
 }

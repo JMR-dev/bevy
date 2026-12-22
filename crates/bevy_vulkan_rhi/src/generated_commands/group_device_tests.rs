@@ -13,8 +13,9 @@ use super::{
 use crate::commands::CommandError;
 use crate::error::VulkanError;
 use crate::memory::MemoryUsage;
+use crate::pipeline::test_modules::test_module;
 use crate::pipeline::triangle_scene::{pixel, TriangleScene, SIZE, VERTEX};
-use crate::pipeline::{spirv_words, Pipeline, ShaderModule, ShaderStage};
+use crate::pipeline::{Pipeline, ShaderStage};
 use crate::test_support::TestDevice;
 
 const SOLID_BLUE: &[u8] = include_bytes!("../test_shaders/solid_blue.frag.spv");
@@ -41,8 +42,8 @@ fn grouped_pipeline_with_layer_bug(
     test: &TestDevice,
     scene: &TriangleScene,
 ) -> Result<Arc<Pipeline>, VulkanError> {
-    let vertex = ShaderModule::new(&test.device, "vertex", &spirv_words(VERTEX).unwrap())?;
-    let blue = ShaderModule::new(&test.device, "blue", &spirv_words(SOLID_BLUE).unwrap())?;
+    let vertex = test_module(&test.device, "vertex", VERTEX);
+    let blue = test_module(&test.device, "blue", SOLID_BLUE);
     let stages = [
         ShaderStage::new(vk::ShaderStageFlags::VERTEX, &vertex),
         ShaderStage::new(vk::ShaderStageFlags::FRAGMENT, &blue),

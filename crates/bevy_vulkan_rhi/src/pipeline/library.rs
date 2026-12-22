@@ -85,10 +85,14 @@ impl Pipeline {
         if let Some(extended) = flags.extended.as_mut() {
             info = info.push_next(extended);
         }
-        let cache = PipelineCache::raw_for(desc.cache, device)?;
+        let cache = PipelineCache::in_use(desc.cache, device)?;
         // SAFETY: the libraries hold every part once, share the layout and
         // are kept alive by the new pipeline.
-        let result = unsafe { device.raw().create_graphics_pipelines(cache, &[info], None) };
+        let result = unsafe {
+            device
+                .raw()
+                .create_graphics_pipelines(cache.raw(), &[info], None)
+        };
         let mut traits = PipelineTraits::graphics(linked_dynamic_states(desc.libraries), flags.all);
         traits.libraries = desc
             .libraries

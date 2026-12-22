@@ -6,16 +6,14 @@ use super::graphics_check::{check_part_state, check_state, GraphicsLimits};
 use super::graphics_check_tests::{limits, targets};
 use super::triangle_scene::BINDINGS;
 use super::{GraphicsState, PipelineError, ShaderStage};
+use crate::pipeline::test_modules::empty_stage;
 
 const TASK: vk::ShaderStageFlags = vk::ShaderStageFlags::TASK_EXT;
 const MESH: vk::ShaderStageFlags = vk::ShaderStageFlags::MESH_EXT;
 const FRAGMENT: vk::ShaderStageFlags = vk::ShaderStageFlags::FRAGMENT;
 
 fn stages(stages: &[vk::ShaderStageFlags]) -> Vec<ShaderStage<'static>> {
-    stages
-        .iter()
-        .map(|&stage| ShaderStage::inline(stage, &[]))
-        .collect()
+    stages.iter().map(|&stage| empty_stage(stage)).collect()
 }
 
 fn enabled() -> GraphicsLimits {

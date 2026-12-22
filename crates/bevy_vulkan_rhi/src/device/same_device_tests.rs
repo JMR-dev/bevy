@@ -16,9 +16,8 @@ use crate::descriptor::{
 use crate::error::VulkanError;
 use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::MemoryUsage;
-use crate::pipeline::{
-    spirv_words, ComputePipelineDesc, Pipeline, PipelineCache, ShaderModule, ShaderStage,
-};
+use crate::pipeline::test_modules::test_module;
+use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineCache, ShaderModule, ShaderStage};
 use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
 use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::staging::StagingRing;
@@ -65,7 +64,7 @@ impl Objects {
         };
         let layouts = core::slice::from_ref(&set_layout);
         let layout = PipelineLayout::new(device, "layout", layouts, &[push]).unwrap();
-        let module = ShaderModule::new(device, "scale", &spirv_words(SCALE).unwrap()).unwrap();
+        let module = test_module(device, "scale", SCALE);
         let stage = ShaderStage::new(COMPUTE, &module);
         let desc = ComputePipelineDesc::new("scale", &layout, stage);
         let pipeline = Pipeline::compute(&desc).unwrap();
@@ -76,7 +75,7 @@ impl Objects {
             set,
             layout,
             module,
-            cache: PipelineCache::new(device, "cache", &[]).unwrap(),
+            cache: PipelineCache::new(device, "cache").unwrap(),
             pipeline,
         }
     }

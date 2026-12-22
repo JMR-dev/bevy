@@ -19,6 +19,9 @@ pub mod barrier;
 pub mod buffer;
 #[expect(unsafe_code, reason = "creates and destroys buffer views")]
 pub mod buffer_view;
+mod buffer_view_rules;
+#[cfg(test)]
+mod buffer_view_tests;
 pub mod capabilities;
 pub mod commands;
 #[expect(unsafe_code, reason = "lists cooperative matrix shapes")]
