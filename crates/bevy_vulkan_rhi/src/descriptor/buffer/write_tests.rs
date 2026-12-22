@@ -208,3 +208,73 @@ fn refused_heap_writes_change_nothing() {
     drop((set, heap, layout, old, new, unaddressed, allocator));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refused_heap_allocations_keep_no_slot() {
+    let Some((test, allocator)) = device("refused_heap_allocations_keep_no_slot") else {
+        return;
+    };
+    let binding = BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE);
+    let layout = heap_layout(&test, vec![binding]);
+    let heap = resource_heap(&allocator);
+    let mapping = heap.buffer().map().unwrap();
+    let refused = heap.allocate(&layout);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Memory(MemoryError::AlreadyMapped))
+        ),
+        "{refused:?}"
+    );
+    drop(mapping);
+    assert_eq!(heap.allocate(&layout).unwrap().offset(), 0);
+    drop((heap, layout, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn threads_share_a_heap() {
+    const THREADS: usize = 4;
+    const SETS: usize = 50;
+    let Some((test, allocator)) = device("threads_share_a_heap") else {
+        return;
+    };
+    let data = buffer(&allocator, addressed_storage());
+    let binding = BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE);
+    let layout = heap_layout(&test, vec![binding]);
+    let heap = resource_heap(&allocator);
+    let allocate_and_write = || -> Result<u64, VulkanError> {
+        let set = heap.allocate(&layout)?;
+        // SAFETY: the set is new, so nothing reads it.
+        unsafe {
+            set.write(&[DescriptorWrite::Buffers {
+                binding: 0,
+                first_element: 0,
+                buffers: &[BufferBinding::whole(&data)],
+            }])
+        }?;
+        Ok(set.offset())
+    };
+    let mut offsets: Vec<u64> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS)
+            .map(|_| {
+                scope.spawn(|| {
+                    (0..SETS)
+                        .map(|_| allocate_and_write())
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap().unwrap())
+            .collect()
+    });
+    offsets.sort_unstable();
+    offsets.dedup();
+    assert_eq!(offsets.len(), THREADS * SETS, "each set has its own slot");
+    drop((heap, layout, data, allocator));
+    test.finish();
+}

@@ -83,6 +83,9 @@ impl DescriptorBufferSet {
         let desc = self.layout.desc();
         let prepared = prepare(desc, self.layout.max_variable_count(), writes, &limits)?;
         let pieces = self.pieces(writes)?;
+        // Held until the set's records match, so concurrent writes to one
+        // element can't leave it holding the other's resources.
+        let _heap = self.heap.lock();
         let mut mapping = self.heap.buffer().map()?;
         // A piece is copied even if flushing it fails, so this copies them all
         // to keep the heap's bytes and the held resources in step.
