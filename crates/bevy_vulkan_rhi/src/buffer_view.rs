@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use crate::buffer::Buffer;
+use crate::buffer_view_rules::{check_texels, TexelRange};
 use crate::descriptor::DescriptorError;
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::format_features;
@@ -21,7 +22,10 @@ pub struct BufferView {
 
 impl BufferView {
     /// Views `range` bytes of `buffer` from `offset` as `format` texels;
-    /// `vk::WHOLE_SIZE` runs to the end, rounded down to whole texels.
+    /// `vk::WHOLE_SIZE` runs to the end, rounded down to whole texels. Other
+    /// ranges must be whole texels, and no view may hold more than
+    /// `maxTexelBufferElements`. For formats Vulkan 1.0 doesn't have, those
+    /// two rules aren't checked.
     pub fn new(
         buffer: &Arc<Buffer>,
         name: &str,
@@ -138,5 +142,10 @@ fn check(
             "the view's range must be non-empty and inside the buffer",
         ));
     }
-    Ok(())
+    let range = if range == vk::WHOLE_SIZE {
+        TexelRange::ToEnd(buffer.size() - offset)
+    } else {
+        TexelRange::Exactly(range)
+    };
+    check_texels(format, range, device.limits().max_texel_buffer_elements)
 }
