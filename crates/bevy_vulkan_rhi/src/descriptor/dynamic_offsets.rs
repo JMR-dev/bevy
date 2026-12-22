@@ -12,8 +12,9 @@ use super::DescriptorError;
 pub struct DynamicSlot {
     /// `UNIFORM_BUFFER_DYNAMIC` or `STORAGE_BUFFER_DYNAMIC`.
     pub kind: vk::DescriptorType,
-    /// The written offset and range, and the buffer size; `None` if the
-    /// descriptor was never written.
+    /// The written offset and range, and the buffer size. `None` if the
+    /// descriptor was never written, or came from an update template, whose
+    /// caller vouches for the offsets.
     pub extent: Option<(u64, u64, u64)>,
 }
 

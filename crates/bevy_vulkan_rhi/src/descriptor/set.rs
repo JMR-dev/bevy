@@ -3,6 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
@@ -17,6 +18,9 @@ use super::SetLayout;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 
+/// What each written element holds, by binding and element.
+type Records = BTreeMap<(u32, u32), Held>;
+
 /// A descriptor set. Each written element keeps its resources alive until
 /// it is overwritten or the set is dropped, and the set returns to its pool
 /// when its last `Arc` goes.
@@ -27,7 +31,7 @@ pub struct DescriptorSet {
     pool: Arc<Pool>,
     variable_count: u32,
     limits: BufferLimits,
-    held: Mutex<BTreeMap<(u32, u32), Held>>,
+    held: Mutex<Records>,
 }
 
 impl DescriptorSet {
@@ -99,9 +103,14 @@ impl DescriptorSet {
     ///
     /// # Safety
     /// As for [`Self::write`], and `data` must hold valid handles and
-    /// layouts where the entries read them. The set doesn't retain what
-    /// `data` names: the caller keeps those resources alive while the set
-    /// may be used.
+    /// layouts where the entries read them. The set doesn't retain or track
+    /// what `data` names, so until those elements are written again the
+    /// caller, for this set and any set they are copied to:
+    /// - keeps the resources alive while the set may be used;
+    /// - binds the set only with dynamic offsets that keep each descriptor
+    ///   inside its buffer, since binding can't check them; and
+    /// - doesn't access the buffers from the host while a submission using
+    ///   the set is pending, since mapping them won't refuse.
     pub unsafe fn update_with_template(
         &self,
         template: &DescriptorUpdateTemplate,
@@ -120,7 +129,7 @@ impl DescriptorSet {
         }
         check_entries(self.layout.desc(), self.variable_count, template.entries())?;
         template.check_data(data)?;
-        let _writers = self.held();
+        let mut held = self.held();
         // SAFETY: the entries fit this set and `data` covers every byte they
         // read; the caller vouches for the handles and the set's use.
         unsafe {
@@ -133,19 +142,60 @@ impl DescriptorSet {
                     data.as_ptr().cast(),
                 );
         }
+        for entry in template.entries() {
+            forget(
+                &mut held,
+                entry.dst_binding,
+                entry.dst_array_element,
+                entry.descriptor_count,
+            );
+        }
         Ok(())
     }
 
     /// Copies `copy.count` descriptors from `source` into this set, which
-    /// then holds what they hold.
+    /// then holds what they hold. `source` may be this set, if the elements
+    /// copied don't overlap.
     ///
     /// # Safety
-    /// As for [`Self::write`], for this set.
+    /// As for [`Self::write`], for this set, and as for
+    /// [`Self::update_with_template`] for elements `source` got that way.
     pub unsafe fn copy_from(
         &self,
         source: &DescriptorSet,
         copy: &SetCopy,
     ) -> Result<(), VulkanError> {
+        self.check_copy(source, copy)?;
+        let (mut held, source_held) = lock_both(self, source);
+        let copied = records(
+            source_held.as_deref().unwrap_or(&held),
+            copy.src_binding,
+            copy.src_element,
+            copy.count,
+        );
+        let raw = [vk::CopyDescriptorSet::default()
+            .src_set(source.raw)
+            .src_binding(copy.src_binding)
+            .src_array_element(copy.src_element)
+            .dst_set(self.raw)
+            .dst_binding(copy.dst_binding)
+            .dst_array_element(copy.dst_element)
+            .descriptor_count(copy.count)];
+        // SAFETY: both ranges were checked against their layouts; the caller
+        // vouches neither set is in use, and both are locked.
+        unsafe { self.layout.device().raw().update_descriptor_sets(&[], &raw) };
+        forget(&mut held, copy.dst_binding, copy.dst_element, copy.count);
+        for mut entry in copied {
+            entry.element = entry.element - copy.src_element + copy.dst_element;
+            entry.binding = copy.dst_binding;
+            held.insert((entry.binding, entry.element), entry);
+        }
+        Ok(())
+    }
+
+    /// Checks both ranges of `copy` lie in bindings of one type, and don't
+    /// overlap.
+    fn check_copy(&self, source: &DescriptorSet, copy: &SetCopy) -> Result<(), DescriptorError> {
         let src_desc = source.layout.desc();
         let kind = src_desc
             .bindings
@@ -172,35 +222,17 @@ impl DescriptorSet {
             kind,
         )?;
         if src.kind != dst.kind {
-            return Err(DescriptorError::Invalid("copies need equal descriptor types").into());
+            return Err(DescriptorError::Invalid(
+                "copies need equal descriptor types",
+            ));
         }
-        let copied = source.held_range(copy.src_binding, copy.src_element, copy.count);
-        let mut held = self.held();
-        let raw = [vk::CopyDescriptorSet::default()
-            .src_set(source.raw)
-            .src_binding(copy.src_binding)
-            .src_array_element(copy.src_element)
-            .dst_set(self.raw)
-            .dst_binding(copy.dst_binding)
-            .dst_array_element(copy.dst_element)
-            .descriptor_count(copy.count)];
-        // SAFETY: both ranges were checked against their layouts; the caller
-        // vouches neither set is in use.
-        unsafe { self.layout.device().raw().update_descriptor_sets(&[], &raw) };
-        for mut entry in copied {
-            entry.element = entry.element - copy.src_element + copy.dst_element;
-            entry.binding = copy.dst_binding;
-            held.insert((entry.binding, entry.element), entry);
+        let one_binding = core::ptr::eq(self, source) && copy.src_binding == copy.dst_binding;
+        if one_binding && copy.src_element.abs_diff(copy.dst_element) < copy.count {
+            return Err(DescriptorError::Invalid(
+                "a set can't copy descriptors onto themselves",
+            ));
         }
         Ok(())
-    }
-
-    fn held_range(&self, binding: u32, first: u32, count: u32) -> Vec<Held> {
-        let end = first.saturating_add(count);
-        self.held()
-            .range((binding, first)..(binding, end))
-            .map(|(_, held)| held.clone())
-            .collect()
     }
 
     /// The buffers read through the set, for host-access tracking.
@@ -237,7 +269,7 @@ impl DescriptorSet {
         slots
     }
 
-    fn held(&self) -> MutexGuard<'_, BTreeMap<(u32, u32), Held>> {
+    fn held(&self) -> MutexGuard<'_, Records> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -263,6 +295,46 @@ pub struct SetCopy {
     pub dst_element: u32,
     /// Elements copied, or bytes for inline blocks.
     pub count: u32,
+}
+
+/// Locks the records of `target` and `source`, whose lock is `None` when
+/// they are one set. Every caller locks two sets in the order of their
+/// addresses, so copies in opposite directions can't wait on each other.
+fn lock_both<'a>(
+    target: &'a DescriptorSet,
+    source: &'a DescriptorSet,
+) -> (MutexGuard<'a, Records>, Option<MutexGuard<'a, Records>>) {
+    match core::ptr::from_ref(target).cmp(&core::ptr::from_ref(source)) {
+        Ordering::Equal => (target.held(), None),
+        Ordering::Less => {
+            let target = target.held();
+            (target, Some(source.held()))
+        }
+        Ordering::Greater => {
+            let source = source.held();
+            (target.held(), Some(source))
+        }
+    }
+}
+
+/// The records of `count` elements of `binding` from `first`.
+fn records(held: &Records, binding: u32, first: u32, count: u32) -> Vec<Held> {
+    let end = first.saturating_add(count);
+    held.range((binding, first)..(binding, end))
+        .map(|(_, held)| held.clone())
+        .collect()
+}
+
+/// Drops the records of `count` elements of `binding` from `first`.
+fn forget(held: &mut Records, binding: u32, first: u32, count: u32) {
+    let end = first.saturating_add(count);
+    let replaced: Vec<_> = held
+        .range((binding, first)..(binding, end))
+        .map(|(&element, _)| element)
+        .collect();
+    for element in replaced {
+        held.remove(&element);
+    }
 }
 
 /// Whether two set layouts are one, or made from equal descriptions.

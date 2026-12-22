@@ -1,8 +1,10 @@
-//! Device tests for pipeline caches on disk.
+//! Tests for pipeline caches on disk, some of them on a device.
 
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 
+use super::cache::{create_beside, write_atomically};
 use super::{EnvelopeError, LoadOutcome, PipelineCache};
 use crate::test_support::test_device;
 
@@ -14,6 +16,51 @@ fn scratch(test: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[test]
+fn temporary_files_skip_names_already_taken() {
+    let dir = scratch("cache-names");
+    let path = dir.join("pipelines.bin");
+    let (left_behind, _) = create_beside(&path, [1].into_iter()).unwrap();
+    fs::write(&left_behind, b"partial").unwrap();
+    let (created, _) = create_beside(&path, [1, 2].into_iter()).unwrap();
+    let all_taken = create_beside(&path, [1, 2].into_iter()).map_err(|error| error.kind());
+    let untouched = fs::read(&left_behind).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_ne!(created, left_behind);
+    assert_eq!(all_taken.unwrap_err(), io::ErrorKind::AlreadyExists);
+    assert_eq!(untouched, b"partial");
+}
+
+#[test]
+fn threads_save_to_one_path() {
+    const THREADS: u8 = 4;
+    const SAVES: usize = 20;
+    let dir = scratch("cache-threads");
+    let path = dir.join("pipelines.bin");
+    let failures: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS)
+            .map(|thread| {
+                let path = &path;
+                scope.spawn(move || {
+                    (0..SAVES)
+                        .filter_map(|_| write_atomically(path, &[thread; 4096]).err())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    let saved = fs::read(&path).unwrap();
+    let files = fs::read_dir(&dir).unwrap().count();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(failures.is_empty(), "{}: {failures:?}", failures.len());
+    assert_eq!(saved, [saved[0]; 4096], "the file is one thread's, whole");
+    assert_eq!(files, 1, "no temporary file is left behind");
 }
 
 #[test]

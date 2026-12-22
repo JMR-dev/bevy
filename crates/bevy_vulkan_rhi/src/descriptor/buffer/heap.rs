@@ -1,7 +1,7 @@
 //! Descriptor heaps: host-visible buffers that sets are written into.
 
 use alloc::sync::Arc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
@@ -22,6 +22,8 @@ pub struct DescriptorHeap {
     kind: HeapKind,
     address: vk::DeviceAddress,
     limits: DescriptorBufferLimits,
+    /// Where the last slot ends. The lock also covers mapping the buffer,
+    /// which only one caller can do at a time.
     cursor: Mutex<u64>,
 }
 
@@ -98,19 +100,21 @@ impl DescriptorHeap {
             )
             .into());
         }
-        let slot = {
-            let mut cursor = self.cursor.lock().unwrap_or_else(PoisonError::into_inner);
-            let alignment = self.limits.offset_alignment;
-            let slot = next_slot(*cursor, buffer_layout.size, alignment, self.buffer.size())
-                .ok_or(DescriptorError::Invalid("the descriptor heap is full"))?;
-            self.limits
-                .check_range(self.kind, slot.start, buffer_layout.size)?;
-            *cursor = slot.end;
-            slot
-        };
         let zeros = alloc::vec![0_u8; usize::try_from(buffer_layout.size).unwrap_or(0)];
+        let mut cursor = self.lock();
+        let alignment = self.limits.offset_alignment;
+        let slot = next_slot(*cursor, buffer_layout.size, alignment, self.buffer.size())
+            .ok_or(DescriptorError::Invalid("the descriptor heap is full"))?;
+        self.limits
+            .check_range(self.kind, slot.start, buffer_layout.size)?;
         self.buffer.map()?.write(slot.start, &zeros)?;
+        *cursor = slot.end;
         Ok(DescriptorBufferSet::new(self, layout, slot.start))
+    }
+
+    /// Locks the heap, as mapping its buffer requires.
+    pub(super) fn lock(&self) -> MutexGuard<'_, u64> {
+        self.cursor.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Takes every slot back. Fails while anything else holds the heap: a

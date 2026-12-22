@@ -44,7 +44,11 @@ impl BufferView {
             buffer: buffer.clone(),
             format,
             offset,
-            range,
+            range: if range == vk::WHOLE_SIZE {
+                buffer.size() - offset
+            } else {
+                range
+            },
         };
         // SAFETY: the view was just made on this device.
         unsafe { device.set_object_name(raw, name) }?;
@@ -66,7 +70,9 @@ impl BufferView {
         self.format
     }
 
-    /// The first byte viewed, and how many.
+    /// The first byte viewed, and how many. For a view made with
+    /// `vk::WHOLE_SIZE`, that's every byte to the buffer's end, though
+    /// shaders read only its whole texels.
     pub fn offset_and_range(&self) -> (u64, u64) {
         (self.offset, self.range)
     }

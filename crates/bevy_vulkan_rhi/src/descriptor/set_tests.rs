@@ -228,6 +228,38 @@ fn grows_pools_and_reuses_freed_sets() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn variable_count_sets_leave_no_pools_behind() {
+    let Some(test) = test_device_offering(
+        "variable_count_sets_leave_no_pools_behind",
+        &bindless_request(),
+    ) else {
+        return;
+    };
+    let flags = vk::DescriptorBindingFlags::PARTIALLY_BOUND
+        | vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT;
+    let desc = SetLayoutDesc {
+        bindings: vec![
+            BindingDesc::new(0, vk::DescriptorType::SAMPLED_IMAGE, 1024, COMPUTE).with_flags(flags),
+        ],
+        backing: SetBacking::Pool,
+    };
+    let layout = SetLayoutCache::new(&test.device).get(&desc).unwrap();
+    let descriptors = DescriptorAllocator::new(&test.device);
+    for count in 1..=50 {
+        let sets = [(); 2].map(|()| {
+            descriptors
+                .allocate_variable(&layout, count, "growing")
+                .unwrap()
+        });
+        assert_eq!(sets[1].variable_count(), count);
+    }
+    assert_eq!(descriptors.pool_count(), 0);
+    drop((descriptors, layout));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn updates_bindless_sets_after_binding() {
     let Some(test) =
         test_device_offering("updates_bindless_sets_after_binding", &bindless_request())
