@@ -36,7 +36,8 @@ pub struct CommandRecorder<'pool> {
     retained: Vec<Arc<dyn Any + Send + Sync>>,
     pub(super) labels: LabelDepth,
     pub(super) kind: ListKind,
-    /// The flags of the dynamic rendering in progress, if any.
+    /// The flags of the rendering in progress, if any: begun in this list,
+    /// or inherited, as [`ListKind::inherited_rendering`] says.
     pub(super) rendering: Option<vk::RenderingFlags>,
     /// The subpass in progress, when rendering is a render pass.
     pub(super) subpass: Option<SubpassProgress>,
@@ -100,7 +101,7 @@ impl<'pool> CommandRecorder<'pool> {
             retained: Vec::new(),
             labels: LabelDepth::default(),
             kind,
-            rendering: None,
+            rendering: kind.inherited_rendering(),
             subpass: None,
             descriptor_heaps: Vec::new(),
             queries: ActiveQueries::default(),

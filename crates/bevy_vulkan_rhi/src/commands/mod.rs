@@ -93,6 +93,8 @@ mod recorder;
 mod render_pass_commands;
 mod secondary;
 #[cfg(test)]
+mod secondary_state_tests;
+#[cfg(test)]
 mod secondary_tests;
 mod shader_object_commands;
 mod shading_rate_commands;

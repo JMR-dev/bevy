@@ -48,6 +48,16 @@ impl ListKind {
             Self::Standalone | Self::InsideRendering => vk::CommandBufferLevel::SECONDARY,
         }
     }
+
+    /// The flags of the rendering a list of this kind starts inside: it was
+    /// begun by the primary list, which also ends it. The list records its
+    /// own commands inline, so none of the primary's flags apply.
+    pub(super) fn inherited_rendering(self) -> Option<vk::RenderingFlags> {
+        match self {
+            Self::InsideRendering => Some(vk::RenderingFlags::empty()),
+            Self::Primary | Self::Standalone => None,
+        }
+    }
 }
 
 impl CommandPool {
