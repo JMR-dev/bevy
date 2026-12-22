@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
+use vk::VideoSessionCreateFlagsKHR as SessionFlags;
 
 use super::{
     video_capabilities, video_formats, VideoCapabilities, VideoCodec, VideoCodingControl,
@@ -35,14 +36,18 @@ pub(super) const RESET: VideoCodingControl<'static> = VideoCodingControl {
     quality_level: None,
 };
 
-pub(super) fn video_device(test_name: &'static str) -> Option<TestDevice> {
-    support_for(test_name, &EXTENSIONS, &[])?;
+fn video_request() -> DeviceRequest {
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoDecode],
         ..DeviceRequest::default()
     };
     request.extensions.extend(EXTENSIONS);
-    test_device_with(test_name, &request)
+    request
+}
+
+pub(super) fn video_device(test_name: &'static str) -> Option<TestDevice> {
+    support_for(test_name, &EXTENSIONS, &[])?;
+    test_device_with(test_name, &video_request())
 }
 
 pub(super) fn decode_profile() -> VideoProfile {
@@ -302,6 +307,64 @@ fn refuses_sessions_and_scopes_the_rules_forbid() {
         assert!(invalid(wrong_queue));
     });
     drop((parameters, session, fixture, graphics));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn session_flags_need_their_features() {
+    let Some(test) = video_device("session_flags_need_their_features") else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let fixture = decode_fixture(&test);
+    for (flags, needed) in [
+        (SessionFlags::INLINE_QUERIES, "videoMaintenance1"),
+        (SessionFlags::PROTECTED_CONTENT, "protectedMemory"),
+    ] {
+        let desc = VideoSessionDesc {
+            flags,
+            ..session_desc(&test, &caps)
+        };
+        let made = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc);
+        assert!(
+            matches!(
+                made,
+                Err(VulkanError::Command(CommandError::FeatureNotEnabled(feature)))
+                    if feature == needed
+            ),
+            "{flags:?}: {made:?}"
+        );
+    }
+    drop(fixture);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn makes_an_inline_query_session_with_the_feature() {
+    let name = "makes_an_inline_query_session_with_the_feature";
+    let mut extensions = EXTENSIONS.to_vec();
+    extensions.push(ash::khr::video_maintenance1::NAME);
+    if support_for(name, &extensions, &["videoMaintenance1"]).is_none() {
+        return;
+    }
+    let mut request = video_request();
+    request.extensions = extensions;
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVideoMaintenance1FeaturesKHR| f.video_maintenance1(true));
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let fixture = decode_fixture(&test);
+    let desc = VideoSessionDesc {
+        flags: SessionFlags::INLINE_QUERIES,
+        ..session_desc(&test, &caps)
+    };
+    let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
+    drop((session, fixture));
     test.finish();
 }
 

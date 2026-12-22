@@ -5,8 +5,8 @@ use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as H
 
 use super::rules::{
     check_bitstream, check_coded_extent, check_decode_output, check_profile, check_session,
-    check_setup, check_slice_offsets, check_slots, check_video_buffer, session_memory_usage,
-    Bitstream, SlotUse,
+    check_session_flags, check_setup, check_slice_offsets, check_slots, check_video_buffer,
+    session_memory_usage, Bitstream, SlotUse,
 };
 use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
@@ -14,6 +14,7 @@ use crate::memory::MemoryUsage;
 
 use vk::VideoChromaSubsamplingFlagsKHR as Chroma;
 use vk::VideoComponentBitDepthFlagsKHR as Depth;
+use vk::VideoSessionCreateFlagsKHR as SessionFlags;
 
 fn extent(width: u32, height: u32) -> vk::Extent2D {
     vk::Extent2D { width, height }
@@ -83,6 +84,71 @@ fn profiles_name_one_subsampling_and_one_depth_each() {
         ..profile()
     };
     assert!(check_profile(&monochrome).is_ok());
+}
+
+/// Checks a session of `codec` with `flags`, on a device with the
+/// `enabled` features and a profile with `capability_flags`.
+fn check_flags(
+    codec: VideoCodec,
+    flags: SessionFlags,
+    enabled: &[&str],
+    capability_flags: vk::VideoCapabilityFlagsKHR,
+) -> Result<(), CommandError> {
+    let desc = VideoSessionDesc {
+        profile: VideoProfile::new(codec),
+        flags,
+        ..desc()
+    };
+    let caps = VideoCapabilities {
+        flags: capability_flags,
+        ..capabilities()
+    };
+    check_session_flags(&desc, &caps, |feature| enabled.contains(&feature))
+}
+
+#[test]
+fn session_flags_need_their_features_and_the_profile() {
+    let decode = profile().codec;
+    let none = vk::VideoCapabilityFlagsKHR::empty();
+    let protects = vk::VideoCapabilityFlagsKHR::PROTECTED_CONTENT;
+    let both = SessionFlags::PROTECTED_CONTENT | SessionFlags::INLINE_QUERIES;
+    let features = ["protectedMemory", "videoMaintenance1"];
+    assert!(check_flags(decode, SessionFlags::empty(), &[], none).is_ok());
+    assert!(check_flags(decode, both, &features, protects).is_ok());
+    for (flags, needed) in [
+        (SessionFlags::PROTECTED_CONTENT, "protectedMemory"),
+        (SessionFlags::INLINE_QUERIES, "videoMaintenance1"),
+    ] {
+        assert!(matches!(
+            check_flags(decode, flags, &[], protects),
+            Err(CommandError::FeatureNotEnabled(feature)) if feature == needed
+        ));
+    }
+    assert!(matches!(
+        check_flags(decode, SessionFlags::PROTECTED_CONTENT, &features, none),
+        Err(CommandError::Invalid(
+            "protected sessions have a profile that codes protected content"
+        ))
+    ));
+}
+
+#[test]
+fn session_flags_are_known_and_suit_the_operation() {
+    let none = vk::VideoCapabilityFlagsKHR::empty();
+    let optimize = SessionFlags::ALLOW_ENCODE_PARAMETER_OPTIMIZATIONS;
+    let encode = VideoCodec::EncodeH264 { profile_idc: HIGH };
+    assert!(check_flags(encode, optimize, &[], none).is_ok());
+    assert!(matches!(
+        check_flags(profile().codec, optimize, &[], none),
+        Err(CommandError::Invalid(
+            "only encode sessions allow parameter optimizations"
+        ))
+    ));
+    let unknown = SessionFlags::from_raw(1 << 30);
+    assert!(matches!(
+        check_flags(encode, unknown, &[], none),
+        Err(CommandError::Invalid("session flags are ones known here"))
+    ));
 }
 
 #[test]

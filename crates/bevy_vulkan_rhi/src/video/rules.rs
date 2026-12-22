@@ -65,6 +65,41 @@ pub(crate) fn check_session(
     check_references(desc)
 }
 
+/// Checks a session's flags are ones this crate knows, whose features
+/// are on, as `is_on` tells by name, and that its profile allows.
+pub(crate) fn check_session_flags(
+    desc: &VideoSessionDesc<'_>,
+    caps: &VideoCapabilities,
+    is_on: impl Fn(&str) -> bool,
+) -> Result<(), CommandError> {
+    use vk::VideoSessionCreateFlagsKHR as F;
+    let known = F::PROTECTED_CONTENT | F::INLINE_QUERIES | F::ALLOW_ENCODE_PARAMETER_OPTIMIZATIONS;
+    if !known.contains(desc.flags) {
+        return Err(CommandError::Invalid("session flags are ones known here"));
+    }
+    for (flag, feature) in [
+        (F::PROTECTED_CONTENT, "protectedMemory"),
+        (F::INLINE_QUERIES, "videoMaintenance1"),
+    ] {
+        if desc.flags.contains(flag) && !is_on(feature) {
+            return Err(CommandError::FeatureNotEnabled(feature));
+        }
+    }
+    let protects = vk::VideoCapabilityFlagsKHR::PROTECTED_CONTENT;
+    if desc.flags.contains(F::PROTECTED_CONTENT) && !caps.flags.contains(protects) {
+        return Err(CommandError::Invalid(
+            "protected sessions have a profile that codes protected content",
+        ));
+    }
+    let optimizes = desc.flags.contains(F::ALLOW_ENCODE_PARAMETER_OPTIMIZATIONS);
+    if optimizes && desc.profile.codec.is_decode() {
+        return Err(CommandError::Invalid(
+            "only encode sessions allow parameter optimizations",
+        ));
+    }
+    Ok(())
+}
+
 fn check_references(desc: &VideoSessionDesc<'_>) -> Result<(), CommandError> {
     let slots = desc.max_dpb_slots > 0;
     let references = desc.max_active_reference_pictures > 0;
