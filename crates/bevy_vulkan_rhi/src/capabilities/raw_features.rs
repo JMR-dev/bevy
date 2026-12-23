@@ -1,10 +1,10 @@
 //! Reads and writes feature structs as lists of `VkBool32`, and builds raw
 //! `pNext` chains from those lists.
 //!
-//! This is the plan's one stated deviation from per-struct code: every struct
-//! that extends `VkPhysicalDeviceFeatures2` is a header followed only by
-//! `VkBool32` members. The generator checks that in vk.xml, and a const
-//! assertion in the generated tables checks each ash struct's size against it.
+//! This works because every struct that extends `VkPhysicalDeviceFeatures2` is
+//! a header followed only by `VkBool32` members. The generator checks that in
+//! vk.xml, and a const assertion in the generated tables checks each ash
+//! struct's size against it.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
