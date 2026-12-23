@@ -3,6 +3,9 @@
 //! by DRM connector and `RandR` output, but never take a display from the
 //! compositor. Only drivers with `VK_KHR_display` run them.
 
+use core::time::Duration;
+use std::sync::mpsc;
+
 use ash::vk;
 
 use super::{DisplayError, Displays, PlaneSurfaceDesc, DISPLAY_EXTENSIONS};
@@ -350,4 +353,27 @@ mod linux {
         drop(displays);
         test.finish();
     }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_mode_query_waits_for_other_display_calls() {
+    let test_name = "a_mode_query_waits_for_other_display_calls";
+    let request = DeviceRequest::default();
+    let Some((test, displays)) = displays_on(test_name, &DISPLAY_EXTENSIONS, &request) else {
+        return;
+    };
+    let (_, mode, plane) = display_mode_plane(&displays);
+    let query = || displays.plane_capabilities(mode.display_mode, plane);
+    let (answer, answered) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let other_call = test.device.instance.exclusive_displays();
+        scope.spawn(move || answer.send(query().is_ok()).unwrap());
+        let early = answered.recv_timeout(Duration::from_secs(1));
+        drop(other_call);
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(answered.recv_timeout(Duration::from_secs(10)), Ok(true));
+    });
+    drop(displays);
+    test.finish();
 }
