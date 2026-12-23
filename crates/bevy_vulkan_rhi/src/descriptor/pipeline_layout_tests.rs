@@ -81,3 +81,40 @@ fn pushes_constants_through_a_pipeline_layout() {
     drop((set, layouts, pool, timeline));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn layouts_stay_within_the_descriptor_limits() {
+    let Some(test) = test_device("layouts_stay_within_the_descriptor_limits") else {
+        return;
+    };
+    let max = test
+        .device
+        .limits()
+        .max_descriptor_set_storage_buffers_dynamic;
+    let layouts = SetLayoutCache::new(&test.device);
+    let buffers = |count| {
+        let kind = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
+        let desc = SetLayoutDesc {
+            bindings: vec![BindingDesc::new(0, kind, count, FRAGMENT)],
+            backing: SetBacking::Pool,
+        };
+        layouts.get(&desc).unwrap()
+    };
+    let (most, one) = (buffers(max), buffers(1));
+    PipelineLayout::new(&test.device, "most", core::slice::from_ref(&most), &[]).unwrap();
+    let refused = PipelineLayout::new(&test.device, "too many", &[most, one], &[]);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Descriptor(DescriptorError::Limit {
+                what: "maxDescriptorSetStorageBuffersDynamic",
+                value,
+                ..
+            })) if value == max + 1
+        ),
+        "{refused:?}"
+    );
+    drop(layouts);
+    test.finish();
+}

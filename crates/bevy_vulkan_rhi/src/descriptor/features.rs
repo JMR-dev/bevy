@@ -4,8 +4,11 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::layout_limits::{
+    acceleration_structure_limits, core_limits, inline_block_limits, Limit,
+};
 use super::DescriptorFeatures;
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 
 /// The enabled descriptor features of `device`, with the limits they need.
 pub fn descriptor_features(device: &DeviceShared) -> DescriptorFeatures {
@@ -105,6 +108,32 @@ fn limits(device: &DeviceShared) -> (u32, u32) {
         0
     };
     (v13.max_inline_uniform_block_size, max_push)
+}
+
+/// The limits `device` puts on the descriptors of a pipeline layout.
+pub(super) fn layout_limits(device: &DeviceShared) -> Vec<Limit> {
+    let mut v12 = vk::PhysicalDeviceVulkan12Properties::default();
+    let mut v13 = vk::PhysicalDeviceVulkan13Properties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default()
+        .push_next(&mut v12)
+        .push_next(&mut v13);
+    // SAFETY: the physical device belongs to the device's instance.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_properties2(device.physical_device, &mut properties);
+    }
+    let mut limits = core_limits(device.limits(), &v12);
+    limits.extend(inline_block_limits(&v13));
+    let acceleration = extension_properties::<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>(
+        device,
+        ash::khr::acceleration_structure::NAME,
+    );
+    if let Some(properties) = acceleration {
+        limits.extend(acceleration_structure_limits(&properties));
+    }
+    limits
 }
 
 /// `VK_EXT_descriptor_buffer`'s properties, or `None` unless the extension

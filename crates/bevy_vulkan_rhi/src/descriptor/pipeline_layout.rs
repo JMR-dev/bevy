@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::check_pipeline_backings;
+use super::features::layout_limits;
+use super::layout_limits::check_limits;
 use super::push_constants::check_ranges;
 use super::write_check::BufferLimits;
 use super::{DescriptorError, SetLayout};
@@ -36,7 +38,8 @@ impl PipelineLayout {
         let info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&raw_sets)
             .push_constant_ranges(ranges);
-        // SAFETY: the set layouts are alive and the ranges were checked.
+        // SAFETY: the set layouts are alive, and they and the ranges were
+        // checked against the device's limits.
         let raw = unsafe { device.raw().create_pipeline_layout(&info, None) }
             .during("vkCreatePipelineLayout")?;
         let layout = Self {
@@ -117,5 +120,7 @@ fn check(
         });
     }
     let backings: Vec<_> = set_layouts.iter().map(|l| l.desc().backing).collect();
-    check_pipeline_backings(&backings)
+    check_pipeline_backings(&backings)?;
+    let descs: Vec<_> = set_layouts.iter().map(|l| l.desc()).collect();
+    check_limits(&descs, &layout_limits(device))
 }
