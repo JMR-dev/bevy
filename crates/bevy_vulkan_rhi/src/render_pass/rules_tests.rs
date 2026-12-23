@@ -7,25 +7,22 @@ use super::rules::{
     check_framebuffer, check_render_pass, check_subpass_target, clears_needed, layers_viewed,
     FramebufferLimits, PassTargets, RenderPassError, RenderPassLimits, SubpassProgress, TargetSize,
 };
-use super::{RenderPassDesc, SubpassDesc};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
 
 const COLOR_LAYOUT: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
 
-fn attachment() -> vk::AttachmentDescription2<'static> {
-    vk::AttachmentDescription2::default()
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+fn attachment() -> AttachmentDesc {
+    AttachmentDesc {
+        load_op: vk::AttachmentLoadOp::CLEAR,
+        ..AttachmentDesc::new(
+            vk::Format::R8G8B8A8_UNORM,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        )
+    }
 }
 
-fn reference(index: u32) -> vk::AttachmentReference2<'static> {
-    vk::AttachmentReference2::default()
-        .attachment(index)
-        .layout(COLOR_LAYOUT)
-        .aspect_mask(vk::ImageAspectFlags::COLOR)
+fn reference(index: u32) -> AttachmentReference {
+    AttachmentReference::new(index, COLOR_LAYOUT)
 }
 
 fn limits() -> RenderPassLimits {
@@ -37,7 +34,7 @@ fn limits() -> RenderPassLimits {
 }
 
 fn desc<'a>(
-    attachments: &'a [vk::AttachmentDescription2<'a>],
+    attachments: &'a [AttachmentDesc],
     subpasses: &'a [SubpassDesc<'a>],
 ) -> RenderPassDesc<'a> {
     RenderPassDesc {
@@ -65,8 +62,11 @@ fn a_subpass_drawing_into_one_attachment_passes() {
 }
 
 #[test]
-fn attachments_left_at_their_defaults_are_refused() {
-    let attachments = [vk::AttachmentDescription2::default().format(vk::Format::R8G8B8A8_UNORM)];
+fn attachments_left_undefined_are_refused() {
+    let attachments = [AttachmentDesc::new(
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageLayout::UNDEFINED,
+    )];
     let colors = [reference(0)];
     let subpasses = [SubpassDesc::colors(&colors)];
     assert_eq!(
@@ -81,8 +81,8 @@ fn attachments_left_at_their_defaults_are_refused() {
 fn references_name_attachments_in_usable_layouts() {
     let attachments = [attachment()];
     let past_the_end = [reference(1)];
-    let undefined = [reference(0).layout(vk::ImageLayout::UNDEFINED)];
-    let unused = [reference(vk::ATTACHMENT_UNUSED)];
+    let undefined = [AttachmentReference::new(0, vk::ImageLayout::UNDEFINED)];
+    let unused = [AttachmentReference::UNUSED];
     for colors in [&past_the_end[..], &undefined[..]] {
         let subpasses = [SubpassDesc::colors(colors)];
         assert!(invalid(check_render_pass(
@@ -129,10 +129,10 @@ fn dependencies_name_subpasses_in_order() {
     let attachments = [attachment()];
     let colors = [reference(0)];
     let subpasses = [SubpassDesc::colors(&colors), SubpassDesc::colors(&colors)];
-    let dependency = |src, dst| {
-        vk::SubpassDependency2::default()
-            .src_subpass(src)
-            .dst_subpass(dst)
+    let dependency = |src_subpass, dst_subpass| SubpassDependency {
+        src_subpass,
+        dst_subpass,
+        ..SubpassDependency::default()
     };
     let fine = [
         dependency(vk::SUBPASS_EXTERNAL, 0),
@@ -317,9 +317,16 @@ fn view_masks_reach_their_highest_view() {
 
 #[test]
 fn clear_values_reach_the_last_cleared_attachment() {
-    let loaded = attachment().load_op(vk::AttachmentLoadOp::LOAD);
-    let ignored = attachment().load_op(vk::AttachmentLoadOp::DONT_CARE);
-    let stencil_cleared = ignored.stencil_load_op(vk::AttachmentLoadOp::CLEAR);
+    let with_load = |load_op| AttachmentDesc {
+        load_op,
+        ..attachment()
+    };
+    let loaded = with_load(vk::AttachmentLoadOp::LOAD);
+    let ignored = with_load(vk::AttachmentLoadOp::DONT_CARE);
+    let stencil_cleared = AttachmentDesc {
+        stencil_load_op: vk::AttachmentLoadOp::CLEAR,
+        ..ignored
+    };
     assert_eq!(clears_needed(&[loaded, attachment(), ignored]), 2);
     assert_eq!(clears_needed(&[stencil_cleared, loaded]), 1);
     assert_eq!(clears_needed(&[loaded, ignored]), 0);

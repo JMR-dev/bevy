@@ -3,8 +3,8 @@
 
 use ash::vk;
 
-use super::attachment_rules::check_attachment;
-use super::{RenderPassDesc, SubpassDesc};
+use super::attachment_rules::{check_attachment, check_depth_layout, check_stencil_layout};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -86,7 +86,7 @@ impl SubpassProgress {
 }
 
 /// Layouts an attachment reference can't name.
-const UNUSABLE_LAYOUTS: [vk::ImageLayout; 3] = [
+pub(super) const UNUSABLE_LAYOUTS: [vk::ImageLayout; 3] = [
     vk::ImageLayout::UNDEFINED,
     vk::ImageLayout::PREINITIALIZED,
     vk::ImageLayout::PRESENT_SRC_KHR,
@@ -101,9 +101,8 @@ pub(crate) fn check_render_pass(
         return Err(RenderPassError::Invalid("a render pass needs a subpass"));
     }
     desc.attachments.iter().try_for_each(check_attachment)?;
-    let attachments = count(desc.attachments.len());
     for subpass in desc.subpasses {
-        check_subpass(subpass, attachments, limits)?;
+        check_subpass(subpass, desc.attachments, limits)?;
     }
     check_dependencies(desc.dependencies, count(desc.subpasses.len()))?;
     check_view_masks(desc, limits)
@@ -139,7 +138,7 @@ pub(crate) fn check_subpass_target(
 /// Every attachment reference `subpass` makes.
 pub(super) fn references<'a>(
     subpass: &'a SubpassDesc<'_>,
-) -> impl Iterator<Item = &'a vk::AttachmentReference2<'a>> {
+) -> impl Iterator<Item = &'a AttachmentReference> {
     subpass
         .colors
         .iter()
@@ -150,7 +149,7 @@ pub(super) fn references<'a>(
 
 fn check_subpass(
     subpass: &SubpassDesc<'_>,
-    attachments: u32,
+    attachments: &[AttachmentDesc],
     limits: &RenderPassLimits,
 ) -> Result<(), RenderPassError> {
     let colors = count(subpass.colors.len());
@@ -167,19 +166,38 @@ fn check_subpass(
         ));
     }
     for reference in references(subpass) {
-        check_reference(reference, attachments)?;
+        check_reference(reference, count(attachments.len()))?;
+    }
+    let depth_stencil = subpass
+        .depth_stencil
+        .and_then(|reference| Some((reference, referenced(&reference, attachments)?)));
+    if let Some((reference, attachment)) = depth_stencil {
+        check_depth_layout(&reference, attachment.format)?;
     }
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
-    if subpass.preserve.iter().any(|&index| index >= attachments) {
+    if subpass
+        .preserve
+        .iter()
+        .any(|&index| index as usize >= attachments.len())
+    {
         return Err(RenderPassError::Invalid("preserved attachments must exist"));
     }
     Ok(())
 }
 
+/// The attachment `reference` names, or `None` when it's unused.
+pub(super) fn referenced<'a>(
+    reference: &AttachmentReference,
+    attachments: &'a [AttachmentDesc],
+) -> Option<&'a AttachmentDesc> {
+    attachments.get(reference.attachment as usize)
+}
+
 fn check_reference(
-    reference: &vk::AttachmentReference2<'_>,
+    reference: &AttachmentReference,
     attachments: u32,
 ) -> Result<(), RenderPassError> {
+    check_stencil_layout(reference)?;
     if reference.attachment == vk::ATTACHMENT_UNUSED {
         return Ok(());
     }
@@ -197,7 +215,7 @@ fn check_reference(
 }
 
 fn check_dependencies(
-    dependencies: &[vk::SubpassDependency2<'_>],
+    dependencies: &[SubpassDependency],
     subpasses: u32,
 ) -> Result<(), RenderPassError> {
     let external = vk::SUBPASS_EXTERNAL;
@@ -334,7 +352,7 @@ fn check_view_size(
 
 /// How many clear values beginning a pass with `attachments` takes: up to
 /// the last one cleared.
-pub(crate) fn clears_needed(attachments: &[vk::AttachmentDescription2<'_>]) -> u32 {
+pub(crate) fn clears_needed(attachments: &[AttachmentDesc]) -> u32 {
     let clear = vk::AttachmentLoadOp::CLEAR;
     attachments
         .iter()

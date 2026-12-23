@@ -5,7 +5,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{Framebuffer, RenderPass, RenderPassDesc, RenderPassError, SubpassDesc};
+use super::{
+    AttachmentDesc, AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, RenderPassError,
+    SubpassDependency, SubpassDesc,
+};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
@@ -25,34 +28,28 @@ const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const LAYER_BYTES: u64 = (SIZE * SIZE * 4) as u64;
 
 /// An attachment cleared, drawn, then left ready to copy from.
-fn attachment() -> vk::AttachmentDescription2<'static> {
-    vk::AttachmentDescription2::default()
-        .format(FORMAT)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+fn attachment() -> AttachmentDesc {
+    AttachmentDesc {
+        load_op: vk::AttachmentLoadOp::CLEAR,
+        ..AttachmentDesc::new(FORMAT, vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+    }
 }
 
-fn color(index: u32) -> vk::AttachmentReference2<'static> {
-    vk::AttachmentReference2::default()
-        .attachment(index)
-        .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-        .aspect_mask(vk::ImageAspectFlags::COLOR)
+fn color(index: u32) -> AttachmentReference {
+    AttachmentReference::new(index, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
 }
 
 /// Each subpass's color writes, ordered before copies after the pass.
-fn to_copies(subpass: u32) -> vk::SubpassDependency2<'static> {
-    vk::SubpassDependency2::default()
-        .src_subpass(subpass)
-        .dst_subpass(vk::SUBPASS_EXTERNAL)
-        .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags::TRANSFER)
-        .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+fn to_copies(subpass: u32) -> SubpassDependency {
+    SubpassDependency {
+        src_subpass: subpass,
+        dst_subpass: vk::SUBPASS_EXTERNAL,
+        src_stages: vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        src_accesses: vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+        dst_stages: vk::PipelineStageFlags2::COPY,
+        dst_accesses: vk::AccessFlags2::TRANSFER_READ,
+        ..SubpassDependency::default()
+    }
 }
 
 fn two_subpasses(test: &TestDevice) -> Arc<RenderPass> {

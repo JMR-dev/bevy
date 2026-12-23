@@ -20,7 +20,9 @@ use crate::image::{HostImageRegion, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineCache, ShaderModule, ShaderStage};
-use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
+use crate::render_pass::{
+    AttachmentDesc, AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, SubpassDesc,
+};
 use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::staging::StagingRing;
 use crate::test_fixture::Fixture;
@@ -104,19 +106,10 @@ fn storage_buffers() -> SetLayoutDesc {
 
 fn one_color_pass(device: &Arc<DeviceShared>) -> Arc<RenderPass> {
     let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
-    let attachment = vk::AttachmentDescription2::default()
-        .format(FORMAT)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .final_layout(layout);
-    let colors = [vk::AttachmentReference2::default()
-        .layout(layout)
-        .aspect_mask(vk::ImageAspectFlags::COLOR)];
+    let colors = [AttachmentReference::new(0, layout)];
     let desc = RenderPassDesc {
         name: "one color",
-        attachments: &[attachment],
+        attachments: &[AttachmentDesc::new(FORMAT, layout)],
         subpasses: &[SubpassDesc::colors(&colors)],
         dependencies: &[],
         correlated_view_masks: &[],

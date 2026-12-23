@@ -19,7 +19,9 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::query::{QueryError, QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
-use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
+use crate::render_pass::{
+    AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, SubpassDesc,
+};
 use crate::test_fixture::empty_framebuffer_of_views;
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
@@ -294,7 +296,7 @@ fn refuses_misplaced_transform_feedback() {
 
 /// A render pass of two subpasses, each with one unused color attachment.
 fn two_unused_subpasses(test: &TestDevice) -> Arc<RenderPass> {
-    let unused = [vk::AttachmentReference2::default().attachment(vk::ATTACHMENT_UNUSED)];
+    let unused = [AttachmentReference::UNUSED];
     let subpasses = [SubpassDesc::colors(&unused); 2];
     let desc = RenderPassDesc {
         name: "two subpasses",

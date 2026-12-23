@@ -5,29 +5,26 @@ use ash::vk;
 use ash::vk::ImageAspectFlags as Aspects;
 use ash::vk::ImageLayout as Layout;
 
-use super::rules::references;
-use super::{RenderPassDesc, RenderPassError};
+use super::rules::{references, UNUSABLE_LAYOUTS};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError};
 use crate::image::aspects;
 
 /// The feature layouts of depth or stencil alone need.
 const SEPARATE_LAYOUTS: &str = "separateDepthStencilLayouts";
 
-/// The most structs an attachment's `pNext` chain is searched for. Vulkan
-/// defines fewer that extend one, each allowed once.
-const MAX_CHAIN: usize = 8;
-
 const DEPTH_STENCIL: Aspects =
     Aspects::from_raw(Aspects::DEPTH.as_raw() | Aspects::STENCIL.as_raw());
 
-/// Checks `attachment` ends in a layout an image can be moved to, starts
-/// in a defined one when it loads its contents, and names only layouts
-/// that suit its format.
-pub(super) fn check_attachment(
-    attachment: &vk::AttachmentDescription2<'_>,
-) -> Result<(), RenderPassError> {
+/// Checks `attachment` has a format, ends in a layout an image can be moved
+/// to, starts in a defined one when it loads its contents, and names only
+/// layouts that suit its format.
+pub(super) fn check_attachment(attachment: &AttachmentDesc) -> Result<(), RenderPassError> {
+    if attachment.format == vk::Format::UNDEFINED {
+        return Err(RenderPassError::Invalid("an attachment has a format"));
+    }
     let aspects = aspects(attachment.format);
     let own = (attachment.initial_layout, attachment.final_layout);
-    let stencil = stencil_layouts(attachment);
+    let stencil = attachment.stencil_layouts;
     let has_stencil = aspects.contains(Aspects::STENCIL);
     check_moves(own, attachment.load_op, aspects != Aspects::STENCIL)?;
     check_moves(
@@ -50,22 +47,55 @@ pub(super) fn check_attachment(
     }
 }
 
+/// Checks the stencil layout `reference` gives apart, if any, is one a
+/// stencil can be in, beside a layout that isn't for the stencil alone.
+pub(super) fn check_stencil_layout(reference: &AttachmentReference) -> Result<(), RenderPassError> {
+    let Some(stencil) = reference.stencil_layout else {
+        return Ok(());
+    };
+    if UNUSABLE_LAYOUTS.contains(&stencil) || !suits_stencil(stencil) {
+        return Err(RenderPassError::Invalid(
+            "a reference's stencil layout must be one for stencil",
+        ));
+    }
+    if layout_aspects(reference.layout) == Some(Aspects::STENCIL) {
+        return Err(RenderPassError::Invalid(
+            "a reference gives its stencil layout once",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a subpass can use an attachment of `format` for its depth and
+/// stencil through `reference`, whose layouts must cover the aspects the
+/// format has.
+pub(super) fn check_depth_layout(
+    reference: &AttachmentReference,
+    format: vk::Format,
+) -> Result<(), RenderPassError> {
+    let aspects = aspects(format);
+    let apart = reference.stencil_layout.is_some();
+    let depth_for_stencil =
+        aspects == Aspects::STENCIL && layout_aspects(reference.layout) == Some(Aspects::DEPTH);
+    if suits_format(reference.layout, aspects, apart) && !depth_for_stencil {
+        Ok(())
+    } else {
+        Err(RenderPassError::Invalid(
+            "a depth/stencil reference's layouts must suit its format",
+        ))
+    }
+}
+
 /// Checks the features `desc`'s attachments and their references need are
 /// on, as `is_on` says by name.
 pub(super) fn check_attachment_features(
     desc: &RenderPassDesc<'_>,
     is_on: impl Fn(&str) -> bool,
 ) -> Result<(), RenderPassError> {
-    let undefined = |a: &vk::AttachmentDescription2<'_>| a.format == vk::Format::UNDEFINED;
-    if desc.attachments.iter().any(undefined) && !is_on("externalFormatResolve") {
-        return Err(RenderPassError::Invalid(
-            "an attachment's format is UNDEFINED without externalFormatResolve",
-        ));
-    }
     let own = desc
         .attachments
         .iter()
-        .flat_map(|attachment| [attachment.initial_layout, attachment.final_layout])
+        .flat_map(attachment_layouts)
         .filter_map(layout_feature);
     let referenced = desc
         .subpasses
@@ -91,11 +121,26 @@ fn layout_feature(layout: Layout) -> Option<&'static str> {
     }
 }
 
-/// The feature `reference`'s layout needs on. Unused references may name
+/// Every layout `attachment` starts or ends in.
+fn attachment_layouts(attachment: &AttachmentDesc) -> impl Iterator<Item = Layout> {
+    let own = [attachment.initial_layout, attachment.final_layout];
+    let stencil = attachment.stencil_layouts;
+    own.into_iter().chain(
+        stencil
+            .into_iter()
+            .flat_map(|(initial, last)| [initial, last]),
+    )
+}
+
+/// The feature `reference`'s layouts need on. Unused references may name
 /// layouts of depth or stencil alone without theirs.
-fn reference_feature(reference: &vk::AttachmentReference2<'_>) -> Option<&'static str> {
+fn reference_feature(reference: &AttachmentReference) -> Option<&'static str> {
     let unused = reference.attachment == vk::ATTACHMENT_UNUSED;
-    layout_feature(reference.layout).filter(|&feature| !unused || feature != SEPARATE_LAYOUTS)
+    [Some(reference.layout), reference.stencil_layout]
+        .into_iter()
+        .flatten()
+        .filter_map(layout_feature)
+        .find(|&feature| !unused || feature != SEPARATE_LAYOUTS)
 }
 
 /// Checks the layouts some of an attachment's aspects start and end in.
@@ -150,22 +195,4 @@ fn suits_format(layout: Layout, aspects: Aspects, stencil_apart: bool) -> bool {
 /// Whether `layout` can be given apart for an attachment's stencil.
 fn suits_stencil(layout: Layout) -> bool {
     layout_aspects(layout).is_none_or(|named| named == Aspects::STENCIL)
-}
-
-/// The first and last layouts chained for an attachment's stencil, when
-/// they are given apart from its own.
-fn stencil_layouts(attachment: &vk::AttachmentDescription2<'_>) -> Option<(Layout, Layout)> {
-    let mut next = attachment.p_next.cast::<vk::BaseInStructure<'_>>();
-    for _ in 0..MAX_CHAIN {
-        // SAFETY: the chain is null or a live Vulkan struct, which starts
-        // with these fields; Vulkan itself reads it the same way.
-        let base = unsafe { next.as_ref() }?;
-        if base.s_type == vk::StructureType::ATTACHMENT_DESCRIPTION_STENCIL_LAYOUT {
-            // SAFETY: the type says which struct this is.
-            let layouts = unsafe { &*next.cast::<vk::AttachmentDescriptionStencilLayout<'_>>() };
-            return Some((layouts.stencil_initial_layout, layouts.stencil_final_layout));
-        }
-        next = base.p_next.cast();
-    }
-    None
 }

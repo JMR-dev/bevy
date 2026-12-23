@@ -11,7 +11,7 @@ use super::rules::{
     check_framebuffer, check_render_pass, clears_needed, count, layers_viewed, FramebufferLimits,
     PassTargets, RenderPassLimits, TargetSize,
 };
-use super::{RenderPassDesc, RenderPassError};
+use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError};
 use crate::device::{vulkan_1_1_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
@@ -38,33 +38,8 @@ impl RenderPass {
         for attachment in desc.attachments {
             check_samples(device, attachment)?;
         }
-        let subpasses: Vec<vk::SubpassDescription2<'_>> = desc
-            .subpasses
-            .iter()
-            .map(|subpass| {
-                let mut raw = vk::SubpassDescription2::default()
-                    .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-                    .view_mask(subpass.view_mask)
-                    .input_attachments(subpass.inputs)
-                    .color_attachments(subpass.colors)
-                    .preserve_attachments(subpass.preserve);
-                if !subpass.resolves.is_empty() {
-                    raw = raw.resolve_attachments(subpass.resolves);
-                }
-                if let Some(depth_stencil) = subpass.depth_stencil.as_ref() {
-                    raw = raw.depth_stencil_attachment(depth_stencil);
-                }
-                raw
-            })
-            .collect();
-        let info = vk::RenderPassCreateInfo2::default()
-            .attachments(desc.attachments)
-            .subpasses(&subpasses)
-            .dependencies(desc.dependencies)
-            .correlated_view_masks(desc.correlated_view_masks);
         // SAFETY: the description passed the render pass checks.
-        let raw = unsafe { device.raw().create_render_pass2(&info, None) }
-            .during("vkCreateRenderPass2")?;
+        let raw = unsafe { raw::create(device, desc) }?;
         let render_pass = Arc::new(Self {
             raw,
             targets: PassTargets {
@@ -208,14 +183,8 @@ fn view_size(view: &ImageView) -> TargetSize {
 }
 
 /// Checks `attachment` has one sample count, which images of its format
-/// can have. An `UNDEFINED` format, external, has none to ask about.
-fn check_samples(
-    device: &DeviceShared,
-    attachment: &vk::AttachmentDescription2<'_>,
-) -> Result<(), VulkanError> {
-    if attachment.format == vk::Format::UNDEFINED {
-        return Ok(());
-    }
+/// can have.
+fn check_samples(device: &DeviceShared, attachment: &AttachmentDesc) -> Result<(), VulkanError> {
     let samples = attachment.samples;
     let one_count = samples.as_raw().count_ones() == 1;
     if one_count && attachment_samples(device, attachment.format)?.contains(samples) {

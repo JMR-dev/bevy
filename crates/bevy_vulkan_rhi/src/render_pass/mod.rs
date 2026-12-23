@@ -12,11 +12,14 @@ mod desc;
 #[cfg(test)]
 mod device_tests;
 mod object;
+mod raw;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
 
-pub use self::desc::{RenderPassDesc, SubpassDesc};
+pub use self::desc::{
+    AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc,
+};
 pub use self::object::{Framebuffer, RenderPass};
 pub(crate) use self::rules::{check_subpass_target, SubpassProgress};
 pub use self::rules::{FramebufferLimits, RenderPassError};
