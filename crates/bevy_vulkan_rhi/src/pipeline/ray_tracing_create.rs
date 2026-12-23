@@ -18,7 +18,7 @@ use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::ray_tracing::{
     check_groups, check_linking, check_recursion, check_replay_handles, functions,
-    ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking, RayTracingError,
+    ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking, RayTracingError, ShaderGroup,
 };
 
 type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
@@ -82,6 +82,7 @@ pub(super) fn create_ray_tracing(
         .iter()
         .map(|l| l.pipeline().clone())
         .collect();
+    traits.ray_tracing_groups = all_groups(desc);
     let call = "vkCreateRayTracingPipelinesKHR";
     let pipeline = take_one(device, result, call, traits, desc.layout)?;
     // SAFETY: the pipeline was just made on this device.
@@ -186,6 +187,15 @@ fn check_desc(
         check_replay_handles(handles.len(), desc.groups.len(), limits.replay_handle_size)?;
     }
     Ok(group_count)
+}
+
+/// The groups of `desc`, then each of its libraries', as Vulkan numbers them.
+fn all_groups(desc: &RayTracingPipelineDesc<'_>) -> Vec<ShaderGroup> {
+    let linked = desc
+        .libraries
+        .iter()
+        .flat_map(|library| library.pipeline().ray_tracing_groups());
+    desc.groups.iter().chain(linked).copied().collect()
 }
 
 /// The groups' create infos, each pointing at its replayed handle if any.

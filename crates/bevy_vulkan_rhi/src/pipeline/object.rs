@@ -12,6 +12,7 @@ use crate::buffer::Buffer;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::ray_tracing::ShaderGroup;
 
 /// A compute, graphics or ray tracing pipeline.
 #[derive(Debug)]
@@ -28,6 +29,9 @@ pub struct Pipeline {
     _linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
+    /// Its ray tracing groups, then each linked library's. A group's stage
+    /// indices are those of the pipeline that made it.
+    ray_tracing_groups: Vec<ShaderGroup>,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
     /// The buffer generated compute commands bind it through, if it
@@ -73,6 +77,12 @@ impl Pipeline {
         self.group_count
     }
 
+    /// Its ray tracing groups, linked libraries' included; empty for other
+    /// pipelines.
+    pub(super) fn ray_tracing_groups(&self) -> &[ShaderGroup] {
+        &self.ray_tracing_groups
+    }
+
     /// Its graphics shader stages; empty for compute and ray tracing
     /// pipelines.
     pub fn stages(&self) -> vk::ShaderStageFlags {
@@ -113,6 +123,7 @@ pub(super) struct PipelineTraits {
     pub libraries: Vec<Arc<PipelineLibrary>>,
     pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
+    pub ray_tracing_groups: Vec<ShaderGroup>,
     pub stages: vk::ShaderStageFlags,
     pub indirect_metadata: Option<Arc<Buffer>>,
 }
@@ -127,6 +138,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count: 0,
+            ray_tracing_groups: Vec::new(),
             stages: vk::ShaderStageFlags::empty(),
             indirect_metadata: None,
         }
@@ -145,6 +157,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count,
+            ray_tracing_groups: Vec::new(),
             stages: vk::ShaderStageFlags::empty(),
             indirect_metadata: None,
         }
@@ -163,6 +176,7 @@ impl PipelineTraits {
             libraries: Vec::new(),
             linked: Vec::new(),
             group_count: 0,
+            ray_tracing_groups: Vec::new(),
             stages: vk::ShaderStageFlags::empty(),
             indirect_metadata: None,
         }
@@ -249,6 +263,7 @@ pub(super) fn take_one(
         libraries,
         linked,
         group_count,
+        ray_tracing_groups,
         stages,
         indirect_metadata,
     } = traits;
@@ -260,6 +275,7 @@ pub(super) fn take_one(
         libraries,
         _linked: linked,
         group_count,
+        ray_tracing_groups,
         stages,
         indirect_metadata,
         layout: layout.clone(),
