@@ -4,6 +4,7 @@ use ash::vk;
 use ash::vk::FormatFeatureFlags2 as Features;
 
 use super::desc::SamplerError;
+use super::swizzle_rules::check_swizzle;
 use super::YcbcrConversionDesc;
 use crate::image::format::chroma_divisor;
 
@@ -52,7 +53,7 @@ pub(super) fn check_conversion(
     ];
     match rules.iter().find(|(holds, _)| !holds) {
         Some((_, reason)) => Err(SamplerError::Invalid(reason)),
-        None => Ok(()),
+        None => check_swizzle(desc),
     }
 }
 
