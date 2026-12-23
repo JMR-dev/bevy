@@ -13,8 +13,8 @@ use crate::commands::{QueueTimeline, Submission};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
-    AllocationRequest, HostAccess, HostMapping, Lifetime, MemoryAllocator, MemoryBlock,
-    MemoryError, MemoryTarget, MemoryUsage, ResourceRequirements,
+    buffer_device_address_enabled, AllocationRequest, HostAccess, HostMapping, Lifetime,
+    MemoryAllocator, MemoryBlock, MemoryError, MemoryTarget, MemoryUsage, ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
 use crate::video::profile::{codec_infos, profile_infos};
@@ -233,8 +233,8 @@ impl Buffer {
         }
         let info = vk::BufferDeviceAddressInfo::default().buffer(self.raw);
         let device = self.device();
-        // SAFETY: the buffer has the usage, so the bufferDeviceAddress feature
-        // was enabled for its creation to pass validation.
+        // SAFETY: the buffer has the usage, which `check_creation` refuses
+        // unless the bufferDeviceAddress feature is on.
         Ok(unsafe { device.raw().get_buffer_device_address(&info) })
     }
 }
@@ -317,6 +317,11 @@ pub(crate) fn check_creation(
     }
     if video_profiles.is_empty() {
         check_plain_buffer(usage)?;
+    }
+    if usage.contains(vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS)
+        && !buffer_device_address_enabled(device)
+    {
+        return Err(MemoryError::FeatureNotEnabled("bufferDeviceAddress").into());
     }
     Ok(())
 }
@@ -609,6 +614,33 @@ mod tests {
         assert_eq!(out, [9, 8, 7, 6]);
         drop(mapping);
         drop((buffer, allocator));
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_addressed_buffers_without_the_feature() {
+        let Some(test) = test_device("refuses_addressed_buffers_without_the_feature") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage =
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        let wanted = desc("addressed", 64, usage, MemoryUsage::DeviceLocal);
+        let made = Buffer::new(&allocator, &wanted).map(drop);
+        let asked = Buffer::requirements(&allocator, &wanted).map(drop);
+        for refused in [made, asked] {
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::Memory(MemoryError::FeatureNotEnabled(
+                        "bufferDeviceAddress"
+                    )))
+                ),
+                "{refused:?}"
+            );
+        }
+        drop(allocator);
         test.finish();
     }
 

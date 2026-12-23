@@ -12,7 +12,9 @@ use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
-use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::memory::{
+    buffer_device_address_enabled, AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage,
+};
 use crate::pipeline::triangle_scene::{submit_and_wait, SIZE};
 use crate::queue_selection::QueueRole;
 use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
@@ -35,17 +37,21 @@ impl Fixture {
         }
     }
 
-    /// A buffer of `bytes`, with an address, that `memory` places.
+    /// A buffer of `bytes` that `memory` places, with an address when the
+    /// device has those on.
     pub fn buffer(
         &self,
         bytes: &[u8],
-        usage: vk::BufferUsageFlags,
+        mut usage: vk::BufferUsageFlags,
         memory: MemoryUsage,
     ) -> Arc<Buffer> {
+        if buffer_device_address_enabled(self.allocator.device()) {
+            usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        }
         let desc = BufferDesc {
             name: "fixture",
             size: bytes.len() as u64,
-            usage: usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+            usage,
             memory,
             lifetime: Lifetime::General,
             priority: None,

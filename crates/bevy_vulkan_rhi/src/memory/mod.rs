@@ -107,6 +107,9 @@ pub enum MemoryError {
     /// The resource lacks a usage flag the call needs.
     #[error("the resource was not created with {0}")]
     MissingUsage(&'static str),
+    /// The device wasn't created with a feature the resource needs.
+    #[error("this needs {0} enabled")]
+    FeatureNotEnabled(&'static str),
     /// A memory priority outside 0 to 1.
     #[error("memory priority {0} is not between 0 and 1")]
     InvalidPriority(f32),
@@ -354,7 +357,8 @@ fn create_allocator(
     Ok(allocator)
 }
 
-fn buffer_device_address_enabled(device: &DeviceShared) -> bool {
+/// Whether buffers and their memory can have GPU addresses.
+pub(crate) fn buffer_device_address_enabled(device: &DeviceShared) -> bool {
     let features = device.enabled_features();
     let core = features
         .get::<vk::PhysicalDeviceVulkan12Features>()
