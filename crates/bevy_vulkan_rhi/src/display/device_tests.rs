@@ -75,9 +75,12 @@ fn lists_displays_modes_and_planes() {
     assert!(with_properties2.names.iter().all(|name| !name.is_empty()));
     assert!(with_properties2.refresh_rate > 0);
     assert!(with_properties2.max_dst_width > 0);
-    let (display, mode, _) = display_mode_plane(&displays);
+    let (display, mode, plane) = display_mode_plane(&displays);
     let made = displays.create_mode(display, mode.parameters).unwrap();
     assert_ne!(made, vk::DisplayModeKHR::null());
+    // A made mode works like a listed one.
+    let capabilities = displays.plane_capabilities(made, plane).unwrap();
+    assert!(capabilities.max_dst_extent.width > 0);
     drop(displays);
     test.finish();
 
@@ -152,17 +155,83 @@ fn makes_a_surface_on_a_display_plane() {
     test.finish();
 }
 
+/// The part of a display request that was refused as unsupported.
+fn unsupported<T>(result: Result<T, VulkanError>) -> &'static str {
+    match result.map(drop) {
+        Err(VulkanError::Display(DisplayError::Unsupported(what))) => what,
+        other => panic!("expected an unsupported choice, got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_displays_and_modes_the_gpu_does_not_list() {
+    let test_name = "refuses_displays_and_modes_the_gpu_does_not_list";
+    let request = DeviceRequest::default();
+    let Some((test, displays)) = displays_on(test_name, &DISPLAY_EXTENSIONS, &request) else {
+        return;
+    };
+    let (display, mode, plane) = display_mode_plane(&displays);
+    let never_refreshes = vk::DisplayModeParametersKHR {
+        refresh_rate: 0,
+        ..mode.parameters
+    };
+    assert_eq!(
+        unsupported(displays.create_mode(display, never_refreshes)),
+        "mode size or refresh rate"
+    );
+    let no_display = vk::DisplayKHR::null();
+    let made = displays.create_mode(no_display, mode.parameters);
+    assert_eq!(unsupported(made), "display");
+    assert_eq!(unsupported(displays.modes(no_display)), "display");
+    assert_eq!(unsupported(displays.release_display(no_display)), "display");
+    let no_mode = vk::DisplayModeKHR::null();
+    let capabilities = displays.plane_capabilities(no_mode, plane);
+    assert_eq!(unsupported(capabilities), "mode");
+    let desc = PlaneSurfaceDesc {
+        mode: no_mode,
+        plane_index: plane,
+        stack_index: 0,
+        transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
+        alpha: vk::DisplayPlaneAlphaFlagsKHR::OPAQUE,
+        global_alpha: 1.0,
+        extent: mode.parameters.visible_region,
+    };
+    let surface = displays.create_plane_surface(display, &desc);
+    assert_eq!(unsupported(surface), "mode");
+    drop(displays);
+    test.finish();
+}
+
+/// As [`displays_on`], with display control enabled.
+fn displays_with_control(test_name: &'static str) -> Option<(TestDevice, Displays)> {
+    let control = [ash::ext::display_control::NAME, ash::khr::swapchain::NAME];
+    support_for(test_name, &control, &[])?;
+    let mut request = DeviceRequest::default();
+    request.extensions.extend(control);
+    displays_on(test_name, &DISPLAY_EXTENSIONS, &request)
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_to_control_a_display_the_gpu_does_not_list() {
+    let test_name = "refuses_to_control_a_display_the_gpu_does_not_list";
+    let Some((test, displays)) = displays_with_control(test_name) else {
+        return;
+    };
+    let no_display = vk::DisplayKHR::null();
+    let fence = displays.register_first_pixel_out(no_display);
+    assert_eq!(unsupported(fence), "display");
+    let powered = displays.set_power_state(no_display, vk::DisplayPowerStateEXT::ON);
+    assert_eq!(unsupported(powered), "display");
+    drop(displays);
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn registers_a_hotplug_fence() {
-    let test_name = "registers_a_hotplug_fence";
-    let control = [ash::ext::display_control::NAME, ash::khr::swapchain::NAME];
-    if support_for(test_name, &control, &[]).is_none() {
-        return;
-    }
-    let mut request = DeviceRequest::default();
-    request.extensions.extend(control);
-    let Some((test, displays)) = displays_on(test_name, &DISPLAY_EXTENSIONS, &request) else {
+    let Some((test, displays)) = displays_with_control("registers_a_hotplug_fence") else {
         return;
     };
     let fence = displays.register_hotplug_event().unwrap();
@@ -231,6 +300,23 @@ mod linux {
         if let Err(reason) = with_randr_screen(|screen| check_randr_lookups(&displays, screen)) {
             skip(test_name, &reason);
         }
+        drop(displays);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "needs a Vulkan device"]
+    fn refuses_to_take_over_a_display_the_gpu_does_not_list() {
+        let test_name = "refuses_to_take_over_a_display_the_gpu_does_not_list";
+        let request = DeviceRequest::default();
+        let Some((test, displays)) = displays_on(test_name, &DISPLAY_EXTENSIONS, &request) else {
+            return;
+        };
+        // Not a card, so nothing could be taken over even without the refusal.
+        let not_a_card = std::fs::File::open("/dev/null").unwrap();
+        let no_card = std::os::fd::AsFd::as_fd(&not_a_card);
+        let taken = displays.acquire_drm_display(no_card, vk::DisplayKHR::null());
+        assert_eq!(unsupported(taken), "display");
         drop(displays);
         test.finish();
     }

@@ -129,7 +129,7 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created = open_device(instance, surface.raw(), timing)?;
+            let created = open_device(instance, &surface, timing)?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());
@@ -166,7 +166,7 @@ pub fn prepare_swapchains(
         if state.swapchain.is_some() || !retrying {
             info!("Building swapchain for window {entity}: {reason}");
         }
-        let old = state.swapchain.take();
+        let mut old = state.swapchain.take();
         if let (Some(timing), Some(old)) = (&state.timing, &old) {
             timing.report(old);
         }
@@ -180,7 +180,7 @@ pub fn prepare_swapchains(
             &state.surface,
             window.physical_size,
             &desc,
-            old.as_ref(),
+            old.as_mut(),
         );
         // The retired swapchain may only be destroyed after the new one is created from it.
         drop(old);
@@ -235,7 +235,7 @@ fn rebuild_reason(
     if window_matches {
         return None;
     }
-    match state.surface.support(device.physical_device()) {
+    match state.surface.support(device) {
         Ok(support) if surface_extent_changed(support.capabilities.current_extent, built) => {
             Some("surface extent changed")
         }

@@ -77,13 +77,44 @@ fn shares_buffer_memory_through_opaque_fds_and_dma_bufs() {
                 ..desc
             }
         };
-        let imported = Buffer::import_memory(&allocator, &import_desc, exported)
+        // SAFETY: just exported on this device from a buffer like this one.
+        let imported = unsafe { Buffer::import_memory(&allocator, &import_desc, exported) }
             .unwrap_or_else(|error| panic!("{handle:?}: {error}"));
         let read = read_through_gpu(&test, &allocator, &imported);
         assert!(read == pattern, "{handle:?}: the import sees other bytes");
         drop((source, imported));
     }
     drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_an_opaque_fd_smaller_than_the_buffer() {
+    let test_name = "refuses_an_opaque_fd_smaller_than_the_buffer";
+    let Some((test, allocator)) = memory_device(test_name) else {
+        return;
+    };
+    let handle = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+    let desc = desc(vk::BufferUsageFlags::TRANSFER_DST);
+    let source = Buffer::new_exportable(&allocator, &desc, handle).unwrap();
+    let exported = source.export_memory(handle).unwrap();
+    let larger = BufferDesc {
+        size: exported.size * 16,
+        ..desc
+    };
+    // SAFETY: refused before Vulkan sees the descriptor.
+    let refused = unsafe { Buffer::import_memory(&allocator, &larger, exported) };
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::External(ExternalError::Unsupported(
+                "imported memory smaller than the resource needs"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop((source, allocator));
     test.finish();
 }
 

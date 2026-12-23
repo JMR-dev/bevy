@@ -39,9 +39,15 @@ pub struct FrameSync {
 /// A slot that is free to record into, and the timeline value its submission must signal.
 pub struct FrameTicket {
     /// Index into the slots.
-    pub slot: usize,
+    slot: usize,
+    signal_value: u64,
+}
+
+impl FrameTicket {
     /// Timeline value to signal on submission.
-    pub signal_value: u64,
+    pub fn signal_value(&self) -> u64 {
+        self.signal_value
+    }
 }
 
 impl FrameSync {
@@ -71,7 +77,18 @@ impl FrameSync {
     /// calling [`Self::mark_submitted`]. The next call then hands out the same
     /// slot with a new `image_available`, since an acquire may have signaled
     /// the old one.
-    pub fn begin(&mut self) -> Result<Option<FrameTicket>, VulkanError> {
+    ///
+    /// # Safety
+    ///
+    /// - Every earlier ticket whose frame was submitted was given to
+    ///   [`Self::mark_submitted`] on this value, right after its submission,
+    ///   and no other ticket was. An unmarked frame's commands would be reset
+    ///   while the GPU runs them.
+    /// - Each of those submissions waited on its slot's `image_available` if
+    ///   an acquire signaled it, and signals [`Self::timeline`] with the
+    ///   ticket's value when its commands complete. Nothing else signals the
+    ///   timeline.
+    pub unsafe fn begin(&mut self) -> Result<Option<FrameTicket>, VulkanError> {
         let signal_value = self.submitted + 1;
         let slot = (signal_value % FRAMES_IN_FLIGHT as u64) as usize;
         let reuse_after = signal_value.saturating_sub(FRAMES_IN_FLIGHT as u64);
@@ -80,7 +97,8 @@ impl FrameSync {
             return Ok(None);
         }
         let pool = self.slots[slot].command_pool;
-        // SAFETY: the wait above guarantees the GPU is done with this pool's buffers.
+        // SAFETY: the caller marked every submitted frame, so the wait above
+        // guarantees the GPU is done with this pool's buffers.
         unsafe {
             self.device
                 .device
@@ -113,7 +131,8 @@ impl FrameSync {
         &self.slots[ticket.slot]
     }
 
-    /// Records that the ticket's frame was submitted.
+    /// Records that the ticket's frame was submitted. [`Self::begin`] relies
+    /// on it, so call it right after the submission, once.
     pub fn mark_submitted(&mut self, ticket: &FrameTicket) {
         self.submitted = ticket.signal_value;
         self.ticket_unused = false;

@@ -67,9 +67,16 @@ impl ExternalSemaphore {
         self.semaphore
     }
 
-    /// Exports the payload as `handle`. A sync fd moves out a pending or
-    /// completed signal, so it needs one first.
-    pub fn export_fd(
+    /// Exports the payload as `handle`. A sync fd moves the signal out,
+    /// leaving the semaphore unsignaled.
+    ///
+    /// # Safety
+    /// - For a sync fd, the signal to export must be done, or submitted
+    ///   along with every signal it depends on, and nothing else may wait on
+    ///   it. Without one, the driver may block forever.
+    /// - An imported payload can only be exported if the device can export
+    ///   `handle` from the type it was imported as.
+    pub unsafe fn export_fd(
         &self,
         handle: vk::ExternalSemaphoreHandleTypeFlags,
     ) -> Result<ExternalFd, VulkanError> {
@@ -77,7 +84,8 @@ impl ExternalSemaphore {
         let info = vk::SemaphoreGetFdInfoKHR::default()
             .semaphore(self.semaphore)
             .handle_type(handle);
-        // SAFETY: the semaphore was made to export `handle`.
+        // SAFETY: the semaphore was made to export `handle`, and the caller
+        // vouches for its payload.
         let raw = unsafe { self.fns()?.get_semaphore_fd(&info) }.during("vkGetSemaphoreFdKHR")?;
         // SAFETY: the export just made this descriptor, or -1, for us alone.
         Ok(unsafe { ExternalFd::from_exported(raw) })
@@ -85,7 +93,15 @@ impl ExternalSemaphore {
 
     /// Replaces the payload with `fd`'s, until the next wait when
     /// `temporary`. Sync fds can only be imported temporarily.
-    pub fn import_fd(
+    ///
+    /// # Safety
+    /// - `fd` must hold a payload of type `handle`. An opaque fd must come
+    ///   from a semaphore of the same kind, binary or timeline, on the same
+    ///   physical device and driver, and a timeline's isn't imported as
+    ///   `temporary`.
+    /// - Every submission that waits on or signals this semaphore must have
+    ///   finished.
+    pub unsafe fn import_fd(
         &self,
         handle: vk::ExternalSemaphoreHandleTypeFlags,
         fd: ExternalFd,
@@ -110,8 +126,8 @@ impl ExternalSemaphore {
             .flags(flags)
             .handle_type(handle)
             .fd(fd.raw());
-        // SAFETY: the checks above match the handle type and payload to the
-        // semaphore; on success the import owns the descriptor.
+        // SAFETY: the driver can import `handle`, and the caller vouches for
+        // `fd` and for no pending work. A success takes the descriptor.
         unsafe { self.fns()?.import_semaphore_fd(&info) }.during("vkImportSemaphoreFdKHR")?;
         fd.hand_over();
         Ok(())

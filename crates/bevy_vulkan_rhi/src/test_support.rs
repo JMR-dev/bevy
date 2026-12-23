@@ -12,6 +12,7 @@ use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::instance::{InstanceOptions, InstanceShared};
+use crate::surface::WindowSurface;
 use crate::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
 
 /// Set to `1` to make a missing Vulkan device fail device tests instead of skipping them.
@@ -215,6 +216,15 @@ pub(crate) fn probe_support(test_name: &'static str) -> Option<DeviceSupport> {
 )]
 pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
     println!("SKIP: {test_name}: {reason}");
+}
+
+/// A surface from an instance no test device uses, or `None` after a skip
+/// line when no driver makes one without a window.
+pub(crate) fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
+    let other = InstanceShared::new(InstanceOptions::default()).unwrap();
+    WindowSurface::headless(&other)
+        .inspect_err(|error| skip(test_name, error))
+        .ok()
 }
 
 /// Prints a skip line and returns `true` when GPU-assisted validation is

@@ -12,12 +12,15 @@ use super::{
     SwapchainError,
 };
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::device_group::{present_rectangles, surface_present_modes};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::frame::FrameSync;
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
-use crate::test_support::{skip, support_for, test_device_with, TestDevice};
+use crate::test_support::{
+    another_instances_surface, skip, support_for, test_device_with, TestDevice,
+};
 
 const SIZE: (u32, u32) = (64, 64);
 
@@ -67,15 +70,18 @@ const CLEARED: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
     vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw() | vk::ImageUsageFlags::TRANSFER_DST.as_raw(),
 );
 
-/// Acquires an image, clears it, and returns it ready to present; `None`
-/// when no image came within the timeout.
+/// Acquires an image, clears it, and returns it ready to present, as
+/// [`Swapchain::present`] requires; `None` when no image came within the
+/// timeout.
 fn draw_frame(
     test: &TestDevice,
     timeline: &Arc<QueueTimeline>,
-    swapchain: &Swapchain,
+    swapchain: &mut Swapchain,
 ) -> Option<AcquiredImage> {
     let available = semaphore(test);
-    let image = match swapchain.acquire(available).unwrap() {
+    // SAFETY: the semaphore is new, and destroyed only once the work that
+    // waits on it finished.
+    let image = match unsafe { swapchain.acquire(available) }.unwrap() {
         Acquire::Ready { image, .. } => image,
         Acquire::NotReady | Acquire::OutOfDate => {
             destroy_semaphore(test, available);
@@ -175,15 +181,16 @@ fn presents_to_a_headless_surface() {
         usage: CLEARED,
         ..SwapchainDesc::default()
     };
-    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+    let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     for _ in 0..3 {
-        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
-        swapchain.present(&image).unwrap();
+        let image = draw_frame(&test, &timeline, &mut swapchain).unwrap();
+        // SAFETY: `draw_frame` made the image ready.
+        unsafe { swapchain.present(&image) }.unwrap();
     }
-    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    let held = draw_frame(&test, &timeline, &mut swapchain).unwrap();
     let changed = [vk::RectLayerKHR::default()];
     let refusals = [
         (
@@ -209,7 +216,8 @@ fn presents_to_a_headless_surface() {
         ),
     ];
     for (options, what) in refusals {
-        let refused = swapchain.present_with(&held, &options);
+        // SAFETY: `draw_frame` made the image ready.
+        let refused = unsafe { swapchain.present_with(&held, &options) };
         let named = match refused {
             Err(VulkanError::Swapchain(SwapchainError::Invalid(_))) => "switch",
             Err(VulkanError::Swapchain(
@@ -231,8 +239,9 @@ fn presents_to_a_headless_surface() {
             "VK_NV_low_latency2"
         )))
     ));
-    // The refusals left the image acquired, so it can still be presented.
-    swapchain.present(&held).unwrap();
+    // SAFETY: `draw_frame` made the image ready, and the refusals left it
+    // acquired.
+    unsafe { swapchain.present(&held) }.unwrap();
     drop(swapchain);
     test.finish();
 }
@@ -252,9 +261,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         return;
     };
     let fifo = vk::PresentModeKHR::FIFO;
-    let support = surface
-        .mode_support(test.device.physical_device, fifo)
-        .unwrap();
+    let support = surface.mode_support(&test.device, fifo).unwrap();
     assert!(support.compatible_modes.contains(&fifo));
     let desc = SwapchainDesc {
         usage: CLEARED,
@@ -262,12 +269,17 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         deferred_allocation: true,
         ..SwapchainDesc::default()
     };
-    let swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+    let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
-    swapchain
-        .set_hdr_metadata(&vk::HdrMetadataEXT::default())
-        .unwrap();
+    // A struct Vulkan doesn't allow here; validation reports it if it is
+    // passed on.
+    let extra = vk::PresentIdKHR::default();
+    let metadata = vk::HdrMetadataEXT {
+        p_next: (&raw const extra).cast(),
+        ..vk::HdrMetadataEXT::default()
+    };
+    swapchain.set_hdr_metadata(&metadata).unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     // Each switchable mode in turn, twice round, so fences are reused.
     for &mode in support
@@ -276,18 +288,21 @@ fn switches_modes_and_releases_images_with_maintenance1() {
         .cycle()
         .take(2 * support.compatible_modes.len())
     {
-        let image = draw_frame(&test, &timeline, &swapchain).unwrap();
+        let image = draw_frame(&test, &timeline, &mut swapchain).unwrap();
         let options = PresentOptions {
             mode: Some(mode),
             ..PresentOptions::default()
         };
-        swapchain.present_with(&image, &options).unwrap();
+        // SAFETY: `draw_frame` made the image ready.
+        unsafe { swapchain.present_with(&image, &options) }.unwrap();
     }
-    let held = draw_frame(&test, &timeline, &swapchain).unwrap();
+    let held = draw_frame(&test, &timeline, &mut swapchain).unwrap();
     // SAFETY: the frame's submission waited on the acquire and finished.
     unsafe { swapchain.release_images(&[held.index]) }.unwrap();
+    // SAFETY: refused before any call, since the image was released.
+    let refused = unsafe { swapchain.present(&held) };
     assert!(matches!(
-        swapchain.present(&held),
+        refused,
         Err(VulkanError::Swapchain(SwapchainError::NotAcquired(_)))
     ));
     drop(swapchain);
@@ -329,7 +344,7 @@ fn refuses_what_the_surface_or_device_lacks() {
         refused(&shading_rate),
         SwapchainError::Unsupported("image usage")
     ));
-    let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+    let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -361,14 +376,101 @@ fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
     // submitted, so nothing waited on the semaphore its acquire signaled.
     for _ in 0..2 {
         // As after a failed frame, the swapchain is new and the frames aren't.
-        let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+        let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
             .unwrap()
             .unwrap();
-        let ticket = frames.begin().unwrap().unwrap();
-        assert_eq!(ticket.signal_value, 1);
-        let acquired = swapchain.acquire(frames.slot(&ticket).image_available);
+        // SAFETY: no frame is ever submitted.
+        let ticket = unsafe { frames.begin() }.unwrap().unwrap();
+        assert_eq!(ticket.signal_value(), 1);
+        // SAFETY: the frames replace a semaphore that was never waited on.
+        let acquired = unsafe { swapchain.acquire(frames.slot(&ticket).image_available) };
         assert!(matches!(acquired, Ok(Acquire::Ready { .. })));
     }
     drop(frames);
+    test.finish();
+}
+
+/// The reason `result` was refused.
+fn refusal<T>(result: Result<T, VulkanError>) -> String {
+    result.map(drop).unwrap_err().to_string()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_a_swapchain_that_was_replaced() {
+    let test_name = "refuses_a_swapchain_that_was_replaced";
+    let Some((test, surface)) = presenting(test_name, &[], false) else {
+        return;
+    };
+    let replace = |surface: &Arc<WindowSurface>, old: Option<&mut Swapchain>| {
+        Swapchain::new(&test.device, surface, SIZE, None, old)
+    };
+    let mut first = replace(&surface, None).unwrap().unwrap();
+    let other_surface = Arc::new(WindowSurface::headless(&test.device.instance).unwrap());
+    assert_eq!(
+        refusal(replace(&other_surface, Some(&mut first))),
+        "the old swapchain is for another surface"
+    );
+    // That refusal didn't retire it.
+    let second = replace(&surface, Some(&mut first)).unwrap().unwrap();
+    let retired = "the swapchain was replaced by a newer one";
+    let available = semaphore(&test);
+    // SAFETY: the semaphore is new, and refused before any call.
+    assert_eq!(refusal(unsafe { first.acquire(available) }), retired);
+    assert_eq!(refusal(first.wait_for_present(1, 0)), retired);
+    assert_eq!(refusal(replace(&surface, Some(&mut first))), retired);
+    destroy_semaphore(&test, available);
+    drop((second, first));
+    test.finish();
+}
+
+/// Checks every query of `surface`, and building a swapchain for it, is
+/// refused for `reason`.
+fn check_surface_refused(test: &TestDevice, surface: WindowSurface, reason: &str) {
+    let device = &test.device;
+    let surface = Arc::new(surface);
+    let fifo = vk::PresentModeKHR::FIFO;
+    assert_eq!(refusal(surface.support(device)), reason);
+    assert_eq!(refusal(surface.mode_support(device, fifo)), reason);
+    assert_eq!(refusal(surface_present_modes(device, &surface)), reason);
+    assert_eq!(refusal(present_rectangles(device, &surface)), reason);
+    let built = Swapchain::new(device, &surface, SIZE, None, None);
+    assert_eq!(refusal(built), reason);
+}
+
+/// A device that could present, opened without a surface.
+fn swapchain_device(test_name: &'static str) -> Option<TestDevice> {
+    let mut request = DeviceRequest::default();
+    request.extensions.push(ash::khr::swapchain::NAME);
+    test_device_with(test_name, &request)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_use_another_instances_surface() {
+    let test_name = "refuses_to_use_another_instances_surface";
+    let Some(test) = swapchain_device(test_name) else {
+        return;
+    };
+    if let Some(surface) = another_instances_surface(test_name) {
+        check_surface_refused(&test, surface, "the surface is from another instance");
+    }
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_a_surface_the_device_cannot_present_to() {
+    let test_name = "refuses_a_surface_the_device_cannot_present_to";
+    let Some(test) = swapchain_device(test_name) else {
+        return;
+    };
+    match WindowSurface::headless(&test.device.instance) {
+        Ok(surface) => match test.device.ensure_can_present_to(&surface) {
+            Ok(()) => skip(test_name, &"the device presents to headless surfaces"),
+            Err(unsupported) => check_surface_refused(&test, surface, &unsupported.to_string()),
+        },
+        Err(error) => skip(test_name, &error),
+    }
     test.finish();
 }

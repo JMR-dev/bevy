@@ -23,6 +23,7 @@ use crate::device_selection::{select_physical_device, DeviceCandidate, Presentat
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::{InstanceShared, INSTANCE_API_VERSION};
 use crate::queue_selection::{QueueAssignment, QueueFamily};
+use crate::surface::WindowSurface;
 
 /// Environment variable holding a lowercase substring of the device name to prefer.
 pub const ADAPTER_NAME_ENV: &str = "BEVY_VULKAN_ADAPTER_NAME";
@@ -41,8 +42,11 @@ impl DeviceShared {
     pub fn new(
         instance: &Arc<InstanceShared>,
         request: &DeviceRequest,
-        surface: Option<vk::SurfaceKHR>,
+        surface: Option<&WindowSurface>,
     ) -> Result<Arc<Self>, VulkanError> {
+        if let Some(surface) = surface {
+            surface.check_instance(instance)?;
+        }
         // SAFETY: the instance is alive for the duration of the call.
         let physical_devices = unsafe { instance.instance.enumerate_physical_devices() }
             .during("vkEnumeratePhysicalDevices")?;
@@ -82,7 +86,7 @@ fn evaluate(
     instance: &InstanceShared,
     physical: vk::PhysicalDevice,
     request: &DeviceRequest,
-    surface: Option<vk::SurfaceKHR>,
+    surface: Option<&WindowSurface>,
 ) -> Result<Evaluated, VulkanError> {
     // SAFETY: `physical` came from this instance's enumeration.
     let properties = unsafe { instance.instance.get_physical_device_properties(physical) };
@@ -128,7 +132,7 @@ fn evaluate(
 fn queue_families(
     instance: &InstanceShared,
     physical: vk::PhysicalDevice,
-    surface: Option<vk::SurfaceKHR>,
+    surface: Option<&WindowSurface>,
 ) -> Result<Vec<QueueFamily>, VulkanError> {
     // SAFETY: `physical` came from this instance's enumeration.
     let properties = unsafe {
@@ -139,11 +143,13 @@ fn queue_families(
     let mut families = Vec::with_capacity(properties.len());
     for (index, family) in (0_u32..).zip(&properties) {
         let can_present = match surface {
-            // SAFETY: the surface was created from this instance and is still alive.
+            // SAFETY: `new` checked that the surface is from this instance.
             Some(surface) => unsafe {
-                instance
-                    .surface_fn
-                    .get_physical_device_surface_support(physical, index, surface)
+                instance.surface_fn.get_physical_device_surface_support(
+                    physical,
+                    index,
+                    surface.raw(),
+                )
             }
             .during("vkGetPhysicalDeviceSurfaceSupportKHR")?,
             None => false,

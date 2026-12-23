@@ -70,6 +70,7 @@ impl Displays {
         display: vk::DisplayKHR,
     ) -> Result<EventFence, VulkanError> {
         let control = self.control()?;
+        self.check_display(display)?;
         let info = vk::DisplayEventInfoEXT::default()
             .display_event(vk::DisplayEventTypeEXT::FIRST_PIXEL_OUT);
         let mut fence = vk::Fence::null();
@@ -96,6 +97,7 @@ impl Displays {
         state: vk::DisplayPowerStateEXT,
     ) -> Result<(), VulkanError> {
         let control = self.control()?;
+        self.check_display(display)?;
         let info = vk::DisplayPowerInfoEXT::default().power_state(state);
         // SAFETY: `display` belongs to this device's GPU.
         unsafe {

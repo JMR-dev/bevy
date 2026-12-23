@@ -59,7 +59,7 @@ pub fn submit_frame(
             .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
         vk::SemaphoreSubmitInfo::default()
             .semaphore(timeline)
-            .value(ticket.signal_value)
+            .value(ticket.signal_value())
             .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
     ];
     let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(slot.command_buffer)];

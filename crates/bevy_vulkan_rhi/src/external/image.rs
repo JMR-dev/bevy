@@ -44,7 +44,11 @@ impl Image {
     /// An image bound to an exported dma-buf, tiled as the export says.
     /// The import owns the descriptor once the memory is allocated; until
     /// then a failure closes it.
-    pub fn import_dma_buf(
+    ///
+    /// # Safety
+    /// `exported.fd` must be a dma-buf, and `exported.modifier` and
+    /// `exported.planes` must describe how the image in it is laid out.
+    pub unsafe fn import_dma_buf(
         allocator: &Arc<MemoryAllocator>,
         desc: &ImageDesc<'_>,
         exported: ExportedImage,

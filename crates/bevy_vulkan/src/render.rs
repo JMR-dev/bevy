@@ -166,7 +166,9 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     else {
         return Ok(());
     };
-    let Some(ticket) = frames.begin()? else {
+    // SAFETY: below, each frame is marked as soon as it is submitted, and its
+    // submission waits on the slot's semaphore and signals the timeline.
+    let Some(ticket) = unsafe { frames.begin() }? else {
         return Ok(());
     };
     let present_id = match timing {
@@ -174,7 +176,9 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
         None => None,
     };
     let slot = frames.slot(&ticket);
-    let (image, suboptimal) = match swapchain.acquire(slot.image_available)? {
+    // SAFETY: `begin` waited for the slot's last frame, whose submission waited
+    // on this semaphore, and replaces it when a frame wasn't submitted.
+    let (image, suboptimal) = match unsafe { swapchain.acquire(slot.image_available) }? {
         Acquire::Ready { image, suboptimal } => (image, suboptimal),
         Acquire::NotReady => {
             debug!("Swapchain image not ready within the timeout; skipping a frame");
@@ -200,9 +204,12 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     let present_wants_rebuild = match timed {
         Some((timing, id)) => {
             timing.mark(swapchain, id, ash::vk::LatencyMarkerNV::RENDERSUBMIT_END)?;
-            timing.present(swapchain, &image, id)?
+            // SAFETY: the frame just submitted signals the image's semaphore
+            // and leaves the image ready to present.
+            unsafe { timing.present(swapchain, &image, id) }?
         }
-        None => swapchain.present(&image)?,
+        // SAFETY: as above.
+        None => unsafe { swapchain.present(&image) }?,
     };
     if suboptimal {
         state.rebuild_reason = Some("acquire: suboptimal");

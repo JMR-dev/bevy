@@ -18,7 +18,8 @@ pub enum DisplayError {
 /// A surface that shows images on a display plane directly.
 #[derive(Clone, Copy, Debug)]
 pub struct PlaneSurfaceDesc {
-    /// The display mode to show, from the display's modes.
+    /// The display mode to show, from [`super::Displays::modes`] or
+    /// [`super::Displays::create_mode`] for the same display.
     pub mode: vk::DisplayModeKHR,
     /// The plane to show images on.
     pub plane_index: u32,
@@ -33,6 +34,18 @@ pub struct PlaneSurfaceDesc {
     pub global_alpha: f32,
     /// The size of the images shown.
     pub extent: vk::Extent2D,
+}
+
+/// Checks a mode to be made has an area and refreshes.
+pub(crate) fn check_mode_parameters(
+    parameters: &vk::DisplayModeParametersKHR,
+) -> Result<(), DisplayError> {
+    let region = parameters.visible_region;
+    if region.width > 0 && region.height > 0 && parameters.refresh_rate > 0 {
+        Ok(())
+    } else {
+        Err(DisplayError::Unsupported("mode size or refresh rate"))
+    }
 }
 
 /// What the display and plane offer.

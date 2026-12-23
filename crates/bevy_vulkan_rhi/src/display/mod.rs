@@ -4,6 +4,7 @@
 
 mod control;
 mod fns;
+mod known;
 mod plane_surface;
 mod query;
 mod rules;

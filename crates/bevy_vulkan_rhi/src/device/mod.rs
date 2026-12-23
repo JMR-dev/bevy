@@ -17,7 +17,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
-use std::sync::MutexGuard;
 
 use ash::vk;
 use tracing::error;
@@ -26,7 +25,7 @@ pub use self::extension_fns::ExtensionFns;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
 pub(crate) use self::properties::extension_properties;
-pub use self::queue::Queue;
+pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
@@ -207,7 +206,7 @@ impl DeviceShared {
     /// Waits until the GPU is idle, holding every queue's lock as
     /// `vkDeviceWaitIdle` requires.
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
-        let locks: Vec<MutexGuard<'_, vk::Queue>> = self.queues.iter().map(Queue::lock).collect();
+        let locks: Vec<QueueGuard<'_>> = self.queues.iter().map(Queue::lock).collect();
         // SAFETY: every queue of the device is locked, as the call requires.
         let idle = unsafe { self.device.device_wait_idle() };
         drop(locks);
@@ -251,8 +250,9 @@ impl DeviceShared {
     }
 
     /// Fails when the graphics queue can't present to `surface`, as can happen for
-    /// a second window on another display.
+    /// a second window on another display, or when it is from another instance.
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
+        surface.check_instance(&self.instance)?;
         // SAFETY: the surface and this device's physical device share one instance.
         let supported = unsafe {
             self.instance
@@ -290,11 +290,34 @@ impl Drop for DeviceShared {
 mod tests {
     use ash::vk;
 
+    use super::DeviceShared;
     use crate::device_request::DeviceRequest;
     use crate::queue_selection::QueueRole;
     use crate::test_support::{
-        probe_support, skip, test_device, test_device_offering, test_device_with,
+        another_instances_surface, probe_support, skip, test_device, test_device_offering,
+        test_device_with,
     };
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_to_open_for_another_instances_surface() {
+        let test_name = "refuses_to_open_for_another_instances_surface";
+        let Some(test) = test_device(test_name) else {
+            return;
+        };
+        if let Some(surface) = another_instances_surface(test_name) {
+            let request = DeviceRequest::default();
+            let opened = DeviceShared::new(&test.device.instance, &request, Some(&surface));
+            assert_eq!(
+                opened
+                    .map(|device| device.name.clone())
+                    .unwrap_err()
+                    .to_string(),
+                "the surface is from another instance"
+            );
+        }
+        test.finish();
+    }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
@@ -304,6 +327,23 @@ mod tests {
         };
         assert!(test.device.swapchain_fn().is_err());
         assert!(test.device.enabled_extensions().is_empty());
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_to_present_to_another_instances_surface() {
+        let test_name = "refuses_to_present_to_another_instances_surface";
+        let Some(test) = test_device(test_name) else {
+            return;
+        };
+        if let Some(surface) = another_instances_surface(test_name) {
+            let refused = test.device.ensure_can_present_to(&surface);
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                "the surface is from another instance"
+            );
+        }
         test.finish();
     }
 

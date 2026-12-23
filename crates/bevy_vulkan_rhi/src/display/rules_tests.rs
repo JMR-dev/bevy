@@ -4,7 +4,9 @@
 use ash::vk;
 use ash::vk::Handle;
 
-use super::rules::{check_plane_surface, DisplayError, PlaneOffer, PlaneSurfaceDesc};
+use super::rules::{
+    check_mode_parameters, check_plane_surface, DisplayError, PlaneOffer, PlaneSurfaceDesc,
+};
 
 fn display() -> vk::DisplayKHR {
     vk::DisplayKHR::from_raw(7)
@@ -139,4 +141,23 @@ fn reorderable_planes_take_any_stack_index() {
         ..desc()
     };
     assert!(check_plane_surface(&restacked, &reorderable).is_ok());
+}
+
+#[test]
+fn a_mode_needs_an_area_and_a_refresh_rate() {
+    let parameters = |width, height, refresh_rate| vk::DisplayModeParametersKHR {
+        visible_region: vk::Extent2D { width, height },
+        refresh_rate,
+    };
+    assert!(check_mode_parameters(&parameters(1, 1, 1)).is_ok());
+    for empty in [
+        parameters(0, 1080, 60_000),
+        parameters(1920, 0, 60_000),
+        parameters(1920, 1080, 0),
+    ] {
+        assert!(matches!(
+            check_mode_parameters(&empty),
+            Err(DisplayError::Unsupported("mode size or refresh rate"))
+        ));
+    }
 }

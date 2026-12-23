@@ -3,13 +3,16 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::any::Any;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use tracing::info;
 
+use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
+use crate::swapchain::SwapchainError;
 
 /// Whatever keeps a window's native handles valid, such as a shared window object.
 pub type WindowOwner = Box<dyn Any + Send + Sync>;
@@ -18,6 +21,8 @@ pub type WindowOwner = Box<dyn Any + Send + Sync>;
 pub struct WindowSurface {
     pub(crate) instance: Arc<InstanceShared>,
     pub(crate) surface: vk::SurfaceKHR,
+    /// Held during calls that need the surface to themselves.
+    exclusive: Mutex<()>,
     /// Keeps the underlying window alive until the surface is destroyed.
     _window: WindowOwner,
 }
@@ -73,8 +78,31 @@ impl WindowSurface {
         Self {
             instance: instance.clone(),
             surface,
+            exclusive: Mutex::new(()),
             _window: owner,
         }
+    }
+
+    /// Refuses use with an instance other than the one it was made from.
+    pub(crate) fn check_instance(
+        &self,
+        instance: &Arc<InstanceShared>,
+    ) -> Result<(), SwapchainError> {
+        if Arc::ptr_eq(&self.instance, instance) {
+            Ok(())
+        } else {
+            Err(SwapchainError::Invalid(
+                "the surface is from another instance",
+            ))
+        }
+    }
+
+    /// Keeps other calls that need the surface to themselves out until the
+    /// guard drops.
+    pub(crate) fn exclusive(&self) -> MutexGuard<'_, ()> {
+        self.exclusive
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The surface handle.
@@ -82,13 +110,13 @@ impl WindowSurface {
         self.surface
     }
 
-    /// Queries capabilities, formats and present modes for `physical_device`.
-    pub fn support(
-        &self,
-        physical_device: vk::PhysicalDevice,
-    ) -> Result<SurfaceSupport, VulkanError> {
+    /// Queries capabilities, formats and present modes for `device`, which
+    /// must be able to present to the surface.
+    pub fn support(&self, device: &DeviceShared) -> Result<SurfaceSupport, VulkanError> {
+        device.ensure_can_present_to(self)?;
+        let physical_device = device.physical_device;
         let surface_fn = &self.instance.surface_fn;
-        // SAFETY: the surface and the physical device both belong to `self.instance`.
+        // SAFETY: the physical device can present to the surface.
         unsafe {
             Ok(SurfaceSupport {
                 capabilities: surface_fn

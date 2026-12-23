@@ -13,6 +13,7 @@ use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 use bevy_vulkan_rhi::frame::FRAMES_IN_FLIGHT;
 use bevy_vulkan_rhi::instance::InstanceShared;
+use bevy_vulkan_rhi::surface::WindowSurface;
 use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain};
 
 /// Set to `1` to turn present timing on.
@@ -37,7 +38,7 @@ impl PresentTimingRequested {
 /// asking for it never changes which device is used.
 pub fn open_device(
     instance: &Arc<InstanceShared>,
-    surface: vk::SurfaceKHR,
+    surface: &WindowSurface,
     requested: PresentTimingRequested,
 ) -> Result<Arc<DeviceShared>, VulkanError> {
     let device = DeviceShared::new(instance, &DeviceRequest::default(), Some(surface))?;
@@ -140,7 +141,7 @@ impl PresentTiming {
     /// Before a frame: sleeps as low latency mode asks, then waits for the
     /// present [`FRAMES_IN_FLIGHT`] frames back. Returns the ID this
     /// frame's present takes.
-    pub fn begin_frame(&mut self, swapchain: &Swapchain) -> Result<u64, VulkanError> {
+    pub fn begin_frame(&mut self, swapchain: &mut Swapchain) -> Result<u64, VulkanError> {
         let id = swapchain.last_present_id() + 1;
         self.sleep(swapchain)?;
         self.mark(swapchain, id, vk::LatencyMarkerNV::SIMULATION_START)?;
@@ -155,9 +156,12 @@ impl PresentTiming {
     }
 
     /// Presents `image` as present `id`, marking the whole image changed.
-    pub fn present(
+    ///
+    /// # Safety
+    /// As for [`Swapchain::present_with`].
+    pub unsafe fn present(
         &self,
-        swapchain: &Swapchain,
+        swapchain: &mut Swapchain,
         image: &bevy_vulkan_rhi::swapchain::AcquiredImage,
         id: u64,
     ) -> Result<bool, VulkanError> {
@@ -172,7 +176,8 @@ impl PresentTiming {
             ..PresentOptions::default()
         };
         self.mark(swapchain, id, vk::LatencyMarkerNV::PRESENT_START)?;
-        let rebuild = swapchain.present_with(image, &options)?;
+        // SAFETY: upheld by the caller.
+        let rebuild = unsafe { swapchain.present_with(image, &options) }?;
         self.mark(swapchain, id, vk::LatencyMarkerNV::PRESENT_END)?;
         Ok(rebuild)
     }

@@ -74,7 +74,13 @@ impl Buffer {
 
     /// A buffer bound to imported `memory`. The import owns the descriptor
     /// once the memory is allocated; until then a failure closes it.
-    pub fn import_memory(
+    ///
+    /// # Safety
+    /// `memory.fd` must be of type `memory.handle_type`. An opaque fd must
+    /// come from [`Buffer::export_memory`] or its like on the same physical
+    /// device and driver, with the size and memory type of that export, and
+    /// from a buffer made with the same size, usage and handle types.
+    pub unsafe fn import_memory(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
         memory: ExportedMemory,

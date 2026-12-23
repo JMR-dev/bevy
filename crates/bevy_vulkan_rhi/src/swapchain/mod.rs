@@ -14,7 +14,6 @@ mod timing_rules_tests;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use tracing::error;
@@ -34,12 +33,28 @@ use crate::surface::WindowSurface;
 /// FIFO, cannot hang the main thread.
 const ACQUIRE_TIMEOUT_NS: u64 = 100_000_000;
 
+/// Why a retired swapchain is refused.
+const REPLACED: &str = "the swapchain was replaced by a newer one";
+
 /// A swapchain, its image views, and one render-finished semaphore per image.
+///
+/// Vulkan wants most calls on a swapchain made one at a time, so those take
+/// it mutably, and sharing one isn't enough to acquire from it:
+///
+/// ```compile_fail,E0596
+/// use bevy_vulkan_rhi::swapchain::Swapchain;
+///
+/// unsafe fn acquire(shared: &Swapchain, semaphore: ash::vk::Semaphore) {
+///     let _ = unsafe { shared.acquire(semaphore) };
+/// }
+/// ```
 pub struct Swapchain {
     device: Arc<DeviceShared>,
     swapchain_fn: ash::khr::swapchain::Device,
-    /// Keeps the surface alive until this swapchain is destroyed.
-    _surface: Arc<WindowSurface>,
+    /// Kept alive until this swapchain is destroyed.
+    surface: Arc<WindowSurface>,
+    /// Set once a newer swapchain was made from this one, or tried to be.
+    retired: bool,
     handle: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     views: Vec<vk::ImageView>,
@@ -50,7 +65,7 @@ pub struct Swapchain {
     /// image's last present no longer uses its semaphore; empty otherwise.
     present_fences: Vec<vk::Fence>,
     /// Which images the caller holds.
-    acquired: Mutex<AcquiredImages>,
+    acquired: AcquiredImages,
     /// Modes a present may switch to; empty when it may not switch.
     switchable_modes: Vec<vk::PresentModeKHR>,
     /// Format and color space of the images.
@@ -62,7 +77,7 @@ pub struct Swapchain {
     /// Whether it was made ready for NVIDIA low latency mode.
     low_latency: bool,
     /// The present IDs used so far.
-    present_ids: Mutex<PresentIds>,
+    present_ids: PresentIds,
 }
 
 /// What a present carries beyond its image.
@@ -88,7 +103,8 @@ pub struct AcquiredImage {
     pub image: vk::Image,
     /// A color attachment view of the image.
     pub view: vk::ImageView,
-    /// Signal this when rendering is done; presentation waits on it.
+    /// Signal this when rendering is done; presentation waits on it. It is
+    /// free to signal from when the image is acquired, and not before.
     pub render_finished: vk::Semaphore,
 }
 
@@ -109,12 +125,13 @@ pub enum Acquire {
 
 impl Swapchain {
     /// Builds a swapchain for the window's current size, or returns `None` when it has no area.
+    /// It replaces `old`, as [`Self::with_desc`] describes.
     pub fn new(
         device: &Arc<DeviceShared>,
         surface: &Arc<WindowSurface>,
         window_size: (u32, u32),
         requested_present_mode: Option<vk::PresentModeKHR>,
-        old: Option<&Swapchain>,
+        old: Option<&mut Swapchain>,
     ) -> Result<Option<Self>, VulkanError> {
         let desc = SwapchainDesc {
             present_mode: requested_present_mode,
@@ -133,10 +150,35 @@ impl Swapchain {
         self.handle
     }
 
-    fn acquired(&self) -> MutexGuard<'_, AcquiredImages> {
-        // The tracker is updated in single steps, so a panic elsewhere
-        // can't leave it half changed.
-        self.acquired.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Refuses a swapchain that a newer one replaced.
+    fn check_current(&self) -> Result<(), SwapchainError> {
+        if self.retired {
+            Err(SwapchainError::Invalid(REPLACED))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Marks this swapchain as replaced by one about to be made for
+    /// `surface` on `device`, and returns its handle.
+    fn retire_for(
+        &mut self,
+        device: &Arc<DeviceShared>,
+        surface: &Arc<WindowSurface>,
+    ) -> Result<vk::SwapchainKHR, SwapchainError> {
+        if !Arc::ptr_eq(&self.device, device) {
+            return Err(SwapchainError::Invalid(
+                "the old swapchain is from another device",
+            ));
+        }
+        if !Arc::ptr_eq(&self.surface, surface) {
+            return Err(SwapchainError::Invalid(
+                "the old swapchain is for another surface",
+            ));
+        }
+        self.check_current()?;
+        self.retired = true;
+        Ok(self.handle)
     }
 
     /// Waits for every present to let go of its semaphore, bounded.

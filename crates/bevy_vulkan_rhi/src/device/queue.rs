@@ -1,5 +1,6 @@
 //! A device queue behind its own lock.
 
+use core::ops::Deref;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +20,20 @@ pub struct Queue {
     raw: Mutex<vk::Queue>,
     /// Whether a `QueueTimeline` owns submissions to this queue.
     claimed: AtomicBool,
+}
+
+/// A locked queue's handle, from [`Queue::lock`]. Dropping it unlocks the
+/// queue.
+#[derive(Debug)]
+#[must_use = "the queue is unlocked as soon as this drops"]
+pub struct QueueGuard<'a>(MutexGuard<'a, vk::Queue>);
+
+impl Deref for QueueGuard<'_> {
+    type Target = vk::Queue;
+
+    fn deref(&self) -> &vk::Queue {
+        &self.0
+    }
 }
 
 impl Queue {
@@ -46,9 +61,17 @@ impl Queue {
     }
 
     /// Takes the queue's lock; hold it for the duration of one queue call.
-    pub fn lock(&self) -> MutexGuard<'_, vk::Queue> {
+    ///
+    /// The guard only reads the handle, since every later call uses it:
+    ///
+    /// ```compile_fail,E0594
+    /// fn replace(queue: &bevy_vulkan_rhi::device::Queue) {
+    ///     *queue.lock() = ash::vk::Queue::null();
+    /// }
+    /// ```
+    pub fn lock(&self) -> QueueGuard<'_> {
         // The guarded handle never changes, so a poisoned lock still holds a
         // valid queue.
-        self.raw.lock().unwrap_or_else(PoisonError::into_inner)
+        QueueGuard(self.raw.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }

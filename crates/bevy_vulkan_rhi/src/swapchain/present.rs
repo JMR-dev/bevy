@@ -12,9 +12,19 @@ use crate::non_empty::non_empty;
 impl Swapchain {
     /// Acquires the next image, signaling `image_available` when it is
     /// ready for rendering. Only [`Acquire::Ready`] signals it.
-    pub fn acquire(&self, image_available: vk::Semaphore) -> Result<Acquire, VulkanError> {
-        // SAFETY: the swapchain is live, and `image_available` is unsignaled with no
-        // pending operations (the caller waited for the frame that last used it).
+    ///
+    /// # Safety
+    ///
+    /// `image_available` must be a binary semaphore of this device that is
+    /// unsignaled, with no signal or wait on it still pending. Once an image
+    /// is ready, it must stay alive until work that waits on it finishes.
+    pub unsafe fn acquire(
+        &mut self,
+        image_available: vk::Semaphore,
+    ) -> Result<Acquire, VulkanError> {
+        self.check_current()?;
+        // SAFETY: the swapchain is live and not retired, and the caller
+        // vouches for the semaphore.
         let result = unsafe {
             self.swapchain_fn.acquire_next_image(
                 self.handle,
@@ -29,7 +39,7 @@ impl Swapchain {
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => return Ok(Acquire::OutOfDate),
             Err(result) => return self.device.noted(Err(result), "vkAcquireNextImageKHR"),
         };
-        self.acquired().acquire(index)?;
+        self.acquired.acquire(index)?;
         Ok(Acquire::Ready {
             image: self.image(index),
             suboptimal,
@@ -47,8 +57,13 @@ impl Swapchain {
     }
 
     /// Presents `image`. Returns `true` when the swapchain should be rebuilt.
-    pub fn present(&self, image: &AcquiredImage) -> Result<bool, VulkanError> {
-        self.present_with(image, &PresentOptions::default())
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::present_with`].
+    pub unsafe fn present(&mut self, image: &AcquiredImage) -> Result<bool, VulkanError> {
+        // SAFETY: upheld by the caller.
+        unsafe { self.present_with(image, &PresentOptions::default()) }
     }
 
     /// Presents `image` with `options`. Returns `true` when the swapchain
@@ -57,21 +72,31 @@ impl Swapchain {
     /// With `swapchainMaintenance1`, it first waits, for a bounded time, for
     /// the image's last present to finish. If that times out, the image is
     /// still acquired and can be presented again.
-    pub fn present_with(
-        &self,
+    ///
+    /// # Safety
+    ///
+    /// - `image` must come from this swapchain's last acquire of that image.
+    /// - Work submitted after that acquire must signal the image's
+    ///   `render_finished` once, along with every signal the work depends on,
+    ///   and leave the image in `PRESENT_SRC_KHR`. Without a signal the
+    ///   present may block forever, with the graphics queue locked.
+    /// - That signal must not be submitted before the acquire returns: until
+    ///   the image is acquired again, its last present may still be waiting
+    ///   on the semaphore. The wait above doesn't cover this, since it comes
+    ///   after the signal.
+    pub unsafe fn present_with(
+        &mut self,
         image: &AcquiredImage,
         options: &PresentOptions<'_>,
     ) -> Result<bool, VulkanError> {
         self.check_options(options)?;
-        // Held through the present, so IDs stay in order across threads.
-        let mut ids = self.present_ids();
         if let Some(id) = options.id {
-            ids.check_next(id)?;
+            self.present_ids.check_next(id)?;
         }
         self.wait_for_last_present(image.index)?;
-        self.acquired().present(image.index)?;
+        self.acquired.present(image.index)?;
         let fence = self.reset_present_fence(image.index)?;
-        let wait = [image.render_finished];
+        let wait = [self.render_finished[image.index as usize]];
         let swapchains = [self.handle];
         let indices = [image.index];
         let fences = [fence];
@@ -100,13 +125,13 @@ impl Swapchain {
         }
         let queue = self.device.graphics_queue().lock();
         // SAFETY: the image was acquired from this swapchain and not yet given
-        // back, rendering into it was submitted with `render_finished` as a
-        // signal, the fence is unsignaled, the options were checked, and the
-        // queue is locked.
+        // back, the caller submitted the work that signals `render_finished`
+        // and prepares the image, the fence is unsignaled, the options were
+        // checked, and the queue is locked.
         let result = unsafe { self.swapchain_fn.queue_present(*queue, &present_info) };
         drop(queue);
         if let Some(id) = options.id {
-            ids.record(id);
+            self.present_ids.record(id);
         }
         match result {
             Ok(suboptimal) => Ok(suboptimal),
@@ -122,7 +147,7 @@ impl Swapchain {
     ///
     /// No pending work uses the images, and each one's acquire semaphore
     /// has been waited on.
-    pub unsafe fn release_images(&self, indices: &[u32]) -> Result<(), VulkanError> {
+    pub unsafe fn release_images(&mut self, indices: &[u32]) -> Result<(), VulkanError> {
         let release = self
             .device
             .extension_fns
@@ -130,7 +155,7 @@ impl Swapchain {
             .as_ref()
             .filter(|_| !self.present_fences.is_empty())
             .ok_or(SwapchainError::FeatureNotEnabled("swapchainMaintenance1"))?;
-        self.acquired().release(indices)?;
+        self.acquired.release(indices)?;
         let info = vk::ReleaseSwapchainImagesInfoEXT::default()
             .swapchain(self.handle)
             .image_indices(indices);
@@ -140,16 +165,27 @@ impl Swapchain {
     }
 
     /// Tells the display how the images' HDR content was mastered. Needs
-    /// `VK_EXT_hdr_metadata`.
-    pub fn set_hdr_metadata(&self, metadata: &vk::HdrMetadataEXT<'_>) -> Result<(), VulkanError> {
+    /// `VK_EXT_hdr_metadata`. Structs chained to `metadata` are ignored.
+    pub fn set_hdr_metadata(
+        &mut self,
+        metadata: &vk::HdrMetadataEXT<'_>,
+    ) -> Result<(), VulkanError> {
         let hdr = self
             .device
             .extension_fns
             .hdr_metadata
             .as_ref()
             .ok_or(SwapchainError::NeedsExtension("VK_EXT_hdr_metadata"))?;
-        // SAFETY: the swapchain is live and the extension enabled.
-        unsafe { hdr.set_hdr_metadata(&[self.handle], core::slice::from_ref(metadata)) };
+        // Safe code can set these two to anything, and the driver follows the
+        // pointer.
+        let metadata = vk::HdrMetadataEXT {
+            s_type: vk::StructureType::HDR_METADATA_EXT,
+            p_next: core::ptr::null(),
+            ..*metadata
+        };
+        // SAFETY: the swapchain is live and the extension enabled, and the
+        // metadata points at nothing.
+        unsafe { hdr.set_hdr_metadata(&[self.handle], &[metadata]) };
         Ok(())
     }
 
