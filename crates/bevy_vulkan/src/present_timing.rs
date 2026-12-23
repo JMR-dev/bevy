@@ -2,18 +2,14 @@
 //! regions, and NVIDIA low latency mode. Set [`PRESENT_TIMING_ENV`] to `1`.
 
 use alloc::sync::Arc;
-use core::ffi::CStr;
 
 use ash::vk;
 use bevy_ecs::prelude::*;
 use bevy_log::{info, warn};
 
 use bevy_vulkan_rhi::device::DeviceShared;
-use bevy_vulkan_rhi::device_request::DeviceRequest;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 use bevy_vulkan_rhi::frame::FRAMES_IN_FLIGHT;
-use bevy_vulkan_rhi::instance::InstanceShared;
-use bevy_vulkan_rhi::surface::WindowSurface;
 use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain};
 
 /// Set to `1` to turn present timing on.
@@ -31,61 +27,6 @@ impl PresentTimingRequested {
     pub fn from_env() -> Self {
         Self(std::env::var(PRESENT_TIMING_ENV).is_ok_and(|value| value == "1"))
     }
-}
-
-/// Opens a device for `surface`, with as much present timing as it offers
-/// when `requested`. The device is chosen without present timing first, so
-/// asking for it never changes which device is used.
-pub fn open_device(
-    instance: &Arc<InstanceShared>,
-    surface: &WindowSurface,
-    requested: PresentTimingRequested,
-) -> Result<Arc<DeviceShared>, VulkanError> {
-    let device = DeviceShared::new(instance, &DeviceRequest::default(), Some(surface))?;
-    if !requested.0 {
-        return Ok(device);
-    }
-    let offered = device.support().extension_names();
-    let features = &device.support().features;
-    let has_features = features.is_on("presentId") && features.is_on("presentWait");
-    let request = [true, false].into_iter().find_map(|low_latency| {
-        let request = timing_request(low_latency);
-        let offers_all = request.extensions.iter().all(|name| offered.contains(name));
-        (has_features && offers_all).then_some((low_latency, request))
-    });
-    let Some((low_latency, request)) = request else {
-        warn!(
-            "{} offers no present timing; presenting without it",
-            device.name
-        );
-        return Ok(device);
-    };
-    // The device that met the default request also meets this one, and
-    // selection prefers it the same way.
-    drop(device);
-    let device = DeviceShared::new(instance, &request, Some(surface))?;
-    info!("Present timing on (low latency: {low_latency})");
-    Ok(device)
-}
-
-fn timing_request(low_latency: bool) -> DeviceRequest {
-    let mut request = DeviceRequest::default();
-    let mut extensions: Vec<&'static CStr> = vec![
-        ash::khr::present_id::NAME,
-        ash::khr::present_wait::NAME,
-        ash::khr::incremental_present::NAME,
-    ];
-    if low_latency {
-        extensions.push(ash::nv::low_latency2::NAME);
-    }
-    request.extensions.extend(extensions);
-    request
-        .features
-        .enable(|f: vk::PhysicalDevicePresentIdFeaturesKHR| f.present_id(true));
-    request
-        .features
-        .enable(|f: vk::PhysicalDevicePresentWaitFeaturesKHR| f.present_wait(true));
-    request
 }
 
 /// Whether swapchains on `device` should be made for low latency mode.
@@ -281,7 +222,8 @@ fn timeline_semaphore(device: &DeviceShared) -> Result<vk::Semaphore, VulkanErro
 
 #[cfg(test)]
 mod tests {
-    use bevy_vulkan_rhi::instance::InstanceOptions;
+    use bevy_vulkan_rhi::device_request::DeviceRequest;
+    use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 
     use super::*;
 

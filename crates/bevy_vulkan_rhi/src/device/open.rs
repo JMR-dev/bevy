@@ -45,6 +45,16 @@ impl DeviceShared {
         request: &DeviceRequest,
         surface: Option<&WindowSurface>,
     ) -> Result<Arc<Self>, VulkanError> {
+        Self::new_with(instance, |_| request.clone(), surface)
+    }
+
+    /// As [`Self::new`], with each device's request made from what it
+    /// offers, for what is worth having but not required.
+    pub fn new_with(
+        instance: &Arc<InstanceShared>,
+        request_for: impl Fn(&DeviceSupport) -> DeviceRequest,
+        surface: Option<&WindowSurface>,
+    ) -> Result<Arc<Self>, VulkanError> {
         if let Some(surface) = surface {
             surface.check_instance(instance)?;
         }
@@ -53,7 +63,7 @@ impl DeviceShared {
             .during("vkEnumeratePhysicalDevices")?;
         let mut evaluated = physical_devices
             .iter()
-            .map(|&physical| evaluate(instance, physical, request, surface))
+            .map(|&physical| evaluate(instance, physical, &request_for, surface))
             .collect::<Result<Vec<_>, _>>()?;
         let candidates: Vec<DeviceCandidate> = evaluated
             .iter()
@@ -86,7 +96,7 @@ impl DeviceShared {
 fn evaluate(
     instance: &InstanceShared,
     physical: vk::PhysicalDevice,
-    request: &DeviceRequest,
+    request_for: &impl Fn(&DeviceSupport) -> DeviceRequest,
     surface: Option<&WindowSurface>,
 ) -> Result<Evaluated, VulkanError> {
     // SAFETY: `physical` came from this instance's enumeration.
@@ -103,7 +113,7 @@ fn evaluate(
     )?;
     let families = queue_families(instance, physical, surface)?;
     let validated = validate_request(&RequestContext {
-        request,
+        request: &request_for(&support),
         support: &support,
         families: &families,
         instance_extensions: instance.enabled_extensions(),

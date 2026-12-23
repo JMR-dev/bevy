@@ -24,6 +24,8 @@ impl CommandRecorder<'_> {
     ///
     /// - The table's pipeline is bound, with the descriptor sets and push
     ///   constants it reads, and its stack size set if it's dynamic.
+    /// - The sets hold what its shaders declare, and they stay in bounds,
+    ///   as for [`Self::dispatch`].
     /// - Barriers order the structures' builds, and other accesses of what
     ///   the shaders read and write, against the trace.
     pub unsafe fn trace_rays(

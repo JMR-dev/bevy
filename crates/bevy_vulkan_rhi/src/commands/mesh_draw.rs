@@ -22,7 +22,9 @@ impl CommandRecorder<'_> {
     ///
     /// A graphics pipeline with a mesh shader, or shader objects with one,
     /// made for the current rendering's formats is bound, with every
-    /// descriptor set, push constant and dynamic state it reads.
+    /// descriptor set, push constant and dynamic state it reads. The sets
+    /// hold what its shaders declare, and they stay in bounds, as for
+    /// [`Self::dispatch`].
     pub unsafe fn draw_mesh_tasks(&mut self, groups: [u32; 3]) -> Result<(), VulkanError> {
         let (fns, limits) = self.mesh_draws()?;
         check_mesh_groups(groups, &limits)?;

@@ -119,7 +119,9 @@ impl CommandRecorder<'_> {
     ///
     /// A graphics pipeline made for the current rendering's formats is
     /// bound, with every vertex buffer, descriptor set, push constant and
-    /// dynamic state it reads, and the ranges it reads are in bounds.
+    /// dynamic state it reads. The sets hold what its shaders declare, and
+    /// they stay in bounds, as for [`Self::dispatch`]. So do the vertices
+    /// read, unless the device has `robustBufferAccess`.
     pub unsafe fn draw(
         &mut self,
         vertex_count: u32,

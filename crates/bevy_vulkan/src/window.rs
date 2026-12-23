@@ -8,10 +8,9 @@ use bevy_ecs::prelude::*;
 use bevy_log::{error, info};
 use bevy_window::RawHandleWrapper;
 
+use crate::open_device::open_device;
 use crate::pipeline::TrianglePipeline;
-use crate::present_timing::{
-    low_latency_enabled, open_device, PresentTiming, PresentTimingRequested,
-};
+use crate::present_timing::{low_latency_enabled, PresentTiming, PresentTimingRequested};
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
 use bevy_vulkan_rhi::device::DeviceShared;
@@ -129,7 +128,7 @@ fn create_window_state(
             device.clone()
         }
         None => {
-            let created = open_device(instance, &surface, timing)?;
+            let created = open_device(instance, Some(&surface), timing)?;
             commands.insert_resource(VulkanDevice(created.clone()));
             commands.insert_resource(VulkanShaderCache::new(&created));
             *device = Some(created.clone());

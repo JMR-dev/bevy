@@ -52,9 +52,15 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// A compute pipeline is bound, with the descriptor sets and push
-    /// constants it reads, and barriers order its accesses against other
-    /// work.
+    /// - A compute pipeline is bound, with the descriptor sets and push
+    ///   constants it reads.
+    /// - The sets hold what its shader declares: views of the same
+    ///   dimension, sample count and type of texel, and buffers no smaller.
+    /// - The shader accesses nothing past the end of a buffer, unless the
+    ///   device has `robustBufferAccess`, or of an image, unless it has
+    ///   `robustImageAccess`, and never indexes past an array of
+    ///   descriptors.
+    /// - Barriers order its accesses against other work.
     pub unsafe fn dispatch(&mut self, x: u32, y: u32, z: u32) -> Result<(), VulkanError> {
         self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
