@@ -186,6 +186,10 @@ impl PipelineCache {
 
     /// Merges `sources`, caches of the same device, into this cache.
     pub fn merge(&self, sources: &[&PipelineCache]) -> Result<(), VulkanError> {
+        // Vulkan takes no empty merges.
+        if sources.is_empty() {
+            return Ok(());
+        }
         if sources.iter().any(|source| ptr::eq(*source, self)) {
             return Err(PipelineCacheError::MergeIntoSelf.into());
         }
