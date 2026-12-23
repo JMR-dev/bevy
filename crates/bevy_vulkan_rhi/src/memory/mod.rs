@@ -80,6 +80,9 @@ pub enum MemoryError {
     /// gpu-allocator couldn't allocate.
     #[error("gpu-allocator: {0}")]
     Allocator(#[from] gpu_allocator::AllocationError),
+    /// A buffer of no bytes was asked for.
+    #[error("a buffer holds at least one byte")]
+    EmptyBuffer,
     /// No memory type allowed by the resource has the required flags.
     #[error("no memory type with {0:?} fits the resource")]
     NoMemoryType(vk::MemoryPropertyFlags),

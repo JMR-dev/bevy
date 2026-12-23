@@ -307,7 +307,10 @@ fn check_size_and_usage(
     if usage.is_empty() {
         return Err(MemoryError::MissingUsage("any usage"));
     }
-    if size == 0 || size > device.max_buffer_size() {
+    if size == 0 {
+        return Err(MemoryError::EmptyBuffer);
+    }
+    if size > device.max_buffer_size() {
         return Err(AllocationError::InvalidAllocationCreateDesc.into());
     }
     Ok(())
@@ -465,19 +468,22 @@ mod tests {
             ),
             "{unused:?}"
         );
+        let empty = make(0, vk::BufferUsageFlags::TRANSFER_SRC);
+        assert!(
+            matches!(empty, Err(VulkanError::Memory(MemoryError::EmptyBuffer))),
+            "{empty:?}"
+        );
         let too_large = test.device.max_buffer_size().saturating_add(1);
-        for size in [0, too_large] {
-            let refused = make(size, vk::BufferUsageFlags::TRANSFER_SRC);
-            assert!(
-                matches!(
-                    refused,
-                    Err(VulkanError::Memory(MemoryError::Allocator(
-                        AllocationError::InvalidAllocationCreateDesc
-                    )))
-                ),
-                "{size}: {refused:?}"
-            );
-        }
+        let huge = make(too_large, vk::BufferUsageFlags::TRANSFER_SRC);
+        assert!(
+            matches!(
+                huge,
+                Err(VulkanError::Memory(MemoryError::Allocator(
+                    AllocationError::InvalidAllocationCreateDesc
+                )))
+            ),
+            "{huge:?}"
+        );
         drop(allocator);
         test.finish();
     }
