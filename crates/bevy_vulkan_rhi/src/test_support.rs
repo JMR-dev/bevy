@@ -269,6 +269,12 @@ fn extras_from_env() -> ValidationExtras {
     ValidationExtras::parse(&value).unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// Whether all `count` errors were `expected`, and there was one. The log
+/// keeps only the last IDs, `reported`, so any it dropped count against it.
+fn only_reported(expected: &str, reported: &[String], count: u32) -> bool {
+    count > 0 && reported.len() == count as usize && reported.iter().all(|id| id == expected)
+}
+
 impl TestDevice {
     /// Whether the validation layer is checking this test's calls.
     pub(crate) fn validation_enabled(&self) -> bool {
@@ -286,16 +292,18 @@ impl TestDevice {
         DeviceShared::new(&self.instance, request, None).unwrap()
     }
 
-    /// Asserts the validation layer reported `message_id` since the last check,
-    /// and counts the errors reported so far as expected.
+    /// Asserts the validation layer reported `message_id`, and no other
+    /// error, since the last check, and counts those errors as expected.
     pub(crate) fn expect_validation_error(&mut self, message_id: &str) {
+        let count = self.log.error_count();
         let reported = self.log.take_recent_error_ids();
         assert!(
-            reported.iter().any(|id| id == message_id),
-            "{}: expected {message_id}, got {reported:?}",
-            self.name
+            only_reported(message_id, &reported, count - self.expected_errors),
+            "{}: expected only {message_id}, got {} errors, the last being {reported:?}",
+            self.name,
+            count - self.expected_errors,
         );
-        self.expected_errors = self.log.error_count();
+        self.expected_errors = count;
     }
 
     /// Destroys the device and instance, then fails on unexpected validation errors.
@@ -339,6 +347,16 @@ mod tests {
         let slot = pool.acquire(Duration::ZERO).unwrap();
         drop(slot);
         assert!(pool.acquire(Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn an_expected_error_hides_no_other() {
+        let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert!(only_reported("A", &ids(&["A"]), 1));
+        assert!(only_reported("A", &ids(&["A", "A"]), 2));
+        assert!(!only_reported("A", &[], 0), "nothing was reported");
+        assert!(!only_reported("A", &ids(&["A", "B"]), 2));
+        assert!(!only_reported("A", &ids(&["A"]), 2), "an ID was dropped");
     }
 
     #[test]
