@@ -90,16 +90,13 @@ impl ShaderSupport {
 /// stay off until the work that wraps them derives them too.
 pub fn naga_capabilities(features: &FeatureSet) -> Caps {
     let core = features.core();
-    let v11 = features
-        .get::<vk::PhysicalDeviceVulkan11Features>()
-        .unwrap_or_default();
     let v12 = features
         .get::<vk::PhysicalDeviceVulkan12Features>()
         .unwrap_or_default();
     let on = |flag: vk::Bool32| flag == vk::TRUE;
     // naga declares 16-bit buffer access for any 16-bit type.
-    let storage16 =
-        on(v11.storage_buffer16_bit_access) && on(v11.uniform_and_storage_buffer16_bit_access);
+    let storage16 = features.is_on("storageBuffer16BitAccess")
+        && features.is_on("uniformAndStorageBuffer16BitAccess");
     let table = [
         (Caps::FLOAT64, on(core.shader_float64)),
         (Caps::SHADER_INT64, on(core.shader_int64)),
@@ -130,8 +127,8 @@ pub fn naga_capabilities(features: &FeatureSet) -> Caps {
             Caps::STORAGE_BUFFER_BINDING_ARRAY,
             on(core.shader_storage_buffer_array_dynamic_indexing),
         ),
-        (Caps::MULTIVIEW, on(v11.multiview)),
-        (Caps::DRAW_INDEX, on(v11.shader_draw_parameters)),
+        (Caps::MULTIVIEW, features.is_on("multiview")),
+        (Caps::DRAW_INDEX, features.is_on("shaderDrawParameters")),
         (Caps::SHADER_FLOAT16, on(v12.shader_float16) && storage16),
         (
             Caps::SHADER_INT64_ATOMIC_MIN_MAX | Caps::SHADER_INT64_ATOMIC_ALL_OPS,

@@ -44,6 +44,23 @@ fn each_feature_adds_its_capability() {
 }
 
 #[test]
+fn vulkan_1_1_features_can_come_from_their_own_structs() {
+    let mut features = baseline_features();
+    features.enable_core(|f| f.shader_int16(true));
+    features.enable(|f: vk::PhysicalDeviceMultiviewFeatures| f.multiview(true));
+    features
+        .enable(|f: vk::PhysicalDeviceShaderDrawParametersFeatures| f.shader_draw_parameters(true));
+    features.enable(|f: vk::PhysicalDevice16BitStorageFeatures| {
+        f.storage_buffer16_bit_access(true)
+            .uniform_and_storage_buffer16_bit_access(true)
+    });
+    assert_eq!(
+        naga_capabilities(&features),
+        ALWAYS | Caps::MULTIVIEW | Caps::DRAW_INDEX | Caps::SHADER_INT16
+    );
+}
+
+#[test]
 fn half_floats_need_shader_support_and_16_bit_storage() {
     let mut float16 = FeatureSet::default();
     float16.enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_float16(true));
