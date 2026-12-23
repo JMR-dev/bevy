@@ -100,13 +100,22 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// The granularity that keeps a render area efficient for attachments like
-/// `info`'s, or `None` without `VK_KHR_maintenance5`.
+/// The granularity that keeps a render area efficient for rendering the
+/// views of `view_mask` to attachments of these formats, `UNDEFINED` where
+/// there is none. `None` without `VK_KHR_maintenance5`.
 pub fn rendering_area_granularity(
     device: &DeviceShared,
-    info: &vk::RenderingAreaInfoKHR<'_>,
+    view_mask: u32,
+    colors: &[vk::Format],
+    depth: vk::Format,
+    stencil: vk::Format,
 ) -> Option<vk::Extent2D> {
     let fns = device.maintenance5()?;
-    // SAFETY: the extension is enabled; the info only describes formats.
-    Some(unsafe { fns.get_rendering_area_granularity(info) })
+    let info = vk::RenderingAreaInfoKHR::default()
+        .view_mask(view_mask)
+        .color_attachment_formats(colors)
+        .depth_attachment_format(depth)
+        .stencil_attachment_format(stencil);
+    // SAFETY: the extension is enabled, and the info outlives the call.
+    Some(unsafe { fns.get_rendering_area_granularity(&info) })
 }

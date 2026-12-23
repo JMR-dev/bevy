@@ -110,13 +110,21 @@ fn binds_index_buffers_with_sizes_through_maintenance5() {
         .wait(submission, core::time::Duration::from_secs(10))
         .unwrap());
 
-    let formats = [vk::Format::R8G8B8A8_UNORM];
-    let info = vk::RenderingAreaInfoKHR::default().color_attachment_formats(&formats);
-    let granularity = rendering_area_granularity(&test.device, &info).unwrap();
-    assert!(
-        granularity.width >= 1 && granularity.height >= 1,
-        "{granularity:?}"
-    );
+    let none = vk::Format::UNDEFINED;
+    let color = [vk::Format::R8G8B8A8_UNORM];
+    let depth = vk::Format::D32_SFLOAT;
+    for (view_mask, colors, depth) in [
+        (0, &color[..], none),
+        (0, &[], depth),
+        (0b11, &color, depth),
+    ] {
+        let granularity =
+            rendering_area_granularity(&test.device, view_mask, colors, depth, none).unwrap();
+        assert!(
+            granularity.width >= 1 && granularity.height >= 1,
+            "{granularity:?}"
+        );
+    }
     timeline.maintain(usize::MAX);
     drop((buffer, pool, timeline, allocator));
     test.finish();
@@ -207,8 +215,11 @@ fn checks_index_buffer_bindings() {
     recorder
         .bind_index_buffer(&buffer, 4, None, IndexType::U32)
         .unwrap();
-    let info = vk::RenderingAreaInfoKHR::default();
-    assert_eq!(rendering_area_granularity(&test.device, &info), None);
+    let none = vk::Format::UNDEFINED;
+    assert_eq!(
+        rendering_area_granularity(&test.device, 0, &[], none, none),
+        None
+    );
     drop(recorder.finish().unwrap());
     drop((buffer, vertex_only, pool, timeline, allocator));
     test.finish();
