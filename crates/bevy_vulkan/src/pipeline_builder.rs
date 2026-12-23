@@ -93,9 +93,10 @@ impl PipelineBuilder {
         let (module, entry) = compile(shaders, id, &source, naga::ShaderStage::Compute)?;
         let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, &module.module);
         stage.entry = &entry;
-        Ok(Pipeline::compute(&ComputePipelineDesc::new(
-            name, &layout, stage,
-        ))?)
+        let desc = ComputePipelineDesc::new(name, &layout, stage);
+        // SAFETY: naga validated the module, set its constants and has the
+        // entry point. That the shader fits the layout isn't checked yet.
+        Ok(unsafe { Pipeline::compute(&desc) }?)
     }
 
     /// Builds the render pipeline `id` describes.
@@ -160,9 +161,10 @@ impl PipelineBuilder {
         state.multisample = converted.multisample;
         state.depth_stencil = converted.depth_stencil;
         state.dynamic_states = &converted.dynamic_states;
-        Ok(Pipeline::graphics(&GraphicsPipelineDesc::new(
-            name, &layout, state,
-        ))?)
+        let desc = GraphicsPipelineDesc::new(name, &layout, state);
+        // SAFETY: as in `compute`. That the stages fit each other and the
+        // state isn't checked yet either.
+        Ok(unsafe { Pipeline::graphics(&desc) }?)
     }
 
     /// A pipeline layout for `groups`, with set layouts from the shared cache.

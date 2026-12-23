@@ -12,7 +12,8 @@ use super::{RayTracingError, SbtGroups, SbtRegionKind, ShaderBindingTable, Shade
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::Level;
 use crate::error::VulkanError;
-use crate::pipeline::{Pipeline, PipelineError, RayTracingPipelineDesc};
+use crate::pipeline::test_pipelines;
+use crate::pipeline::{PipelineError, RayTracingPipelineDesc};
 use crate::test_support::{support_for, test_device_with};
 
 #[test]
@@ -27,7 +28,7 @@ fn traces_rays_through_a_shader_binding_table() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
     let hits = trace_scene(&scene, &bindings, &pipeline, |recorder| {
         // SAFETY: the structures are built, and `trace_scene` binds the
@@ -55,7 +56,7 @@ fn refuses_pipelines_tables_and_traces_that_break_the_rules() {
     let desc = desc(&bindings.layout, &stages);
     let refused = |desc: &RayTracingPipelineDesc<'_>| {
         matches!(
-            Pipeline::ray_tracing(desc),
+            test_pipelines::ray_tracing(desc),
             Err(VulkanError::RayTracing(_) | VulkanError::Pipeline(_))
         )
     };
@@ -69,13 +70,13 @@ fn refuses_pipelines_tables_and_traces_that_break_the_rules() {
         ..desc
     }));
     assert!(matches!(
-        Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        test_pipelines::ray_tracing(&RayTracingPipelineDesc {
             flags: vk::PipelineCreateFlags2KHR::LIBRARY,
             ..desc
         }),
         Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
     ));
-    let pipeline = Pipeline::ray_tracing(&desc).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc).unwrap();
     assert_eq!(pipeline.group_count(), 3);
     assert!(matches!(
         pipeline.group_handles(2, 2),
@@ -114,7 +115,7 @@ fn hit_groups_need_the_shaders_flags_promise() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let made = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+    let made = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
         flags: vk::PipelineCreateFlags2KHR::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS,
         ..desc(&bindings.layout, &stages)
     });
@@ -154,7 +155,7 @@ fn pipelines_skip_one_kind_of_geometry_at_most() {
     let modules = modules(&test);
     let stages = stages(&modules);
     let make = |flags| {
-        Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        test_pipelines::ray_tracing(&RayTracingPipelineDesc {
             flags,
             ..desc(&bindings.layout, &stages)
         })

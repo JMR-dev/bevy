@@ -6,10 +6,11 @@ use super::compute_tests::{scale_layout, COMPUTE, SCALE};
 use super::flag_rules::{check_asked_flags, flag_features, PipelineKind};
 use super::test_modules::test_module;
 use super::triangle_scene::TriangleScene;
-use super::{ComputePipelineDesc, GraphicsPipelineDesc, Pipeline, PipelineError, ShaderStage};
+use super::{ComputePipelineDesc, GraphicsPipelineDesc, PipelineError, ShaderStage};
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::Level;
 use crate::error::VulkanError;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::RayTracingPipelineDesc;
 use crate::ray_tracing::test_pipeline::{bindings, desc, modules, ray_tracing_request, stages};
 use crate::test_support::{test_device, test_device_with};
@@ -138,7 +139,7 @@ fn compute_pipelines_refuse_flags_that_arent_theirs() {
     let (layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let make = |flags| {
-        Pipeline::compute(&ComputePipelineDesc {
+        test_pipelines::compute(&ComputePipelineDesc {
             flags,
             ..ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module))
         })
@@ -172,7 +173,7 @@ fn graphics_pipelines_refuse_flags_that_arent_theirs() {
         scene.with_desc(
             &test,
             |_| {},
-            |desc| Pipeline::graphics(&GraphicsPipelineDesc { flags, ..*desc }),
+            |desc| test_pipelines::graphics(&GraphicsPipelineDesc { flags, ..*desc }),
         )
     };
     refused_with(
@@ -198,7 +199,7 @@ fn ray_tracing_pipelines_refuse_flags_that_arent_theirs() {
     let modules = modules(&test);
     let stages = stages(&modules);
     let make = |flags| {
-        Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        test_pipelines::ray_tracing(&RayTracingPipelineDesc {
             flags,
             ..desc(&bindings.layout, &stages)
         })

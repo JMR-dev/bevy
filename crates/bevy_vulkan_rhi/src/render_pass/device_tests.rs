@@ -17,6 +17,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, INSIDE, SIZE,
 };
@@ -110,7 +111,7 @@ fn subpass_pipeline(
         |_| {},
         |desc| {
             let subpass = Some(Subpass { render_pass, index });
-            Pipeline::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
+            test_pipelines::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
         },
     )
 }

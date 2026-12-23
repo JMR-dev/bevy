@@ -13,7 +13,8 @@ use crate::commands::{CommandError, CommandPool};
 use crate::descriptor::PipelineLayout;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::pipeline::{Pipeline, PipelineError, RayTracingLibrary, RayTracingPipelineDesc};
+use crate::pipeline::test_pipelines;
+use crate::pipeline::{Pipeline, PipelineError, RayTracingPipelineDesc};
 use crate::test_support::{support_for, test_device_with};
 
 /// A `uint` payload and a triangle's two barycentrics.
@@ -97,7 +98,7 @@ fn links_a_library_into_a_pipeline_that_traces() {
         dynamic_stack_size: false,
         ..base
     };
-    let library = RayTracingLibrary::new(&library_desc, INTERFACE).unwrap();
+    let library = test_pipelines::ray_tracing_library(&library_desc, INTERFACE).unwrap();
     let library_pipeline = library.pipeline();
     assert_eq!(library_pipeline.group_count(), 2);
     for handles in [
@@ -116,7 +117,7 @@ fn links_a_library_into_a_pipeline_that_traces() {
     }
     assert!(!library.has_raygen());
     let libraries = [library];
-    let pipeline = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+    let pipeline = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
         stages: &stages[..1],
         groups: &[ShaderGroup::General(0)],
         libraries: &libraries,
@@ -159,7 +160,7 @@ fn refuses_links_that_break_the_rules() {
         dynamic_stack_size: false,
         ..base
     };
-    let libraries = [RayTracingLibrary::new(&library_desc, INTERFACE).unwrap()];
+    let libraries = [test_pipelines::ray_tracing_library(&library_desc, INTERFACE).unwrap()];
     let linked = RayTracingPipelineDesc {
         stages: &stages[..1],
         groups: &[ShaderGroup::General(0)],
@@ -169,7 +170,7 @@ fn refuses_links_that_break_the_rules() {
     };
     let refused = |desc: &RayTracingPipelineDesc<'_>| {
         matches!(
-            Pipeline::ray_tracing(desc),
+            test_pipelines::ray_tracing(desc),
             Err(VulkanError::RayTracing(RayTracingError::Invalid(_))
                 | VulkanError::Pipeline(PipelineError::Invalid(_)))
         )
@@ -190,7 +191,7 @@ fn refuses_links_that_break_the_rules() {
         replay_handles: Some(&[0; 96]),
         ..linked
     }));
-    let flagged = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+    let flagged = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
         flags: vk::PipelineCreateFlags2KHR::RAY_TRACING_NO_NULL_MISS_SHADERS,
         ..linked
     });
@@ -251,8 +252,8 @@ fn libraries_share_the_pipelines_descriptor_buffer_flag() {
             flags: library_flags,
             ..base
         };
-        let libraries = [RayTracingLibrary::new(&library_desc, INTERFACE).unwrap()];
-        let linked = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        let libraries = [test_pipelines::ray_tracing_library(&library_desc, INTERFACE).unwrap()];
+        let linked = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
             stages: &stages[..1],
             groups: &[ShaderGroup::General(0)],
             libraries: &libraries,
@@ -287,7 +288,7 @@ fn libraries_need_the_pipeline_library_extension() {
     let modules = modules(&test);
     let stages = stages(&modules);
     assert!(matches!(
-        RayTracingLibrary::new(&desc(&bindings.layout, &stages), INTERFACE),
+        test_pipelines::ray_tracing_library(&desc(&bindings.layout, &stages), INTERFACE),
         Err(VulkanError::Pipeline(PipelineError::NeedsExtension(
             "VK_KHR_pipeline_library"
         )))
@@ -316,17 +317,17 @@ fn replays_captured_group_handles() {
         flags: CAPTURE,
         ..desc(&bindings.layout, &stages)
     };
-    let captured = Pipeline::ray_tracing(&captured_desc).unwrap();
+    let captured = test_pipelines::ray_tracing(&captured_desc).unwrap();
     let replay = captured.capture_replay_handles(0, 3).unwrap();
     let handles = captured.group_handles(0, 3).unwrap();
     drop(captured);
-    let replayed = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+    let replayed = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
         replay_handles: Some(&replay),
         ..captured_desc
     })
     .unwrap();
     assert_eq!(replayed.group_handles(0, 3).unwrap(), handles);
-    let plain = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let plain = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     assert!(matches!(
         plain.capture_replay_handles(0, 3),
         Err(VulkanError::RayTracing(RayTracingError::Invalid(_)))

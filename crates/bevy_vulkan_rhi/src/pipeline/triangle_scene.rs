@@ -15,6 +15,7 @@ use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::queue_selection::QueueRole;
 use crate::test_support::TestDevice;
 
@@ -140,7 +141,7 @@ impl TriangleScene {
         test: &TestDevice,
         adjust: impl FnOnce(&mut GraphicsState<'_>),
     ) -> Result<Arc<Pipeline>, VulkanError> {
-        self.with_desc(test, adjust, Pipeline::graphics)
+        self.with_desc(test, adjust, test_pipelines::graphics)
     }
 
     /// What `build` makes from the triangle's pipeline description, with

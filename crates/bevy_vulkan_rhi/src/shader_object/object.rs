@@ -98,8 +98,12 @@ impl ShaderObject {
     /// [`ShaderObject::binary`] gave them. Only the SPIR-V header is
     /// checked, and drivers trust the rest: malformed code can crash one
     /// or use up its memory.
+    ///
+    /// The description must also fit the code, as a stage must for
+    /// [`crate::pipeline::Pipeline::compute`]: its entry point, constants
+    /// and layout. A binary needs the ones it was made with.
     pub unsafe fn new(desc: &ShaderObjectDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        // SAFETY: the caller vouches for the code.
+        // SAFETY: the caller vouches for the code and its description.
         let mut made = unsafe { create(core::slice::from_ref(desc), F::empty()) }?;
         made.pop()
             .ok_or_else(|| PipelineError::Invalid("the driver returned no shader").into())
@@ -112,7 +116,8 @@ impl ShaderObject {
     ///
     /// # Safety
     ///
-    /// As for [`ShaderObject::new`], for the code of each.
+    /// As for [`ShaderObject::new`], for each. Each shader must read only
+    /// what the one before it writes.
     pub unsafe fn linked(descs: &[ShaderObjectDesc<'_>]) -> Result<Vec<Arc<Self>>, VulkanError> {
         let entries: Vec<_> = descs
             .iter()
@@ -124,7 +129,7 @@ impl ShaderObject {
             })
             .collect();
         check_link(&entries)?;
-        // SAFETY: the caller vouches for the code.
+        // SAFETY: the caller vouches for the code and the descriptions.
         unsafe { create(descs, F::LINK_STAGE) }
     }
 
@@ -192,7 +197,7 @@ pub(crate) fn shader_object_fns(
 ///
 /// # Safety
 ///
-/// As for [`ShaderObject::new`], for the code of each.
+/// As for [`ShaderObject::new`], for each.
 unsafe fn create(
     descs: &[ShaderObjectDesc<'_>],
     link: F,
@@ -227,7 +232,7 @@ unsafe fn create(
         .collect();
     // SAFETY: the infos and everything they point to outlive the call; the
     // layouts belong to this device, the descriptions were checked, and the
-    // caller vouches for the code.
+    // caller vouches for the code and that it fits them.
     let result = unsafe { fns.create_shaders(&infos, None) };
     let raws = take_all(fns, result)?;
     let made: Vec<_> = descs

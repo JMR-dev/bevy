@@ -15,6 +15,7 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{offers, test_device, test_device_with, TestDevice};
@@ -62,7 +63,7 @@ fn scale_pipeline(
 ) -> Arc<Pipeline> {
     let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
-    Pipeline::compute(&ComputePipelineDesc::new("scale", layout, stage)).unwrap()
+    test_pipelines::compute(&ComputePipelineDesc::new("scale", layout, stage)).unwrap()
 }
 
 #[test]

@@ -18,6 +18,7 @@ use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache,
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::test_fixture::Fixture;
 
@@ -91,7 +92,7 @@ fn compute_pipeline(device: &Arc<DeviceShared>) -> Arc<Pipeline> {
     let layout = PipelineLayout::new(device, "layout", &[set_layout], &[push]).unwrap();
     let module = test_module(device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
-    Pipeline::compute(&ComputePipelineDesc::new("scale", &layout, stage)).unwrap()
+    test_pipelines::compute(&ComputePipelineDesc::new("scale", &layout, stage)).unwrap()
 }
 
 #[test]

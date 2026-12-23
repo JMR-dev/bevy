@@ -34,10 +34,25 @@ impl PipelineLibrary {
     /// dynamic states are used. Needs `graphicsPipelineLibrary`; with
     /// `RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT` it can be linked with
     /// optimization.
-    pub fn new(desc: &GraphicsPipelineDesc<'_>, parts: Parts) -> Result<Arc<Self>, VulkanError> {
+    ///
+    /// # Safety
+    ///
+    /// As for [`Pipeline::graphics`], for the stages and state of `parts`.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{GraphicsPipelineDesc, PipelineLibrary, ALL_PARTS};
+    /// # fn make(desc: &GraphicsPipelineDesc<'_>) {
+    /// PipelineLibrary::new(desc, ALL_PARTS);
+    /// # }
+    /// ```
+    pub unsafe fn new(
+        desc: &GraphicsPipelineDesc<'_>,
+        parts: Parts,
+    ) -> Result<Arc<Self>, VulkanError> {
         require_library_support(desc.layout.device())?;
         check_library_parts(parts)?;
-        let pipeline = create_graphics(desc, Some(parts))?;
+        // SAFETY: the caller vouches for the stages.
+        let pipeline = unsafe { create_graphics(desc, Some(parts)) }?;
         let shared = LinkState::new(desc, parts, any_dynamic_topology(desc.layout.device()));
         Ok(Arc::new(Self {
             pipeline,
@@ -81,7 +96,19 @@ pub struct LinkDesc<'a> {
 impl Pipeline {
     /// A graphics pipeline linked from libraries, which it keeps alive.
     /// Its dynamic states are those of its libraries.
-    pub fn link(desc: &LinkDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+    ///
+    /// # Safety
+    ///
+    /// The libraries' stages must fit each other and the state, as for
+    /// [`Self::graphics`].
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{LinkDesc, Pipeline};
+    /// # fn make(desc: &LinkDesc<'_>) {
+    /// Pipeline::link(desc);
+    /// # }
+    /// ```
+    pub unsafe fn link(desc: &LinkDesc<'_>) -> Result<Arc<Self>, VulkanError> {
         let device = desc.layout.device();
         require_library_support(device)?;
         check_link(desc)?;
@@ -97,7 +124,8 @@ impl Pipeline {
         }
         let cache = PipelineCache::in_use(desc.cache, device)?;
         // SAFETY: the libraries hold every part once, share the layout and
-        // are kept alive by the new pipeline.
+        // are kept alive by the new pipeline, and the caller vouches that
+        // their stages fit each other.
         let result = unsafe {
             device
                 .raw()

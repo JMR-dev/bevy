@@ -17,6 +17,7 @@ use super::{
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::pipeline::test_pipelines;
 use crate::shading_rate::FragmentShadingRate;
 use crate::test_fixture::empty_framebuffer;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
@@ -63,7 +64,7 @@ fn libraries(
     };
     parts
         .iter()
-        .map(|&part| PipelineLibrary::new(&desc, part))
+        .map(|&part| test_pipelines::library(&desc, part))
         .collect()
 }
 
@@ -73,7 +74,7 @@ fn link(
     flags: F,
 ) -> Result<Arc<Pipeline>, VulkanError> {
     let libraries: Vec<&Arc<PipelineLibrary>> = libraries.iter().collect();
-    Pipeline::link(&LinkDesc {
+    test_pipelines::link(&LinkDesc {
         name: "linked",
         layout: &scene.layout,
         libraries: &libraries,
@@ -148,7 +149,11 @@ fn refuses_links_that_break_the_rules() {
     )));
     let other = TriangleScene::new(&test);
     assert!(invalid(link(&other, &quarters, F::empty())));
-    let nothing = scene.with_desc(&test, |_| {}, |desc| PipelineLibrary::new(desc, P::empty()));
+    let nothing = scene.with_desc(
+        &test,
+        |_| {},
+        |desc| test_pipelines::library(desc, P::empty()),
+    );
     assert!(matches!(
         nothing,
         Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
@@ -177,7 +182,7 @@ fn link_with(
             VERTEX,
             stages,
             |state| adjust(part, state),
-            |desc| PipelineLibrary::new(desc, part),
+            |desc| test_pipelines::library(desc, part),
         )?);
     }
     link(scene, &quarters, F::empty())
@@ -325,7 +330,7 @@ fn refuses_to_link_across_a_render_pass() {
             quarters.push(scene.with_desc(
                 &test,
                 |state| state.targets.colors = &[],
-                |desc| PipelineLibrary::new(&GraphicsPipelineDesc { subpass, ..*desc }, part),
+                |desc| test_pipelines::library(&GraphicsPipelineDesc { subpass, ..*desc }, part),
             )?);
         }
         link(&scene, &quarters, F::empty())
@@ -382,7 +387,11 @@ fn refuses_libraries_the_device_lacks() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let refused = scene.with_desc(&test, |_| {}, |desc| PipelineLibrary::new(desc, ALL_PARTS));
+    let refused = scene.with_desc(
+        &test,
+        |_| {},
+        |desc| test_pipelines::library(desc, ALL_PARTS),
+    );
     assert!(matches!(
         refused,
         Err(VulkanError::Pipeline(PipelineError::NeedsExtension(_)))

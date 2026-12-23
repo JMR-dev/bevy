@@ -18,6 +18,7 @@ use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, ATTRIBUTES, BINDINGS, SIZE, VERTEX,
 };
@@ -81,7 +82,7 @@ pub(super) fn rate_pipeline_with(
         adjust(state);
     };
     scene.with_fragment_desc(test, &front, fragment, with_vertices, |desc| {
-        Pipeline::graphics(&GraphicsPipelineDesc { flags, ..*desc })
+        test_pipelines::graphics(&GraphicsPipelineDesc { flags, ..*desc })
     })
 }
 

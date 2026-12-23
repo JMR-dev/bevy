@@ -6,12 +6,13 @@ use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::compute_tests::{scale_layout, COMPUTE, SCALE};
 use super::{
-    ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderCode,
-    ShaderModuleIdentifier, ShaderStage,
+    ComputePipelineDesc, PipelineCache, PipelineError, ShaderCode, ShaderModuleIdentifier,
+    ShaderStage,
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_modules::{test_identifier, test_module};
+use crate::pipeline::test_pipelines;
 use crate::test_support::{support_for, test_device, test_device_with};
 
 fn refused_for(result: Result<impl core::fmt::Debug, VulkanError>, feature: &str) -> bool {
@@ -42,7 +43,7 @@ fn reports_what_a_pipeline_compiled_into() {
     let (layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
-    let captured = Pipeline::compute(&ComputePipelineDesc {
+    let captured = test_pipelines::compute(&ComputePipelineDesc {
         flags: F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
         ..ComputePipelineDesc::new("captured", &layout, stage)
     })
@@ -68,7 +69,8 @@ fn reports_what_a_pipeline_compiled_into() {
         captured.executable_statistics(past_the_end),
         Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
     ));
-    let plain = Pipeline::compute(&ComputePipelineDesc::new("plain", &layout, stage)).unwrap();
+    let plain =
+        test_pipelines::compute(&ComputePipelineDesc::new("plain", &layout, stage)).unwrap();
     assert!(!plain.executables().unwrap().is_empty());
     assert!(matches!(
         plain.executable_statistics(0),
@@ -108,7 +110,7 @@ fn names_shader_modules_by_identifier() {
     let cache = PipelineCache::new(&test.device, "warm").unwrap();
     let stage = ShaderStage::new(COMPUTE, &module);
     let warm = ComputePipelineDesc::new("warm", &layout, stage).with_cache(&cache);
-    let compiled = Pipeline::compute(&warm).unwrap();
+    let compiled = test_pipelines::compute(&warm).unwrap();
     let by_identifier = ShaderStage {
         code: ShaderCode::Identifier(&identifier),
         ..stage
@@ -118,7 +120,7 @@ fn names_shader_modules_by_identifier() {
         ..ComputePipelineDesc::new("named", &layout, by_identifier).with_cache(&cache)
     };
     // A cache hit is allowed but not promised.
-    let found = Pipeline::compute(&named);
+    let found = test_pipelines::compute(&named);
     assert!(
         matches!(
             found,
@@ -126,7 +128,7 @@ fn names_shader_modules_by_identifier() {
         ),
         "{found:?}"
     );
-    let unflagged = Pipeline::compute(&ComputePipelineDesc {
+    let unflagged = test_pipelines::compute(&ComputePipelineDesc {
         flags: F::empty(),
         ..named
     });
@@ -147,14 +149,15 @@ fn refuses_pipeline_introspection_the_device_lacks() {
     let (layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let stage = ShaderStage::new(COMPUTE, &module);
-    let plain = Pipeline::compute(&ComputePipelineDesc::new("plain", &layout, stage)).unwrap();
+    let plain =
+        test_pipelines::compute(&ComputePipelineDesc::new("plain", &layout, stage)).unwrap();
     assert!(refused_for(plain.executables(), "pipelineExecutableInfo"));
     assert!(refused_for(module.identifier(), "shaderModuleIdentifier"));
     assert!(refused_for(
         test_identifier(&test.device, SCALE),
         "shaderModuleIdentifier"
     ));
-    let capturing = Pipeline::compute(&ComputePipelineDesc {
+    let capturing = test_pipelines::compute(&ComputePipelineDesc {
         flags: F::CAPTURE_STATISTICS,
         ..ComputePipelineDesc::new("capturing", &layout, stage)
     });
@@ -164,7 +167,7 @@ fn refuses_pipeline_introspection_the_device_lacks() {
         code: ShaderCode::Identifier(&identifier),
         ..stage
     };
-    let named = Pipeline::compute(&ComputePipelineDesc {
+    let named = test_pipelines::compute(&ComputePipelineDesc {
         flags: F::FAIL_ON_PIPELINE_COMPILE_REQUIRED,
         ..ComputePipelineDesc::new("named", &layout, by_identifier)
     });

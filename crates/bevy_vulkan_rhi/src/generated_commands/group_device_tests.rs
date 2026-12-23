@@ -14,6 +14,7 @@ use crate::commands::CommandError;
 use crate::error::VulkanError;
 use crate::memory::MemoryUsage;
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{pixel, TriangleScene, SIZE, VERTEX};
 use crate::pipeline::{Pipeline, ShaderStage};
 use crate::test_support::TestDevice;
@@ -55,7 +56,7 @@ fn grouped_pipeline_with_layer_bug(
         |desc| {
             let mut grouped = *desc;
             grouped.state.shader_groups = &groups;
-            Pipeline::graphics(&grouped)
+            test_pipelines::graphics(&grouped)
         },
     )
 }

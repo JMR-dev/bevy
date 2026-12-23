@@ -7,8 +7,7 @@ use core::time::Duration;
 use ash::vk;
 
 use super::{
-    spirv_words, ComputePipelineDesc, Pipeline, PipelineCache, PipelineError, ShaderStage,
-    Specialization,
+    spirv_words, ComputePipelineDesc, PipelineCache, PipelineError, ShaderStage, Specialization,
 };
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
@@ -22,6 +21,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device, test_device_offering, TestDevice};
 
@@ -122,7 +122,7 @@ fn dispatches_a_shader_reading_through_descriptors() {
     };
     let cache = PipelineCache::new(&test.device, "scale").unwrap();
     let desc = ComputePipelineDesc::new("scale", &layout, stage).with_cache(&cache);
-    let pipeline = Pipeline::compute(&desc).unwrap();
+    let pipeline = test_pipelines::compute(&desc).unwrap();
     drop(module);
 
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
@@ -209,7 +209,7 @@ fn fails_fast_when_compiling_is_ruled_out() {
         flags: no_compile,
         ..ComputePipelineDesc::new("cold", &layout, stage).with_cache(&cache)
     };
-    let cold = Pipeline::compute(&desc);
+    let cold = test_pipelines::compute(&desc);
     assert!(
         matches!(
             cold,
@@ -217,7 +217,7 @@ fn fails_fast_when_compiling_is_ruled_out() {
         ),
         "{cold:?}"
     );
-    let compiled = Pipeline::compute(&ComputePipelineDesc {
+    let compiled = test_pipelines::compute(&ComputePipelineDesc {
         flags: vk::PipelineCreateFlags2KHR::empty(),
         ..desc
     });
@@ -239,14 +239,15 @@ fn needs_cache_control_to_rule_out_compiling() {
         flags: vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED,
         ..ComputePipelineDesc::new("refused", &layout, ShaderStage::new(COMPUTE, &module))
     };
-    let refused = Pipeline::compute(&desc);
+    let refused = test_pipelines::compute(&desc);
     assert!(matches!(
         refused,
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(_)))
     ));
     // SAFETY: `glslc` wrote the words.
     let inline = unsafe { ShaderStage::inline(COMPUTE, &words) };
-    let no_maintenance5 = Pipeline::compute(&ComputePipelineDesc::new("inline", &layout, inline));
+    let no_maintenance5 =
+        test_pipelines::compute(&ComputePipelineDesc::new("inline", &layout, inline));
     assert!(matches!(
         no_maintenance5,
         Err(VulkanError::Pipeline(PipelineError::NeedsExtension(_)))

@@ -11,6 +11,7 @@ use super::{GraphicsState, Pipeline, PipelineError, ShaderStage, Tessellation};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
 const CONTROL: &[u8] = include_bytes!("../test_shaders/passthrough.tesc.spv");
@@ -98,7 +99,7 @@ fn tessellated_pipeline(
         state.tessellation = Some(Tessellation::new(3));
         adjust(state);
     };
-    scene.with_stages_desc(test, VERTEX, &extra, tessellate, Pipeline::graphics)
+    scene.with_stages_desc(test, VERTEX, &extra, tessellate, test_pipelines::graphics)
 }
 
 /// Asserts `pixels` hold the triangle, in the middle and not in the corner.

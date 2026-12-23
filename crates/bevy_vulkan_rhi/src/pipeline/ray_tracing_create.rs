@@ -26,7 +26,11 @@ type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
 
 /// Makes the pipeline `desc` describes, as a library when
 /// `building_library`.
-pub(super) fn create_ray_tracing(
+///
+/// # Safety
+///
+/// As for [`Pipeline::ray_tracing`].
+pub(super) unsafe fn create_ray_tracing(
     desc: &RayTracingPipelineDesc<'_>,
     building_library: bool,
 ) -> Result<Arc<Pipeline>, VulkanError> {
@@ -78,7 +82,10 @@ pub(super) fn create_ray_tracing(
     }
     let cache = PipelineCache::in_use(desc.cache, device)?;
     let deferral = claim_deferral(desc)?;
-    let result = call_create(fns, info, cache.raw(), deferral);
+    // SAFETY: the description was checked, the layout, modules and
+    // libraries belong to this device, and the caller vouches for the
+    // stages.
+    let result = unsafe { call_create(fns, info, cache.raw(), deferral) };
     let mut traits = PipelineTraits::ray_tracing(dynamic_states.clone(), flags.all, group_count);
     traits.linked = desc
         .libraries
@@ -113,7 +120,11 @@ fn claim_deferral<'a>(
 }
 
 /// Runs the creation call, joining any deferred work before returning.
-fn call_create(
+///
+/// # Safety
+///
+/// `info` must be valid for the device `fns` was loaded for.
+unsafe fn call_create(
     fns: &ash::khr::ray_tracing_pipeline::Device,
     info: vk::RayTracingPipelineCreateInfoKHR<'_>,
     cache: vk::PipelineCache,
@@ -129,8 +140,8 @@ fn call_create(
     let infos = [info];
     // SAFETY: the infos and everything they point to outlive the call and
     // any deferred work, which `complete` finishes before returning; the
-    // description was checked, the layout, modules and libraries belong to
-    // this device, and no other command uses the claimed operation.
+    // caller vouches for the info, and no other command uses the claimed
+    // operation.
     let result = unsafe { fns.create_ray_tracing_pipelines(operation, cache, &infos, None) };
     match deferral {
         Some((operation, threads)) => operation.complete(result, threads),

@@ -35,14 +35,26 @@ pub(crate) fn compute_fns(
 impl Pipeline {
     /// The metadata memory an indirectly bindable pipeline from `desc`
     /// needs.
-    pub fn compute_indirect_requirements(
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::compute`].
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{ComputePipelineDesc, Pipeline};
+    /// # fn make(desc: &ComputePipelineDesc<'_>) {
+    /// Pipeline::compute_indirect_requirements(desc);
+    /// # }
+    /// ```
+    pub unsafe fn compute_indirect_requirements(
         desc: &ComputePipelineDesc<'_>,
     ) -> Result<vk::MemoryRequirements, VulkanError> {
         let fns = compute_fns(desc.layout.device())?;
         let bindable = vk::PipelineCreateFlags2KHR::INDIRECT_BINDABLE_NV;
         with_compute_info(desc, bindable, None, |info, _| {
             let mut requirements = vk::MemoryRequirements2::default();
-            // SAFETY: the extension is on and the info is complete.
+            // SAFETY: the extension is on, the info is complete, and the
+            // caller vouches for the stage.
             unsafe { fns.get_pipeline_indirect_memory_requirements(info, &mut requirements) };
             Ok(requirements.memory_requirements)
         })
@@ -53,7 +65,18 @@ impl Pipeline {
     /// `INDIRECT_BUFFER` usage and an address. Record
     /// [`crate::commands::CommandRecorder::update_pipeline_indirect_buffer`]
     /// before generated commands use it.
-    pub fn compute_indirect(
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::compute`].
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{ComputePipelineDesc, Pipeline};
+    /// # fn make(desc: &ComputePipelineDesc<'_>, buffer: &std::sync::Arc<bevy_vulkan_rhi::buffer::Buffer>) {
+    /// Pipeline::compute_indirect(desc, (buffer, 0));
+    /// # }
+    /// ```
+    pub unsafe fn compute_indirect(
         desc: &ComputePipelineDesc<'_>,
         (buffer, offset): (&Arc<Buffer>, u64),
     ) -> Result<Arc<Self>, VulkanError> {
@@ -65,7 +88,8 @@ impl Pipeline {
         if !buffer.usage().contains(usage) {
             return Err(CommandError::MissingUsage("TRANSFER_DST and INDIRECT_BUFFER").into());
         }
-        let requirements = Self::compute_indirect_requirements(desc)?;
+        // SAFETY: the caller vouches for the stage.
+        let requirements = unsafe { Self::compute_indirect_requirements(desc) }?;
         let fits = offset
             .checked_add(requirements.size)
             .is_some_and(|end| end <= buffer.size());
@@ -88,7 +112,8 @@ impl Pipeline {
             info,
             buffer: buffer.clone(),
         };
-        create_compute(desc, Some(metadata))
+        // SAFETY: the caller vouches for the stage.
+        unsafe { create_compute(desc, Some(metadata)) }
     }
 
     /// The address generated commands name this pipeline by; only for

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::TriangleScene;
 use crate::pipeline::{GraphicsPipelineDesc, Pipeline, Subpass};
 use crate::test_fixture::assert_refused;
@@ -61,7 +62,7 @@ fn pipeline(
             state.multisample.samples = samples;
             state.depth_stencil.depth_compare = Some(vk::CompareOp::ALWAYS);
         },
-        |desc| Pipeline::graphics(&GraphicsPipelineDesc { subpass, ..*desc }),
+        |desc| test_pipelines::graphics(&GraphicsPipelineDesc { subpass, ..*desc }),
     )
 }
 

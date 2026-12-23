@@ -19,6 +19,7 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::test_fixture::Fixture;
 use crate::test_support::{skip_under_gpu_assisted, support_for, test_device_with, TestDevice};
@@ -74,12 +75,12 @@ pub(super) fn indirect_scale(
     let module = test_module(&test.device, "scale", SCALE);
     let desc =
         ComputePipelineDesc::new("indirect scale", layout, ShaderStage::new(COMPUTE, &module));
-    let requirements = Pipeline::compute_indirect_requirements(&desc).unwrap();
+    let requirements = test_pipelines::compute_indirect_requirements(&desc).unwrap();
     let usage = vk::BufferUsageFlags::TRANSFER_DST
         | vk::BufferUsageFlags::INDIRECT_BUFFER
         | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
     let metadata = buffer(test, requirements.size, usage, MemoryUsage::DeviceLocal);
-    let pipeline = Pipeline::compute_indirect(&desc, (&metadata, 0)).unwrap();
+    let pipeline = test_pipelines::compute_indirect(&desc, (&metadata, 0)).unwrap();
     (pipeline, metadata)
 }
 
@@ -244,7 +245,7 @@ fn refuses_pipelines_without_metadata() {
     let (_layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let desc = ComputePipelineDesc::new("plain scale", &layout, ShaderStage::new(COMPUTE, &module));
-    let plain = Pipeline::compute(&desc).unwrap();
+    let plain = test_pipelines::compute(&desc).unwrap();
     assert!(matches!(
         plain.indirect_address(),
         Err(VulkanError::Command(CommandError::Invalid(_)))
@@ -252,13 +253,13 @@ fn refuses_pipelines_without_metadata() {
     let usage = vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
     let no_transfer = buffer(&test, 4096, usage, MemoryUsage::DeviceLocal);
     assert!(matches!(
-        Pipeline::compute_indirect(&desc, (&no_transfer, 0)),
+        test_pipelines::compute_indirect(&desc, (&no_transfer, 0)),
         Err(VulkanError::Command(CommandError::MissingUsage(_)))
     ));
     let usage = usage | vk::BufferUsageFlags::TRANSFER_DST;
     let metadata = buffer(&test, 4096, usage, MemoryUsage::DeviceLocal);
     assert!(matches!(
-        Pipeline::compute_indirect(&desc, (&metadata, u64::MAX)),
+        test_pipelines::compute_indirect(&desc, (&metadata, u64::MAX)),
         Err(VulkanError::Command(CommandError::OutOfRange {
             offset: u64::MAX,
             buffer_size: 4096,

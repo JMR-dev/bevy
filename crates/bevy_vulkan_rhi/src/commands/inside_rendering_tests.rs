@@ -25,8 +25,9 @@ use crate::memory::MemoryUsage;
 use crate::optical_flow::{OpticalFlowSession, OpticalFlowSessionDesc, OpticalFlowSupport};
 use crate::pipeline::compute_tests::{scale_layout, COMPUTE, SCALE};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{area, submit_and_wait};
-use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
+use crate::pipeline::{ComputePipelineDesc, ShaderStage};
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::ray_tracing::test_pipeline::{
@@ -167,7 +168,7 @@ fn rendering_refuses_ray_tracing_commands() {
     let top = scene.structure(Level::Top, BUILD, scene.instance_geometry());
     let set = bindings(&test, &scene, &top);
     let modules = modules(&test);
-    let pipeline = Pipeline::ray_tracing(&desc(&set.layout, &stages(&modules))).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&set.layout, &stages(&modules))).unwrap();
     let table = table(&scene, &pipeline);
     let kind = QueryKind::AccelerationStructureCompactedSize;
     let pool = QueryPool::new(&test.device, "sizes", kind, 1).unwrap();
@@ -299,7 +300,7 @@ fn rendering_refuses_nvidias_own_commands() {
     let (_layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let desc = ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module));
-    let pipeline = Pipeline::compute(&desc).unwrap();
+    let pipeline = test_pipelines::compute(&desc).unwrap();
     let buffer = fixture.buffer(&[0; 64], vk::BufferUsageFlags::empty(), MemoryUsage::Upload);
     let generated = dispatch_layout(&test.device);
     let commands = GeneratedCommands::new(&generated, None, &[], 1, &buffer);

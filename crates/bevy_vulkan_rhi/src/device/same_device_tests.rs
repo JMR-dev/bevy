@@ -19,6 +19,7 @@ use crate::image::format::format_features;
 use crate::image::{HostImageRegion, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineCache, ShaderModule, ShaderStage};
 use crate::render_pass::{
     AttachmentDesc, AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, SubpassDesc,
@@ -71,7 +72,7 @@ impl Objects {
         let module = test_module(device, "scale", SCALE);
         let stage = ShaderStage::new(COMPUTE, &module);
         let desc = ComputePipelineDesc::new("scale", &layout, stage);
-        let pipeline = Pipeline::compute(&desc).unwrap();
+        let pipeline = test_pipelines::compute(&desc).unwrap();
         Self {
             fixture,
             buffer,
@@ -248,7 +249,7 @@ fn creation_refuses_another_devices_objects() {
     let own = Objects::on(&test.device);
     let foreign = Objects::on(&test.another_device());
     let foreign_stage = ShaderStage::new(COMPUTE, &foreign.module);
-    let module = Pipeline::compute(&ComputePipelineDesc::new(
+    let module = test_pipelines::compute(&ComputePipelineDesc::new(
         "module",
         &own.layout,
         foreign_stage,
@@ -257,7 +258,7 @@ fn creation_refuses_another_devices_objects() {
     let stage = ShaderStage::new(COMPUTE, &own.module);
     let cached = ComputePipelineDesc::new("cache", &own.layout, stage).with_cache(&foreign.cache);
     let another_cache = "the pipeline cache is from another device";
-    assert_eq!(refusal(Pipeline::compute(&cached)), another_cache);
+    assert_eq!(refusal(test_pipelines::compute(&cached)), another_cache);
     assert_eq!(refusal(own.cache.merge(&[&foreign.cache])), another_cache);
     let ring = StagingRing::new(&foreign.fixture.allocator, &own.fixture.timeline, 256);
     assert_eq!(

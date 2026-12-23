@@ -30,18 +30,29 @@ pub struct RayTracingLibrary {
 impl RayTracingLibrary {
     /// A library of `desc`'s groups, made with its recursion depth and
     /// `interface`, which every pipeline linking it shares.
-    pub fn new(
+    ///
+    /// # Safety
+    ///
+    /// As for [`Pipeline::ray_tracing`].
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{RayTracingLibrary, RayTracingPipelineDesc};
+    /// # use bevy_vulkan_rhi::ray_tracing::LibraryInterface;
+    /// # fn make(desc: &RayTracingPipelineDesc<'_>, interface: LibraryInterface) {
+    /// RayTracingLibrary::new(desc, interface);
+    /// # }
+    /// ```
+    pub unsafe fn new(
         desc: &RayTracingPipelineDesc<'_>,
         interface: LibraryInterface,
     ) -> Result<Arc<Self>, VulkanError> {
         require_pipeline_library(desc.layout.device())?;
-        let pipeline = create_ray_tracing(
-            &RayTracingPipelineDesc {
-                interface: Some(interface),
-                ..*desc
-            },
-            true,
-        )?;
+        let desc = &RayTracingPipelineDesc {
+            interface: Some(interface),
+            ..*desc
+        };
+        // SAFETY: the caller vouches for the stages.
+        let pipeline = unsafe { create_ray_tracing(desc, true) }?;
         Ok(Arc::new(Self {
             pipeline,
             interface,

@@ -14,6 +14,7 @@ use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline}
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE};
 use crate::pipeline::{Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
@@ -53,7 +54,7 @@ fn mesh_pipeline(test: &TestDevice, scene: &TriangleScene, spirv: &[u8]) -> Arc<
     let mesh = test_module(&test.device, "mesh", spirv);
     let front = [ShaderStage::new(vk::ShaderStageFlags::MESH_EXT, &mesh)];
     scene
-        .with_front_desc(test, &front, |_| {}, Pipeline::graphics)
+        .with_front_desc(test, &front, |_| {}, test_pipelines::graphics)
         .unwrap()
 }
 

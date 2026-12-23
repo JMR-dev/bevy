@@ -110,14 +110,34 @@ impl<'a> FixedStates<'a> {
 impl Pipeline {
     /// A graphics pipeline for dynamic rendering into `desc`'s targets.
     /// The state is checked against the device's features and limits first.
-    pub fn graphics(desc: &GraphicsPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        create_graphics(desc, None)
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::compute`], for each stage, those of shader groups
+    /// included. The stages must also fit each other and the state: each
+    /// reads only what the one before it writes, the vertex shader reads
+    /// only attributes of the vertex input, and the fragment shader writes
+    /// values of its targets' types.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{GraphicsPipelineDesc, Pipeline};
+    /// # fn make(desc: &GraphicsPipelineDesc<'_>) {
+    /// Pipeline::graphics(desc);
+    /// # }
+    /// ```
+    pub unsafe fn graphics(desc: &GraphicsPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the caller vouches for the stages.
+        unsafe { create_graphics(desc, None) }
     }
 }
 
 /// A graphics pipeline, or with `library` a pipeline library holding those
 /// parts of `desc`: only their stages and dynamic states are passed on.
-pub(super) fn create_graphics(
+///
+/// # Safety
+///
+/// As for [`Pipeline::graphics`], for the parts made.
+pub(super) unsafe fn create_graphics(
     desc: &GraphicsPipelineDesc<'_>,
     library: Option<Parts>,
 ) -> Result<Arc<Pipeline>, VulkanError> {
@@ -201,13 +221,20 @@ pub(super) fn create_graphics(
         vertex_input: (!has_mesh_stage(&stages)).then_some(&fixed.vertex_input),
         tessellation: tessellation.as_ref(),
     };
-    let make =
-        |info: &vk::GraphicsPipelineCreateInfo<'_>, traits| make_graphics(desc, info, traits);
+    let make = |info: &vk::GraphicsPipelineCreateInfo<'_>, traits| {
+        // SAFETY: the caller vouches for the stages, and `info` is `desc`'s.
+        unsafe { make_graphics(desc, info, traits) }
+    };
     with_shader_groups(device, state.shader_groups, info, traits, &base, make)
 }
 
 /// Creates the pipeline `info` describes, in `desc`'s cache, and names it.
-fn make_graphics(
+///
+/// # Safety
+///
+/// `info` must be `desc`'s, checked, and its stages as for
+/// [`Pipeline::graphics`].
+unsafe fn make_graphics(
     desc: &GraphicsPipelineDesc<'_>,
     info: &vk::GraphicsPipelineCreateInfo<'_>,
     traits: PipelineTraits,
@@ -215,7 +242,8 @@ fn make_graphics(
     let device = desc.layout.device();
     let cache = PipelineCache::in_use(desc.cache, device)?;
     // SAFETY: the state was checked against the device's features and
-    // limits; the infos and what they point to outlive the call.
+    // limits, and the caller vouches for the stages; the infos and what
+    // they point to outlive the call.
     let result = unsafe {
         device
             .raw()

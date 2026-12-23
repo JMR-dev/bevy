@@ -17,7 +17,8 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, SCALE, VALUES};
 use crate::pipeline::test_modules::test_module;
-use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
+use crate::pipeline::test_pipelines;
+use crate::pipeline::{ComputePipelineDesc, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{headless_surface, test_device, test_device_with};
 
@@ -62,7 +63,7 @@ fn dispatches_from_a_base_workgroup_on_the_masked_device() {
         flags: vk::PipelineCreateFlags2KHR::DISPATCH_BASE,
         ..ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module))
     };
-    let pipeline = Pipeline::compute(&desc).unwrap();
+    let pipeline = test_pipelines::compute(&desc).unwrap();
 
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "dispatch base").unwrap();

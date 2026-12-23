@@ -19,7 +19,8 @@ use crate::deferred::DeferredOperation;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryError, MemoryUsage};
-use crate::pipeline::{Deferral, Pipeline, PipelineError, RayTracingPipelineDesc};
+use crate::pipeline::test_pipelines;
+use crate::pipeline::{Deferral, PipelineError, RayTracingPipelineDesc};
 use crate::test_fixture::assert_refused;
 use crate::test_support::test_device_with;
 
@@ -88,7 +89,7 @@ fn compiles_a_pipeline_on_deferred_threads() {
     };
     let claim = operation.claim().unwrap();
     assert!(operation.claim().is_none());
-    let refused = Pipeline::ray_tracing(&deferring);
+    let refused = test_pipelines::ray_tracing(&deferring);
     assert!(
         matches!(
             refused,
@@ -99,7 +100,7 @@ fn compiles_a_pipeline_on_deferred_threads() {
         "{refused:?}"
     );
     drop(claim);
-    let pipeline = Pipeline::ray_tracing(&deferring).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&deferring).unwrap();
     // A driver may compile before returning, leaving the operation unused,
     // so its concurrency is only defined to be readable.
     operation.max_concurrency().unwrap();
@@ -126,7 +127,7 @@ fn traces_rays_with_arguments_in_memory() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
     let args = four_ray_arguments(&scene, &table);
     let traces: [&dyn Fn(&mut CommandRecorder<'_>); 2] = [
@@ -162,7 +163,7 @@ fn a_table_refuses_writes_while_a_trace_reads_it() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
     let args = four_ray_arguments(&scene, &table);
     let traces: [(&str, &dyn Fn(&mut CommandRecorder<'_>)); 3] = [
@@ -211,7 +212,7 @@ fn refuses_indirect_traces_that_break_the_rules() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
     let args = arguments(&scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &[0; 128]);
     let storage = arguments(&scene, vk::BufferUsageFlags::STORAGE_BUFFER, &[0; 128]);
@@ -263,7 +264,7 @@ fn indirect_traces_need_their_features() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let pipeline = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
     let table = table(&scene, &pipeline);
     let args = arguments(&scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &[0; 128]);
     scene.run(|recorder| {

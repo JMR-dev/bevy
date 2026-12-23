@@ -16,6 +16,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::{empty_stage, test_module};
+use crate::pipeline::test_pipelines;
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
@@ -77,7 +78,7 @@ fn mesh_pipeline(
         ));
     }
     front.push(ShaderStage::new(vk::ShaderStageFlags::MESH_EXT, &mesh));
-    scene.with_front_desc(test, &front, |_| {}, Pipeline::graphics)
+    scene.with_front_desc(test, &front, |_| {}, test_pipelines::graphics)
 }
 
 /// A mesh stage with no code, for pipelines refused before any is read.
@@ -221,7 +222,7 @@ fn mesh_draws_refuse_the_wrong_pipelines_and_counts() {
         &test,
         &[inline_mesh()],
         |state| state.vertex_input.bindings = &BINDINGS,
-        Pipeline::graphics,
+        test_pipelines::graphics,
     );
     assert!(matches!(
         with_vertex_input,
@@ -259,7 +260,7 @@ fn mesh_shading_needs_the_extension() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let mesh = scene.with_front_desc(&test, &[inline_mesh()], |_| {}, Pipeline::graphics);
+    let mesh = scene.with_front_desc(&test, &[inline_mesh()], |_| {}, test_pipelines::graphics);
     assert!(matches!(
         mesh,
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(

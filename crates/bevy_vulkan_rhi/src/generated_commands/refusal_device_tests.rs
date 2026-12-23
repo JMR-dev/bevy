@@ -23,8 +23,9 @@ use crate::device_request::DeviceRequest;
 use crate::memory::MemoryUsage;
 use crate::pipeline::compute_tests::{scale_layout, COMPUTE, SCALE};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{TriangleScene, VERTEX};
-use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineError, PipelineLibrary, ShaderStage};
+use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineError, ShaderStage};
 use crate::ray_tracing::test_pipeline::{bindings, desc, modules, ray_tracing_request, stages};
 use crate::test_fixture::{assert_refused, Fixture};
 use crate::test_support::{
@@ -348,24 +349,24 @@ fn refuses_pipeline_metadata_out_of_place() {
     let (_layouts, layout) = scale_layout(&test);
     let module = test_module(&test.device, "scale", SCALE);
     let desc = ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module));
-    let needed = Pipeline::compute_indirect_requirements(&desc).unwrap();
+    let needed = test_pipelines::compute_indirect_requirements(&desc).unwrap();
     assert!(needed.alignment > 1, "{needed:?}");
     let usage =
         INDIRECT | vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
     let size = needed.size + needed.alignment;
     let metadata = buffer(&test, size, usage, MemoryUsage::DeviceLocal);
     assert_refused(
-        Pipeline::compute_indirect(&desc, (&metadata, needed.alignment + 1)),
+        test_pipelines::compute_indirect(&desc, (&metadata, needed.alignment + 1)),
         past(needed.alignment + 1, needed.size, size),
     );
     assert_refused(
-        Pipeline::compute_indirect(&desc, (&metadata, 1)),
+        test_pipelines::compute_indirect(&desc, (&metadata, 1)),
         CommandError::Misaligned("pipeline metadata meets its alignment"),
     );
     for missing in [INDIRECT, vk::BufferUsageFlags::TRANSFER_DST] {
         let lacking = buffer(&test, size, usage & !missing, MemoryUsage::DeviceLocal);
         assert_refused(
-            Pipeline::compute_indirect(&desc, (&lacking, 0)),
+            test_pipelines::compute_indirect(&desc, (&lacking, 0)),
             CommandError::MissingUsage("TRANSFER_DST and INDIRECT_BUFFER"),
         );
     }
@@ -387,7 +388,7 @@ fn assert_groups_refused(
         |desc| {
             let mut grouped = *desc;
             grouped.state.shader_groups = groups;
-            Pipeline::graphics(&grouped)
+            test_pipelines::graphics(&grouped)
         },
     );
     assert_refused(made, expected);
@@ -477,7 +478,7 @@ fn pipeline_libraries_have_no_shader_groups() {
             let mut grouped = *desc;
             let groups = [desc.state.stages];
             grouped.state.shader_groups = &groups;
-            PipelineLibrary::new(&grouped, Part::PRE_RASTERIZATION_SHADERS)
+            test_pipelines::library(&grouped, Part::PRE_RASTERIZATION_SHADERS)
         },
     );
     let expected = PipelineError::Invalid("pipeline libraries have no shader groups");
@@ -555,7 +556,7 @@ fn ray_tracing_groups_arent_shader_groups() {
     let top = scene.structure(Level::Top, BUILD, scene.instance_geometry());
     let set = bindings(&test, &scene, &top);
     let modules = modules(&test);
-    let traces = Pipeline::ray_tracing(&desc(&set.layout, &stages(&modules))).unwrap();
+    let traces = test_pipelines::ray_tracing(&desc(&set.layout, &stages(&modules))).unwrap();
     scene.run(|recorder| {
         assert_refused(
             recorder.bind_pipeline_shader_group(&traces, 0),

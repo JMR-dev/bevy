@@ -2,8 +2,9 @@
 //! device; `device/same_device_tests.rs` covers the other parts.
 
 use super::triangle_scene::TriangleScene;
-use super::{Pipeline, PipelineError};
+use super::PipelineError;
 use crate::error::VulkanError;
+use crate::pipeline::test_pipelines;
 use crate::test_support::test_device_pair;
 
 #[test]
@@ -14,7 +15,7 @@ fn graphics_pipelines_refuse_modules_of_another_device() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let refused = scene.with_desc(&other, |_| {}, Pipeline::graphics);
+    let refused = scene.with_desc(&other, |_| {}, test_pipelines::graphics);
     assert!(
         matches!(
             refused,

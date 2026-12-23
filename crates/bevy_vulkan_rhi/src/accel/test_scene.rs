@@ -24,6 +24,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
+use crate::pipeline::test_pipelines;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device_with, TestDevice};
@@ -315,7 +316,7 @@ impl Tracer {
         }?;
         let module = test_module(&test.device, "trace", spirv);
         let desc = ComputePipelineDesc::new("trace", &layout, ShaderStage::new(COMPUTE, &module));
-        let pipeline = Pipeline::compute(&desc).unwrap();
+        let pipeline = test_pipelines::compute(&desc).unwrap();
         Ok(Self {
             pipeline,
             layout,

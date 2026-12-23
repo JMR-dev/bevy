@@ -61,8 +61,23 @@ pub struct Deferral<'a> {
 impl Pipeline {
     /// A ray tracing pipeline, which can trace; make libraries with
     /// [`RayTracingLibrary::new`].
-    pub fn ray_tracing(desc: &RayTracingPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        create_ray_tracing(desc, false)
+    ///
+    /// # Safety
+    ///
+    /// As for [`Self::compute`], for each stage. Shaders that call each
+    /// other, those of the libraries included, must agree on the payloads,
+    /// hit attributes and callable data they pass, and an interface, if
+    /// given, must have room for them.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{Pipeline, RayTracingPipelineDesc};
+    /// # fn make(desc: &RayTracingPipelineDesc<'_>) {
+    /// Pipeline::ray_tracing(desc);
+    /// # }
+    /// ```
+    pub unsafe fn ray_tracing(desc: &RayTracingPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the caller vouches for the stages.
+        unsafe { create_ray_tracing(desc, false) }
     }
 
     /// The handles of `count` groups from `first`, in group order, for a

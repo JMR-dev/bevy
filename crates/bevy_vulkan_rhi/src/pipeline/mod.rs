@@ -92,6 +92,7 @@ mod other_device_tests;
 mod ray_tracing;
 #[expect(unsafe_code, reason = "creates ray tracing pipelines and libraries")]
 mod ray_tracing_create;
+#[expect(unsafe_code, reason = "has callers vouch for a library's stages")]
 mod ray_tracing_library;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
 mod shader;
@@ -112,6 +113,9 @@ mod tessellation_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "vouches for the test shaders")]
 pub(crate) mod test_modules;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "vouches for the shaders tests pair")]
+pub(crate) mod test_pipelines;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records transform feedback captures and draws")]
 mod transform_feedback_tests;

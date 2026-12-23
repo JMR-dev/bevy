@@ -17,6 +17,7 @@ use crate::commands::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
+use crate::pipeline::test_pipelines;
 use crate::query::{QueryError, QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::render_pass::{
@@ -184,7 +185,7 @@ fn captures_vertices_and_draws_them_again() {
     let captured = TriangleScene::new(&test);
     let redrawn = TriangleScene::new(&test);
     let capture_pipeline = captured
-        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .with_vertex_desc(&test, CAPTURE, |_| {}, test_pipelines::graphics)
         .unwrap();
     let pipeline = redrawn.pipeline(&test, |_| {}).unwrap();
     let capture = Capture::new(&test);
@@ -232,7 +233,7 @@ fn refuses_misplaced_transform_feedback() {
     };
     let scene = TriangleScene::new(&test);
     let pipeline = scene
-        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .with_vertex_desc(&test, CAPTURE, |_| {}, test_pipelines::graphics)
         .unwrap();
     let capture = Capture::new(&test);
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
@@ -322,7 +323,7 @@ fn active_transform_feedback_refuses_subpasses_and_secondary_lists() {
             render_pass: &render_pass,
             index: 0,
         });
-        Pipeline::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
+        test_pipelines::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
     };
     let pipeline = scene
         .with_vertex_desc(&test, CAPTURE, |_| {}, build)
@@ -384,7 +385,7 @@ fn transform_feedback_needs_a_pipeline_and_bound_buffers() {
     };
     let scene = TriangleScene::new(&test);
     let pipeline = scene
-        .with_vertex_desc(&test, CAPTURE, |_| {}, Pipeline::graphics)
+        .with_vertex_desc(&test, CAPTURE, |_| {}, test_pipelines::graphics)
         .unwrap();
     let capture = Capture::new(&test);
     let whole = FeedbackBuffer {

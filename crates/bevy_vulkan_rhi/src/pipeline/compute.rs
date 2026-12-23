@@ -53,8 +53,29 @@ impl<'a> ComputePipelineDesc<'a> {
 impl Pipeline {
     /// A compute pipeline. With `FAIL_ON_PIPELINE_COMPILE_REQUIRED`, a
     /// pipeline missing from the cache is [`PipelineError::CompileRequired`].
-    pub fn compute(desc: &ComputePipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        create_compute(desc, None)
+    ///
+    /// # Safety
+    ///
+    /// The stage must fit its module and the layout, which nothing checks
+    /// and drivers trust:
+    ///
+    /// - The module has an entry point of the stage's name, for that stage.
+    /// - Each specialization constant has the size the module gives it, and
+    ///   the module is still valid for the device with them set.
+    /// - The layout has every resource the shader declares, for that stage,
+    ///   with the same descriptor type and at least as many descriptors.
+    /// - The layout's push constant range for the stage holds the shader's
+    ///   whole block.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::pipeline::{ComputePipelineDesc, Pipeline};
+    /// # fn make(desc: &ComputePipelineDesc<'_>) {
+    /// Pipeline::compute(desc);
+    /// # }
+    /// ```
+    pub unsafe fn compute(desc: &ComputePipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
+        // SAFETY: the caller vouches for the stage.
+        unsafe { create_compute(desc, None) }
     }
 }
 
@@ -67,7 +88,11 @@ pub(super) struct Metadata<'a> {
 
 /// Makes the pipeline `desc` describes, indirectly bindable when given
 /// `metadata`.
-pub(super) fn create_compute(
+///
+/// # Safety
+///
+/// As for [`Pipeline::compute`].
+pub(super) unsafe fn create_compute(
     desc: &ComputePipelineDesc<'_>,
     metadata: Option<Metadata<'_>>,
 ) -> Result<Arc<Pipeline>, VulkanError> {
@@ -81,7 +106,8 @@ pub(super) fn create_compute(
     let cache = PipelineCache::in_use(desc.cache, device)?;
     with_compute_info(desc, extra, info_next.as_mut(), |info, all_flags| {
         // SAFETY: the infos and everything they point to outlive the call;
-        // the layout and modules belong to this device.
+        // the layout and modules belong to this device, and the caller
+        // vouches that they fit each other.
         let result = unsafe {
             device
                 .raw()
