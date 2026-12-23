@@ -138,6 +138,51 @@ pub fn plane_count(format: vk::Format) -> u32 {
     }
 }
 
+/// How many texels of `format` each chroma texel spans across and down; 1
+/// where chroma isn't downsampled.
+pub(crate) fn chroma_divisor(format: vk::Format) -> (u32, u32) {
+    use vk::Format as F;
+    match format {
+        F::G8_B8_R8_3PLANE_420_UNORM
+        | F::G8_B8R8_2PLANE_420_UNORM
+        | F::G10X6_B10X6_R10X6_3PLANE_420_UNORM_3PACK16
+        | F::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
+        | F::G12X4_B12X4_R12X4_3PLANE_420_UNORM_3PACK16
+        | F::G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16
+        | F::G16_B16_R16_3PLANE_420_UNORM
+        | F::G16_B16R16_2PLANE_420_UNORM => (2, 2),
+        F::G8B8G8R8_422_UNORM
+        | F::B8G8R8G8_422_UNORM
+        | F::G10X6B10X6G10X6R10X6_422_UNORM_4PACK16
+        | F::B10X6G10X6R10X6G10X6_422_UNORM_4PACK16
+        | F::G12X4B12X4G12X4R12X4_422_UNORM_4PACK16
+        | F::B12X4G12X4R12X4G12X4_422_UNORM_4PACK16
+        | F::G16B16G16R16_422_UNORM
+        | F::B16G16R16G16_422_UNORM
+        | F::G8_B8_R8_3PLANE_422_UNORM
+        | F::G8_B8R8_2PLANE_422_UNORM
+        | F::G10X6_B10X6_R10X6_3PLANE_422_UNORM_3PACK16
+        | F::G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16
+        | F::G12X4_B12X4_R12X4_3PLANE_422_UNORM_3PACK16
+        | F::G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16
+        | F::G16_B16_R16_3PLANE_422_UNORM
+        | F::G16_B16R16_2PLANE_422_UNORM => (2, 1),
+        _ => (1, 1),
+    }
+}
+
+/// Whether `format` stores blocks of texels compressed together. Each family
+/// of these formats is numbered together.
+pub(crate) fn is_compressed(format: vk::Format) -> bool {
+    use vk::Format as F;
+    let families = [
+        F::BC1_RGB_UNORM_BLOCK..=F::ASTC_12X12_SRGB_BLOCK,
+        F::ASTC_4X4_SFLOAT_BLOCK..=F::ASTC_12X12_SFLOAT_BLOCK,
+        F::PVRTC1_2BPP_UNORM_BLOCK_IMG..=F::PVRTC2_4BPP_SRGB_BLOCK_IMG,
+    ];
+    families.iter().any(|family| family.contains(&format))
+}
+
 #[cfg(test)]
 mod tests {
     use ash::vk;
@@ -176,5 +221,19 @@ mod tests {
         assert_eq!(plane_count(vk::Format::G8_B8R8_2PLANE_420_UNORM), 2);
         assert_eq!(plane_count(vk::Format::G8_B8_R8_3PLANE_420_UNORM), 3);
         assert_eq!(plane_count(vk::Format::G16_B16R16_2PLANE_444_UNORM), 2);
+    }
+
+    #[test]
+    fn chroma_is_downsampled_as_the_format_says() {
+        let cases = [
+            (vk::Format::R8G8B8A8_UNORM, (1, 1)),
+            (vk::Format::G8_B8R8_2PLANE_420_UNORM, (2, 2)),
+            (vk::Format::G8_B8_R8_3PLANE_422_UNORM, (2, 1)),
+            (vk::Format::G8B8G8R8_422_UNORM, (2, 1)),
+            (vk::Format::G8_B8_R8_3PLANE_444_UNORM, (1, 1)),
+        ];
+        for (format, divisor) in cases {
+            assert_eq!(chroma_divisor(format), divisor, "{format:?}");
+        }
     }
 }

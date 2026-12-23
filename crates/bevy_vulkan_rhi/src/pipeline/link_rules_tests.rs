@@ -1,0 +1,124 @@
+//! Tests for what linked libraries agree on.
+
+use ash::vk;
+use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+
+use super::link_rules::{check_link_states, LinkState};
+use super::{Multisample, PipelineError};
+
+const VIEWS: &str = "linked shader libraries render the same view mask";
+const SAMPLES: &str = "linked fragment libraries have the same multisample state";
+const PATCHES: &str = "linked patch lists and tessellation stages go together";
+
+const VERTEX_INPUT: usize = 0;
+const PRE_RASTER: usize = 1;
+const FRAGMENT: usize = 2;
+const OUTPUT: usize = 3;
+
+/// One library per part, drawing triangles with a vertex and a fragment
+/// shader.
+fn quarters() -> [LinkState; 4] {
+    let library = |parts, stages| LinkState {
+        parts,
+        view_mask: Some(0),
+        multisample: Multisample::default(),
+        topology: Some(vk::PrimitiveTopology::TRIANGLE_LIST),
+        stages,
+    };
+    let none = vk::ShaderStageFlags::empty();
+    [
+        library(Parts::VERTEX_INPUT_INTERFACE, none),
+        library(
+            Parts::PRE_RASTERIZATION_SHADERS,
+            vk::ShaderStageFlags::VERTEX,
+        ),
+        library(Parts::FRAGMENT_SHADER, vk::ShaderStageFlags::FRAGMENT),
+        library(Parts::FRAGMENT_OUTPUT_INTERFACE, none),
+    ]
+}
+
+/// What linking the quarters says once `adjust` has changed them.
+fn linked(adjust: impl FnOnce(&mut [LinkState; 4])) -> Result<(), PipelineError> {
+    let mut libraries = quarters();
+    adjust(&mut libraries);
+    check_link_states(&libraries)
+}
+
+fn refused(reason: &'static str) -> Result<(), PipelineError> {
+    Err(PipelineError::Invalid(reason))
+}
+
+#[test]
+fn shader_libraries_share_a_view_mask() {
+    assert_eq!(linked(|_| {}), Ok(()));
+    let one_sided = linked(|all| all[PRE_RASTER].view_mask = Some(0b11));
+    assert_eq!(one_sided, refused(VIEWS));
+    let both = linked(|all| {
+        all[PRE_RASTER].view_mask = Some(0b11);
+        all[FRAGMENT].view_mask = Some(0b11);
+    });
+    assert_eq!(both, Ok(()), "only the shader parts compare view masks");
+    let subpass = linked(|all| all[PRE_RASTER].view_mask = None);
+    assert_eq!(subpass, Ok(()), "a subpass has its own view mask");
+}
+
+#[test]
+fn fragment_libraries_share_multisample_state() {
+    let changes: [fn(&mut Multisample); 5] = [
+        |state| state.samples = vk::SampleCountFlags::TYPE_4,
+        |state| state.min_sample_shading = Some(0.0),
+        |state| state.sample_mask = 1,
+        |state| state.alpha_to_coverage = true,
+        |state| state.alpha_to_one = true,
+    ];
+    for change in changes {
+        let one_sided = linked(|all| change(&mut all[OUTPUT].multisample));
+        assert_eq!(one_sided, refused(SAMPLES));
+        let both = linked(|all| {
+            change(&mut all[OUTPUT].multisample);
+            change(&mut all[FRAGMENT].multisample);
+        });
+        assert_eq!(both, Ok(()));
+        let unrelated = linked(|all| change(&mut all[PRE_RASTER].multisample));
+        assert_eq!(unrelated, Ok(()));
+    }
+}
+
+#[test]
+fn sample_masks_compare_the_words_vulkan_reads() {
+    let low_word = u64::from(u32::MAX);
+    let unread = linked(|all| all[OUTPUT].multisample.sample_mask = low_word);
+    assert_eq!(unread, Ok(()));
+    let read = linked(|all| {
+        all[OUTPUT].multisample.samples = vk::SampleCountFlags::TYPE_64;
+        all[FRAGMENT].multisample.samples = vk::SampleCountFlags::TYPE_64;
+        all[OUTPUT].multisample.sample_mask = low_word;
+    });
+    assert_eq!(read, refused(SAMPLES));
+}
+
+#[test]
+fn patch_lists_link_with_tessellation_stages() {
+    let patches = Some(vk::PrimitiveTopology::PATCH_LIST);
+    let tessellation = vk::ShaderStageFlags::VERTEX
+        | vk::ShaderStageFlags::TESSELLATION_CONTROL
+        | vk::ShaderStageFlags::TESSELLATION_EVALUATION;
+    let mesh = vk::ShaderStageFlags::MESH_EXT;
+    let triangles = Some(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let vertex = vk::ShaderStageFlags::VERTEX;
+    let cases = [
+        (patches, tessellation, Ok(())),
+        (triangles, tessellation, refused(PATCHES)),
+        (patches, vertex, refused(PATCHES)),
+        (None, tessellation, Ok(())),
+        (None, vertex, Ok(())),
+        (patches, mesh, Ok(())),
+    ];
+    for (topology, stages, expected) in cases {
+        let result = linked(|all| {
+            all[VERTEX_INPUT].topology = topology;
+            all[PRE_RASTER].stages = stages;
+        });
+        assert_eq!(result, expected, "{topology:?} with {stages:?}");
+    }
+}

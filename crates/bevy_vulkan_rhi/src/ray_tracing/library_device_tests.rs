@@ -47,6 +47,36 @@ fn capture_request() -> DeviceRequest {
     request
 }
 
+/// Checks `pipeline`, whose groups are its own ray generation group and then
+/// [`LIBRARY_GROUPS`], reports stack sizes only for shaders its groups have.
+fn check_stack_sizes(pipeline: &Pipeline) {
+    use vk::ShaderGroupShaderKHR as Shader;
+    for (group, shader) in [
+        (0, Shader::GENERAL),
+        (1, Shader::GENERAL),
+        (2, Shader::CLOSEST_HIT),
+    ] {
+        pipeline.group_stack_size(group, shader).unwrap();
+    }
+    for (group, shader) in [
+        (0, Shader::CLOSEST_HIT),
+        (1, Shader::INTERSECTION),
+        (2, Shader::GENERAL),
+        (2, Shader::ANY_HIT),
+    ] {
+        let size = pipeline.group_stack_size(group, shader);
+        assert!(
+            matches!(
+                size,
+                Err(VulkanError::RayTracing(RayTracingError::Invalid(
+                    "the group has no such shader"
+                )))
+            ),
+            "{shader:?} of group {group}: {size:?}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn links_a_library_into_a_pipeline_that_traces() {
@@ -94,6 +124,7 @@ fn links_a_library_into_a_pipeline_that_traces() {
     })
     .unwrap();
     assert_eq!(pipeline.group_count(), 3);
+    check_stack_sizes(&pipeline);
     // The pipeline keeps what it linked alive.
     drop(libraries);
     let table = table(&scene, &pipeline);

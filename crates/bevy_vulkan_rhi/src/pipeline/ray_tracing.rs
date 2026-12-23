@@ -62,12 +62,6 @@ impl Pipeline {
     /// A ray tracing pipeline, which can trace; make libraries with
     /// [`RayTracingLibrary::new`].
     pub fn ray_tracing(desc: &RayTracingPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        if desc.flags.contains(vk::PipelineCreateFlags2KHR::LIBRARY) {
-            return Err(PipelineError::Invalid(
-                "make ray tracing libraries with RayTracingLibrary",
-            )
-            .into());
-        }
         create_ray_tracing(desc, false)
     }
 
@@ -107,15 +101,18 @@ impl Pipeline {
     }
 
     /// The stack bytes `shader` of `group` needs, for working out a
-    /// dynamic stack size.
+    /// dynamic stack size. The group must have that shader.
     pub fn group_stack_size(
         &self,
         group: u32,
         shader: vk::ShaderGroupShaderKHR,
     ) -> Result<u64, VulkanError> {
         self.check_groups(group, 1)?;
+        if !self.ray_tracing_groups()[group as usize].has(shader) {
+            return Err(RayTracingError::Invalid("the group has no such shader").into());
+        }
         let fns = functions(self.device())?;
-        // SAFETY: the group is the pipeline's own.
+        // SAFETY: the group is the pipeline's own and has the shader.
         Ok(unsafe { fns.get_ray_tracing_shader_group_stack_size(self.raw(), group, shader) })
     }
 

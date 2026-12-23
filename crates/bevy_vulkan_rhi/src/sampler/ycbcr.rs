@@ -5,9 +5,11 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::desc::SamplerError;
+use super::ycbcr_rules::check_conversion;
 use crate::capabilities::feature_set::FeatureSet;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::image::all_features;
 
 /// How to create a [`YcbcrConversion`].
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +36,9 @@ pub struct YcbcrConversionDesc<'a> {
 }
 
 impl<'a> YcbcrConversionDesc<'a> {
-    /// BT.709, narrow range, midpoint chroma, linear filtering.
+    /// BT.709, narrow range, midpoint chroma, linear filtering. Not every
+    /// device offers those two for every format; see
+    /// [`crate::image::format::format_features`].
     pub fn new(name: &'a str, format: vk::Format) -> Self {
         Self {
             name,
@@ -50,17 +54,45 @@ impl<'a> YcbcrConversionDesc<'a> {
     }
 }
 
+/// What a conversion was made from. Two with equal definitions are
+/// interchangeable to Vulkan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct YcbcrDefinition {
+    format: vk::Format,
+    model: vk::SamplerYcbcrModelConversion,
+    range: vk::SamplerYcbcrRange,
+    components: [vk::ComponentSwizzle; 4],
+    chroma_offsets: [vk::ChromaLocation; 2],
+    chroma_filter: vk::Filter,
+    force_explicit_reconstruction: bool,
+}
+
+impl YcbcrDefinition {
+    fn new(desc: &YcbcrConversionDesc<'_>) -> Self {
+        let vk::ComponentMapping { r, g, b, a } = desc.components;
+        Self {
+            format: desc.format,
+            model: desc.model,
+            range: desc.range,
+            components: [r, g, b, a],
+            chroma_offsets: [desc.x_chroma_offset, desc.y_chroma_offset],
+            chroma_filter: desc.chroma_filter,
+            force_explicit_reconstruction: desc.force_explicit_reconstruction,
+        }
+    }
+}
+
 /// A sampler YCbCr conversion. Samplers and views made with it retain it.
 #[derive(Debug)]
 pub struct YcbcrConversion {
     raw: vk::SamplerYcbcrConversion,
-    format: vk::Format,
-    chroma_filter: vk::Filter,
+    definition: YcbcrDefinition,
     device: Arc<DeviceShared>,
 }
 
 impl YcbcrConversion {
-    /// Creates a conversion; the `samplerYcbcrConversion` feature must be on.
+    /// Creates a conversion; the `samplerYcbcrConversion` feature must be on,
+    /// and the format must support the chroma locations and filter.
     pub fn new(
         device: &Arc<DeviceShared>,
         desc: &YcbcrConversionDesc<'_>,
@@ -68,6 +100,7 @@ impl YcbcrConversion {
         if !ycbcr_enabled(device.enabled_features()) {
             return Err(SamplerError::FeatureNotEnabled("samplerYcbcrConversion").into());
         }
+        check_conversion(desc, all_features(device, desc.format)?)?;
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
             .format(desc.format)
             .ycbcr_model(desc.model)
@@ -77,13 +110,13 @@ impl YcbcrConversion {
             .y_chroma_offset(desc.y_chroma_offset)
             .chroma_filter(desc.chroma_filter)
             .force_explicit_reconstruction(desc.force_explicit_reconstruction);
-        // SAFETY: the feature is enabled; validation checks the format.
+        // SAFETY: the feature is enabled, and the format was checked to
+        // support the conversion.
         let raw = unsafe { device.raw().create_sampler_ycbcr_conversion(&info, None) }
             .during("vkCreateSamplerYcbcrConversion")?;
         let conversion = Arc::new(Self {
             raw,
-            format: desc.format,
-            chroma_filter: desc.chroma_filter,
+            definition: YcbcrDefinition::new(desc),
             device: device.clone(),
         });
         // SAFETY: the conversion belongs to this device.
@@ -101,14 +134,19 @@ impl YcbcrConversion {
         &self.device
     }
 
+    /// What it was made from.
+    pub(crate) fn definition(&self) -> YcbcrDefinition {
+        self.definition
+    }
+
     /// The multi-planar format it converts.
     pub fn format(&self) -> vk::Format {
-        self.format
+        self.definition.format
     }
 
     /// The chroma reconstruction filter.
     pub fn chroma_filter(&self) -> vk::Filter {
-        self.chroma_filter
+        self.definition.chroma_filter
     }
 }
 

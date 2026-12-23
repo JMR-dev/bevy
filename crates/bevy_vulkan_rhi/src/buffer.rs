@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
+use gpu_allocator::AllocationError;
 
 use crate::commands::{QueueTimeline, Submission};
 use crate::device::DeviceShared;
@@ -32,7 +33,7 @@ struct GpuUse {
 pub struct BufferDesc<'a> {
     /// Debug name, for tools and validation messages.
     pub name: &'a str,
-    /// Size in bytes.
+    /// Size in bytes, at least one.
     pub size: u64,
     /// What the buffer is used for.
     pub usage: vk::BufferUsageFlags,
@@ -81,6 +82,10 @@ impl Buffer {
         video_profiles: &[VideoProfile],
         allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
     ) -> Result<Arc<Self>, VulkanError> {
+        if desc.size == 0 {
+            let invalid = AllocationError::InvalidAllocationCreateDesc;
+            return Err(MemoryError::Allocator(invalid).into());
+        }
         let device = allocator.device();
         let flags = vk::BufferCreateFlags::empty();
         let raw = create_raw(
@@ -296,8 +301,9 @@ pub(crate) fn with_create_info<R>(
     use_info(&info)
 }
 
-/// Makes a buffer with no memory bound yet, whose memory may use the
-/// `external` handle types, for use with `video_profiles`.
+/// Makes a buffer of `size` bytes, at least one, with no memory bound yet,
+/// whose memory may use the `external` handle types, for use with
+/// `video_profiles`.
 pub(crate) fn create_raw(
     device: &DeviceShared,
     size: u64,
@@ -420,6 +426,31 @@ mod tests {
                 assert!(buffer.is_ok(), "{usage:?} {memory:?}: {buffer:?}");
             }
         }
+        drop(allocator);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn refuses_empty_buffers() {
+        let Some(test) = test_device("refuses_empty_buffers") else {
+            return;
+        };
+        let allocator = small_allocator(&test);
+        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+        let empty = Buffer::new(
+            &allocator,
+            &desc("empty", 0, usage, MemoryUsage::DeviceLocal),
+        );
+        assert!(
+            matches!(
+                empty,
+                Err(VulkanError::Memory(MemoryError::Allocator(
+                    AllocationError::InvalidAllocationCreateDesc
+                )))
+            ),
+            "{empty:?}"
+        );
         drop(allocator);
         test.finish();
     }

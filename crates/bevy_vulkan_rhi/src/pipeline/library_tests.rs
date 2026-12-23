@@ -9,12 +9,18 @@ use ash::vk::DynamicState as S;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as P;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
-use super::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE};
-use super::{GraphicsPipelineDesc, LinkDesc, Pipeline, PipelineError, PipelineLibrary, ALL_PARTS};
+use super::test_modules::test_module;
+use super::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE, VERTEX};
+use super::{
+    GraphicsPipelineDesc, GraphicsState, LinkDesc, Pipeline, PipelineError, PipelineLibrary,
+    ShaderStage, Tessellation, ALL_PARTS,
+};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
+const CONTROL: &[u8] = include_bytes!("../test_shaders/passthrough.tesc.spv");
+const EVALUATION: &[u8] = include_bytes!("../test_shaders/passthrough.tese.spv");
 const ONE_EACH: [P; 4] = [
     P::VERTEX_INPUT_INTERFACE,
     P::PRE_RASTERIZATION_SHADERS,
@@ -27,9 +33,13 @@ const TWO_HALVES: [P; 2] = [
 ];
 
 fn library_device(test_name: &'static str) -> Option<TestDevice> {
+    library_device_with(test_name, DeviceRequest::default())
+}
+
+/// A device with pipeline libraries and what `request` asks for.
+fn library_device_with(test_name: &'static str, mut request: DeviceRequest) -> Option<TestDevice> {
     let extension = ash::ext::graphics_pipeline_library::NAME;
     support_for(test_name, &[extension], &["graphicsPipelineLibrary"])?;
-    let mut request = DeviceRequest::default();
     request.extensions.push(extension);
     request
         .features
@@ -77,7 +87,7 @@ fn links_libraries_into_pipelines_that_draw() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let dynamic = |state: &mut super::GraphicsState<'_>| state.dynamic_states = &[S::CULL_MODE];
+    let dynamic = |state: &mut GraphicsState<'_>| state.dynamic_states = &[S::CULL_MODE];
     let retain = F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT;
     let quarters = scene
         .with_desc(&test, dynamic, |desc| libraries(desc, &ONE_EACH, retain))
@@ -142,6 +152,109 @@ fn refuses_links_that_break_the_rules() {
         Err(VulkanError::Pipeline(PipelineError::Invalid(_)))
     ));
     drop((quarters, other, scene));
+    test.finish();
+}
+
+/// What linking the scene's four parts says, each made with the state
+/// `adjust` gives it.
+fn link_with(
+    scene: &TriangleScene,
+    test: &TestDevice,
+    extra: &[ShaderStage<'_>],
+    adjust: impl Fn(P, &mut GraphicsState<'_>),
+) -> Result<Arc<Pipeline>, VulkanError> {
+    let mut quarters = Vec::new();
+    for part in ONE_EACH {
+        let stages = if part == P::PRE_RASTERIZATION_SHADERS {
+            extra
+        } else {
+            &[]
+        };
+        quarters.push(scene.with_stages_desc(
+            test,
+            VERTEX,
+            stages,
+            |state| adjust(part, state),
+            |desc| PipelineLibrary::new(desc, part),
+        )?);
+    }
+    link(scene, &quarters, F::empty())
+}
+
+fn refused_for(result: &Result<Arc<Pipeline>, VulkanError>, reason: &str) -> bool {
+    matches!(
+        result,
+        Err(VulkanError::Pipeline(PipelineError::Invalid(why))) if *why == reason
+    )
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_libraries_that_disagree() {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
+    let Some(test) = library_device_with("refuses_to_link_libraries_that_disagree", request) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let views = link_with(&scene, &test, &[], |part, state| {
+        if part == P::PRE_RASTERIZATION_SHADERS {
+            state.targets.view_mask = 0b11;
+        }
+    });
+    let reason = "linked shader libraries render the same view mask";
+    assert!(refused_for(&views, reason), "{views:?}");
+    let samples = link_with(&scene, &test, &[], |part, state| {
+        if part == P::FRAGMENT_OUTPUT_INTERFACE {
+            state.multisample.samples = vk::SampleCountFlags::TYPE_4;
+        }
+    });
+    let reason = "linked fragment libraries have the same multisample state";
+    assert!(refused_for(&samples, reason), "{samples:?}");
+    let agreeing = link_with(&scene, &test, &[], |_, state| {
+        state.targets.view_mask = 0b11;
+        state.multisample.samples = vk::SampleCountFlags::TYPE_4;
+    });
+    agreeing.unwrap();
+    drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn links_patch_lists_only_with_tessellation() {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable_core(|f| f.tessellation_shader(true));
+    let Some(test) = library_device_with("links_patch_lists_only_with_tessellation", request)
+    else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let control = test_module(&test.device, "passthrough.tesc", CONTROL);
+    let evaluation = test_module(&test.device, "passthrough.tese", EVALUATION);
+    let stages = [
+        ShaderStage::new(vk::ShaderStageFlags::TESSELLATION_CONTROL, &control),
+        ShaderStage::new(vk::ShaderStageFlags::TESSELLATION_EVALUATION, &evaluation),
+    ];
+    let link_topology = |topology| {
+        link_with(&scene, &test, &stages, |part, state| {
+            if part == P::VERTEX_INPUT_INTERFACE {
+                state.primitive.topology = topology;
+            }
+            if part == P::PRE_RASTERIZATION_SHADERS {
+                state.tessellation = Some(Tessellation::new(3));
+            }
+        })
+    };
+    let triangles = link_topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let reason = "linked patch lists and tessellation stages go together";
+    assert!(refused_for(&triangles, reason), "{triangles:?}");
+    link_topology(vk::PrimitiveTopology::PATCH_LIST).unwrap();
+    drop((control, evaluation, scene));
     test.finish();
 }
 

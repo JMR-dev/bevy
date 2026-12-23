@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
-use super::format::image_format_properties_with;
-use super::{check_limits, Image, ImageDesc, ImageError, Tiling};
+use super::format::{format_features, image_format_properties_with};
+use super::{check_limits, check_whole, Image, ImageDesc, ImageError, Tiling};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::external::{check_one, check_support, needs_extension_for, Direction, ExternalSupport};
@@ -45,6 +45,22 @@ pub fn drm_format_modifiers(
         .collect())
 }
 
+/// Every feature `format` has on `device`: with any tiling, DRM format
+/// modifiers included when they are enabled, or in buffers.
+pub(crate) fn all_features(
+    device: &DeviceShared,
+    format: vk::Format,
+) -> Result<vk::FormatFeatureFlags2, VulkanError> {
+    let fixed = format_features(device, format);
+    let mut features = fixed.linear | fixed.optimal | fixed.buffer;
+    if device.extension_fns.image_drm_format_modifier.is_some() {
+        for listed in drm_format_modifiers(device, format)? {
+            features |= listed.features;
+        }
+    }
+    Ok(features)
+}
+
 /// How the device shares `desc` tiled by `modifier` through `handle`, or
 /// `None` when it can't make that image. With no handle the support is
 /// empty.
@@ -54,6 +70,14 @@ pub(crate) fn modifier_support(
     modifier: u64,
     handle: vk::ExternalMemoryHandleTypeFlags,
 ) -> Result<Option<ExternalSupport>, VulkanError> {
+    check_whole(device, desc)?;
+    let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
+    if mutable && desc.view_formats.is_empty() {
+        return Err(ImageError::Invalid(
+            "mutable images tiled by a DRM format modifier list their view formats",
+        )
+        .into());
+    }
     let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(modifier)
         .sharing_mode(vk::SharingMode::EXCLUSIVE);

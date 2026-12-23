@@ -11,6 +11,9 @@ mod limits;
 #[cfg(test)]
 mod tests;
 mod ycbcr;
+mod ycbcr_rules;
+#[cfg(test)]
+mod ycbcr_rules_tests;
 
 pub use self::cache::{Sampler, SamplerCache};
 pub use self::desc::{

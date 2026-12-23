@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
+use super::flag_rules::PipelineKind;
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::ray_tracing_library::require_pipeline_library;
 use super::stage::{RawStages, StageSupport};
@@ -18,7 +19,7 @@ use crate::error::VulkanError;
 use crate::ray_tracing::{
     check_groups, check_library_flags, check_linking, check_promised_hits, check_recursion,
     check_replay_handles, functions, ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking,
-    RayTracingError,
+    RayTracingError, ShaderGroup,
 };
 
 type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
@@ -37,7 +38,12 @@ pub(super) fn create_ray_tracing(
     } else {
         F::empty()
     };
-    let mut flags = check_flags(device, desc.layout, desc.flags | library_flag)?;
+    let mut flags = check_flags(
+        desc.layout,
+        PipelineKind::RayTracing,
+        desc.flags,
+        library_flag,
+    )?;
     let mut raw_stages = RawStages::new(desc.stages, &StageSupport::of(device, flags.all))?;
     let stage_infos = raw_stages.infos();
     let groups = raw_groups(desc, ray_tracing_limits(device)?.replay_handle_size);
@@ -77,6 +83,7 @@ pub(super) fn create_ray_tracing(
         .iter()
         .map(|l| l.pipeline().clone())
         .collect();
+    traits.ray_tracing_groups = all_groups(desc);
     let call = "vkCreateRayTracingPipelinesKHR";
     let pipeline = take_one(device, result, call, traits, desc.layout)?;
     // SAFETY: the pipeline was just made on this device.
@@ -152,6 +159,11 @@ fn check_desc(
         building_library || desc.libraries.iter().any(|library| library.has_raygen());
     check_groups(&stages, desc.groups, raygen_elsewhere)?;
     check_promised_hits(desc.groups, desc.flags)?;
+    if desc.deferred.is_some() && desc.flags.contains(F::EARLY_RETURN_ON_FAILURE) {
+        return Err(
+            PipelineError::Invalid("a deferred pipeline can't return early on failure").into(),
+        );
+    }
     check_recursion(desc.max_recursion_depth, limits.max_recursion_depth)?;
     let library_flags = desc.libraries.iter().map(|l| l.pipeline().flags());
     check_library_flags(desc.flags, library_flags)?;
@@ -178,6 +190,15 @@ fn check_desc(
         check_replay_handles(handles.len(), desc.groups.len(), limits.replay_handle_size)?;
     }
     Ok(group_count)
+}
+
+/// The groups of `desc`, then each of its libraries', as Vulkan numbers them.
+fn all_groups(desc: &RayTracingPipelineDesc<'_>) -> Vec<ShaderGroup> {
+    let linked = desc
+        .libraries
+        .iter()
+        .flat_map(|library| library.pipeline().ray_tracing_groups());
+    desc.groups.iter().chain(linked).copied().collect()
 }
 
 /// The groups' create infos, each pointing at its replayed handle if any.

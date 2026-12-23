@@ -39,6 +39,12 @@ pub mod envelope;
 mod envelope_tests;
 #[expect(unsafe_code, reason = "reads what drivers compiled pipelines into")]
 mod executable;
+mod flag_rules;
+#[cfg(test)]
+mod flag_rules_tests;
+mod format_rules;
+#[cfg(test)]
+mod format_rules_tests;
 #[expect(unsafe_code, reason = "creates graphics pipelines")]
 mod graphics;
 mod graphics_check;
@@ -61,6 +67,9 @@ mod library_parts;
 mod library_parts_tests;
 #[cfg(test)]
 mod library_tests;
+mod link_rules;
+#[cfg(test)]
+mod link_rules_tests;
 mod mesh;
 #[cfg(test)]
 #[expect(
@@ -89,6 +98,9 @@ mod shading_rate_state;
 mod stage;
 #[cfg(test)]
 mod stage_tests;
+mod state_rules;
+#[cfg(test)]
+mod state_rules_tests;
 mod tessellation;
 #[cfg(test)]
 mod tessellation_device_tests;
@@ -131,6 +143,7 @@ pub use self::shader::ShaderModule;
 pub use self::stage::{
     check_spirv, spirv_words, split_flags, ShaderCode, ShaderStage, Specialization,
 };
+pub use self::state_rules::MultiviewLimits;
 pub use self::viewport_extras::{ViewportExtraLimits, ViewportExtras};
 
 /// Why a shader module or pipeline couldn't be made.

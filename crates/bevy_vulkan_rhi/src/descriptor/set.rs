@@ -11,7 +11,7 @@ use ash::vk;
 use super::dynamic_offsets::DynamicSlot;
 use super::pool::Pool;
 use super::template::{DescriptorUpdateTemplate, TemplateTarget};
-use super::write::{prepare, DescriptorWrite, Held};
+use super::write::{prepare, DescriptorWrite, Held, IMMUTABLE_SAMPLERS};
 use super::write_check::{check_entries, check_target, BufferLimits, WriteKind};
 use super::DescriptorError;
 use super::SetLayout;
@@ -155,7 +155,7 @@ impl DescriptorSet {
 
     /// Copies `copy.count` descriptors from `source` into this set, which
     /// then holds what they hold. `source` may be this set, if the elements
-    /// copied don't overlap.
+    /// copied don't overlap. Both sets update after bind, or neither does.
     ///
     /// # Safety
     /// As for [`Self::write`], for this set, and as for
@@ -193,8 +193,8 @@ impl DescriptorSet {
         Ok(())
     }
 
-    /// Checks both ranges of `copy` lie in bindings of one type, and don't
-    /// overlap.
+    /// Checks both ranges of `copy` lie in bindings of one type that may be
+    /// copied between, and don't overlap.
     fn check_copy(&self, source: &DescriptorSet, copy: &SetCopy) -> Result<(), DescriptorError> {
         let src_desc = source.layout.desc();
         let kind = src_desc
@@ -225,6 +225,15 @@ impl DescriptorSet {
             return Err(DescriptorError::Invalid(
                 "copies need equal descriptor types",
             ));
+        }
+        let after_bind = [source, self].map(|set| set.layout.desc().updates_after_bind());
+        if after_bind[0] != after_bind[1] {
+            return Err(DescriptorError::Invalid(
+                "sets that update after bind copy only among themselves",
+            ));
+        }
+        if dst.kind == vk::DescriptorType::SAMPLER && !dst.immutable_samplers().is_empty() {
+            return Err(DescriptorError::Invalid(IMMUTABLE_SAMPLERS));
         }
         let one_binding = core::ptr::eq(self, source) && copy.src_binding == copy.dst_binding;
         if one_binding && copy.src_element.abs_diff(copy.dst_element) < copy.count {

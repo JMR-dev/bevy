@@ -8,12 +8,14 @@ use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
+use super::flag_rules::PipelineKind;
 use super::graphics::create_graphics;
 use super::library_parts::{check_library_parts, check_link_parts};
+use super::link_rules::{check_link_states, LinkState};
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
 use crate::descriptor::PipelineLayout;
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 
 /// Some parts of a graphics pipeline, to link with the others. It can't
@@ -22,6 +24,8 @@ use crate::error::VulkanError;
 pub struct PipelineLibrary {
     pipeline: Arc<Pipeline>,
     parts: Parts,
+    /// What the libraries it links with must agree with.
+    shared: LinkState,
 }
 
 impl PipelineLibrary {
@@ -33,7 +37,12 @@ impl PipelineLibrary {
         require_library_support(desc.layout.device())?;
         check_library_parts(parts)?;
         let pipeline = create_graphics(desc, Some(parts))?;
-        Ok(Arc::new(Self { pipeline, parts }))
+        let shared = LinkState::new(desc, parts, any_dynamic_topology(desc.layout.device()));
+        Ok(Arc::new(Self {
+            pipeline,
+            parts,
+            shared,
+        }))
     }
 
     /// The parts it holds.
@@ -75,7 +84,7 @@ impl Pipeline {
         let device = desc.layout.device();
         require_library_support(device)?;
         check_link(desc)?;
-        let mut flags = check_flags(device, desc.layout, desc.flags)?;
+        let mut flags = check_flags(desc.layout, PipelineKind::Graphics, desc.flags, F::empty())?;
         let raw: Vec<vk::Pipeline> = desc.libraries.iter().map(|library| library.raw()).collect();
         let mut libraries = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let mut info = vk::GraphicsPipelineCreateInfo::default()
@@ -118,8 +127,9 @@ impl Pipeline {
     }
 }
 
-/// Checks the libraries hold every part once, share the link's layout, and
-/// retained what link-time optimization needs.
+/// Checks the libraries hold every part once, share the link's layout,
+/// agree on the state their parts share, and retained what link-time
+/// optimization needs.
 fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
     let parts: Vec<Parts> = desc.libraries.iter().map(|library| library.parts).collect();
     check_link_parts(&parts)?;
@@ -132,6 +142,12 @@ fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
             "linked libraries share the link's layout",
         ));
     }
+    let states: Vec<LinkState> = desc
+        .libraries
+        .iter()
+        .map(|library| library.shared)
+        .collect();
+    check_link_states(&states)?;
     let optimizing = desc.flags.contains(F::LINK_TIME_OPTIMIZATION_EXT);
     let retained = desc.libraries.iter().all(|library| {
         library
@@ -159,6 +175,15 @@ fn linked_dynamic_states(libraries: &[&Arc<PipelineLibrary>]) -> Vec<vk::Dynamic
         }
     }
     states
+}
+
+/// Whether a dynamic topology can be of any class (`dynamicPrimitiveTopologyUnrestricted`).
+fn any_dynamic_topology(device: &DeviceShared) -> bool {
+    extension_properties::<vk::PhysicalDeviceExtendedDynamicState3PropertiesEXT>(
+        device,
+        ash::ext::extended_dynamic_state3::NAME,
+    )
+    .is_some_and(|p| p.dynamic_primitive_topology_unrestricted == vk::TRUE)
 }
 
 fn require_library_support(device: &DeviceShared) -> Result<(), PipelineError> {

@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::flag_rules::PipelineKind;
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::stage::{RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, ShaderStage};
@@ -115,7 +116,7 @@ pub(super) fn with_compute_info<T>(
         return Err(PipelineError::Invalid("a compute pipeline's stage is COMPUTE").into());
     }
     let device = desc.layout.device();
-    let mut flags = check_flags(device, desc.layout, desc.flags | extra)?;
+    let mut flags = check_flags(desc.layout, PipelineKind::Compute, desc.flags, extra)?;
     let all_flags = flags.all;
     let stages = core::slice::from_ref(&desc.stage);
     let mut raw_stages = RawStages::new(stages, &StageSupport::of(device, flags.all))?;

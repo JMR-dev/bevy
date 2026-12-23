@@ -310,6 +310,9 @@ fn refuses_shaders_and_binds_that_break_the_rules() {
         )))
     ));
     assert!(invalid(make_linked(&[vertex, vertex]).map(drop)));
+    let followed_by_nothing = vertex.followed_by(Stage::empty());
+    let unnamed = make_linked(&[followed_by_nothing, fragment]);
+    assert!(invalid(unnamed.map(drop)));
     let vertex = make(&vertex).unwrap();
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "bind refusals").unwrap();

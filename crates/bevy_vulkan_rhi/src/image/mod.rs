@@ -35,13 +35,14 @@ use ash::vk;
 
 pub(crate) use self::create_info::{with_create_info, Tiling};
 pub use self::drm::drm_format_modifiers;
-pub(crate) use self::drm::{modifier_support, offered};
+pub(crate) use self::drm::{all_features, modifier_support, offered};
 pub(crate) use self::drm_rules::check_planes;
 pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
-use self::shape_rules::check_shape;
+pub(crate) use self::shape_rules::SPARSE_FLAGS;
+use self::shape_rules::{check_shape, check_whole_flags};
 pub use self::view::{ImageView, ImageViewDesc};
 use self::view_rules::ImageFacts;
 use crate::device::DeviceShared;
@@ -75,7 +76,8 @@ pub struct ImageDesc<'a> {
     pub usage: vk::ImageUsageFlags,
     /// Creation flags, such as `CUBE_COMPATIBLE` or `MUTABLE_FORMAT`.
     pub flags: vk::ImageCreateFlags,
-    /// Formats views may use, for `MUTABLE_FORMAT` images; empty for any.
+    /// Formats views may use, for `MUTABLE_FORMAT` images; empty for any,
+    /// except that images tiled by a DRM format modifier must list them.
     pub view_formats: &'a [vk::Format],
     /// How long the image is expected to live.
     pub lifetime: Lifetime,
@@ -174,6 +176,7 @@ impl Image {
         allocator: &Arc<MemoryAllocator>,
         desc: &ImageDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
+        check_whole(allocator.device(), desc)?;
         check_support(allocator, desc)?;
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         Self::create(allocator, desc, Tiling::Optimal, none, |request| {
@@ -341,6 +344,12 @@ pub fn full_range(image: &Image) -> vk::ImageSubresourceRange {
         .level_count(image.mip_levels)
         .base_array_layer(0)
         .layer_count(image.array_layers)
+}
+
+/// Checks `desc`'s flags suit an image `device` binds to memory whole.
+pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+    let protected_memory = device.enabled_features().is_on("protectedMemory");
+    check_whole_flags(desc.flags, protected_memory)
 }
 
 pub(crate) fn check_support(

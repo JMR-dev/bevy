@@ -24,6 +24,9 @@ impl Buffer {
         use_: SparseUse,
     ) -> Result<Arc<Self>, VulkanError> {
         check_features(SparseKind::Buffer, use_, &enabled_sparse_features(device))?;
+        if size == 0 {
+            return Err(SparseError::Invalid("a buffer holds at least one byte").into());
+        }
         let flags = buffer_flags(use_);
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         let raw = buffer::create_raw(device, size, usage, flags, none, &[])?;
@@ -47,8 +50,12 @@ impl Image {
         let device = allocator.device();
         let kind = image_kind(desc.image_type, desc.samples, use_.residency)?;
         check_features(kind, use_, &enabled_sparse_features(device))?;
+        let sparse_flags = image_flags(use_);
+        if !sparse_flags.contains(desc.flags & image::SPARSE_FLAGS) {
+            return Err(SparseError::Invalid("the flags name a sparse use not asked for").into());
+        }
         let desc = ImageDesc {
-            flags: desc.flags | image_flags(use_),
+            flags: desc.flags | sparse_flags,
             ..*desc
         };
         image::check_support(allocator, &desc)?;

@@ -7,7 +7,7 @@ use ash::vk::Handle;
 /// The color outside the image for `CLAMP_TO_BORDER`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BorderColor {
-    /// One of Vulkan's fixed colors.
+    /// One of Vulkan's fixed colors, so not a custom one.
     Standard(vk::BorderColor),
     /// Any float color, with `VK_EXT_custom_border_color`.
     CustomFloat {
@@ -87,6 +87,12 @@ impl Default for SamplerDesc {
 }
 
 impl SamplerDesc {
+    /// Whether it filters by taking the least or greatest texel.
+    fn takes_min_or_max(&self) -> bool {
+        self.reduction
+            .is_some_and(|mode| mode != vk::SamplerReductionMode::WEIGHTED_AVERAGE)
+    }
+
     /// Trilinear filtering with repeat.
     pub fn linear() -> Self {
         Self {
@@ -167,6 +173,8 @@ pub struct SamplerLimits {
     pub custom_border_colors: bool,
     /// Whether `customBorderColorWithoutFormat` is enabled.
     pub border_color_without_format: bool,
+    /// Whether `samplerMirrorClampToEdge` is enabled.
+    pub mirror_clamp_to_edge: bool,
 }
 
 /// Why a sampler can't be made.
@@ -207,21 +215,41 @@ fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Sample
             (1.0..=limits.max_anisotropy).contains(&anisotropy),
             "max_anisotropy is outside 1..=maxSamplerAnisotropy",
         ),
+        (
+            !matches!(
+                desc.border,
+                BorderColor::Standard(
+                    vk::BorderColor::FLOAT_CUSTOM_EXT | vk::BorderColor::INT_CUSTOM_EXT
+                )
+            ),
+            "a custom border color needs CustomFloat or CustomInt",
+        ),
+        (
+            desc.compare.is_none() || !desc.takes_min_or_max(),
+            "comparing samplers can't use min or max filtering",
+        ),
     ];
     first_broken(&rules).map_or(Ok(()), |rule| Err(SamplerError::Invalid(rule)))
 }
 
 fn check_features(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerError> {
-    let minmax = desc
-        .reduction
-        .is_some_and(|mode| mode != vk::SamplerReductionMode::WEIGHTED_AVERAGE);
     let custom = !matches!(desc.border, BorderColor::Standard(_));
+    let mirrored = desc
+        .address_modes
+        .contains(&vk::SamplerAddressMode::MIRROR_CLAMP_TO_EDGE);
     let rules = [
         (
             desc.max_anisotropy.is_none() || limits.anisotropy,
             "samplerAnisotropy",
         ),
-        (!minmax || limits.filter_minmax, "samplerFilterMinmax"),
+        (
+            !desc.takes_min_or_max() || limits.filter_minmax,
+            "samplerFilterMinmax",
+        ),
+        (
+            !mirrored || limits.mirror_clamp_to_edge,
+            "samplerMirrorClampToEdge",
+        ),
         (!custom || limits.custom_border_colors, "customBorderColors"),
         (
             desc.border.format() != Some(vk::Format::UNDEFINED)
@@ -285,6 +313,10 @@ pub fn check_ycbcr(desc: &SamplerDesc, chroma_filter: vk::Filter) -> Result<(), 
         (
             !desc.unnormalized_coordinates,
             "YCbCr samplers need normalized coordinates",
+        ),
+        (
+            !desc.takes_min_or_max(),
+            "YCbCr samplers can't use min or max filtering",
         ),
         (
             desc.min_filter == chroma_filter && desc.mag_filter == chroma_filter,

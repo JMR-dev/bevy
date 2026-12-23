@@ -3,9 +3,18 @@
 
 use ash::vk;
 
+use super::format::{chroma_divisor, is_compressed};
 use super::{ImageDesc, ImageError};
 
-/// Checks `desc`'s size, levels, layers, samples and flags fit each other.
+type F = vk::ImageCreateFlags;
+
+/// The flags of images with sparse memory.
+pub(crate) const SPARSE_FLAGS: F = F::from_raw(
+    F::SPARSE_BINDING.as_raw() | F::SPARSE_RESIDENCY.as_raw() | F::SPARSE_ALIASED.as_raw(),
+);
+
+/// Checks `desc`'s size, levels, layers, samples, flags and format fit each
+/// other.
 pub(super) fn check_shape(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
     let vk::Extent3D {
         width,
@@ -46,6 +55,61 @@ pub(super) fn check_shape(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
             "a cube image is 2D and square, with at least six layers",
         ),
     ];
+    first_broken(&rules)?;
+    check_flags(desc)?;
+    check_chroma(desc)
+}
+
+/// Checks `desc`'s flags fit its type, its format and each other.
+fn check_flags(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+    let sparse = desc.flags.intersects(SPARSE_FLAGS);
+    let has = |flag| desc.flags.contains(flag);
+    let block_views_fit = is_compressed(desc.format) && has(F::MUTABLE_FORMAT);
+    let rules = [
+        (
+            !has(F::TYPE_2D_ARRAY_COMPATIBLE)
+                || (desc.image_type == vk::ImageType::TYPE_3D && !sparse),
+            "a 2D array compatible image is 3D and not sparse",
+        ),
+        (
+            !has(F::BLOCK_TEXEL_VIEW_COMPATIBLE) || block_views_fit,
+            "a block texel view compatible image is mutable, of a compressed format",
+        ),
+        (
+            !has(F::PROTECTED) || !sparse,
+            "a protected image isn't sparse",
+        ),
+    ];
+    first_broken(&rules)
+}
+
+/// Checks `desc`'s size holds whole chroma texels.
+fn check_chroma(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+    let (across, down) = chroma_divisor(desc.format);
+    let even = desc.extent.width.is_multiple_of(across) && desc.extent.height.is_multiple_of(down);
+    first_broken(&[(
+        even,
+        "4:2:0 images have an even width and height, and 4:2:2 ones an even width",
+    )])
+}
+
+/// Checks the `flags` of an image whose memory is bound whole, on a device
+/// that has protected memory if `protected_memory`.
+pub(super) fn check_whole_flags(flags: F, protected_memory: bool) -> Result<(), ImageError> {
+    first_broken(&[
+        (
+            !flags.intersects(SPARSE_FLAGS),
+            "sparse images are made with Image::new_sparse",
+        ),
+        (
+            protected_memory || !flags.contains(F::PROTECTED),
+            "a protected image needs the protectedMemory feature",
+        ),
+    ])
+}
+
+/// Refuses an image that breaks one of `rules`, for the first one's reason.
+pub(super) fn first_broken(rules: &[(bool, &'static str)]) -> Result<(), ImageError> {
     match rules.iter().find(|(holds, _)| !holds) {
         Some((_, reason)) => Err(ImageError::Invalid(reason)),
         None => Ok(()),

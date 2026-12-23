@@ -4,8 +4,8 @@ use ash::vk;
 
 use super::graphics_check::{check_part_state, check_state, GraphicsLimits};
 use super::{
-    Blend, BlendComponent, ColorTarget, DepthBias, GraphicsState, PipelineError, ShaderStage,
-    Targets,
+    Blend, BlendComponent, ColorTarget, DepthBias, GraphicsState, MultiviewLimits, PipelineError,
+    ShaderStage, Targets,
 };
 use crate::pipeline::test_modules::empty_stage;
 
@@ -32,6 +32,13 @@ pub(super) fn limits() -> GraphicsLimits {
     GraphicsLimits {
         features: vk::PhysicalDeviceFeatures::default(),
         multiview: false,
+        multiview_limits: MultiviewLimits {
+            max_views: 6,
+            ..MultiviewLimits::default()
+        },
+        list_restart: false,
+        patch_list_restart: false,
+        unrestricted_depth: false,
         max_color_attachments: 8,
         max_vertex_input_bindings: 16,
         max_vertex_input_attributes: 16,

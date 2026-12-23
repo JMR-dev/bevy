@@ -92,6 +92,20 @@ impl ShaderGroup {
         }
     }
 
+    /// Whether the group has a `shader`.
+    pub(crate) fn has(self, shader: vk::ShaderGroupShaderKHR) -> bool {
+        use vk::ShaderGroupShaderKHR as Shader;
+        let raw = self.raw();
+        let stage = match shader {
+            Shader::GENERAL => raw.general_shader,
+            Shader::CLOSEST_HIT => raw.closest_hit_shader,
+            Shader::ANY_HIT => raw.any_hit_shader,
+            Shader::INTERSECTION => raw.intersection_shader,
+            _ => vk::SHADER_UNUSED_KHR,
+        };
+        stage != vk::SHADER_UNUSED_KHR
+    }
+
     /// Each stage the group names, with the stages it may be.
     fn members(self) -> [(Option<u32>, S, &'static str); 3] {
         match self {

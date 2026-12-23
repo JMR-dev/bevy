@@ -6,10 +6,14 @@ use ash::vk;
 
 use super::SetBacking;
 use super::{BindingDesc, DescriptorAllocator, DescriptorError, SetLayoutCache, SetLayoutDesc};
+use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::sampler::{SamplerCache, SamplerDesc};
-use crate::test_support::{test_device, test_device_offering};
+use crate::image::format::format_features;
+use crate::sampler::{
+    BorderColor, Sampler, SamplerCache, SamplerDesc, YcbcrConversion, YcbcrConversionDesc,
+};
+use crate::test_support::{skip, test_device, test_device_offering};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
 
@@ -141,4 +145,140 @@ fn creates_bindless_inline_and_push_layouts() {
     assert_eq!(layouts.len(), 3);
     drop((bindless, layouts));
     test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_immutable_samplers_with_custom_borders() {
+    const TEST: &str = "refuses_immutable_samplers_with_custom_borders";
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::custom_border_color::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceCustomBorderColorFeaturesEXT| f.custom_border_colors(true));
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let samplers = SamplerCache::new(&test.device);
+    let bordered = |border| {
+        let desc = SamplerDesc {
+            address_modes: [vk::SamplerAddressMode::CLAMP_TO_BORDER; 3],
+            border,
+            ..SamplerDesc::linear()
+        };
+        samplers.get(&desc).unwrap()
+    };
+    let custom = bordered(BorderColor::CustomFloat {
+        color: [0.5; 4],
+        format: vk::Format::R8G8B8A8_UNORM,
+    });
+    let standard = bordered(BorderColor::Standard(vk::BorderColor::FLOAT_OPAQUE_WHITE));
+    let layouts = SetLayoutCache::new(&test.device);
+    let refused = layouts.get(&immutable(vk::DescriptorType::SAMPLER, &[custom]));
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Descriptor(DescriptorError::Invalid(
+                "immutable samplers can't have custom border colors"
+            )))
+        ),
+        "{refused:?}"
+    );
+    layouts
+        .get(&immutable(vk::DescriptorType::SAMPLER, &[standard]))
+        .unwrap();
+    drop((layouts, samplers));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn ycbcr_samplers_are_combined_with_their_images() {
+    const TEST: &str = "ycbcr_samplers_are_combined_with_their_images";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.sampler_ycbcr_conversion(true));
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let Some(conversion) = nv12_conversion(&test.device) else {
+        skip(TEST, &"NV12 can't be sampled");
+        return test.finish();
+    };
+    let samplers = SamplerCache::new(&test.device);
+    let clamped = SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::default()
+    };
+    let converting = samplers.get_ycbcr(&clamped, &conversion).unwrap();
+    let plain = samplers.get(&clamped).unwrap();
+    let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
+    let layouts = SetLayoutCache::new(&test.device);
+    layouts
+        .get(&immutable(combined, core::slice::from_ref(&converting)))
+        .unwrap();
+    let refusals = [
+        (
+            immutable(
+                vk::DescriptorType::SAMPLER,
+                core::slice::from_ref(&converting),
+            ),
+            "samplers with a YCbCr conversion need combined image samplers",
+        ),
+        (
+            immutable(combined, &[converting, plain]),
+            "a binding's samplers all have a YCbCr conversion or none do",
+        ),
+    ];
+    for (desc, reason) in refusals {
+        let refused = layouts.get(&desc);
+        assert!(
+            matches!(
+                &refused,
+                Err(VulkanError::Descriptor(DescriptorError::Invalid(why))) if *why == reason
+            ),
+            "{refused:?}"
+        );
+    }
+    drop((layouts, samplers, conversion));
+    test.finish();
+}
+
+/// A pooled layout of one binding whose samplers are `samplers`.
+pub(super) fn immutable(kind: vk::DescriptorType, samplers: &[Arc<Sampler>]) -> SetLayoutDesc {
+    let count = u32::try_from(samplers.len()).unwrap();
+    SetLayoutDesc {
+        bindings: vec![BindingDesc::new(0, kind, count, COMPUTE).with_immutable_samplers(samplers)],
+        backing: SetBacking::Pool,
+    }
+}
+
+/// A nearest-filtered NV12 conversion, or `None` when the device can't
+/// sample NV12.
+pub(super) fn nv12_conversion(device: &Arc<DeviceShared>) -> Option<Arc<YcbcrConversion>> {
+    let format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
+    let features = format_features(device, format).optimal;
+    let locations = [
+        (
+            vk::FormatFeatureFlags2::MIDPOINT_CHROMA_SAMPLES,
+            vk::ChromaLocation::MIDPOINT,
+        ),
+        (
+            vk::FormatFeatureFlags2::COSITED_CHROMA_SAMPLES,
+            vk::ChromaLocation::COSITED_EVEN,
+        ),
+    ];
+    let (_, location) = locations
+        .into_iter()
+        .find(|(feature, _)| features.contains(*feature))?;
+    let desc = YcbcrConversionDesc {
+        x_chroma_offset: location,
+        y_chroma_offset: location,
+        chroma_filter: vk::Filter::NEAREST,
+        ..YcbcrConversionDesc::new("nv12", format)
+    };
+    Some(YcbcrConversion::new(device, &desc).unwrap())
 }

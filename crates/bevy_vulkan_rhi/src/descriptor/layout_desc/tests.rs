@@ -142,6 +142,87 @@ fn dynamic_buffers_cannot_update_after_bind_or_be_pushed() {
 }
 
 #[test]
+fn layouts_that_update_after_bind_hold_no_dynamic_buffers() {
+    let images = binding(0, vk::DescriptorType::SAMPLED_IMAGE, 1)
+        .with_flags(vk::DescriptorBindingFlags::UPDATE_AFTER_BIND);
+    let dynamic = binding(1, vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, 1);
+    let plain = binding(1, vk::DescriptorType::UNIFORM_BUFFER, 1);
+    let features = bindless_features();
+    assert_eq!(
+        check(&layout(vec![images.clone(), dynamic]), &features),
+        Err(DescriptorError::Invalid(
+            "layouts that update after bind can't hold dynamic buffers"
+        ))
+    );
+    assert_eq!(check(&layout(vec![images, plain]), &features), Ok(()));
+}
+
+#[test]
+fn push_layouts_hold_no_inline_blocks_or_unused_updates() {
+    let block = binding(0, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 16);
+    let buffer = binding(0, vk::DescriptorType::STORAGE_BUFFER, 1);
+    let unused = buffer
+        .clone()
+        .with_flags(vk::DescriptorBindingFlags::UPDATE_UNUSED_WHILE_PENDING);
+    let partial = buffer.with_flags(vk::DescriptorBindingFlags::PARTIALLY_BOUND);
+    let cases = [
+        (
+            block,
+            Err(DescriptorError::Invalid(
+                "push descriptor layouts can't hold inline uniform blocks",
+            )),
+        ),
+        (
+            unused,
+            Err(DescriptorError::Invalid(
+                "push descriptor layouts can't update after bind or while pending, or vary in count",
+            )),
+        ),
+        (partial, Ok(())),
+    ];
+    for (binding, expected) in cases {
+        let pushed = SetLayoutDesc {
+            bindings: vec![binding.clone()],
+            backing: SetBacking::Push,
+        };
+        assert_eq!(
+            check(&pushed, &bindless_features()),
+            expected,
+            "{binding:?}"
+        );
+        assert_eq!(
+            check(&layout(vec![binding]), &bindless_features()),
+            Ok(()),
+            "pooled sets can hold it"
+        );
+    }
+}
+
+#[test]
+fn only_fragment_shaders_read_input_attachments() {
+    let refused = Err(DescriptorError::Invalid(
+        "only fragment shaders read input attachments",
+    ));
+    let fragment = vk::ShaderStageFlags::FRAGMENT;
+    let cases = [
+        (fragment, 1, Ok(())),
+        (vk::ShaderStageFlags::empty(), 1, Ok(())),
+        (COMPUTE, 0, Ok(())),
+        (COMPUTE, 1, refused.clone()),
+        (fragment | vk::ShaderStageFlags::VERTEX, 1, refused.clone()),
+        (vk::ShaderStageFlags::ALL, 1, refused),
+    ];
+    for (stages, count, expected) in cases {
+        let input = BindingDesc::new(0, vk::DescriptorType::INPUT_ATTACHMENT, count, stages);
+        assert_eq!(
+            check(&layout(vec![input]), &DescriptorFeatures::default()),
+            expected,
+            "{count} in {stages:?}"
+        );
+    }
+}
+
+#[test]
 fn push_layouts_fit_the_push_limit() {
     let pushed = SetLayoutDesc {
         bindings: vec![binding(0, vk::DescriptorType::STORAGE_BUFFER, 40)],

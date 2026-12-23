@@ -33,7 +33,7 @@ mod support;
 mod table;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records traces")]
-mod test_pipeline;
+pub(crate) mod test_pipeline;
 
 pub use self::error::RayTracingError;
 pub use self::extent::{check_extent, TraceLimits};

@@ -29,3 +29,21 @@ where
     }
     Some(extended)
 }
+
+/// The device's Vulkan 1.1 properties.
+pub(crate) fn vulkan_1_1_properties(
+    device: &DeviceShared,
+) -> vk::PhysicalDeviceVulkan11Properties<'static> {
+    let mut core = vk::PhysicalDeviceVulkan11Properties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut core);
+    // SAFETY: the physical device belongs to the device's instance, and
+    // supports Vulkan 1.3, so it knows the struct. The struct's own `pNext`
+    // stays null, as in `extension_properties`.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_properties2(device.physical_device, &mut properties);
+    }
+    core
+}

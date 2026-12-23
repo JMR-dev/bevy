@@ -152,7 +152,8 @@ impl Image {
         unsafe { fns.copy_image_to_memory(&info) }.during("vkCopyImageToMemoryEXT")
     }
 
-    /// Copies `regions` from `src` to `dst` on the host.
+    /// Copies `regions` from `src` to `dst`, of the same device, on the
+    /// host.
     ///
     /// # Safety
     /// No submitted work may use either image; the layouts must be current
@@ -164,6 +165,8 @@ impl Image {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
+        let refusal = ImageError::Invalid("the destination image is from another device");
+        src.device().require_same(dst.device(), refusal)?;
         let fns = src.host_copy_fns()?;
         dst.host_copy_fns()?;
         let info = vk::CopyImageToImageInfoEXT::default()
@@ -172,7 +175,8 @@ impl Image {
             .dst_image(dst.raw)
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: checked usages; the caller vouches for the rest.
+        // SAFETY: checked devices and usages; the caller vouches for the
+        // rest.
         unsafe { fns.copy_image_to_image(&info) }.during("vkCopyImageToImageEXT")
     }
 

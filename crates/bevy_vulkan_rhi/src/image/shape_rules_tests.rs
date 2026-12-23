@@ -92,11 +92,84 @@ fn images_that_contradict_themselves_are_refused() {
         (ImageDesc { flags: CUBE, array_layers: 6, ..image(4, 8) }, cube),
         (ImageDesc { flags: CUBE, array_layers: 6, image_type: vk::ImageType::TYPE_3D, ..base }, cube),
     ];
+    assert_refused(&refusals);
+}
+
+fn assert_refused(refusals: &[(ImageDesc<'_>, &'static str)]) {
     for (desc, reason) in refusals {
         assert_eq!(
-            check_shape(&desc),
+            check_shape(desc),
             Err(ImageError::Invalid(reason)),
             "{desc:?}"
         );
     }
+}
+
+#[test]
+fn flags_fit_the_type_the_format_and_each_other() {
+    use vk::ImageCreateFlags as F;
+    let (layered, blocks) = (F::TYPE_2D_ARRAY_COMPATIBLE, F::BLOCK_TEXEL_VIEW_COMPATIBLE);
+    let base = image(4, 4);
+    let volume = ImageDesc {
+        image_type: vk::ImageType::TYPE_3D,
+        ..base
+    };
+    let compressed = |format| ImageDesc {
+        format,
+        flags: blocks | F::MUTABLE_FORMAT,
+        ..base
+    };
+    let bc7 = compressed(vk::Format::BC7_SRGB_BLOCK);
+    #[rustfmt::skip]
+    let passing = [
+        ImageDesc { flags: layered, ..volume },
+        ImageDesc { flags: F::SPARSE_BINDING, ..volume },
+        ImageDesc { flags: F::PROTECTED, ..base },
+        bc7,
+        compressed(vk::Format::ASTC_12X12_SFLOAT_BLOCK),
+        compressed(vk::Format::PVRTC1_2BPP_UNORM_BLOCK_IMG),
+    ];
+    for desc in passing {
+        assert_eq!(check_shape(&desc), Ok(()), "{desc:?}");
+    }
+    let layers = "a 2D array compatible image is 3D and not sparse";
+    let views = "a block texel view compatible image is mutable, of a compressed format";
+    #[rustfmt::skip]
+    let refusals = [
+        (ImageDesc { flags: layered, ..base }, layers),
+        (ImageDesc { flags: layered | F::SPARSE_BINDING, ..volume }, layers),
+        (ImageDesc { flags: blocks, ..bc7 }, views),
+        (compressed(base.format), views),
+        (ImageDesc { flags: F::PROTECTED | F::SPARSE_BINDING, ..base }, "a protected image isn't sparse"),
+    ];
+    assert_refused(&refusals);
+}
+
+#[test]
+fn sizes_are_even_where_chroma_is_downsampled() {
+    let sized = |format, width, height| ImageDesc {
+        format,
+        ..image(width, height)
+    };
+    let (nv12, nv16, full) = (
+        vk::Format::G8_B8R8_2PLANE_420_UNORM,
+        vk::Format::G8_B8R8_2PLANE_422_UNORM,
+        vk::Format::G8_B8R8_2PLANE_444_UNORM,
+    );
+    let packed = vk::Format::G8B8G8R8_422_UNORM;
+    for desc in [
+        sized(nv12, 6, 2),
+        sized(nv16, 6, 3),
+        sized(packed, 6, 3),
+        sized(full, 5, 3),
+    ] {
+        assert_eq!(check_shape(&desc), Ok(()), "{desc:?}");
+    }
+    let uneven = "4:2:0 images have an even width and height, and 4:2:2 ones an even width";
+    assert_refused(&[
+        (sized(nv12, 5, 2), uneven),
+        (sized(nv12, 6, 3), uneven),
+        (sized(nv16, 5, 2), uneven),
+        (sized(packed, 5, 2), uneven),
+    ]);
 }

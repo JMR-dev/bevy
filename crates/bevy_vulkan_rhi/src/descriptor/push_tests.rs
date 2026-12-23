@@ -18,7 +18,8 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device_offering, TestDevice};
+use crate::sampler::{SamplerCache, SamplerDesc};
+use crate::test_support::{test_device, test_device_offering, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
 const COMPUTE_POINT: vk::PipelineBindPoint = vk::PipelineBindPoint::COMPUTE;
@@ -245,6 +246,112 @@ fn updates_copies_and_binds_sets_by_stage() {
         buffer,
         allocator,
     ));
+    test.finish();
+}
+
+/// The first descriptor of binding 0, copied to the same place.
+const FIRST: SetCopy = SetCopy {
+    src_binding: 0,
+    src_element: 0,
+    dst_binding: 0,
+    dst_element: 0,
+    count: 1,
+};
+
+fn assert_refused(copied: Result<(), VulkanError>, reason: &str) {
+    assert!(
+        matches!(
+            &copied,
+            Err(VulkanError::Descriptor(DescriptorError::Invalid(why))) if *why == reason
+        ),
+        "{copied:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn sets_that_update_after_bind_copy_among_themselves() {
+    let Some(test) = test_device_offering(
+        "sets_that_update_after_bind_copy_among_themselves",
+        &bindless_request(),
+    ) else {
+        return;
+    };
+    let (allocator, buffer) = storage(&test);
+    let layouts = SetLayoutCache::new(&test.device);
+    let descriptors = DescriptorAllocator::new(&test.device);
+    let buffers = [BufferBinding::whole(&buffer)];
+    let write = [DescriptorWrite::Buffers {
+        binding: 0,
+        first_element: 0,
+        buffers: &buffers,
+    }];
+    let written = |flags| {
+        let kind = vk::DescriptorType::STORAGE_BUFFER;
+        let desc = SetLayoutDesc {
+            bindings: vec![BindingDesc::new(0, kind, 1, COMPUTE).with_flags(flags)],
+            backing: SetBacking::Pool,
+        };
+        let set = descriptors.allocate(&layouts.get(&desc).unwrap(), "set");
+        let set = set.unwrap();
+        // SAFETY: no submission uses the set.
+        unsafe { set.write(&write) }.unwrap();
+        set
+    };
+    let ordinary = written(vk::DescriptorBindingFlags::empty());
+    let updated = [(); 2].map(|()| written(vk::DescriptorBindingFlags::UPDATE_AFTER_BIND));
+    let mixed = "sets that update after bind copy only among themselves";
+    // SAFETY: no submission uses any of the sets.
+    unsafe {
+        assert_refused(ordinary.copy_from(&updated[0], &FIRST), mixed);
+        assert_refused(updated[0].copy_from(&ordinary, &FIRST), mixed);
+        updated[0].copy_from(&updated[1], &FIRST).unwrap();
+    }
+    drop((ordinary, updated, descriptors, layouts, buffer, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn copies_leave_immutable_samplers_alone() {
+    let Some(test) = test_device("copies_leave_immutable_samplers_alone") else {
+        return;
+    };
+    let sampler = SamplerCache::new(&test.device)
+        .get(&SamplerDesc::linear())
+        .unwrap();
+    let layouts = SetLayoutCache::new(&test.device);
+    let descriptors = DescriptorAllocator::new(&test.device);
+    let set_of = |binding| {
+        let desc = SetLayoutDesc {
+            bindings: vec![binding],
+            backing: SetBacking::Pool,
+        };
+        let layout = layouts.get(&desc).unwrap();
+        descriptors.allocate(&layout, "samplers").unwrap()
+    };
+    let plain = BindingDesc::new(0, vk::DescriptorType::SAMPLER, 1, COMPUTE);
+    let immutable = plain
+        .clone()
+        .with_immutable_samplers(core::slice::from_ref(&sampler));
+    let [source, target] = [(); 2].map(|()| set_of(plain.clone()));
+    let fixed = set_of(immutable);
+    // SAFETY: no submission uses any of the sets.
+    unsafe {
+        source
+            .write(&[DescriptorWrite::Samplers {
+                binding: 0,
+                first_element: 0,
+                samplers: &[&sampler],
+            }])
+            .unwrap();
+        target.copy_from(&source, &FIRST).unwrap();
+        assert_refused(
+            fixed.copy_from(&source, &FIRST),
+            "a binding's immutable samplers can't be replaced",
+        );
+    }
+    drop((source, target, fixed, descriptors, layouts, sampler));
     test.finish();
 }
 

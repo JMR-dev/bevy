@@ -95,6 +95,52 @@ fn makes_images_with_drm_format_modifiers() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn mutable_modifier_images_list_their_view_formats() {
+    let test_name = "mutable_modifier_images_list_their_view_formats";
+    let Some(fixture) = fixture(test_name) else {
+        return;
+    };
+    let unlisted = ImageDesc {
+        flags: vk::ImageCreateFlags::MUTABLE_FORMAT,
+        ..desc()
+    };
+    let listed = ImageDesc {
+        view_formats: &[FORMAT],
+        ..unlisted
+    };
+    let modifiers: Vec<u64> = drm_format_modifiers(fixture.allocator.device(), FORMAT)
+        .unwrap()
+        .iter()
+        .map(|listed| listed.modifier)
+        .collect();
+    let none = vk::ExternalMemoryHandleTypeFlags::empty();
+    let make = |desc| Image::new_with_modifiers(&fixture.allocator, desc, &modifiers, none);
+    let assert_refused = |made: Result<Arc<Image>, VulkanError>| {
+        assert!(
+            matches!(
+                made,
+                Err(VulkanError::Image(ImageError::Invalid(
+                    "mutable images tiled by a DRM format modifier list their view formats"
+                )))
+            ),
+            "{made:?}"
+        );
+    };
+    assert_refused(make(&unlisted));
+    make(&listed).unwrap();
+    if let Some(source) = exportable_image(&fixture, test_name) {
+        let exported = source.export_dma_buf().unwrap();
+        // SAFETY: the source image was just exported to these planes, and the
+        // refused import makes no image.
+        let imported = unsafe { Image::import_dma_buf(&fixture.allocator, &unlisted, exported) };
+        assert_refused(imported);
+    }
+    drop((fixture.timeline, fixture.allocator));
+    fixture.test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn shares_an_image_through_a_dma_buf() {
     let test_name = "shares_an_image_through_a_dma_buf";
     let Some(fixture) = fixture(test_name) else {

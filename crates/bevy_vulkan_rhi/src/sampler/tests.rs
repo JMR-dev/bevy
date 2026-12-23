@@ -23,6 +23,13 @@ fn clamped() -> SamplerDesc {
     }
 }
 
+fn mirrored() -> SamplerDesc {
+    SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::MIRROR_CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::linear()
+    }
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn caches_samplers_by_description() {
@@ -53,6 +60,24 @@ fn caches_samplers_by_description() {
     assert_eq!(
         cache.get(&minmax).err().map(|error| error.to_string()),
         Some(SamplerError::FeatureNotEnabled("samplerFilterMinmax").to_string())
+    );
+    let mirrored = cache.get(&mirrored());
+    assert!(
+        matches!(
+            mirrored,
+            Err(VulkanError::Sampler(SamplerError::FeatureNotEnabled(
+                "samplerMirrorClampToEdge"
+            )))
+        ),
+        "{mirrored:?}"
+    );
+    let custom = cache.get(&SamplerDesc {
+        border: BorderColor::Standard(vk::BorderColor::FLOAT_CUSTOM_EXT),
+        ..SamplerDesc::linear()
+    });
+    assert!(
+        matches!(custom, Err(VulkanError::Sampler(SamplerError::Invalid(_)))),
+        "{custom:?}"
     );
     let conversion = YcbcrConversion::new(
         &test.device,
@@ -103,7 +128,10 @@ fn makes_samplers_that_need_features() {
     request.features.enable_core(|f| f.sampler_anisotropy(true));
     request
         .features
-        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.sampler_filter_minmax(true));
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| {
+            f.sampler_filter_minmax(true)
+                .sampler_mirror_clamp_to_edge(true)
+        });
     request
         .features
         .enable(|f: vk::PhysicalDeviceCustomBorderColorFeaturesEXT| {
@@ -132,6 +160,7 @@ fn makes_samplers_that_need_features() {
             compare: Some(vk::CompareOp::LESS_OR_EQUAL),
             ..clamped()
         },
+        mirrored(),
         border(BorderColor::CustomFloat {
             color: [0.25, 0.5, 0.75, 1.0],
             format: vk::Format::R8G8B8A8_UNORM,
@@ -151,6 +180,65 @@ fn makes_samplers_that_need_features() {
         .collect();
     assert_eq!(cache.len(), descs.len());
     drop((samplers, cache));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn makes_only_conversions_the_format_allows() {
+    use vk::FormatFeatureFlags2 as Features;
+    const TEST: &str = "makes_only_conversions_the_format_allows";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.sampler_ycbcr_conversion(true));
+    let Some(test) = test_device_with(TEST, &request) else {
+        return;
+    };
+    let float = YcbcrConversionDesc::new("float", vk::Format::R32G32B32A32_SFLOAT);
+    let refused = YcbcrConversion::new(&test.device, &float);
+    assert!(
+        matches!(refused, Err(VulkanError::Sampler(SamplerError::Invalid(_)))),
+        "{refused:?}"
+    );
+
+    let offered = format_features(&test.device, YCBCR_FORMAT);
+    let features = offered.linear | offered.optimal;
+    let locations = [
+        (
+            vk::ChromaLocation::MIDPOINT,
+            Features::MIDPOINT_CHROMA_SAMPLES,
+        ),
+        (
+            vk::ChromaLocation::COSITED_EVEN,
+            Features::COSITED_CHROMA_SAMPLES,
+        ),
+    ];
+    let filters = [
+        (vk::Filter::NEAREST, Features::empty()),
+        (
+            vk::Filter::LINEAR,
+            Features::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER,
+        ),
+    ];
+    for (location, needs_location) in locations {
+        for (chroma_filter, needs_filter) in filters {
+            let desc = YcbcrConversionDesc {
+                x_chroma_offset: location,
+                y_chroma_offset: location,
+                chroma_filter,
+                ..YcbcrConversionDesc::new("nv12", YCBCR_FORMAT)
+            };
+            let allowed = features.contains(needs_location | needs_filter);
+            let made = YcbcrConversion::new(&test.device, &desc);
+            let as_expected = match &made {
+                Ok(_) => allowed,
+                Err(VulkanError::Sampler(SamplerError::Invalid(_))) => !allowed,
+                Err(_) => false,
+            };
+            assert!(as_expected, "{location:?} {chroma_filter:?}: {made:?}");
+        }
+    }
     test.finish();
 }
 

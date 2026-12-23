@@ -89,6 +89,17 @@ const STAGE_STATES: [(Stage, S, Option<&str>); 12] = [
 
 /// Stages a draw needs bound, null or not, however the device is set up.
 const BASE_STAGES: Stage = Stage::from_raw(Stage::VERTEX.as_raw() | Stage::FRAGMENT.as_raw());
+/// The stages that link, in the order they run. Vertex and mesh shading
+/// never mix.
+const LINK_ORDER: [Stage; 7] = [
+    Stage::VERTEX,
+    Stage::TESSELLATION_CONTROL,
+    Stage::TESSELLATION_EVALUATION,
+    Stage::GEOMETRY,
+    Stage::TASK_EXT,
+    Stage::MESH_EXT,
+    Stage::FRAGMENT,
+];
 /// Stages that draw meshes instead of vertices.
 const MESH_STAGES: Stage = Stage::from_raw(Stage::TASK_EXT.as_raw() | Stage::MESH_EXT.as_raw());
 
@@ -96,6 +107,8 @@ const MESH_STAGES: Stage = Stage::from_raw(Stage::TASK_EXT.as_raw() | Stage::MES
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LinkEntry {
     pub stage: Stage,
+    pub next_stage: Stage,
+    pub flags: F,
     /// Whether its code is a binary rather than SPIR-V.
     pub binary: bool,
 }
@@ -131,8 +144,8 @@ pub(crate) fn missing_stage_feature(
 }
 
 /// Checks shaders made linked: at least one, each a different graphics or
-/// mesh stage, not both vertex and mesh shading, and all from SPIR-V or
-/// all from binaries.
+/// mesh stage, not both vertex and mesh shading, all from SPIR-V or all
+/// from binaries, and each followed by the next.
 pub(crate) fn check_link(entries: &[LinkEntry]) -> Result<(), PipelineError> {
     let first = entries
         .first()
@@ -158,6 +171,29 @@ pub(crate) fn check_link(entries: &[LinkEntry]) -> Result<(), PipelineError> {
         return Err(PipelineError::Invalid(
             "vertex and mesh shaders aren't linked together",
         ));
+    }
+    check_link_order(entries, seen)
+}
+
+/// Checks each of `entries`, whose stages are `linked`, names the next
+/// linked stage as its next, and that a mesh shader expects its task shader.
+fn check_link_order(entries: &[LinkEntry], linked: Stage) -> Result<(), PipelineError> {
+    for entry in entries {
+        let following = LINK_ORDER
+            .iter()
+            .skip_while(|stage| **stage != entry.stage)
+            .skip(1)
+            .find(|stage| linked.contains(**stage));
+        if following.is_some_and(|stage| entry.next_stage != *stage) {
+            return Err(PipelineError::Invalid(
+                "a linked shader's next stage must be the next linked shader's",
+            ));
+        }
+        if entry.flags.contains(F::NO_TASK_SHADER) && linked.contains(Stage::TASK_EXT) {
+            return Err(PipelineError::Invalid(
+                "NO_TASK_SHADER is set beside a linked task shader",
+            ));
+        }
     }
     Ok(())
 }

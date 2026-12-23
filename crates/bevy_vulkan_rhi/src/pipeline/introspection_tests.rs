@@ -1,51 +1,12 @@
-//! Unit tests for the features create flags need, statistic values, and
-//! stages that name their code by a shader module identifier.
+//! Unit tests for statistic values, and stages that name their code by a
+//! shader module identifier.
 
 use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::executable::{statistic_value, StatisticValue};
-use super::object::flag_features;
 use super::stage::check_identifier_stages;
 use super::{PipelineError, ShaderCode, ShaderModuleIdentifier, ShaderStage};
-
-#[test]
-fn names_the_features_create_flags_need() {
-    assert!(flag_features(F::empty()).is_empty());
-    assert_eq!(
-        flag_features(F::FAIL_ON_PIPELINE_COMPILE_REQUIRED),
-        ["pipelineCreationCacheControl"]
-    );
-    assert_eq!(
-        flag_features(F::CAPTURE_STATISTICS | F::EARLY_RETURN_ON_FAILURE),
-        ["pipelineCreationCacheControl", "pipelineExecutableInfo"]
-    );
-    assert_eq!(
-        flag_features(F::CAPTURE_INTERNAL_REPRESENTATIONS),
-        ["pipelineExecutableInfo"]
-    );
-}
-
-#[test]
-fn names_the_features_ray_tracing_flags_need() {
-    assert_eq!(
-        flag_features(F::RAY_TRACING_SKIP_TRIANGLES),
-        ["rayTraversalPrimitiveCulling"]
-    );
-    assert_eq!(
-        flag_features(F::RAY_TRACING_SKIP_AABBS),
-        ["rayTraversalPrimitiveCulling"]
-    );
-    assert_eq!(
-        flag_features(F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY),
-        ["rayTracingPipelineShaderGroupHandleCaptureReplay"]
-    );
-    assert_eq!(
-        flag_features(F::RAY_TRACING_OPACITY_MICROMAP_EXT),
-        ["micromap"]
-    );
-    assert!(flag_features(F::RAY_TRACING_NO_NULL_MISS_SHADERS).is_empty());
-}
 
 #[test]
 fn reads_statistic_values_by_their_format() {

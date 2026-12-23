@@ -34,6 +34,11 @@ impl Sampler {
         &self.device
     }
 
+    /// Whether its border color is a custom one.
+    pub(crate) fn has_custom_border(&self) -> bool {
+        self.custom_border
+    }
+
     /// The YCbCr conversion it samples through, if any.
     pub fn ycbcr(&self) -> Option<&Arc<YcbcrConversion>> {
         self.ycbcr.as_ref()
