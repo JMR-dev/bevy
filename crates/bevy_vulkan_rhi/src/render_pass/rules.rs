@@ -29,7 +29,7 @@ pub enum RenderPassError {
 
 /// The features and limits render passes are checked against.
 #[derive(Clone, Copy, Debug)]
-pub struct RenderPassLimits {
+pub(crate) struct RenderPassLimits {
     /// `maxColorAttachments`.
     pub max_color_attachments: u32,
     /// Whether `multiview` is enabled.

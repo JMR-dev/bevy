@@ -19,4 +19,4 @@ mod rules_tests;
 pub use self::desc::{RenderPassDesc, SubpassDesc};
 pub use self::object::{Framebuffer, RenderPass};
 pub(crate) use self::rules::{check_subpass_target, SubpassProgress};
-pub use self::rules::{FramebufferLimits, RenderPassError, RenderPassLimits};
+pub use self::rules::{FramebufferLimits, RenderPassError};
