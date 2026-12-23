@@ -19,13 +19,15 @@ use crate::frame::FrameSync;
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
 use crate::test_support::{
-    another_instances_surface, skip, support_for, test_device_with, TestDevice,
+    another_instances_surface, cannot_present, headless_surface, skip, support_for,
+    test_device_with, TestDevice,
 };
 
 const SIZE: (u32, u32) = (64, 64);
 
 /// A device that presents, with `extra` extensions, and its headless
-/// surface; `None` with a skip line when either is unavailable.
+/// surface; `None` with a skip line when the device lacks an extension or
+/// feature, or can't present to such a surface.
 fn presenting(
     test_name: &'static str,
     extra: &[&'static core::ffi::CStr],
@@ -49,16 +51,9 @@ fn presenting(
             });
     }
     let test = test_device_with(test_name, &request)?;
-    // The loader offers headless surfaces when any driver does, so the
-    // device's own driver may still refuse them.
-    let surface = WindowSurface::headless(&test.device.instance).and_then(|surface| {
-        test.device.ensure_can_present_to(&surface)?;
-        Ok(surface)
-    });
-    match surface {
-        Ok(surface) => Some((test, Arc::new(surface))),
-        Err(error) => {
-            skip(test_name, &error);
+    match headless_surface(&test) {
+        Some(surface) => Some((test, Arc::new(surface))),
+        None => {
             test.finish();
             None
         }
@@ -528,9 +523,8 @@ fn refuses_to_use_another_instances_surface() {
     let Some(test) = swapchain_device(test_name) else {
         return;
     };
-    if let Some(surface) = another_instances_surface(test_name) {
-        check_surface_refused(&test, surface, "the surface is from another instance");
-    }
+    let surface = another_instances_surface();
+    check_surface_refused(&test, surface, "the surface is from another instance");
     test.finish();
 }
 
@@ -541,12 +535,13 @@ fn refuses_a_surface_the_device_cannot_present_to() {
     let Some(test) = swapchain_device(test_name) else {
         return;
     };
-    match WindowSurface::headless(&test.device.instance) {
-        Ok(surface) => match test.device.ensure_can_present_to(&surface) {
-            Ok(()) => skip(test_name, &"the device presents to headless surfaces"),
-            Err(unsupported) => check_surface_refused(&test, surface, &unsupported.to_string()),
-        },
-        Err(error) => skip(test_name, &error),
+    let surface = WindowSurface::headless(&test.device.instance).unwrap();
+    match test.device.ensure_can_present_to(&surface) {
+        Ok(()) => skip(test_name, &"the device presents to headless surfaces"),
+        Err(error) => {
+            assert!(cannot_present(&error), "{error}");
+            check_surface_refused(&test, surface, &error.to_string());
+        }
     }
     test.finish();
 }

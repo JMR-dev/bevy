@@ -6,6 +6,8 @@ use core::ffi::CStr;
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use ash::vk;
+
 use crate::capabilities::query::DeviceSupport;
 use crate::capabilities::resolver::ResolveError;
 use crate::device::DeviceShared;
@@ -218,13 +220,38 @@ pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
     println!("SKIP: {test_name}: {reason}");
 }
 
-/// A surface from an instance no test device uses, or `None` after a skip
-/// line when no driver makes one without a window.
-pub(crate) fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
+/// A surface from an instance no test device uses.
+pub(crate) fn another_instances_surface() -> WindowSurface {
     let other = InstanceShared::new(InstanceOptions::default()).unwrap();
-    WindowSurface::headless(&other)
-        .inspect_err(|error| skip(test_name, error))
-        .ok()
+    WindowSurface::headless(&other).unwrap()
+}
+
+/// A surface without a window that `test`'s device presents to, or `None`
+/// after a skip line when its driver can't. The loader offers headless
+/// surfaces when any driver does, so this one may not. Any other failure
+/// fails the test.
+pub(crate) fn headless_surface(test: &TestDevice) -> Option<WindowSurface> {
+    let surface = WindowSurface::headless(&test.device.instance).unwrap();
+    match test.device.ensure_can_present_to(&surface) {
+        Ok(()) => Some(surface),
+        Err(error) if cannot_present(&error) => {
+            skip(test.name, &error);
+            None
+        }
+        Err(error) => panic!("{}: {error}", test.name),
+    }
+}
+
+/// Whether `error`, from asking if a device presents to a surface, says it
+/// can't, rather than that the question failed.
+pub(crate) fn cannot_present(error: &VulkanError) -> bool {
+    matches!(
+        error,
+        VulkanError::Call {
+            call,
+            result: vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
+        } if call.starts_with("vkGetPhysicalDeviceSurfaceSupportKHR")
+    )
 }
 
 /// Prints a skip line and returns `true` when GPU-assisted validation is
@@ -295,6 +322,7 @@ impl TestDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::swapchain::SwapchainError;
 
     #[test]
     fn hands_out_slots_up_to_capacity() {
@@ -311,6 +339,21 @@ mod tests {
         let slot = pool.acquire(Duration::ZERO).unwrap();
         drop(slot);
         assert!(pool.acquire(Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn only_a_driver_that_cannot_present_is_skipped() {
+        let failed = |call, result| VulkanError::Call { call, result };
+        let support = "vkGetPhysicalDeviceSurfaceSupportKHR";
+        let incompatible = vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR;
+        assert!(cannot_present(&failed(support, incompatible)));
+        for error in [
+            failed(support, vk::Result::ERROR_OUT_OF_HOST_MEMORY),
+            failed("vkCreateHeadlessSurfaceEXT", incompatible),
+            SwapchainError::Invalid("the surface is from another instance").into(),
+        ] {
+            assert!(!cannot_present(&error), "{error}");
+        }
     }
 
     #[test]

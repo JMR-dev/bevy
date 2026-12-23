@@ -305,17 +305,16 @@ mod tests {
         let Some(test) = test_device(test_name) else {
             return;
         };
-        if let Some(surface) = another_instances_surface(test_name) {
-            let request = DeviceRequest::default();
-            let opened = DeviceShared::new(&test.device.instance, &request, Some(&surface));
-            assert_eq!(
-                opened
-                    .map(|device| device.name.clone())
-                    .unwrap_err()
-                    .to_string(),
-                "the surface is from another instance"
-            );
-        }
+        let surface = another_instances_surface();
+        let request = DeviceRequest::default();
+        let opened = DeviceShared::new(&test.device.instance, &request, Some(&surface));
+        assert_eq!(
+            opened
+                .map(|device| device.name.clone())
+                .unwrap_err()
+                .to_string(),
+            "the surface is from another instance"
+        );
         test.finish();
     }
 
@@ -337,13 +336,13 @@ mod tests {
         let Some(test) = test_device(test_name) else {
             return;
         };
-        if let Some(surface) = another_instances_surface(test_name) {
-            let refused = test.device.ensure_can_present_to(&surface);
-            assert_eq!(
-                refused.unwrap_err().to_string(),
-                "the surface is from another instance"
-            );
-        }
+        let refused = test
+            .device
+            .ensure_can_present_to(&another_instances_surface());
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "the surface is from another instance"
+        );
         test.finish();
     }
 
