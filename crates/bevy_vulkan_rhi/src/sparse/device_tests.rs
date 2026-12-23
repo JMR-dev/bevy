@@ -268,6 +268,39 @@ fn binds_blocks_of_a_resident_image() {
     test.finish();
 }
 
+/// The device has only `sparseBinding`, which the flags need more than.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_sparse_flags_in_the_image_description() {
+    let Some(test) = sparse_device("refuses_sparse_flags_in_the_image_description", |f| f) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    for flags in [
+        vk::ImageCreateFlags::SPARSE_BINDING,
+        vk::ImageCreateFlags::SPARSE_RESIDENCY,
+        vk::ImageCreateFlags::SPARSE_ALIASED,
+    ] {
+        let desc = ImageDesc {
+            flags,
+            ..ImageDesc::new("flagged", FORMAT, vk::ImageUsageFlags::TRANSFER_DST)
+        };
+        let refused = Image::new_sparse(&allocator, &desc, SparseUse::default());
+        assert!(
+            matches!(
+                refused.as_ref().err(),
+                Some(VulkanError::Sparse(SparseError::Invalid(
+                    "an image's sparse flags come from its `SparseUse`"
+                )))
+            ),
+            "{flags:?}: {:?}",
+            refused.as_ref().err()
+        );
+    }
+    drop(allocator);
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn binds_a_whole_image_opaquely() {
