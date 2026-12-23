@@ -108,6 +108,10 @@ impl QueryPool {
     /// Each of `count` queries from `first`: its values, or `None` until
     /// the device has written them. Never waits.
     ///
+    /// Queries of the video kinds end in one more word, their status. A
+    /// failed operation still returns `Some`, with a status that is
+    /// negative as an `i64`; see [`QueryKind::VideoEncodeFeedback`].
+    ///
     /// # Safety
     /// Each query must have been reset since the pool was made, by
     /// [`Self::reset`] or by a submitted
