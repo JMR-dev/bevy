@@ -88,6 +88,8 @@ class Format:
     name: str
     compatibility_class: str
     block_size: int
+    block_extent: list[int]
+    numeric_formats: set[str]
     planes: list[str]
 
 
@@ -133,6 +135,13 @@ def read_formats(root: ET.Element) -> list[Format]:
             name=element.get("name"),
             compatibility_class=element.get("class"),
             block_size=int(element.get("blockSize")),
+            block_extent=[
+                int(size) for size in element.get("blockExtent", "1,1,1").split(",")
+            ],
+            numeric_formats={
+                component.get("numericFormat")
+                for component in element.findall("component")
+            },
             planes=[plane.get("compatible") for plane in element.findall("plane")],
         )
         for element in root.findall("formats/format")
@@ -411,6 +420,12 @@ def format_entry(found: Format) -> str:
         f"FormatInfo::new({format_constant(found.name)}, "
         f'"{found.compatibility_class}", {found.block_size})'
     )
+    if found.block_extent != [1, 1, 1]:
+        entry += f".blocks_of({found.block_extent})"
+    if found.numeric_formats == {"SINT"}:
+        entry += ".signed_integers()"
+    if found.numeric_formats == {"UINT"}:
+        entry += ".unsigned_integers()"
     if found.planes:
         planes = ", ".join(format_constant(plane) for plane in found.planes)
         entry += f".planes(&[{planes}])"

@@ -116,6 +116,31 @@ fn copies_between_host_memory_and_images() {
             "{refused:?}"
         );
     }
+    let layered = ImageDesc {
+        array_layers: 2,
+        ..desc("layered", usage)
+    };
+    let layered = Image::new(&allocator, &layered).unwrap();
+    // SAFETY: the call refuses the images before touching either.
+    let unlike = unsafe {
+        Image::copy_on_host(
+            &first,
+            general,
+            &layered,
+            general,
+            &[region.as_image_copy()],
+        )
+    };
+    assert!(
+        matches!(
+            unlike,
+            Err(VulkanError::Image(ImageError::Invalid(
+                "host copies need images created alike"
+            )))
+        ),
+        "{unlike:?}"
+    );
+    drop(layered);
     let plain = Image::new(&allocator, &desc("plain", vk::ImageUsageFlags::SAMPLED)).unwrap();
     // SAFETY: the call fails its usage check before touching the image.
     let refused = unsafe { plain.write_from_host(general, &texels, &region) };

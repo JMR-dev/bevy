@@ -11,10 +11,11 @@ use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
 use crate::image::format::format_features;
-use crate::image::Image;
+use crate::image::{check_blit, check_copy, check_resolve, Image};
 
 impl CommandRecorder<'_> {
-    /// Clears `ranges` of a color image in `layout` to `color`.
+    /// Clears `ranges` of a color image in `layout` to `color`. Fails
+    /// unless the image has the ranges and an uncompressed color format.
     ///
     /// # Safety
     /// `layout` must be current and `TRANSFER_DST_OPTIMAL` or `GENERAL`, and
@@ -29,7 +30,9 @@ impl CommandRecorder<'_> {
         self.require_transfer(SHADERS)?;
         self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(ranges)?;
-        // SAFETY: usage checked; the caller vouches for layout and ordering.
+        image.check_color_clear(ranges)?;
+        // SAFETY: usage, format and ranges checked; the caller vouches for
+        // layout and ordering.
         unsafe {
             self.device()
                 .cmd_clear_color_image(self.raw(), image.raw(), layout, &color, ranges);
@@ -39,9 +42,11 @@ impl CommandRecorder<'_> {
     }
 
     /// Clears `ranges` of a depth/stencil image in `layout` to `value`.
+    /// Fails unless the image has the ranges.
     ///
     /// # Safety
-    /// As for [`Self::clear_color_image`].
+    /// As for [`Self::clear_color_image`], and `value`'s depth must be from
+    /// 0 to 1 unless `VK_EXT_depth_range_unrestricted` is on.
     pub unsafe fn clear_depth_stencil_image(
         &mut self,
         image: &Arc<Image>,
@@ -52,7 +57,9 @@ impl CommandRecorder<'_> {
         self.require_transfer(GRAPHICS)?;
         self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(ranges)?;
-        // SAFETY: usage checked; the caller vouches for layout and ordering.
+        image.check_depth_clear(ranges)?;
+        // SAFETY: usage, format and ranges checked; the caller vouches for
+        // layout, value and ordering.
         unsafe {
             self.device().cmd_clear_depth_stencil_image(
                 self.raw(),
@@ -85,13 +92,16 @@ impl CommandRecorder<'_> {
     }
 
     /// Copies `regions` from `src` to `dst`, which have the same sample
-    /// count. On queues without graphics, depth and stencil copy only to
-    /// depth and stencil, single-sampled.
+    /// count and formats whose texels or blocks are of one size. Depth and
+    /// stencil copy only between images of one format and, on queues
+    /// without graphics, only single-sampled.
     ///
     /// # Safety
     /// Layouts must be current and valid for transfers; regions must lie in
-    /// both images and on the queue family's image transfer granularity;
-    /// barriers must order the copy.
+    /// both images, on whole blocks of compressed formats and on the queue
+    /// family's image transfer granularity, and not overlap; barriers must
+    /// order the copy. Each region's `p_next` must be null or a valid chain
+    /// of what Vulkan lets the region have.
     pub unsafe fn copy_image(
         &mut self,
         src: &Arc<Image>,
@@ -109,24 +119,28 @@ impl CommandRecorder<'_> {
         }
         check_regions(regions)?;
         check_image_regions(self.queue_flags(), src.samples(), regions)?;
+        check_copy(src.format(), dst.format(), regions)?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages and sample counts checked; the caller vouches for
-        // the rest.
+        // SAFETY: usages, sample counts and formats checked; the caller
+        // vouches for the rest.
         unsafe { self.device().cmd_copy_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
     }
 
     /// Scales and converts `regions` from `src` to `dst`, both
-    /// single-sampled, with `filter`.
+    /// single-sampled, with `filter`. Integers blit only to integers as
+    /// signed as they are, and depth and stencil only to the same format.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`].
+    /// As for [`Self::copy_image`], and both sides of a region must name
+    /// the same aspects. A cubic `filter` needs `VK_EXT_filter_cubic` and a
+    /// 2D `src` whose format can be filtered with it.
     pub unsafe fn blit_image(
         &mut self,
         src: &Arc<Image>,
@@ -142,6 +156,7 @@ impl CommandRecorder<'_> {
         if src.samples() != one || dst.samples() != one {
             return Err(CommandError::SampleCount("blits take single-sampled images").into());
         }
+        check_blit(src.format(), dst.format(), filter)?;
         let linear = filter == vk::Filter::LINEAR;
         self.require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
         self.require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
@@ -164,10 +179,11 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Resolves the multisampled `src` into the single-sampled `dst`.
+    /// Resolves the multisampled `src` into the single-sampled `dst`, both
+    /// of one color format that can be rendered to.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`].
+    /// As for [`Self::copy_image`], and regions must name the color aspect.
     pub unsafe fn resolve_image(
         &mut self,
         src: &Arc<Image>,
@@ -185,14 +201,17 @@ impl CommandRecorder<'_> {
         }
         self.require_transfer_pair(src, dst)?;
         check_regions(regions)?;
+        check_resolve(src.format(), dst.format())?;
+        let attachment = vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
+        self.require_format_feature(dst, attachment, "COLOR_ATTACHMENT")?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages and sample counts checked; the caller vouches for the
-        // rest.
+        // SAFETY: usages, sample counts and formats checked; the caller
+        // vouches for the rest.
         unsafe { self.device().cmd_resolve_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())

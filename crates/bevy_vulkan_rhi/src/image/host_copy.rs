@@ -152,12 +152,15 @@ impl Image {
         unsafe { fns.copy_image_to_memory(&info) }.during("vkCopyImageToMemoryEXT")
     }
 
-    /// Copies `regions` from `src` to `dst`, of the same device, on the
-    /// host.
+    /// Copies `regions` from `src` to `dst`, of the same device and created
+    /// alike, on the host.
     ///
     /// # Safety
     /// No submitted work may use either image; the layouts must be current
-    /// and allowed for host copies; the regions must lie within both images.
+    /// and allowed for host copies; the regions must lie within both images
+    /// and on whole blocks of compressed formats, each with a null `p_next`.
+    /// The images' descriptions must also agree on video profiles and
+    /// optical flow usage, which aren't compared.
     pub unsafe fn copy_on_host(
         src: &Image,
         src_layout: vk::ImageLayout,
@@ -169,14 +172,17 @@ impl Image {
         src.device().require_same(dst.device(), refusal)?;
         let fns = src.host_copy_fns()?;
         dst.host_copy_fns()?;
+        if src.facts() != dst.facts() || src.tiling != dst.tiling {
+            return Err(ImageError::Invalid("host copies need images created alike").into());
+        }
         let info = vk::CopyImageToImageInfoEXT::default()
             .src_image(src.raw)
             .src_image_layout(src_layout)
             .dst_image(dst.raw)
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: checked devices and usages; the caller vouches for the
-        // rest.
+        // SAFETY: checked devices, usages and descriptions; the caller
+        // vouches for the rest.
         unsafe { fns.copy_image_to_image(&info) }.during("vkCopyImageToImageEXT")
     }
 

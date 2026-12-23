@@ -9,8 +9,8 @@ use super::shape_rules::first_broken;
 use super::{ImageError, ImageViewDesc};
 use crate::sparse::mip_extent;
 
-/// What views and host copies of an image have to fit.
-#[derive(Clone, Copy, Debug)]
+/// What views, clears and host copies of an image have to fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ImageFacts<'a> {
     pub image_type: vk::ImageType,
     pub format: vk::Format,

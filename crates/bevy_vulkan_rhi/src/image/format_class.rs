@@ -1,4 +1,5 @@
-//! Which formats a mutable image can be viewed in. No Vulkan calls.
+//! Which formats can stand in for each other in views and copies. No
+//! Vulkan calls.
 
 use ash::vk;
 
@@ -17,9 +18,15 @@ pub(super) fn viewable_as(format: vk::Format, view: vk::Format, as_texels: bool)
 }
 
 /// Whether a texel or block of each format takes as many bytes.
-fn one_size(a: vk::Format, b: vk::Format) -> bool {
+pub(super) fn one_size(a: vk::Format, b: vk::Format) -> bool {
     let size = |format| format_info(format).map(|info| info.block_size);
     size(a).is_some() && size(a) == size(b)
+}
+
+/// Whether a block of each format holds as many texels each way.
+pub(super) fn one_shape(a: vk::Format, b: vk::Format) -> bool {
+    let extent = |format| format_info(format).map(|info| info.block_extent);
+    extent(a).is_some() && extent(a) == extent(b)
 }
 
 /// The formats each plane of `format` is compatible with; none unless it's

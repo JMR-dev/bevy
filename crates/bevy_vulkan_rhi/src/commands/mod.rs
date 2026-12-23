@@ -64,6 +64,8 @@ mod generated_commands;
 mod image_commands;
 mod image_transfer;
 #[cfg(test)]
+mod image_transfer_refusal_tests;
+#[cfg(test)]
 mod image_transfer_tests;
 mod index;
 #[cfg(test)]
