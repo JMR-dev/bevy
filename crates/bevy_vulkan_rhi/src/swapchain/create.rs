@@ -8,8 +8,8 @@ use ash::vk;
 use tracing::info;
 
 use super::rules::{
-    check_desc, check_image_limits, check_usage_features, choose_image_count_for, AcquiredImages,
-    SurfaceOffer,
+    check_desc, check_image_limits, check_present_modes, check_usage_features,
+    choose_image_count_for, AcquiredImages, SurfaceOffer,
 };
 use super::timing_rules::PresentIds;
 use super::{Swapchain, SwapchainDesc, SwapchainError};
@@ -141,7 +141,10 @@ fn choose(
         .format
         .or_else(|| choose_surface_format(&support.formats))
         .ok_or(SwapchainError::Unsupported("format and color space"))?;
+    let is_on = |feature: &str| device.enabled_features().is_on(feature);
     let mode = choose_present_mode(&support.present_modes, desc.present_mode);
+    check_present_modes(&[mode], is_on)?;
+    check_present_modes(desc.switchable_modes, is_on)?;
     let (compatible_modes, scaling) = if desc.needs_maintenance1() {
         let mode_support = surface.mode_support(device, mode)?;
         (mode_support.compatible_modes, mode_support.scaling)
@@ -158,7 +161,7 @@ fn choose(
         low_latency: device.extension_fns.low_latency2.is_some(),
     };
     check_desc(desc, format, mode, &offer)?;
-    check_usage_features(desc.usage, |name| device.enabled_features().is_on(name))?;
+    check_usage_features(desc.usage, is_on)?;
     let limits = image_limits(device, format.format, desc.usage)?;
     check_image_limits(limits, extent)?;
     let image_count = image_count(device, surface, caps, desc.switchable_modes)?;

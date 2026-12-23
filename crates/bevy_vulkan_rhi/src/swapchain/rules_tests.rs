@@ -4,8 +4,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_desc, check_image_limits, check_usage_features, choose_image_count_for, AcquiredImages,
-    SurfaceOffer, SwapchainDesc, SwapchainError,
+    check_desc, check_image_limits, check_present_modes, check_usage_features,
+    choose_image_count_for, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
@@ -162,6 +162,32 @@ fn switchable_modes_include_the_chosen_one() {
         ..SwapchainDesc::default()
     };
     assert!(check_desc(&both, SRGB, vk::PresentModeKHR::FIFO, &offer()).is_ok());
+}
+
+#[test]
+fn some_present_modes_need_more_than_a_surface_that_offers_them() {
+    let fifo = vk::PresentModeKHR::FIFO;
+    let latest_ready = vk::PresentModeKHR::from_raw(1_000_361_000);
+    assert!(check_present_modes(&[fifo, vk::PresentModeKHR::MAILBOX], |_| false).is_ok());
+    let on = |name: &str| name == "presentModeFifoLatestReady";
+    assert!(check_present_modes(&[fifo, latest_ready], on).is_ok());
+    assert!(matches!(
+        check_present_modes(&[fifo, latest_ready], |_| false),
+        Err(SwapchainError::FeatureNotEnabled(
+            "presentModeFifoLatestReady"
+        ))
+    ));
+    for shared in [
+        vk::PresentModeKHR::SHARED_DEMAND_REFRESH,
+        vk::PresentModeKHR::SHARED_CONTINUOUS_REFRESH,
+    ] {
+        assert!(matches!(
+            check_present_modes(&[shared], |_| true),
+            Err(SwapchainError::Invalid(
+                "swapchains of one shared image aren't supported"
+            ))
+        ));
+    }
 }
 
 #[test]
