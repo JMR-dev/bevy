@@ -221,8 +221,13 @@ fn check_properties(
             ))
         }
     };
+    if micromaps.is_empty() {
+        return Err(MicromapError::Invalid(
+            "a property query names at least one micromap",
+        ));
+    }
     let count = u32::try_from(micromaps.len()).unwrap_or(u32::MAX);
-    if count == 0 || first.checked_add(count).is_none_or(|end| end > pool.size()) {
+    if first.checked_add(count).is_none_or(|end| end > pool.size()) {
         return Err(MicromapError::Invalid("the queries run past the pool"));
     }
     for micromap in micromaps {

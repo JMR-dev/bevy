@@ -258,7 +258,12 @@ fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
     let (one, two, half_built) = ([&built], [&built, &built], [&built, &unbuilt]);
     let past = "the queries run past the pool";
     let cases: [(&[&Arc<Micromap>], _, u32, &str); 7] = [
-        (&[], &serialized, 0, past),
+        (
+            &[],
+            &serialized,
+            0,
+            "a property query names at least one micromap",
+        ),
         (
             &one,
             &occlusion,
