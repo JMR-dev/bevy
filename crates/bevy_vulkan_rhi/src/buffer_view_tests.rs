@@ -85,3 +85,63 @@ fn refuses_views_of_partial_texels() {
     drop((whole, refused, buffer, allocator));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_views_the_buffer_or_device_cant_take() {
+    let Some(test) = test_device("refuses_views_the_buffer_or_device_cant_take") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let make = |usage| {
+        let desc = BufferDesc {
+            name: "texels",
+            size: 1024,
+            usage,
+            memory: MemoryUsage::DeviceLocal,
+            lifetime: Lifetime::General,
+            priority: None,
+        };
+        Buffer::new(&allocator, &desc).unwrap()
+    };
+    let texels = make(vk::BufferUsageFlags::UNIFORM_TEXEL_BUFFER);
+    let storage = make(vk::BufferUsageFlags::STORAGE_BUFFER);
+    let alignment = test.device.limits().min_texel_buffer_offset_alignment;
+    let invalid = DescriptorError::Invalid;
+    let outside = invalid("the view's range must be non-empty and inside the buffer");
+    let byte = vk::Format::R8_UINT;
+    let block = vk::Format::BC1_RGB_UNORM_BLOCK;
+    let cases = [
+        (
+            (&storage, byte, 0, 256),
+            DescriptorError::MissingUsage("UNIFORM_TEXEL_BUFFER or STORAGE_TEXEL_BUFFER"),
+        ),
+        (
+            (&texels, block, 0, 256),
+            invalid("the format can't be used for this buffer's texel usage"),
+        ),
+        ((&texels, byte, 0, 0), outside.clone()),
+        ((&texels, byte, 0, 1025), outside.clone()),
+        ((&texels, byte, 1024, vk::WHOLE_SIZE), outside),
+    ];
+    for ((buffer, format, offset, range), expected) in cases {
+        let refused = BufferView::new(buffer, "view", format, offset, range);
+        assert!(
+            matches!(&refused, Err(VulkanError::Descriptor(error)) if *error == expected),
+            "{expected}: {refused:?}"
+        );
+    }
+    // Where any offset is aligned, there's nothing to refuse.
+    if alignment > 1 {
+        let unaligned = BufferView::new(&texels, "view", byte, 1, 256);
+        let expected =
+            invalid("texel buffer offsets are multiples of minTexelBufferOffsetAlignment");
+        assert!(
+            matches!(&unaligned, Err(VulkanError::Descriptor(error)) if *error == expected),
+            "{unaligned:?}"
+        );
+    }
+    let last = BufferView::new(&texels, "view", byte, 1024 - alignment, alignment).unwrap();
+    drop((last, texels, storage, allocator));
+    test.finish();
+}

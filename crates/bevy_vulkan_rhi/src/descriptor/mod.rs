@@ -45,6 +45,9 @@ mod push_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes, updates and copies sets")]
 mod records_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes descriptor sets")]
+mod resource_write_tests;
 #[expect(unsafe_code, reason = "writes and frees descriptor sets")]
 mod set;
 #[cfg(test)]

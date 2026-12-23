@@ -17,10 +17,10 @@ use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::test_support::{skip, test_device, test_device_offering, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
-const READ_ONLY: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
+pub(super) const READ_ONLY: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+pub(super) const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
-fn set_of(test: &TestDevice, desc: &SetLayoutDesc) -> Arc<DescriptorSet> {
+pub(super) fn set_of(test: &TestDevice, desc: &SetLayoutDesc) -> Arc<DescriptorSet> {
     let layout = SetLayoutCache::new(&test.device).get(desc).unwrap();
     DescriptorAllocator::new(&test.device)
         .allocate(&layout, "set")
@@ -28,7 +28,7 @@ fn set_of(test: &TestDevice, desc: &SetLayoutDesc) -> Arc<DescriptorSet> {
 }
 
 /// A set of one descriptor of `kind`.
-fn set_of_one(test: &TestDevice, kind: vk::DescriptorType) -> Arc<DescriptorSet> {
+pub(super) fn set_of_one(test: &TestDevice, kind: vk::DescriptorType) -> Arc<DescriptorSet> {
     let desc = SetLayoutDesc {
         bindings: vec![BindingDesc::new(0, kind, 1, COMPUTE)],
         backing: SetBacking::Pool,
@@ -36,7 +36,11 @@ fn set_of_one(test: &TestDevice, kind: vk::DescriptorType) -> Arc<DescriptorSet>
     set_of(test, &desc)
 }
 
-fn image(test: &TestDevice, format: vk::Format, usage: vk::ImageUsageFlags) -> Arc<Image> {
+pub(super) fn image(
+    test: &TestDevice,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+) -> Arc<Image> {
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     Image::new(&allocator, &ImageDesc::new("image", format, usage)).unwrap()
 }
