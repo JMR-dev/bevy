@@ -38,9 +38,9 @@ pub fn check_ranges(
     Ok(())
 }
 
-/// Checks a push of `size` bytes at `offset` for `stages`: every stage needs
-/// a range holding the whole push, and every range the push touches must
-/// have all its stages named.
+/// Checks a push of `size` bytes at `offset` for `stages`: at least one
+/// stage, each needing a range that holds the whole push, and every range
+/// the push touches must have all its stages named.
 pub fn check_push(
     ranges: &[vk::PushConstantRange],
     stages: vk::ShaderStageFlags,
@@ -48,6 +48,9 @@ pub fn check_push(
     size: u32,
 ) -> Result<(), DescriptorError> {
     check_aligned(offset, size)?;
+    if stages.is_empty() {
+        return Err(DescriptorError::Invalid("a push names at least one stage"));
+    }
     let end = offset.saturating_add(size);
     let touched = ranges
         .iter()

@@ -71,6 +71,17 @@ fn pushes_name_every_stage_of_the_ranges_they_touch() {
 }
 
 #[test]
+fn pushes_name_a_stage() {
+    let none = vk::ShaderStageFlags::empty();
+    let refusal = Err(DescriptorError::Invalid("a push names at least one stage"));
+    assert_eq!(
+        check_push(&[range(VERTEX, 0, 16)], none, 1 << 20, 4),
+        refusal
+    );
+    assert_eq!(check_push(&[], none, 0, 4), refusal);
+}
+
+#[test]
 fn pushes_stay_inside_a_range_for_each_stage() {
     let ranges = [range(VERTEX, 0, 16)];
     assert_eq!(check_push(&ranges, VERTEX, 4, 8), Ok(()));
