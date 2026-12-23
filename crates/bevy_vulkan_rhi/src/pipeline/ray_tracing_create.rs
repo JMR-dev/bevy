@@ -17,8 +17,8 @@ use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::ray_tracing::{
     check_groups, check_library_flags, check_linking, check_promised_hits, check_recursion,
-    check_replay_handles, functions, ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking,
-    RayTracingError,
+    check_replay_handles, check_skipped_geometry, functions, ray_tracing_limits, LibraryInterface,
+    LinkedLibrary, Linking, RayTracingError,
 };
 
 type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
@@ -152,6 +152,7 @@ fn check_desc(
         building_library || desc.libraries.iter().any(|library| library.has_raygen());
     check_groups(&stages, desc.groups, raygen_elsewhere)?;
     check_promised_hits(desc.groups, desc.flags)?;
+    check_skipped_geometry(desc.flags)?;
     check_recursion(desc.max_recursion_depth, limits.max_recursion_depth)?;
     let library_flags = desc.libraries.iter().map(|l| l.pipeline().flags());
     check_library_flags(desc.flags, library_flags)?;

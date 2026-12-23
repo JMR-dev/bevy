@@ -1,6 +1,8 @@
 use ash::vk;
 
-use super::groups::{check_groups, check_promised_hits, check_recursion, ShaderGroup};
+use super::groups::{
+    check_groups, check_promised_hits, check_recursion, check_skipped_geometry, ShaderGroup,
+};
 use super::RayTracingError;
 
 type S = vk::ShaderStageFlags;
@@ -168,4 +170,22 @@ fn hit_groups_have_the_shaders_flags_promise() {
             "{group:?} {flags:?}"
         );
     }
+}
+
+#[test]
+fn pipelines_skip_triangles_or_boxes_but_not_both() {
+    use vk::PipelineCreateFlags2KHR as F;
+    for flags in [
+        F::empty(),
+        F::RAY_TRACING_SKIP_TRIANGLES,
+        F::RAY_TRACING_SKIP_AABBS,
+    ] {
+        assert_eq!(check_skipped_geometry(flags), Ok(()), "{flags:?}");
+    }
+    assert_eq!(
+        check_skipped_geometry(F::RAY_TRACING_SKIP_TRIANGLES | F::RAY_TRACING_SKIP_AABBS),
+        Err(RayTracingError::Invalid(
+            "a pipeline skips triangles or boxes, not both"
+        ))
+    );
 }

@@ -37,8 +37,8 @@ mod test_pipeline;
 
 pub use self::error::RayTracingError;
 pub use self::extent::{check_extent, TraceLimits};
-pub(crate) use self::groups::check_promised_hits;
 pub use self::groups::{check_groups, check_recursion, ShaderGroup};
+pub(crate) use self::groups::{check_promised_hits, check_skipped_geometry};
 pub use self::indirect::{indirect2_arguments, INDIRECT2_SIZE};
 pub(crate) use self::library::check_library_flags;
 pub use self::library::{

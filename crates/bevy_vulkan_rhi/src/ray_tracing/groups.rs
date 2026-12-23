@@ -192,6 +192,19 @@ pub(crate) fn check_promised_hits(
     Ok(())
 }
 
+/// Checks a pipeline's `flags` leave rays some kind of geometry to hit.
+pub(crate) fn check_skipped_geometry(
+    flags: vk::PipelineCreateFlags2KHR,
+) -> Result<(), RayTracingError> {
+    use vk::PipelineCreateFlags2KHR as F;
+    if flags.contains(F::RAY_TRACING_SKIP_TRIANGLES | F::RAY_TRACING_SKIP_AABBS) {
+        return Err(RayTracingError::Invalid(
+            "a pipeline skips triangles or boxes, not both",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a pipeline's recursion depth against the device's limit.
 pub fn check_recursion(depth: u32, max: u32) -> Result<(), RayTracingError> {
     if depth > max {
