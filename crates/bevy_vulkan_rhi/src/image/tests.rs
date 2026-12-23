@@ -229,6 +229,42 @@ fn rejects_flags_an_image_bound_whole_cant_have() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_usages_whose_feature_is_off() {
+    use vk::ImageUsageFlags as U;
+    let Some(test) = test_device("rejects_usages_whose_feature_is_off") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let refusals = [
+        (
+            U::ATTACHMENT_FEEDBACK_LOOP_EXT | U::COLOR_ATTACHMENT,
+            "feedback loop images need the attachmentFeedbackLoopLayout feature",
+        ),
+        (
+            U::HOST_TRANSFER_EXT,
+            "host transfer images need the hostImageCopy feature",
+        ),
+    ];
+    for (usage, reason) in refusals {
+        let desc = ImageDesc::new("gated", RGBA8, SAMPLED | usage);
+        let made = Image::new(&allocator, &desc).map(drop);
+        let measured = Image::requirements(&allocator, &desc).map(drop);
+        for refused in [made, measured] {
+            assert!(
+                matches!(
+                    &refused,
+                    Err(VulkanError::Image(ImageError::Invalid(why))) if *why == reason
+                ),
+                "{usage:?}: {refused:?}"
+            );
+        }
+    }
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn rejects_views_that_dont_fit_their_image() {
     let Some(test) = test_device("rejects_views_that_dont_fit_their_image") else {
         return;

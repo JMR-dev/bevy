@@ -23,6 +23,9 @@ mod shape_rules;
 mod shape_rules_tests;
 #[cfg(test)]
 mod tests;
+mod usage_rules;
+#[cfg(test)]
+mod usage_rules_tests;
 mod view;
 mod view_rules;
 #[cfg(test)]
@@ -43,6 +46,7 @@ use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
 pub(crate) use self::shape_rules::SPARSE_FLAGS;
 use self::shape_rules::{check_shape, check_whole_flags};
+pub(crate) use self::usage_rules::unmet_usage;
 pub use self::view::{ImageView, ImageViewDesc};
 use self::view_rules::ImageFacts;
 use crate::device::DeviceShared;
@@ -352,10 +356,20 @@ pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result
     check_whole_flags(desc.flags, protected_memory)
 }
 
+/// Checks `device` has the features `usage` needs.
+fn check_usage(device: &DeviceShared, usage: vk::ImageUsageFlags) -> Result<(), ImageError> {
+    match unmet_usage(usage, |name| device.enabled_features().is_on(name)) {
+        Some(gated) => Err(ImageError::Invalid(gated.reason)),
+        None => Ok(()),
+    }
+}
+
+/// Checks `device` can make `desc`, tiled optimally.
 pub(crate) fn check_support(
     allocator: &MemoryAllocator,
     desc: &ImageDesc<'_>,
 ) -> Result<(), VulkanError> {
+    check_usage(allocator.device(), desc.usage)?;
     let info = vk::PhysicalDeviceImageFormatInfo2::default()
         .format(desc.format)
         .ty(desc.image_type)
