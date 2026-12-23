@@ -13,16 +13,18 @@ use crate::descriptor::{
     BindingDesc, DescriptorAllocator, DescriptorSet, PipelineLayout, SetBacking, SetLayout,
     SetLayoutCache, SetLayoutDesc,
 };
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
-use crate::memory::MemoryUsage;
+use crate::image::format::format_features;
+use crate::image::{HostImageRegion, Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::pipeline::test_modules::test_module;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, PipelineCache, ShaderModule, ShaderStage};
 use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
 use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::staging::StagingRing;
 use crate::test_fixture::Fixture;
-use crate::test_support::test_device;
+use crate::test_support::{skip, test_device, test_device_offering};
 
 const SCALE: &[u8] = include_bytes!("../test_shaders/scale.comp.spv");
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -158,6 +160,56 @@ fn descriptor_objects_refuse_another_devices_layouts_and_samplers() {
         "the immutable sampler is from another device"
     );
     drop((foreign, desc));
+    test.finish();
+}
+
+/// An image of `device`'s that host copies may use.
+fn host_copied_image(device: &Arc<DeviceShared>) -> Arc<Image> {
+    let allocator = MemoryAllocator::new(device, AllocatorConfig::default()).unwrap();
+    let usage = vk::ImageUsageFlags::HOST_TRANSFER_EXT | vk::ImageUsageFlags::SAMPLED;
+    let desc = ImageDesc {
+        extent: EXTENT.into(),
+        ..ImageDesc::new("host copied", FORMAT, usage)
+    };
+    Image::new(&allocator, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn host_copies_refuse_images_of_two_devices() {
+    const TEST: &str = "host_copies_refuse_images_of_two_devices";
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::host_image_copy::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceHostImageCopyFeaturesEXT| f.host_image_copy(true));
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let needed = vk::FormatFeatureFlags2::HOST_IMAGE_TRANSFER_EXT;
+    if !format_features(&test.device, FORMAT)
+        .optimal
+        .contains(needed)
+    {
+        skip(TEST, &"RGBA8 doesn't support host image transfer");
+        return test.finish();
+    }
+    let own = host_copied_image(&test.device);
+    let foreign = host_copied_image(&test.another_device_with(&request));
+    let region = HostImageRegion::whole_level(&own, 0, vk::ImageAspectFlags::COLOR).unwrap();
+    let general = vk::ImageLayout::GENERAL;
+    for (src, dst) in [(&own, &foreign), (&foreign, &own)] {
+        // SAFETY: the call refuses the images before touching either.
+        let copied =
+            unsafe { Image::copy_on_host(src, general, dst, general, &[region.as_image_copy()]) };
+        assert_eq!(
+            refusal(copied),
+            "the destination image is from another device"
+        );
+    }
+    drop((own, foreign));
     test.finish();
 }
 

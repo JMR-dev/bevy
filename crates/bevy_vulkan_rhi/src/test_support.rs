@@ -241,7 +241,12 @@ impl TestDevice {
     /// Another device on this test's instance. Drop it, and everything
     /// made on it, before [`Self::finish`].
     pub(crate) fn another_device(&self) -> Arc<DeviceShared> {
-        DeviceShared::new(&self.instance, &DeviceRequest::default(), None).unwrap()
+        self.another_device_with(&DeviceRequest::default())
+    }
+
+    /// The same, for a device that meets `request`.
+    pub(crate) fn another_device_with(&self, request: &DeviceRequest) -> Arc<DeviceShared> {
+        DeviceShared::new(&self.instance, request, None).unwrap()
     }
 
     /// Asserts the validation layer reported `message_id` since the last check,
