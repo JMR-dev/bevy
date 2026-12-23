@@ -64,6 +64,9 @@ mod library_parts;
 mod library_parts_tests;
 #[cfg(test)]
 mod library_tests;
+mod link_rules;
+#[cfg(test)]
+mod link_rules_tests;
 mod mesh;
 #[cfg(test)]
 #[expect(
