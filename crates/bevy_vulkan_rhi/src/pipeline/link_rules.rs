@@ -6,13 +6,21 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use super::library_parts::stage_parts;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
 
+/// What a library's parts draw into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkTarget {
+    /// Dynamic rendering of the views in this mask.
+    Rendering(u32),
+    /// The subpass at this index of a render pass.
+    Subpass(u32),
+}
+
 /// The state of a library that other libraries' parts depend on.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LinkState {
     /// The parts it holds.
     pub parts: Parts,
-    /// The views it renders with dynamic rendering; `None` in a subpass.
-    pub view_mask: Option<u32>,
+    pub target: LinkTarget,
     pub multisample: Multisample,
     /// What primitives are assembled from; `None` when recording picks any.
     pub topology: Option<vk::PrimitiveTopology>,
@@ -36,7 +44,10 @@ impl LinkState {
             .fold(vk::ShaderStageFlags::empty(), |all, stage| all | stage);
         Self {
             parts,
-            view_mask: desc.subpass.is_none().then_some(state.targets.view_mask),
+            target: match desc.subpass {
+                Some(subpass) => LinkTarget::Subpass(subpass.index),
+                None => LinkTarget::Rendering(state.targets.view_mask),
+            },
             multisample: state.multisample,
             topology: (!(recorded && any_topology)).then_some(state.primitive.topology),
             stages,
@@ -62,13 +73,14 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
             "a linked pipeline needs all four library parts",
         ));
     };
-    let same_views = match (pre_raster.view_mask, fragment.view_mask) {
-        (Some(vertices), Some(fragments)) => vertices == fragments,
-        _ => true,
-    };
+    let subpass = subpass_of(fragment);
     let rules = [
         (
-            same_views,
+            subpass_of(pre_raster) == subpass && subpass_of(output) == subpass,
+            "linked libraries draw in the same subpass, or all outside one",
+        ),
+        (
+            pre_raster.target == fragment.target,
             "linked shader libraries render the same view mask",
         ),
         (
@@ -83,6 +95,15 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
     match rules.iter().find(|(holds, _)| !holds) {
         Some(&(_, reason)) => Err(PipelineError::Invalid(reason)),
         None => Ok(()),
+    }
+}
+
+/// The index of the subpass `library` draws in; `None` with dynamic
+/// rendering.
+fn subpass_of(library: &LinkState) -> Option<u32> {
+    match library.target {
+        LinkTarget::Subpass(index) => Some(index),
+        LinkTarget::Rendering(_) => None,
     }
 }
 
