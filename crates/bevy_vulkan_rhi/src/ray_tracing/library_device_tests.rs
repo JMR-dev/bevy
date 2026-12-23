@@ -187,6 +187,65 @@ fn refuses_links_that_break_the_rules() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn libraries_share_the_pipelines_descriptor_buffer_flag() {
+    type F = vk::PipelineCreateFlags2KHR;
+    let name = "libraries_share_the_pipelines_descriptor_buffer_flag";
+    let extension = ash::ext::descriptor_buffer::NAME;
+    if support_for(name, &[extension], &["descriptorBuffer"]).is_none() {
+        return;
+    }
+    let mut request = library_request();
+    request.extensions.push(extension);
+    request
+        .features
+        .enable::<vk::PhysicalDeviceDescriptorBufferFeaturesEXT>(|f| f.descriptor_buffer(true));
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let base = desc(&bindings.layout, &stages);
+    // The layout's sets come from pools, so only the flags given here say
+    // anything of descriptor buffers.
+    for (library_flags, flags) in [
+        (F::empty(), F::DESCRIPTOR_BUFFER_EXT),
+        (F::DESCRIPTOR_BUFFER_EXT, F::empty()),
+    ] {
+        let library_desc = RayTracingPipelineDesc {
+            stages: &stages[1..],
+            groups: &LIBRARY_GROUPS,
+            dynamic_stack_size: false,
+            flags: library_flags,
+            ..base
+        };
+        let libraries = [RayTracingLibrary::new(&library_desc, INTERFACE).unwrap()];
+        let linked = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+            stages: &stages[..1],
+            groups: &[ShaderGroup::General(0)],
+            libraries: &libraries,
+            interface: Some(INTERFACE),
+            flags,
+            ..base
+        });
+        assert!(
+            matches!(
+                linked,
+                Err(VulkanError::RayTracing(RayTracingError::Invalid(
+                    "a pipeline and its libraries all use descriptor buffers or none do"
+                )))
+            ),
+            "{linked:?}"
+        );
+    }
+    drop((bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn libraries_need_the_pipeline_library_extension() {
     let name = "libraries_need_the_pipeline_library_extension";
     let Some(test) = test_device_with(name, &ray_tracing_request()) else {
