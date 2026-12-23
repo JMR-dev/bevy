@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::SparseFeatures;
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 
 /// The sparse features the device was made with.
 pub(crate) fn enabled_sparse_features(device: &DeviceShared) -> SparseFeatures {
@@ -34,6 +34,22 @@ pub(crate) fn enabled_sparse_features(device: &DeviceShared) -> SparseFeatures {
                 all | count
             }),
     }
+}
+
+/// The size of the address space sparse buffers of `usage` live in, which
+/// `extendedSparseAddressSpace` makes larger for some usages.
+pub(crate) fn buffer_address_space(device: &DeviceShared, usage: vk::BufferUsageFlags) -> u64 {
+    let on = device
+        .enabled_features()
+        .is_on("extendedSparseAddressSpace");
+    extension_properties::<vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV>(
+        device,
+        ash::nv::extended_sparse_address_space::NAME,
+    )
+    .filter(|extended| on && extended.extended_sparse_buffer_usage_flags.contains(usage))
+    .map_or(device.limits().sparse_address_space_size, |extended| {
+        extended.extended_sparse_address_space_size
+    })
 }
 
 /// What a sparse resident image of this shape would be: each aspect's

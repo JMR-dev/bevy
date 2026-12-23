@@ -185,7 +185,8 @@ fn aligned(what: &'static str, value: u64, alignment: u64) -> Result<(), SparseE
     }
 }
 
-fn within(what: &'static str, end: u64, size: u64) -> Result<(), SparseError> {
+/// Checks `what`, which ends at `end`, stays within `size`.
+pub fn within(what: &'static str, end: u64, size: u64) -> Result<(), SparseError> {
     if end <= size {
         Ok(())
     } else {
