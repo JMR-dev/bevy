@@ -107,7 +107,8 @@ impl ShaderObject {
 
     /// Shaders compiled together, which drivers may optimize across, in
     /// the order of `descs`. They are each a different graphics or mesh
-    /// stage, and all SPIR-V or all binaries.
+    /// stage, and all SPIR-V or all binaries. Each names the next one's
+    /// stage as its [`ShaderObjectDesc::next_stage`].
     ///
     /// # Safety
     ///
@@ -117,6 +118,8 @@ impl ShaderObject {
             .iter()
             .map(|desc| LinkEntry {
                 stage: desc.stage,
+                next_stage: desc.next_stage,
+                flags: desc.flags,
                 binary: matches!(desc.code, ShaderObjectCode::Binary(_)),
             })
             .collect();

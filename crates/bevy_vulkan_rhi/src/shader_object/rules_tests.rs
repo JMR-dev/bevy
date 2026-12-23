@@ -77,20 +77,34 @@ fn stages_whose_feature_is_off_are_named() {
     }
 }
 
+/// A SPIR-V shader followed by nothing.
 fn entry(stage: Stage) -> LinkEntry {
     LinkEntry {
         stage,
+        next_stage: Stage::empty(),
+        flags: F::empty(),
         binary: false,
+    }
+}
+
+/// The same, followed by `next_stage`.
+fn followed(stage: Stage, next_stage: Stage) -> LinkEntry {
+    LinkEntry {
+        next_stage,
+        ..entry(stage)
     }
 }
 
 #[test]
 fn linked_shaders_have_one_graphics_stage_each_and_one_code_type() {
-    let pair = [entry(Stage::VERTEX), entry(Stage::FRAGMENT)];
+    let pair = [
+        followed(Stage::VERTEX, Stage::FRAGMENT),
+        entry(Stage::FRAGMENT),
+    ];
     assert_eq!(check_link(&pair), Ok(()));
     let mesh = [
-        entry(Stage::TASK_EXT),
-        entry(Stage::MESH_EXT),
+        followed(Stage::TASK_EXT, Stage::MESH_EXT),
+        followed(Stage::MESH_EXT, Stage::FRAGMENT),
         entry(Stage::FRAGMENT),
     ];
     assert_eq!(check_link(&mesh), Ok(()));
@@ -101,10 +115,10 @@ fn linked_shaders_have_one_graphics_stage_each_and_one_code_type() {
         &[entry(Stage::COMPUTE), entry(Stage::FRAGMENT)],
         &[entry(Stage::VERTEX), entry(Stage::MESH_EXT)],
         &[
-            entry(Stage::VERTEX),
+            followed(Stage::VERTEX, Stage::FRAGMENT),
             LinkEntry {
-                stage: Stage::FRAGMENT,
                 binary: true,
+                ..entry(Stage::FRAGMENT)
             },
         ],
     ];
@@ -114,6 +128,65 @@ fn linked_shaders_have_one_graphics_stage_each_and_one_code_type() {
             "{entries:?}"
         );
     }
+}
+
+#[test]
+fn linked_shaders_name_the_next_linked_stage() {
+    let (vertex, geometry, fragment) = (Stage::VERTEX, Stage::GEOMETRY, Stage::FRAGMENT);
+    let (control, evaluation) = (Stage::TESSELLATION_CONTROL, Stage::TESSELLATION_EVALUATION);
+    let accepted: [&[LinkEntry]; 4] = [
+        &[
+            followed(vertex, control),
+            followed(control, evaluation),
+            followed(evaluation, geometry),
+            followed(geometry, fragment),
+            entry(fragment),
+        ],
+        // The order they are given in doesn't matter.
+        &[entry(fragment), followed(vertex, fragment)],
+        // The last one may be followed by anything that isn't linked.
+        &[followed(vertex, geometry), followed(geometry, fragment)],
+        &[followed(vertex, geometry | fragment)],
+    ];
+    for entries in accepted {
+        assert_eq!(check_link(entries), Ok(()), "{entries:?}");
+    }
+    let refused: [&[LinkEntry]; 4] = [
+        &[entry(vertex), entry(fragment)],
+        &[followed(vertex, geometry | fragment), entry(fragment)],
+        &[
+            followed(vertex, fragment),
+            followed(geometry, fragment),
+            entry(fragment),
+        ],
+        &[entry(Stage::TASK_EXT), entry(Stage::MESH_EXT)],
+    ];
+    for entries in refused {
+        assert_eq!(
+            check_link(entries),
+            Err(PipelineError::Invalid(
+                "a linked shader's next stage must be the next linked shader's"
+            )),
+            "{entries:?}"
+        );
+    }
+}
+
+#[test]
+fn mesh_shaders_linked_to_a_task_shader_expect_one() {
+    let mesh = LinkEntry {
+        flags: F::NO_TASK_SHADER,
+        ..entry(Stage::MESH_EXT)
+    };
+    assert_eq!(check_link(&[mesh]), Ok(()));
+    let task = followed(Stage::TASK_EXT, Stage::MESH_EXT);
+    assert_eq!(check_link(&[task, entry(Stage::MESH_EXT)]), Ok(()));
+    assert_eq!(
+        check_link(&[task, mesh]),
+        Err(PipelineError::Invalid(
+            "NO_TASK_SHADER is set beside a linked task shader"
+        ))
+    );
 }
 
 #[test]
