@@ -11,7 +11,7 @@ use bevy_vulkan_rhi::swapchain::{color_subresource_range, AcquiredImage};
 pub const CLEAR_COLOR: [f32; 4] = [0.05, 0.05, 0.08, 1.0];
 
 /// What one frame draws into and with.
-pub struct FrameTarget<'a> {
+pub(crate) struct FrameTarget<'a> {
     /// The acquired swapchain image.
     pub image: &'a AcquiredImage,
     /// Its size.
@@ -21,7 +21,7 @@ pub struct FrameTarget<'a> {
 }
 
 /// Records the frame's commands into the slot's command buffer.
-pub fn record_frame(
+pub(crate) fn record_frame(
     device: &ash::Device,
     slot: &FrameSlot,
     target: &FrameTarget,
@@ -43,7 +43,7 @@ pub fn record_frame(
 }
 
 /// Submits the slot's commands: waits for the image, signals presentation and the timeline.
-pub fn submit_frame(
+pub(crate) fn submit_frame(
     device: &DeviceShared,
     slot: &FrameSlot,
     ticket: &FrameTicket,
