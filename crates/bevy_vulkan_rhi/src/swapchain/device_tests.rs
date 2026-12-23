@@ -379,8 +379,9 @@ fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {
         let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
             .unwrap()
             .unwrap();
-        let ticket = frames.begin().unwrap().unwrap();
-        assert_eq!(ticket.signal_value, 1);
+        // SAFETY: no frame is ever submitted.
+        let ticket = unsafe { frames.begin() }.unwrap().unwrap();
+        assert_eq!(ticket.signal_value(), 1);
         // SAFETY: the frames replace a semaphore that was never waited on.
         let acquired = unsafe { swapchain.acquire(frames.slot(&ticket).image_available) };
         assert!(matches!(acquired, Ok(Acquire::Ready { .. })));

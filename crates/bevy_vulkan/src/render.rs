@@ -166,7 +166,9 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     else {
         return Ok(());
     };
-    let Some(ticket) = frames.begin()? else {
+    // SAFETY: below, each frame is marked as soon as it is submitted, and its
+    // submission waits on the slot's semaphore and signals the timeline.
+    let Some(ticket) = unsafe { frames.begin() }? else {
         return Ok(());
     };
     let present_id = match timing {
