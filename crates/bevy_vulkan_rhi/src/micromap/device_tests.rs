@@ -35,6 +35,7 @@ const MISSES: [u32; 4] = [0; 4];
 /// Where each input starts past the first 256-byte aligned address.
 pub(super) const TRIANGLE_ARRAY_OFFSET: u64 = 256;
 const INDEX_OFFSET: u64 = 512;
+pub(super) const INPUTS_SIZE: u64 = 1024;
 pub(super) type Flags = vk::BuildMicromapFlagsEXT;
 
 pub(super) fn micromap_device(name: &'static str) -> Option<TestDevice> {
@@ -57,7 +58,7 @@ impl Inputs {
     pub(super) fn new(scene: &Scene, state: u8, indices: &[OpacityIndex]) -> Self {
         let desc = BufferDesc {
             name: "micromap inputs",
-            size: 1024,
+            size: INPUTS_SIZE,
             usage: vk::BufferUsageFlags::MICROMAP_BUILD_INPUT_READ_ONLY_EXT
                 | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
                 | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,

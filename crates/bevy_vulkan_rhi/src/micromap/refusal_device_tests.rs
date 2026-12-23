@@ -1,15 +1,26 @@
 //! Device tests for the levels, sizes, usages and ranges micromap commands
 //! and attachments refuse, each with the exact error.
 
+use alloc::sync::Arc;
+
 use ash::vk;
 
 use super::device_tests::{
-    attached_triangle, build_micromap, micromap_device, Flags, Inputs, OPAQUE,
+    attached_triangle, build_micromap, micromap_device, Flags, Inputs, INPUTS_SIZE, OPAQUE,
+    TRIANGLES, TRIANGLE_ARRAY_OFFSET,
 };
-use super::{micromap_limits, AttachedMicromap, MicromapError, OpacityFormat};
+use super::{
+    micromap_build_sizes, micromap_limits, AttachedMicromap, Micromap, MicromapBuildDesc,
+    MicromapError, MicromapSizes, OpacityFormat,
+};
 use crate::accel::test_scene::{Scene, BUILD};
-use crate::accel::{build_sizes, Level};
+use crate::accel::{accel_limits, build_sizes, AccelError, BufferSlice, Level};
+use crate::commands::{CommandRecorder, CopyMode};
 use crate::error::VulkanError;
+use crate::query::{QueryKind, QueryPool};
+use crate::test_support::TestDevice;
+
+const PLAIN: Flags = Flags::PREFER_FAST_TRACE;
 
 /// Asserts `result` is the refusal `expected`.
 #[track_caller]
@@ -37,7 +48,7 @@ fn refuses_attachments_past_the_devices_levels() {
     };
     let scene = Scene::new(&test);
     let inputs = Inputs::new(&scene, OPAQUE, &[]);
-    let micromap = build_micromap(&scene, &inputs, Flags::PREFER_FAST_TRACE);
+    let micromap = build_micromap(&scene, &inputs, PLAIN);
     let limits = micromap_limits(&test.device).unwrap();
     let raw = |format: OpacityFormat| u32::try_from(format.raw().as_raw()).unwrap();
     let (two, four) = (limits.max_two_state_level, limits.max_four_state_level);
@@ -68,5 +79,253 @@ fn refuses_attachments_past_the_devices_levels() {
         assert_refused(sizes, expected);
     }
     drop((micromap, inputs, scene));
+    test.finish();
+}
+
+/// Builds the triangle's micromap into `destination`.
+fn build_plain(
+    recorder: &mut CommandRecorder<'_>,
+    scene: &Scene,
+    inputs: &Inputs,
+    destination: &Arc<Micromap>,
+) {
+    // SAFETY: the inputs were written before submission, and the list
+    // builds nothing else.
+    unsafe { recorder.build_micromap(&inputs.build(scene, destination, PLAIN)) }.unwrap();
+}
+
+/// The micromap's size and scratch size for the triangle.
+fn triangle_sizes(test: &TestDevice) -> MicromapSizes {
+    micromap_build_sizes(&test.device, &TRIANGLES, PLAIN).unwrap()
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_builds_whose_inputs_dont_fit() {
+    let Some(test) = micromap_device("refuses_builds_whose_inputs_dont_fit") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let micromap = Micromap::new(&scene.allocator, "micromap", size).unwrap();
+    let small = Micromap::new(&scene.allocator, "small", size - 1).unwrap();
+    let build = inputs.build(&scene, &micromap, PLAIN);
+    // Aligned as inputs are, but with none of the buffer left.
+    let empty = inputs.at(INPUTS_SIZE);
+    let misaligned = inputs.at(TRIANGLE_ARRAY_OFFSET + 1);
+    let unusable = BufferSlice::whole(&scene.scratch);
+    let usage = "micromap inputs need MICROMAP_BUILD_INPUT_READ_ONLY usage";
+    let alignment = "micromap inputs start on 256 bytes";
+    let with_data = |data| MicromapBuildDesc { data, ..build };
+    let with_array = |triangle_array| MicromapBuildDesc {
+        triangle_array,
+        ..build
+    };
+    let cases = [
+        (with_data(empty), "a triangle's data runs past the data"),
+        (with_data(unusable), usage),
+        (with_data(misaligned), alignment),
+        (
+            with_array(empty),
+            "the triangle array is short of the triangles",
+        ),
+        (with_array(unusable), usage),
+        (with_array(misaligned), alignment),
+        (
+            inputs.build(&scene, &small, PLAIN),
+            "the micromap is smaller than the build needs",
+        ),
+        (
+            MicromapBuildDesc {
+                scratch: inputs.at(0),
+                ..build
+            },
+            "scratch needs STORAGE_BUFFER usage",
+        ),
+    ];
+    scene.run(|recorder| {
+        for (build, why) in cases {
+            // SAFETY: refused before recording.
+            assert_refused(
+                unsafe { recorder.build_micromap(&build) },
+                MicromapError::Invalid(why),
+            );
+        }
+    });
+    drop((small, micromap, inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_builds_short_of_scratch() {
+    let Some(test) = micromap_device("refuses_builds_short_of_scratch") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let sizes = triangle_sizes(&test);
+    let micromap = Micromap::new(&scene.allocator, "micromap", sizes.micromap).unwrap();
+    let alignment = accel_limits(&test.device).unwrap().scratch_alignment;
+    let short = (sizes.build_scratch - 1) / alignment * alignment;
+    let build = MicromapBuildDesc {
+        scratch: BufferSlice {
+            buffer: &scene.scratch,
+            offset: scene.scratch.size() - short,
+        },
+        ..inputs.build(&scene, &micromap, PLAIN)
+    };
+    let expected = AccelError::TooSmall {
+        what: "scratch",
+        size: short,
+        needed: sizes.build_scratch,
+    };
+    scene.run(|recorder| {
+        // SAFETY: refused before recording.
+        let built = unsafe { recorder.build_micromap(&build) };
+        assert!(
+            matches!(&built, Err(VulkanError::Accel(error)) if *error == expected),
+            "expected {expected:?}, got {built:?}"
+        );
+    });
+    drop((micromap, inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_copies_their_micromaps_rule_out() {
+    let Some(test) = micromap_device("refuses_copies_their_micromaps_rule_out") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let micromap = |name, size| Micromap::new(&scene.allocator, name, size).unwrap();
+    let built = micromap("built", size);
+    let unbuilt = micromap("unbuilt", size);
+    let small = micromap("small", size - 1);
+    let cases = [
+        (
+            &built,
+            &small,
+            CopyMode::Clone,
+            "the copy's destination is smaller than its source",
+        ),
+        (
+            &unbuilt,
+            &built,
+            CopyMode::Clone,
+            "a copy needs a built source",
+        ),
+        (
+            &built,
+            &unbuilt,
+            CopyMode::Compact,
+            "compaction needs a source built with ALLOW_COMPACTION",
+        ),
+    ];
+    scene.run(|recorder| {
+        build_plain(recorder, &scene, &inputs, &built);
+        for (source, destination, mode, why) in cases {
+            // SAFETY: refused before recording.
+            let copied = unsafe { recorder.copy_micromap(source, destination, mode) };
+            assert_refused(copied, MicromapError::Invalid(why));
+        }
+    });
+    drop((small, unbuilt, built, inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
+    let Some(test) = micromap_device("refuses_property_queries_their_pool_or_micromaps_rule_out")
+    else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let built = Micromap::new(&scene.allocator, "built", size).unwrap();
+    let unbuilt = Micromap::new(&scene.allocator, "unbuilt", size).unwrap();
+    let pool = |kind| QueryPool::new(&test.device, "properties", kind, 2).unwrap();
+    let occlusion = pool(QueryKind::Occlusion);
+    let compacted = pool(QueryKind::MicromapCompactedSize);
+    let serialized = pool(QueryKind::MicromapSerializationSize);
+    let (one, two, half_built) = ([&built], [&built, &built], [&built, &unbuilt]);
+    let past = "the queries run past the pool";
+    let cases: [(&[&Arc<Micromap>], _, u32, &str); 7] = [
+        (&[], &serialized, 0, past),
+        (
+            &one,
+            &occlusion,
+            0,
+            "the pool doesn't hold micromap properties",
+        ),
+        (&one, &serialized, 2, past),
+        (&two, &serialized, 1, past),
+        (&one, &serialized, u32::MAX, past),
+        (
+            &half_built,
+            &serialized,
+            0,
+            "a property query needs a built micromap",
+        ),
+        (
+            &one,
+            &compacted,
+            0,
+            "a compacted size needs a micromap built with ALLOW_COMPACTION",
+        ),
+    ];
+    scene.run(|recorder| {
+        build_plain(recorder, &scene, &inputs, &built);
+        for (micromaps, pool, first, why) in cases {
+            // SAFETY: refused before recording.
+            let written = unsafe { recorder.write_micromap_properties(micromaps, pool, first) };
+            assert_refused(written, MicromapError::Invalid(why));
+        }
+    });
+    drop((serialized, compacted, occlusion, unbuilt, built));
+    drop((inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_serialization_its_micromap_or_memory_rule_out() {
+    let Some(test) = micromap_device("refuses_serialization_its_micromap_or_memory_rule_out")
+    else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let built = Micromap::new(&scene.allocator, "built", size).unwrap();
+    let unbuilt = Micromap::new(&scene.allocator, "unbuilt", size).unwrap();
+    let memory = BufferSlice::whole(&scene.scratch);
+    let misaligned = BufferSlice {
+        buffer: &scene.scratch,
+        offset: 8,
+    };
+    let unaligned = MicromapError::Invalid("serialized micromaps start on 256 bytes");
+    scene.run(|recorder| {
+        build_plain(recorder, &scene, &inputs, &built);
+        // SAFETY: every command here is refused before recording.
+        unsafe {
+            assert_refused(
+                recorder.serialize_micromap(&unbuilt, memory),
+                MicromapError::Invalid("only a built micromap serializes"),
+            );
+            assert_refused(recorder.serialize_micromap(&built, misaligned), unaligned);
+            assert_refused(
+                recorder.deserialize_micromap(misaligned, &unbuilt),
+                unaligned,
+            );
+        }
+    });
+    drop((unbuilt, built, inputs, scene));
     test.finish();
 }
