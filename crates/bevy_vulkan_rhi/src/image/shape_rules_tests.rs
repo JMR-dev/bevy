@@ -146,6 +146,29 @@ fn flags_fit_the_type_the_format_and_each_other() {
 }
 
 #[test]
+fn only_mutable_images_list_several_view_formats() {
+    let formats = [vk::Format::R8G8B8A8_UNORM, vk::Format::R8G8B8A8_SRGB];
+    let listing = |view_formats, flags| ImageDesc {
+        view_formats,
+        flags,
+        ..image(4, 4)
+    };
+    let fixed = vk::ImageCreateFlags::empty();
+    let mutable = vk::ImageCreateFlags::MUTABLE_FORMAT;
+    for desc in [
+        listing(&[], fixed),
+        listing(&formats[..1], fixed),
+        listing(&formats, mutable),
+    ] {
+        assert_eq!(check_shape(&desc), Ok(()), "{desc:?}");
+    }
+    assert_refused(&[(
+        listing(&formats, fixed),
+        "an image that isn't mutable lists at most one view format",
+    )]);
+}
+
+#[test]
 fn sizes_are_even_where_chroma_is_downsampled() {
     let sized = |format, width, height| ImageDesc {
         format,
