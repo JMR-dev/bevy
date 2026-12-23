@@ -1,5 +1,8 @@
 //! Turns `ShaderCache` output into SPIR-V words, without touching the GPU.
 
+use core::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 use bevy_shader::{ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
@@ -49,7 +52,36 @@ pub fn wgsl_to_spirv(
 /// [`wgsl_to_spirv`] does, using only what `support` allows, so drivers never
 /// see the bytes given. SPIR-V that uses what naga can't express is refused,
 /// and so is loading texels from an array of textures, which it can't read.
+///
+/// A malformed file can make naga panic. That is refused too, except in
+/// builds that abort on panic.
 pub fn translate_spirv(
+    bytes: &[u8],
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    // Nothing outlives a panic: naga keeps no state between calls, and the
+    // inputs are only read.
+    let translate = AssertUnwindSafe(|| rewrite_spirv(bytes, validate, support));
+    catch_unwind(translate).unwrap_or_else(|panic| {
+        let message = panic_message(panic.as_ref());
+        Err(module_error(format!(
+            "naga panicked on the SPIR-V: {message}"
+        )))
+    })
+}
+
+/// What a panic said, if it said it in words.
+fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no message")
+}
+
+/// [`translate_spirv`], without containing naga's panics.
+fn rewrite_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
     support: &ShaderSupport,
@@ -334,6 +366,31 @@ mod tests {
     #[test]
     fn spirv_bytes_without_magic_are_rejected() {
         assert_create_module_error_mentions(translated_spirv(&[0; 20]), "SPIR-V");
+    }
+
+    /// Where the instruction with `opcode` starts in `words`.
+    fn find_instruction(words: &[u32], opcode: u32) -> usize {
+        let mut at = 5;
+        while words[at] & 0xffff != opcode {
+            at += (words[at] >> 16) as usize;
+        }
+        at
+    }
+
+    #[test]
+    fn spirv_that_makes_naga_panic_is_refused() {
+        const OP_SWITCH: u32 = 251;
+        let source = "@group(0) @binding(0) var<storage, read_write> v: u32;
+            @compute @workgroup_size(1) fn main() {
+                switch v { case 1u: { v = 2u; } default: { v = 3u; } }
+            }";
+        let translated = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
+        let mut words = translated.unwrap().words;
+        let undefined = words[3];
+        let switch = find_instruction(&words, OP_SWITCH);
+        words[switch + 1] = undefined;
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_create_module_error_mentions(translated_spirv(&bytes), "naga panicked");
     }
 
     #[test]
