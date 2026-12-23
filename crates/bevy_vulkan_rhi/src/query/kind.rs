@@ -168,6 +168,20 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
     }
 }
 
+/// Checks one of the device's queue families supports result status
+/// queries. `families` says for each whether it does.
+pub(crate) fn check_status_families(
+    families: impl IntoIterator<Item = bool>,
+) -> Result<(), QueryError> {
+    if families.into_iter().any(|supported| supported) {
+        Ok(())
+    } else {
+        Err(QueryError::Invalid(
+            "no queue family supports result status queries",
+        ))
+    }
+}
+
 fn require(enabled: bool, feature: &'static str) -> Result<(), QueryError> {
     if enabled {
         Ok(())

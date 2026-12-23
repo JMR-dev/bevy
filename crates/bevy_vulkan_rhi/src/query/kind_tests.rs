@@ -272,3 +272,14 @@ fn status_results_keep_their_status_and_wait_while_it_is_zero() {
         [Some(vec![5, 10, 1]), None, Some(vec![3, 4, failed])]
     );
 }
+
+#[test]
+fn result_status_pools_need_a_family_that_supports_them() {
+    use super::kind::check_status_families;
+    let refused = Err(QueryError::Invalid(
+        "no queue family supports result status queries",
+    ));
+    assert_eq!(check_status_families([]), refused);
+    assert_eq!(check_status_families([false, false]), refused);
+    assert_eq!(check_status_families([false, true, false]), Ok(()));
+}

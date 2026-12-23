@@ -7,13 +7,13 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::kind::{
-    check_kind, check_range, decode, decode_status, widen_status_words, QueryFeatures, QueryKind,
-    TimestampClock,
+    check_kind, check_range, check_status_families, decode, decode_status, widen_status_words,
+    QueryFeatures, QueryKind, TimestampClock,
 };
 use super::QueryError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
-use crate::video::capabilities::check_codec;
+use crate::video::capabilities::{check_codec, family_videos};
 use crate::video::profile::{codec_infos, profile_infos};
 use crate::video::{video_capabilities, VideoProfile};
 
@@ -187,11 +187,16 @@ impl Drop for QueryPool {
     }
 }
 
-/// Checks a video kind's profile is well formed with its codec enabled, and
-/// that encodes with it report the feedback asked for.
+/// Checks a video kind's profile is well formed with its codec enabled,
+/// that some queue can run result status queries, and that encodes report
+/// the feedback asked for.
 fn check_video_kind(kind: QueryKind, device: &DeviceShared) -> Result<(), VulkanError> {
     match kind {
-        QueryKind::ResultStatusOnly { profile } => check_codec(device, &profile)?,
+        QueryKind::ResultStatusOnly { profile } => {
+            check_codec(device, &profile)?;
+            let families = family_videos(device);
+            check_status_families(families.iter().map(|family| family.result_status))?;
+        }
         QueryKind::VideoEncodeFeedback { profile, flags } => {
             let reported = video_capabilities(device, &profile)?.encode.feedback_flags;
             if !reported.contains(flags) {
