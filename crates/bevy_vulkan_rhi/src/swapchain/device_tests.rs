@@ -233,12 +233,6 @@ fn presents_to_a_headless_surface() {
             "presentWait"
         )))
     ));
-    assert!(matches!(
-        swapchain.set_latency_sleep_mode(&LatencySleepMode::default()),
-        Err(VulkanError::Swapchain(SwapchainError::NeedsExtension(
-            "VK_NV_low_latency2"
-        )))
-    ));
     // SAFETY: `draw_frame` made the image ready, and the refusals left it
     // acquired.
     unsafe { swapchain.present(&held) }.unwrap();
@@ -472,5 +466,42 @@ fn refuses_a_surface_the_device_cannot_present_to() {
         },
         Err(error) => skip(test_name, &error),
     }
+    test.finish();
+}
+
+/// Only the refusals: drivers with the extension present to no headless
+/// surface so far.
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn low_latency_calls_need_the_extension() {
+    let test_name = "low_latency_calls_need_the_extension";
+    let Some((test, surface)) = presenting(test_name, &[], false) else {
+        return;
+    };
+    let swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+        .unwrap()
+        .unwrap();
+    // SAFETY: refused before any call.
+    let slept = unsafe { swapchain.latency_sleep(vk::Semaphore::null(), 1) };
+    let marker = vk::LatencyMarkerNV::SIMULATION_START;
+    let refusals = [
+        swapchain.set_latency_sleep_mode(&LatencySleepMode::default()),
+        slept,
+        swapchain.set_latency_marker(1, marker),
+        swapchain.latency_timings().map(drop),
+        swapchain.notify_out_of_band(vk::OutOfBandQueueTypeNV::RENDER),
+    ];
+    for (index, refused) in refusals.into_iter().enumerate() {
+        assert!(
+            matches!(
+                refused,
+                Err(VulkanError::Swapchain(SwapchainError::NeedsExtension(
+                    "VK_NV_low_latency2"
+                )))
+            ),
+            "call {index}: {refused:?}"
+        );
+    }
+    drop(swapchain);
     test.finish();
 }

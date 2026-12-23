@@ -10,7 +10,7 @@ use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
-use crate::pipeline::triangle_scene::area;
+use crate::pipeline::triangle_scene::{area, submit_and_wait};
 use crate::queue_selection::QueueRole;
 use crate::test_support::test_device;
 
@@ -196,6 +196,27 @@ fn lists_set_events_outside_rendering() {
         "{set:?}"
     );
     drop(recorder.finish().unwrap());
+    drop((pool, event, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_list_resets_an_event() {
+    let Some(test) = test_device("a_list_resets_an_event") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let event = Event::new(&test.device, "reset by a list", false).unwrap();
+    // SAFETY: no list waits on the event.
+    unsafe { event.set() }.unwrap();
+    assert!(event.is_set().unwrap());
+    let mut pool = CommandPool::new(&timeline, "events").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: nothing waits on the event, outside rendering.
+    unsafe { recorder.reset_event(&event, vk::PipelineStageFlags2::ALL_TRANSFER) };
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+    assert!(!event.is_set().unwrap());
     drop((pool, event, timeline));
     test.finish();
 }

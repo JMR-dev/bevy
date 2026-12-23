@@ -55,7 +55,7 @@ const COVERAGE_STATES: [S; 12] = [
 ];
 
 /// A request for `extensions` with every EDS3 feature the device offers.
-fn eds3_request(extensions: &[&'static CStr], support: &DeviceSupport) -> DeviceRequest {
+pub(super) fn eds3_request(extensions: &[&'static CStr], support: &DeviceSupport) -> DeviceRequest {
     let mut request = DeviceRequest::default();
     request.extensions.extend(extensions);
     let offered: Eds3Features = support.features.get().unwrap_or_default();
@@ -306,7 +306,7 @@ fn refuses_eds3_state_the_device_lacks() {
 }
 
 /// The state a draw would find unset, without recording one.
-fn unset(recorder: &mut crate::commands::CommandRecorder<'_>) -> Option<S> {
+pub(super) fn unset(recorder: &mut crate::commands::CommandRecorder<'_>) -> Option<S> {
     // SAFETY: the draw is refused before it records, or the caller's state
     // is complete.
     match unsafe { recorder.draw(3, 1, 0, 0) } {
