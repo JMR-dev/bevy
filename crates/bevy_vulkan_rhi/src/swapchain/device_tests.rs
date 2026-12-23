@@ -361,6 +361,52 @@ fn refuses_what_the_surface_or_device_lacks() {
     test.finish();
 }
 
+/// The surface offers usages without saying which formats have them, sRGB
+/// formats rarely support storage, or which need a feature.
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn makes_images_only_with_usages_their_format_supports() {
+    let test_name = "makes_images_only_with_usages_their_format_supports";
+    let Some((test, surface)) = presenting(test_name, &[], false) else {
+        return;
+    };
+    let support = surface.support(&test.device).unwrap();
+    let offered = support.capabilities.supported_usage_flags;
+    let feedback = vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT;
+    let make = |format, usage| {
+        let desc = SwapchainDesc {
+            format: Some(format),
+            usage,
+            ..SwapchainDesc::default()
+        };
+        Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
+    };
+    if offered.contains(feedback) {
+        let refused = make(support.formats[0], offered).err();
+        assert!(
+            matches!(
+                refused,
+                Some(VulkanError::Swapchain(SwapchainError::FeatureNotEnabled(
+                    "attachmentFeedbackLoopLayout"
+                )))
+            ),
+            "{refused:?}"
+        );
+    }
+    for &format in &support.formats {
+        match make(format, offered & !feedback) {
+            // Validation checks the ones that are made.
+            Ok(made) => assert!(made.is_some()),
+            Err(VulkanError::Swapchain(SwapchainError::Unsupported(
+                "image usage with this format",
+            ))) => {}
+            Err(error) => panic!("{format:?}: {error}"),
+        }
+    }
+    drop(surface);
+    test.finish();
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn a_frame_that_fails_after_acquiring_leaves_its_slot_usable() {

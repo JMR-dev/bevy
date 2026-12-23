@@ -91,6 +91,15 @@ pub(crate) fn image_format_properties_with(
     }
 }
 
+/// Whether views can be made of an image with `usage`: not when it is only
+/// copied.
+pub(crate) fn viewable(usage: vk::ImageUsageFlags) -> bool {
+    let copies = vk::ImageUsageFlags::TRANSFER_SRC
+        | vk::ImageUsageFlags::TRANSFER_DST
+        | vk::ImageUsageFlags::HOST_TRANSFER_EXT;
+    !copies.contains(usage)
+}
+
 /// The aspects of a whole image of `format`. Multi-planar formats report
 /// `COLOR`, which covers every plane in views and barriers.
 pub fn aspects(format: vk::Format) -> vk::ImageAspectFlags {
