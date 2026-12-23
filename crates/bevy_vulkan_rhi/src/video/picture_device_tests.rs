@@ -34,7 +34,7 @@ fn square_view(fixture: &Fixture, side: u32, desc: &ImageDesc<'_>) -> Arc<ImageV
 }
 
 /// A view of an image video coding has no use for.
-fn plain_view(fixture: &Fixture) -> Arc<ImageView> {
+pub(super) fn plain_view(fixture: &Fixture) -> Arc<ImageView> {
     let format = vk::Format::R8G8B8A8_UNORM;
     let desc = ImageDesc::new("plain", format, vk::ImageUsageFlags::SAMPLED);
     square_view(fixture, SIDE, &desc)

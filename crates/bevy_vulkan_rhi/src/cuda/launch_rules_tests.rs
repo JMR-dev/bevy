@@ -37,20 +37,41 @@ fn empty_grids_and_blocks_are_refused() {
 
 #[test]
 fn launches_past_the_compute_limits_are_refused() {
+    let threads = |value| ("maxComputeWorkGroupInvocations", value, 1024);
     let over = [
-        ([65_536, 1, 1], [1, 1, 1]),
-        ([1, 1, 1], [1, 1, 65]),
-        ([1, 1, 1], [64, 32, 1]),
+        (
+            ([65_536, 1, 1], [1, 1, 1]),
+            ("maxComputeWorkGroupCount", 65_536, 65_535),
+        ),
+        (([1, 1, 1], [1, 1, 65]), ("maxComputeWorkGroupSize", 65, 64)),
+        (([1, 1, 1], [1024, 2, 1]), threads(2048)),
     ];
-    for (grid, block) in over {
-        assert!(
-            matches!(
-                check_launch(&launch(grid, block), &LIMITS),
-                Err(CommandError::OverLimit { .. })
-            ),
-            "{grid:?} {block:?}"
-        );
+    for ((grid, block), expected) in over {
+        let Err(CommandError::OverLimit { what, value, max }) =
+            check_launch(&launch(grid, block), &LIMITS)
+        else {
+            panic!("{grid:?} {block:?} is over a limit");
+        };
+        assert_eq!((what, value, max), expected);
     }
+}
+
+#[test]
+fn threads_past_32_bits_are_over_the_limit() {
+    let roomy = LaunchLimits {
+        group_size: [u32::MAX; 3],
+        ..LIMITS
+    };
+    // 2 to the 32nd threads, which would wrap to none.
+    let wraps = launch([1, 1, 1], [1 << 16, 1 << 16, 1]);
+    assert!(matches!(
+        check_launch(&wraps, &roomy),
+        Err(CommandError::OverLimit {
+            what: "maxComputeWorkGroupInvocations",
+            value: u32::MAX,
+            max: 1024
+        })
+    ));
 }
 
 #[test]

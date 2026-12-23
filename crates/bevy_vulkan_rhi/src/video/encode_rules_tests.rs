@@ -60,11 +60,7 @@ fn rate_control_modes_take_their_layers() {
             "{rate_control:?}"
         );
     }
-    let bad = [
-        rate(Mode::DISABLED, &[LAYER]),
-        rate(Mode::CBR, &[]),
-        rate(Mode::CBR | Mode::VBR, &[LAYER]),
-    ];
+    let bad = [rate(Mode::DISABLED, &[LAYER]), rate(Mode::CBR, &[])];
     for rate_control in bad {
         assert!(
             invalid(check_control(&control(rate_control), &limits)),
@@ -75,10 +71,18 @@ fn rate_control_modes_take_their_layers() {
         rate_control_modes: Mode::CBR,
         ..limits
     };
-    assert!(invalid(check_control(
-        &control(rate(Mode::VBR, &[LAYER])),
-        &unsupported
-    )));
+    for (mode, limits) in [(Mode::VBR, &unsupported), (Mode::CBR | Mode::VBR, &limits)] {
+        let checked = check_control(&control(rate(mode, &[LAYER])), limits);
+        assert!(
+            matches!(
+                checked,
+                Err(CommandError::Invalid(
+                    "the rate control mode is one the encoder offers"
+                ))
+            ),
+            "{mode:?}: {checked:?}"
+        );
+    }
 }
 
 #[test]
@@ -124,20 +128,42 @@ fn layers_fit_the_bitrate_and_the_mode() {
         max_bitrate: 20_000_000,
         ..LAYER
     };
-    let still = VideoRateLayer {
-        frame_rate: (30, 0),
+    let silent = VideoRateLayer {
+        average_bitrate: 0,
         ..LAYER
     };
-    for layer in [inverted, fast, still] {
+    let peaking = VideoRateLayer {
+        max_bitrate: 20_000_000,
+        ..LAYER
+    };
+    let at_rate = |frame_rate| VideoRateLayer {
+        frame_rate,
+        ..LAYER
+    };
+    let bitrates = "layer bitrates are within the encoder's and ordered for the mode";
+    let rates = "layer frame rates are positive";
+    for (layer, expected) in [
+        (inverted, bitrates),
+        (fast, bitrates),
+        (silent, bitrates),
+        (peaking, bitrates),
+        (at_rate((30, 0)), rates),
+        (at_rate((0, 1)), rates),
+    ] {
+        let checked = check_control(&control(rate(Mode::VBR, &[layer])), &limits);
         assert!(
-            invalid(check_control(&control(rate(Mode::VBR, &[layer])), &limits)),
-            "{layer:?}"
+            matches!(checked, Err(CommandError::Invalid(why)) if why == expected),
+            "{layer:?}: {checked:?}"
         );
     }
     let three = [LAYER; 3];
     assert!(matches!(
         check_control(&control(rate(Mode::CBR, &three)), &limits),
-        Err(CommandError::OverLimit { .. })
+        Err(CommandError::OverLimit {
+            what: "maxRateControlLayers",
+            value: 3,
+            max: 2
+        })
     ));
 }
 
