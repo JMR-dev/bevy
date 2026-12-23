@@ -10,6 +10,8 @@ mod device_tests;
 mod form;
 mod geometry;
 mod object;
+#[cfg(test)]
+mod refusal_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
