@@ -267,3 +267,38 @@ fn a_transfer_queue_refuses_depth_copies_and_odd_offsets() {
     drop((buffer, color, depth, pool, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn buffers_copy_only_with_single_sampled_images() {
+    let Some(test) = test_device("buffers_copy_only_with_single_sampled_images") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let buffer = transfer_buffer(&fixture);
+    let many = transfer_image(&fixture, vk::SampleCountFlags::TYPE_4);
+    let region = [texel(vk::ImageAspectFlags::COLOR, 0)];
+    let mut pool = CommandPool::new(&fixture.timeline, "samples").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: each copy is refused before it records.
+    let refusals = unsafe {
+        [
+            recorder.copy_buffer_to_image(&buffer, &many, LAYOUT, &region),
+            recorder.copy_image_to_buffer(&many, LAYOUT, &buffer, &region),
+        ]
+    };
+    for refused in refusals {
+        assert!(
+            matches!(
+                refused,
+                Err(VulkanError::Command(CommandError::SampleCount(
+                    "buffers copy to and from single-sampled images"
+                )))
+            ),
+            "{refused:?}"
+        );
+    }
+    drop(recorder.finish().unwrap());
+    drop((buffer, many, pool, fixture));
+    test.finish();
+}

@@ -290,3 +290,36 @@ fn draws_with_extension_state() {
     drop((pipeline, pool, timeline, scene));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn dynamic_vertex_input_refuses_formats_vertex_buffers_cant_hold() {
+    let Some(test) =
+        extension_device("dynamic_vertex_input_refuses_formats_vertex_buffers_cant_hold")
+    else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "vertex formats").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let compressed = [vk::VertexInputAttributeDescription {
+        format: vk::Format::BC1_RGB_UNORM_BLOCK,
+        ..ATTRIBUTES[0]
+    }];
+    let refused = recorder.set_vertex_input(&VertexInput {
+        bindings: &BINDINGS,
+        attributes: &compressed,
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "a vertex attribute's format can't be read from vertex buffers"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}

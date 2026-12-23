@@ -33,8 +33,8 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Copies `regions` of `src` into `dst`, which is in `layout`. Depth and
-    /// stencil copy only on queues with graphics.
+    /// Copies `regions` of `src` into the single-sampled `dst`, which is in
+    /// `layout`. Depth and stencil copy only on queues with graphics.
     ///
     /// # Safety
     /// `layout` must be `dst`'s current layout, `TRANSFER_DST_OPTIMAL` or
@@ -51,6 +51,7 @@ impl CommandRecorder<'_> {
         self.require_transfer(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        require_one_sample(dst)?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
         // SAFETY: usages were checked; the caller vouches for the rest.
@@ -68,8 +69,8 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Copies `regions` of `src`, which is in `layout`, into `dst`. Depth
-    /// and stencil copy only on queues with graphics.
+    /// Copies `regions` of the single-sampled `src`, which is in `layout`,
+    /// into `dst`. Depth and stencil copy only on queues with graphics.
     ///
     /// # Safety
     /// `layout` must be `src`'s current layout, `TRANSFER_SRC_OPTIMAL` or
@@ -85,6 +86,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
         require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        require_one_sample(src)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
@@ -101,6 +103,17 @@ impl CommandRecorder<'_> {
         self.retain(src.clone());
         self.track_buffer(dst);
         Ok(())
+    }
+}
+
+/// Checks `image` can be copied to or from a buffer, one sample per texel.
+fn require_one_sample(image: &Image) -> Result<(), CommandError> {
+    if image.samples() == vk::SampleCountFlags::TYPE_1 {
+        Ok(())
+    } else {
+        Err(CommandError::SampleCount(
+            "buffers copy to and from single-sampled images",
+        ))
     }
 }
 
