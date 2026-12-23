@@ -10,8 +10,8 @@ use super::attachment_rules::check_attachment_features;
 use super::framebuffer_rules::{
     check_framebuffer, FramebufferLimits, PassTargets, TargetSize, ViewFacts,
 };
-use super::rules::{check_render_pass, clears_needed, count, RenderPassLimits};
-use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError};
+use super::rules::{check_render_pass, clears_needed, count, RenderPassLimits, SubpassTargets};
+use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError, SampleMixing};
 use crate::device::{vulkan_1_1_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
@@ -22,7 +22,7 @@ use crate::image::{aspects, ImageView};
 pub struct RenderPass {
     raw: vk::RenderPass,
     targets: PassTargets,
-    subpass_colors: Vec<u32>,
+    subpasses: Vec<SubpassTargets>,
     clears: u32,
     device: Arc<DeviceShared>,
 }
@@ -43,10 +43,10 @@ impl RenderPass {
         let render_pass = Arc::new(Self {
             raw,
             targets: PassTargets::of(desc),
-            subpass_colors: desc
+            subpasses: desc
                 .subpasses
                 .iter()
-                .map(|s| count(s.colors.len()))
+                .map(|subpass| SubpassTargets::of(subpass, desc.attachments))
                 .collect(),
             clears: clears_needed(desc.attachments),
             device: device.clone(),
@@ -68,12 +68,12 @@ impl RenderPass {
 
     /// How many subpasses the pass has.
     pub fn subpass_count(&self) -> u32 {
-        count(self.subpass_colors.len())
+        count(self.subpasses.len())
     }
 
-    /// How many color attachments each subpass has.
-    pub(crate) fn subpass_colors(&self) -> &[u32] {
-        &self.subpass_colors
+    /// What each subpass's pipelines draw into.
+    pub(crate) fn subpass_targets(&self) -> &[SubpassTargets] {
+        &self.subpasses
     }
 
     /// Whether its subpasses render with multiview; all do or none does.
@@ -233,5 +233,6 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
         max_color_attachments: device.limits().max_color_attachments,
         multiview: device.enabled_features().is_on("multiview"),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
+        mixing: SampleMixing::of(device),
     }
 }

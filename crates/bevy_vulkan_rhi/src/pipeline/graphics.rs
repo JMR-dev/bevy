@@ -21,11 +21,14 @@ use super::stage::{RawStages, StageSupport};
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
-    PipelineCache, PipelineError, Rasterization, ShaderStage,
+    PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::image::all_features;
-use crate::render_pass::check_subpass_target;
+use crate::render_pass::{
+    check_pipeline_samples, check_subpass_target, PipelineSamples, SampleMixing,
+};
 
 /// Arrays the create infos point into.
 struct Arrays {
@@ -243,15 +246,7 @@ fn check_graphics(
         all_features(device, format)
     })?;
     if let Some(subpass) = desc.subpass {
-        let refusal = PipelineError::Invalid("the render pass is from another device");
-        device.require_same(subpass.render_pass.device(), refusal)?;
-        let blended = u32::try_from(desc.state.targets.colors.len()).unwrap_or(u32::MAX);
-        check_subpass_target(
-            subpass.render_pass.subpass_colors(),
-            subpass.index,
-            blended,
-            desc.state.targets.view_mask,
-        )?;
+        check_subpass(device, &subpass, &desc.state, parts)?;
     }
     let (kind, library_flag) = match library {
         Some(_) => (
@@ -263,6 +258,52 @@ fn check_graphics(
     let group_flag = check_shader_groups(device, &desc.state, library.is_some())?;
     let added = library_flag | group_flag;
     Ok(check_flags(desc.layout, kind, desc.flags, added)?)
+}
+
+/// Checks a pipeline holding `parts` of `state` can draw into `subpass`.
+fn check_subpass(
+    device: &DeviceShared,
+    subpass: &Subpass<'_>,
+    state: &GraphicsState<'_>,
+    parts: Parts,
+) -> Result<(), VulkanError> {
+    let refusal = PipelineError::Invalid("the render pass is from another device");
+    device.require_same(subpass.render_pass.device(), refusal)?;
+    let blended = u32::try_from(state.targets.colors.len()).unwrap_or(u32::MAX);
+    let targets = check_subpass_target(
+        subpass.render_pass.subpass_targets(),
+        subpass.index,
+        blended,
+        state.targets.view_mask,
+    )?;
+    let dynamic = state
+        .dynamic_states
+        .contains(&vk::DynamicState::RASTERIZATION_SAMPLES_EXT);
+    if dynamic || !parts.contains(Parts::FRAGMENT_OUTPUT_INTERFACE) {
+        return Ok(());
+    }
+    let samples = PipelineSamples {
+        count: state.multisample.samples,
+        tests_depth_stencil: tests_depth_stencil(state),
+    };
+    let unattached = device.limits().framebuffer_no_attachments_sample_counts;
+    let mixing = SampleMixing::of(device);
+    check_pipeline_samples(samples, targets.samples, mixing, unattached)?;
+    Ok(())
+}
+
+/// Whether `state` always tests depth, depth bounds or stencil. Tests left
+/// to recording don't count.
+fn tests_depth_stencil(state: &GraphicsState<'_>) -> bool {
+    use vk::DynamicState as D;
+    let tests = &state.depth_stencil;
+    [
+        (tests.depth_compare.is_some(), D::DEPTH_TEST_ENABLE),
+        (tests.stencil.is_some(), D::STENCIL_TEST_ENABLE),
+        (tests.depth_bounds.is_some(), D::DEPTH_BOUNDS_TEST_ENABLE),
+    ]
+    .iter()
+    .any(|(on, dynamic)| *on && !state.dynamic_states.contains(dynamic))
 }
 
 /// The stages that belong to `parts`.

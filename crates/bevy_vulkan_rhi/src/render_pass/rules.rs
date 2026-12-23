@@ -4,6 +4,7 @@
 use ash::vk;
 
 use super::attachment_rules::{check_attachment, check_depth_layout, check_stencil_layout};
+use super::sample_rules::{check_subpass_samples, SampleMixing, SubpassSamples};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
@@ -36,6 +37,26 @@ pub(crate) struct RenderPassLimits {
     pub multiview: bool,
     /// `maxMultiviewViewCount`.
     pub max_views: u32,
+    /// How far sample counts can differ in a subpass.
+    pub mixing: SampleMixing,
+}
+
+/// What a subpass's pipelines draw into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubpassTargets {
+    /// How many color attachments it has, unused ones included.
+    pub colors: u32,
+    pub samples: SubpassSamples,
+}
+
+impl SubpassTargets {
+    /// Those `subpass` uses of `attachments`.
+    pub(super) fn of(subpass: &SubpassDesc<'_>, attachments: &[AttachmentDesc]) -> Self {
+        Self {
+            colors: count(subpass.colors.len()),
+            samples: SubpassSamples::of(subpass, attachments),
+        }
+    }
 }
 
 /// Which subpass of a render pass a recording is in.
@@ -108,21 +129,21 @@ pub(crate) fn check_render_pass(
     check_view_masks(desc, limits)
 }
 
-/// Checks a pipeline for `subpass` of a render pass whose subpasses have
-/// `subpass_colors` color attachments each: one blend state per color,
-/// and no view mask of its own.
+/// Checks a pipeline for `subpass` of a render pass whose subpasses draw
+/// into `targets`: one blend state per color, and no view mask of its own.
+/// Returns what that subpass draws into.
 pub(crate) fn check_subpass_target(
-    subpass_colors: &[u32],
+    targets: &[SubpassTargets],
     subpass: u32,
     blended: u32,
     view_mask: u32,
-) -> Result<(), RenderPassError> {
-    let Some(&colors) = subpass_colors.get(subpass as usize) else {
+) -> Result<SubpassTargets, RenderPassError> {
+    let Some(&target) = targets.get(subpass as usize) else {
         return Err(RenderPassError::Invalid(
             "the pipeline names no subpass of the render pass",
         ));
     };
-    if blended != colors {
+    if blended != target.colors {
         return Err(RenderPassError::Invalid(
             "a subpass pipeline blends exactly its subpass's color attachments",
         ));
@@ -132,7 +153,7 @@ pub(crate) fn check_subpass_target(
             "a render pass pipeline takes its views from the subpass",
         ));
     }
-    Ok(())
+    Ok(target)
 }
 
 /// Every attachment reference `subpass` makes.
@@ -174,6 +195,7 @@ fn check_subpass(
     if let Some((reference, attachment)) = depth_stencil {
         check_depth_layout(&reference, attachment.format)?;
     }
+    check_subpass_samples(subpass, attachments, limits.mixing)?;
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
     if subpass
         .preserve

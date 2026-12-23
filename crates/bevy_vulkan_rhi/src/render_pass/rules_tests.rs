@@ -5,8 +5,9 @@ use ash::vk;
 
 use super::rules::{
     check_render_pass, check_subpass_target, clears_needed, layers_viewed, RenderPassError,
-    RenderPassLimits, SubpassProgress,
+    RenderPassLimits, SubpassProgress, SubpassTargets,
 };
+use super::sample_rules::{SampleMixing, SubpassSamples};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
 
 const COLOR_LAYOUT: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
@@ -30,6 +31,7 @@ fn limits() -> RenderPassLimits {
         max_color_attachments: 8,
         multiview: false,
         max_views: 6,
+        mixing: SampleMixing::None,
     }
 }
 
@@ -237,10 +239,19 @@ fn subpasses_advance_one_at_a_time_and_end_on_the_last() {
 
 #[test]
 fn a_subpass_pipeline_blends_each_of_its_colors() {
-    assert_eq!(check_subpass_target(&[1, 2], 1, 2, 0), Ok(()));
-    assert!(invalid(check_subpass_target(&[1, 2], 2, 1, 0)));
-    assert!(invalid(check_subpass_target(&[1, 2], 0, 2, 0)));
-    assert!(invalid(check_subpass_target(&[1], 0, 1, 0b1)));
+    let targets = [1, 2].map(|colors| SubpassTargets {
+        colors,
+        samples: SubpassSamples {
+            color: Some(vk::SampleCountFlags::TYPE_1),
+            depth_stencil: None,
+        },
+    });
+    let check =
+        |subpass, blended, view_mask| check_subpass_target(&targets, subpass, blended, view_mask);
+    assert_eq!(check(1, 2, 0), Ok(targets[1]));
+    assert!(invalid(check(2, 1, 0).map(drop)));
+    assert!(invalid(check(0, 2, 0).map(drop)));
+    assert!(invalid(check(0, 1, 0b1).map(drop)));
 }
 
 #[test]
