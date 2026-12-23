@@ -2,14 +2,17 @@
 //! picture with rate control disabled, its size read from a feedback
 //! query, and the SPS and PPS read from the session parameters.
 
+use ash::vk;
+
 use super::encode_test_support::{
     disabled_rate_control, encode_device, encode_fixture, feedback_pool, nal_types, profile, Frame,
     BITSTREAM_SIZE,
 };
-use super::{video_capabilities, VideoCapabilities, VideoCodingControl, VideoEncode};
+use super::{video_capabilities, VideoCapabilities, VideoCodingControl, VideoEncode, VideoProfile};
 use crate::commands::gate::assert_unmappable_while_pending;
 use crate::commands::CommandError;
 use crate::error::VulkanError;
+use crate::query::{QueryError, QueryKind, QueryPool};
 use crate::test_fixture::read;
 
 #[test]
@@ -146,5 +149,56 @@ fn refuses_encodes_the_rules_forbid() {
         recorder.end_video_coding().unwrap();
     });
     drop((frame, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn query_pools_check_their_video_profile() {
+    let Some(test) = encode_device("query_pools_check_their_video_profile") else {
+        return;
+    };
+    let written = vk::VideoEncodeFeedbackFlagsKHR::BITSTREAM_BYTES_WRITTEN;
+    let undefined = vk::VideoEncodeFeedbackFlagsKHR::from_raw(1 << 20);
+    let make = |kind| QueryPool::new(&test.device, "refused", kind, 1).map(drop);
+    let unsupported = make(QueryKind::VideoEncodeFeedback {
+        profile: profile(),
+        flags: written | undefined,
+    });
+    assert!(
+        matches!(
+            unsupported,
+            Err(VulkanError::Query(QueryError::Invalid(
+                "the encode profile doesn't report all the feedback asked for"
+            )))
+        ),
+        "{unsupported:?}"
+    );
+    let two_depths = VideoProfile {
+        luma_bit_depth: vk::VideoComponentBitDepthFlagsKHR::TYPE_8
+            | vk::VideoComponentBitDepthFlagsKHR::TYPE_10,
+        ..profile()
+    };
+    for kind in [
+        QueryKind::VideoEncodeFeedback {
+            profile: two_depths,
+            flags: written,
+        },
+        QueryKind::ResultStatusOnly {
+            profile: two_depths,
+        },
+    ] {
+        let malformed = make(kind);
+        assert!(
+            matches!(
+                malformed,
+                Err(VulkanError::Command(CommandError::Invalid(
+                    "profiles name one chroma subsampling and one depth per component"
+                )))
+            ),
+            "{malformed:?}"
+        );
+    }
+    drop(feedback_pool(&test));
     test.finish();
 }

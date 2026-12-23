@@ -156,7 +156,9 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
             require(features.micromap, "micromap")
         }
         QueryKind::MeshPrimitivesGenerated => require(features.mesh_queries, "meshShaderQueries"),
-        QueryKind::VideoEncodeFeedback { flags, .. } => check_feedback(flags, features),
+        QueryKind::VideoEncodeFeedback { profile, flags } => {
+            check_feedback(&profile, flags, features)
+        }
         QueryKind::ResultStatusOnly { .. } => require(features.video_queue, "VK_KHR_video_queue"),
         _ => require(features.acceleration_structure, "accelerationStructure"),
     }
@@ -171,6 +173,7 @@ fn require(enabled: bool, feature: &'static str) -> Result<(), QueryError> {
 }
 
 fn check_feedback(
+    profile: &VideoProfile,
     flags: vk::VideoEncodeFeedbackFlagsKHR,
     features: &QueryFeatures,
 ) -> Result<(), QueryError> {
@@ -178,6 +181,11 @@ fn check_feedback(
     if flags.is_empty() {
         return Err(QueryError::Invalid(
             "encode feedback reports at least one value",
+        ));
+    }
+    if profile.codec.is_decode() {
+        return Err(QueryError::Invalid(
+            "encode feedback queries take an encode profile",
         ));
     }
     Ok(())
