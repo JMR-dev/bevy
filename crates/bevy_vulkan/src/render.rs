@@ -1,5 +1,6 @@
 //! Pipeline preparation, the per-frame render system, and frame timing.
 
+use alloc::sync::Arc;
 use std::time::Instant;
 
 use bevy_asset::AssetId;
@@ -10,12 +11,12 @@ use bevy_shader::{Shader, ShaderCacheError};
 use crate::commands::{record_frame, submit_frame, FrameTarget};
 use crate::pipeline::TrianglePipeline;
 use crate::pipeline_builder::BuildError;
-use crate::resources::VulkanDevice;
 use crate::shader::VulkanShaderCache;
 use crate::timing::FrameTimeStats;
 use crate::window::VulkanWindowState;
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::VulkanError;
+use bevy_vulkan_rhi::pipeline::PipelineError;
 use bevy_vulkan_rhi::swapchain::Acquire;
 
 /// The `ShaderCache` pipeline id used for the triangle.
@@ -77,7 +78,7 @@ pub fn prepare_pipelines(
         if built_for == Some(format) && !state.pipeline_stale {
             continue;
         }
-        let built = build_pipeline(&mut shader_cache, shader.0, format);
+        let built = build_pipeline(&state.device, &mut shader_cache, shader.0, format);
         state.pipeline_stale = still_stale(&built);
         match built {
             Ok(pipeline) => {
@@ -112,26 +113,27 @@ fn still_loading(error: &ShaderCacheError) -> bool {
     )
 }
 
+/// Builds the triangle pipeline for a window on `device`. Refuses a cache
+/// that compiles for another device, since an app can replace the cache.
 fn build_pipeline(
+    device: &Arc<DeviceShared>,
     shader_cache: &mut VulkanShaderCache,
     shader: AssetId<Shader>,
     format: ash::vk::Format,
 ) -> Result<TrianglePipeline, BuildError> {
     let shader = shader_cache.cache.get(TRIANGLE_PIPELINE_ID, shader, &[])?;
+    if !Arc::ptr_eq(device, shader.module.device()) {
+        let refusal = PipelineError::Invalid("the shader module is from another device");
+        return Err(VulkanError::from(refusal).into());
+    }
     TrianglePipeline::new(&shader, format)
 }
 
 /// Acquires, records, submits and presents one frame per ready window.
-pub fn render_windows(
-    device: Option<Res<VulkanDevice>>,
-    mut windows: Query<(Entity, &mut VulkanWindowState)>,
-) {
-    let Some(device) = device else {
-        return;
-    };
+pub fn render_windows(mut windows: Query<(Entity, &mut VulkanWindowState)>) {
     for (entity, mut state) in &mut windows {
-        if let Err(error) = render_window(&device.0, &mut state) {
-            if device.0.is_lost() {
+        if let Err(error) = render_window(&mut state) {
+            if state.device.is_lost() {
                 // `report_device_loss` logs it, once for all windows.
                 return;
             }
@@ -143,8 +145,9 @@ pub fn render_windows(
     }
 }
 
-fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result<(), VulkanError> {
+fn render_window(state: &mut VulkanWindowState) -> Result<(), VulkanError> {
     let VulkanWindowState {
+        device,
         pipeline: Some(pipeline),
         swapchain: Some(swapchain),
         frames,
@@ -214,6 +217,30 @@ mod tests {
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 
+    const FORMAT: ash::vk::Format = ash::vk::Format::B8G8R8A8_SRGB;
+    const VERTEX: &str = "@vertex fn vertex() -> @builtin(position) vec4<f32> {
+            return vec4<f32>();
+        }";
+    const FRAGMENT: &str = "@fragment fn fragment() -> @location(0) vec4<f32> {
+            return vec4<f32>();
+        }";
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn windows_refuse_a_shader_cache_for_another_device() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let open =
+            || DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
+        let (ours, theirs) = (open(), open());
+        let mut cache = VulkanShaderCache::new(&theirs);
+        let id = AssetId::default();
+        let source = format!("{VERTEX} {FRAGMENT}");
+        cache.set_shader(id, Shader::from_wgsl(source, "triangle.wgsl"));
+        assert!(build_pipeline(&theirs, &mut cache, id, FORMAT).is_ok());
+        let refused = build_pipeline(&ours, &mut cache, id, FORMAT);
+        assert!(matches!(refused, Err(BuildError::Vulkan(_))));
+    }
+
     #[test]
     fn a_pipeline_stays_stale_until_built_or_its_shader_is_broken() {
         let shader = |error| Err(BuildError::Shader(error));
@@ -244,12 +271,6 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
     fn triangle_shaders_must_have_what_the_pipeline_uses() {
-        const VERTEX: &str = "@vertex fn vertex() -> @builtin(position) vec4<f32> {
-                return vec4<f32>();
-            }";
-        const FRAGMENT: &str = "@fragment fn fragment() -> @location(0) vec4<f32> {
-                return vec4<f32>();
-            }";
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
         let log = instance.validation_log().clone();
         let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
@@ -257,7 +278,7 @@ mod tests {
         let mut build = |source: String| {
             let id = AssetId::default();
             cache.set_shader(id, Shader::from_wgsl(source, "triangle.wgsl"));
-            build_pipeline(&mut cache, id, ash::vk::Format::B8G8R8A8_SRGB)
+            build_pipeline(&device, &mut cache, id, FORMAT)
         };
         assert!(build(format!("{VERTEX} {FRAGMENT}")).is_ok());
         let renamed = VERTEX.replace("fn vertex", "fn vertex_main");

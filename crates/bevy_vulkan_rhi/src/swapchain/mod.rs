@@ -137,6 +137,11 @@ impl Swapchain {
         Self::with_desc(device, surface, window_size, &desc, old)
     }
 
+    /// The device it was made on.
+    pub fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// The images, in index order.
     pub fn images(&self) -> &[vk::Image] {
         &self.images

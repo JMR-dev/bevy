@@ -21,7 +21,7 @@ pub mod interface_check;
 #[cfg(test)]
 mod interface_check_tests;
 pub mod open_device;
-pub mod pipeline;
+mod pipeline;
 pub mod pipeline_builder;
 #[cfg(test)]
 mod pipeline_builder_tests;

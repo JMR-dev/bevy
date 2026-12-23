@@ -48,22 +48,33 @@ pub struct RequestedPresentMode(pub Option<vk::PresentModeKHR>);
 ///
 /// Every object here waits for the device to go idle before destroying itself, and
 /// `Arc` links keep each parent (surface, device) alive until its children are gone.
+///
+/// They all belong to one device, so only the plugin can replace them:
+///
+/// ```compile_fail,E0616
+/// fn swap(a: &mut bevy_vulkan::window::VulkanWindowState,
+///         b: &mut bevy_vulkan::window::VulkanWindowState) {
+///     core::mem::swap(&mut a.swapchain, &mut b.swapchain);
+/// }
+/// ```
 #[derive(Component)]
 pub struct VulkanWindowState {
+    /// The device everything here was made on.
+    pub(crate) device: Arc<DeviceShared>,
     /// Built once the swapchain format and the shader are known.
-    pub pipeline: Option<TrianglePipeline>,
+    pub(crate) pipeline: Option<TrianglePipeline>,
     /// Whether the shader changed since [`Self::pipeline`] was built.
-    pub pipeline_stale: bool,
+    pub(crate) pipeline_stale: bool,
     /// Frames in flight.
-    pub frames: FrameSync,
+    pub(crate) frames: FrameSync,
     /// `None` while the window has no area.
-    pub swapchain: Option<Swapchain>,
+    pub(crate) swapchain: Option<Swapchain>,
     /// Window size the swapchain was last built for.
-    pub built_for_size: (u32, u32),
+    built_for_size: (u32, u32),
     /// Why the swapchain must be rebuilt, if it must; set by setup, acquire or present.
-    pub rebuild_reason: Option<&'static str>,
+    pub(crate) rebuild_reason: Option<&'static str>,
     /// Present IDs, waits and low latency, when asked for and offered.
-    pub timing: Option<PresentTiming>,
+    pub(crate) timing: Option<PresentTiming>,
     surface: Arc<WindowSurface>,
 }
 
@@ -144,22 +155,20 @@ fn create_window_state(
         rebuild_reason: Some("new window"),
         timing: PresentTiming::new(&device)?,
         surface,
+        device,
     })
 }
 
 /// Builds or rebuilds swapchains for windows that are new, resized or out of date.
 pub fn prepare_swapchains(
-    device: Option<Res<VulkanDevice>>,
     present_mode: Res<RequestedPresentMode>,
     mut windows: Query<(Entity, &ExtractedVulkanWindow, &mut VulkanWindowState)>,
 ) {
-    let Some(device) = device else {
-        return;
-    };
     for (entity, window, mut state) in &mut windows {
-        let Some(reason) = rebuild_reason(&device.0, window, &state) else {
+        let Some(reason) = rebuild_reason(window, &state) else {
             continue;
         };
+        let device = state.device.clone();
         // These retry every frame, which would log every frame.
         let retrying = [ZERO_AREA, LAST_BUILD_FAILED].contains(&reason);
         if state.swapchain.is_some() || !retrying {
@@ -171,11 +180,11 @@ pub fn prepare_swapchains(
         }
         let desc = SwapchainDesc {
             present_mode: present_mode.0,
-            low_latency: low_latency_enabled(&device.0),
+            low_latency: low_latency_enabled(&device),
             ..SwapchainDesc::default()
         };
         let rebuilt = Swapchain::with_desc(
-            &device.0,
+            &device,
             &state.surface,
             window.physical_size,
             &desc,
@@ -196,7 +205,7 @@ pub fn prepare_swapchains(
                 state.built_for_size = window.physical_size;
             }
             // `report_device_loss` logs it, once for all windows.
-            Err(_) if device.0.is_lost() => return,
+            Err(_) if device.is_lost() => return,
             Err(_) if reason == LAST_BUILD_FAILED => {}
             Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
         }
@@ -217,7 +226,6 @@ fn retry_reason<T, E>(built: &Result<Option<T>, E>) -> Option<&'static str> {
 
 /// Why this window's swapchain needs building now, if it does.
 fn rebuild_reason(
-    device: &DeviceShared,
     window: &ExtractedVulkanWindow,
     state: &VulkanWindowState,
 ) -> Option<&'static str> {
@@ -234,7 +242,7 @@ fn rebuild_reason(
     if window_matches {
         return None;
     }
-    match state.surface.support(device) {
+    match state.surface.support(&state.device) {
         Ok(support) if surface_extent_changed(support.capabilities.current_extent, built) => {
             Some("surface extent changed")
         }

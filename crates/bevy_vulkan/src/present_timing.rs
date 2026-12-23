@@ -10,7 +10,7 @@ use bevy_log::{info, warn};
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 use bevy_vulkan_rhi::frame::FRAMES_IN_FLIGHT;
-use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain};
+use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain, SwapchainError};
 
 /// Set to `1` to turn present timing on.
 pub const PRESENT_TIMING_ENV: &str = "BEVY_VULKAN_PRESENT_TIMING";
@@ -81,8 +81,12 @@ impl PresentTiming {
 
     /// Before a frame: sleeps as low latency mode asks, then waits for the
     /// present [`FRAMES_IN_FLIGHT`] frames back. Returns the ID this
-    /// frame's present takes.
+    /// frame's present takes. Refuses another device's swapchain.
     pub fn begin_frame(&mut self, swapchain: &mut Swapchain) -> Result<u64, VulkanError> {
+        if !Arc::ptr_eq(&self.device, swapchain.device()) {
+            let refusal = "the swapchain is from another device";
+            return Err(SwapchainError::Invalid(refusal).into());
+        }
         let id = swapchain.last_present_id() + 1;
         self.sleep(swapchain)?;
         self.mark(swapchain, id, vk::LatencyMarkerNV::SIMULATION_START)?;
@@ -224,8 +228,38 @@ fn timeline_semaphore(device: &DeviceShared) -> Result<vk::Semaphore, VulkanErro
 mod tests {
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
+    use bevy_vulkan_rhi::surface::WindowSurface;
 
     use super::*;
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device that presents headless"]
+    fn timing_refuses_another_devices_swapchain() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let log = instance.validation_log().clone();
+        let surface = Arc::new(WindowSurface::headless(&instance).expect("surface"));
+        let request = DeviceRequest::default();
+        let open = || DeviceShared::new(&instance, &request, Some(&surface)).expect("device");
+        let (ours, theirs) = (open(), open());
+        let mut swapchain = Swapchain::new(&theirs, &surface, (64, 64), None, None)
+            .expect("swapchain")
+            .expect("the surface has area");
+        // Made by hand, since a driver that presents headless may lack
+        // present waits.
+        let mut timing = PresentTiming {
+            device: ours,
+            sleep_semaphore: None,
+            sleep_value: 0,
+            waits: 0,
+            wait_timeouts: 0,
+        };
+        assert!(timing.begin_frame(&mut swapchain).is_err());
+        timing.device = theirs.clone();
+        assert_eq!(timing.begin_frame(&mut swapchain).unwrap(), 1);
+
+        drop((swapchain, timing, theirs, surface, instance));
+        assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
+    }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
