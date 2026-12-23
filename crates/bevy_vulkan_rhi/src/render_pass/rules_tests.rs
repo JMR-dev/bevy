@@ -64,6 +64,19 @@ fn a_subpass_drawing_into_one_attachment_passes() {
 }
 
 #[test]
+fn attachments_left_at_their_defaults_are_refused() {
+    let attachments = [vk::AttachmentDescription2::default().format(vk::Format::R8G8B8A8_UNORM)];
+    let colors = [reference(0)];
+    let subpasses = [SubpassDesc::colors(&colors)];
+    assert_eq!(
+        check_render_pass(&desc(&attachments, &subpasses), &limits()),
+        Err(RenderPassError::Invalid(
+            "an attachment can't end UNDEFINED or PREINITIALIZED"
+        ))
+    );
+}
+
+#[test]
 fn references_name_attachments_in_usable_layouts() {
     let attachments = [attachment()];
     let past_the_end = [reference(1)];

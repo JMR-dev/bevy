@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use super::attachment_rules::check_attachment;
 use super::{RenderPassDesc, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
@@ -97,6 +98,7 @@ pub(crate) fn check_render_pass(
     if desc.subpasses.is_empty() {
         return Err(RenderPassError::Invalid("a render pass needs a subpass"));
     }
+    desc.attachments.iter().try_for_each(check_attachment)?;
     let attachments = count(desc.attachments.len());
     for subpass in desc.subpasses {
         check_subpass(subpass, attachments, limits)?;
