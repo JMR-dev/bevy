@@ -12,7 +12,7 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::area;
 use crate::queue_selection::QueueRole;
-use crate::test_support::test_device;
+use crate::test_support::{skip_under_gpu_assisted, test_device};
 
 fn buffer(allocator: &Arc<MemoryAllocator>, name: &str, memory: MemoryUsage) -> Arc<Buffer> {
     let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
@@ -131,7 +131,8 @@ fn device_only_events_refuse_host_access() {
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn lists_set_events_for_device_work_only() {
-    let Some(test) = test_device("lists_set_events_for_device_work_only") else {
+    let test_name = "lists_set_events_for_device_work_only";
+    let Some(test) = test_device(test_name) else {
         return;
     };
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
@@ -153,11 +154,13 @@ fn lists_set_events_for_device_work_only() {
             "{set:?}"
         );
     }
-    // SAFETY: no list waits on the event yet, and the wait below follows
-    // the host's set.
-    unsafe {
-        event.set().unwrap();
-        recorder.wait_event(&event, &from_host);
+    if !skip_under_gpu_assisted(test_name, "refuses waits for the host") {
+        // SAFETY: no list waits on the event yet, and the wait below
+        // follows the host's set.
+        unsafe {
+            event.set().unwrap();
+            recorder.wait_event(&event, &from_host);
+        }
     }
     drop(recorder.finish().unwrap());
     drop((pool, event, timeline));
