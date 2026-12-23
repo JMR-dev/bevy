@@ -57,6 +57,8 @@ mod feedback_rules;
 mod feedback_rules_tests;
 #[cfg(test)]
 pub(crate) mod gate;
+#[cfg(test)]
+mod gate_tests;
 mod generated_commands;
 mod image_commands;
 mod image_transfer;
