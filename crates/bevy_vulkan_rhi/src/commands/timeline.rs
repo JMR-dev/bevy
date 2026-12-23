@@ -129,7 +129,8 @@ impl QueueTimeline {
             .expect("the queue was found when the timeline was made")
     }
 
-    /// The timeline semaphore, for waits on other queues or the host.
+    /// The timeline semaphore, for waits on other queues or the host. Only
+    /// the timeline may signal it.
     pub fn semaphore(&self) -> vk::Semaphore {
         self.semaphore
     }
@@ -169,6 +170,10 @@ impl QueueTimeline {
     /// signaled twice without a wait between. The lists' commands must be
     /// synchronized with work on other queues by these semaphores.
     ///
+    /// No other [`QueueTimeline`]'s semaphore may be signaled: only that
+    /// timeline signals it, and frees resources by its value. This one's is
+    /// refused.
+    ///
     /// Until the returned submission finishes, every semaphore in `waits`
     /// and `signals` must stay alive, and nothing may be imported into it.
     /// The timeline keeps the lists alive, but not the semaphores.
@@ -184,6 +189,7 @@ impl QueueTimeline {
         if lists.iter().any(|list| list.kind != ListKind::Primary) {
             return Err(CommandError::WrongLevel.into());
         }
+        self.check_signals(signals)?;
         let mut state = self.lock_state();
         let value = state.last_submitted + 1;
         let submission = Submission {
@@ -234,6 +240,20 @@ impl QueueTimeline {
             _retained: Vec::new(),
         });
         Ok(submission)
+    }
+
+    /// Refuses this timeline's own semaphore among a caller's `signals`: its
+    /// value says which submissions have finished.
+    pub(crate) fn check_signals(
+        &self,
+        signals: &[vk::SemaphoreSubmitInfo<'_>],
+    ) -> Result<(), CommandError> {
+        if signals.iter().any(|info| info.semaphore == self.semaphore) {
+            return Err(CommandError::Invalid(
+                "only a timeline itself signals its semaphore",
+            ));
+        }
+        Ok(())
     }
 
     /// Claims every buffer `lists` use for `submission`, or none of them.

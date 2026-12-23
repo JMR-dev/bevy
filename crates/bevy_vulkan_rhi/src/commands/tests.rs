@@ -319,3 +319,29 @@ fn submitting_leaves_out_structs_chained_to_semaphores() {
     drop((waited, signaled, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_timelines_own_semaphore_is_refused_as_a_signal() {
+    let Some(test) = test_device("a_timelines_own_semaphore_is_refused_as_a_signal") else {
+        return;
+    };
+    let fixture = fixture(&test);
+    let own = vk::SemaphoreSubmitInfo::default()
+        .semaphore(fixture.timeline.semaphore())
+        .value(1)
+        .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS);
+    // SAFETY: refused before anything is submitted.
+    let refused = unsafe { fixture.timeline.submit(Vec::new(), &[], &[own]) };
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::Invalid(
+                "only a timeline itself signals its semaphore"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(fixture);
+    test.finish();
+}

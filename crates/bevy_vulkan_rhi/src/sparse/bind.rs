@@ -42,6 +42,9 @@ impl QueueTimeline {
     ///   with the same memory requirements as the one it binds to.
     /// - A resource made without residency must be bound whole before use.
     /// - The semaphores must be valid, and binary ones signaled or pending.
+    /// - No other [`QueueTimeline`]'s semaphore may be signaled: only that
+    ///   timeline signals it, and frees resources by its value. This one's
+    ///   is refused.
     /// - Until the returned submission finishes, every semaphore in `waits`
     ///   and `signals` must stay alive, and nothing may be imported into it.
     pub unsafe fn bind_sparse(
@@ -53,6 +56,7 @@ impl QueueTimeline {
         if !can_bind_sparse(self.device(), self.queue().slot().family) {
             return Err(SparseError::Invalid("the queue can't bind sparse memory").into());
         }
+        self.check_signals(signals)?;
         let built = build(binds)?;
         let Built {
             buffers,

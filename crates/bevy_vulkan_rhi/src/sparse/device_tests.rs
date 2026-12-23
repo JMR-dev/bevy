@@ -13,7 +13,7 @@ use super::{
 };
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::{CommandPool, CommandRecorder, QueueTimeline, Submission};
+use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline, Submission};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
@@ -555,4 +555,30 @@ fn round_trip(
     let mut read = vec![0_u8; pattern.len()];
     readback.map().unwrap().read(0, &mut read).unwrap();
     assert!(read == pattern, "the image didn't round-trip");
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn binds_refuse_to_signal_the_timelines_own_semaphore() {
+    let name = "binds_refuse_to_signal_the_timelines_own_semaphore";
+    let Some(test) = sparse_device(name, |f| f) else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let own = vk::SemaphoreSubmitInfo::default()
+        .semaphore(timeline.semaphore())
+        .value(1);
+    // SAFETY: refused before anything is bound.
+    let refused = unsafe { timeline.bind_sparse(&SparseBinds::default(), &[], &[own]) };
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::Invalid(
+                "only a timeline itself signals its semaphore"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(timeline);
+    test.finish();
 }
