@@ -23,21 +23,21 @@ use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
-const TRIANGLES: [MicromapTriangle; 1] = [MicromapTriangle {
+pub(super) const TRIANGLES: [MicromapTriangle; 1] = [MicromapTriangle {
     data_offset: 0,
     subdivision_level: 0,
     format: OpacityFormat::TwoState,
 }];
 const MICROMAP_QUERY: &[u8] = include_bytes!("../test_shaders/micromap_query.comp.spv");
 const TRANSPARENT: u8 = 0;
-const OPAQUE: u8 = 1;
+pub(super) const OPAQUE: u8 = 1;
 const MISSES: [u32; 4] = [0; 4];
 /// Where each input starts past the first 256-byte aligned address.
-const TRIANGLE_ARRAY_OFFSET: u64 = 256;
+pub(super) const TRIANGLE_ARRAY_OFFSET: u64 = 256;
 const INDEX_OFFSET: u64 = 512;
-type Flags = vk::BuildMicromapFlagsEXT;
+pub(super) type Flags = vk::BuildMicromapFlagsEXT;
 
-fn micromap_device(name: &'static str) -> Option<TestDevice> {
+pub(super) fn micromap_device(name: &'static str) -> Option<TestDevice> {
     support_for(name, &[ash::ext::opacity_micromap::NAME], &["micromap"])?;
     let mut request: DeviceRequest = ray_request();
     request.extensions.push(ash::ext::opacity_micromap::NAME);
@@ -48,13 +48,13 @@ fn micromap_device(name: &'static str) -> Option<TestDevice> {
 }
 
 /// The opacity data, packed triangles and indices, each on 256 bytes.
-struct Inputs {
+pub(super) struct Inputs {
     buffer: Arc<Buffer>,
     start: u64,
 }
 
 impl Inputs {
-    fn new(scene: &Scene, state: u8, indices: &[OpacityIndex]) -> Self {
+    pub(super) fn new(scene: &Scene, state: u8, indices: &[OpacityIndex]) -> Self {
         let desc = BufferDesc {
             name: "micromap inputs",
             size: 1024,
@@ -78,14 +78,14 @@ impl Inputs {
         Self { buffer, start }
     }
 
-    fn at(&self, offset: u64) -> BufferSlice<'_> {
+    pub(super) fn at(&self, offset: u64) -> BufferSlice<'_> {
         BufferSlice {
             buffer: &self.buffer,
             offset: self.start + offset,
         }
     }
 
-    fn build<'a>(
+    pub(super) fn build<'a>(
         &'a self,
         scene: &'a Scene,
         destination: &'a Arc<Micromap>,
@@ -103,7 +103,7 @@ impl Inputs {
 }
 
 /// A micromap sized for the triangle and built from `inputs`.
-fn build_micromap(scene: &Scene, inputs: &Inputs, flags: Flags) -> Arc<Micromap> {
+pub(super) fn build_micromap(scene: &Scene, inputs: &Inputs, flags: Flags) -> Arc<Micromap> {
     let device = scene.allocator.device();
     let sizes = micromap_build_sizes(device, &TRIANGLES, flags).unwrap();
     let micromap = Micromap::new(&scene.allocator, "micromap", sizes.micromap).unwrap();
@@ -115,7 +115,10 @@ fn build_micromap(scene: &Scene, inputs: &Inputs, flags: Flags) -> Arc<Micromap>
 }
 
 /// The scene's triangle with `attached`.
-fn attached_triangle<'a>(scene: &'a Scene, attached: AttachedMicromap<'a>) -> Geometry<'a> {
+pub(super) fn attached_triangle<'a>(
+    scene: &'a Scene,
+    attached: AttachedMicromap<'a>,
+) -> Geometry<'a> {
     let Geometry::Triangles(triangles) = scene.triangle() else {
         panic!("the scene's triangle is triangles");
     };

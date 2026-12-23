@@ -10,7 +10,9 @@ use super::rules::check_address;
 use super::{Geometry, Triangles};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
-use crate::micromap::{AttachedMicromap, Micromap, MicromapError};
+use crate::micromap::{
+    check_usage_levels, micromap_limits, AttachedMicromap, Micromap, MicromapError,
+};
 
 /// An attachment in Vulkan's form, boxed so the triangles chaining it can
 /// point at it while the list holding it grows.
@@ -52,22 +54,30 @@ pub(crate) fn raw_attachment<'a>(
 pub(crate) fn attached_micromaps<'a>(
     geometries: &'a [Geometry<'a>],
 ) -> impl Iterator<Item = &'a Arc<Micromap>> {
+    attachments(geometries).map(|attached| attached.micromap)
+}
+
+fn attachments<'a>(
+    geometries: &'a [Geometry<'a>],
+) -> impl Iterator<Item = &'a AttachedMicromap<'a>> {
     geometries.iter().filter_map(|geometry| match geometry {
         Geometry::Triangles(Triangles {
             micromap: Some(attached),
             ..
-        }) => Some(attached.micromap),
+        }) => Some(attached),
         _ => None,
     })
 }
 
-/// Checks the device enables micromaps when `geometries` attach any.
+/// Checks the device enables micromaps when `geometries` attach any, and
+/// can build each level they count.
 pub(crate) fn check_attachments(
     device: &DeviceShared,
     geometries: &[Geometry<'_>],
 ) -> Result<(), VulkanError> {
-    if attached_micromaps(geometries).next().is_some() {
+    for attached in attachments(geometries) {
         crate::micromap::functions(device)?;
+        check_usage_levels(attached.usage_counts, micromap_limits(device)?)?;
     }
     Ok(())
 }

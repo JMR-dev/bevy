@@ -1,8 +1,9 @@
 use ash::vk;
 
 use super::rules::{
-    attached_usage_counts, check_triangles, data_bytes, index_bytes, triangle_bytes, usage_counts,
-    MicromapError, MicromapLimits, MicromapTriangle, OpacityFormat, OpacityIndex,
+    attached_usage_counts, check_triangles, check_usage_levels, data_bytes, index_bytes,
+    triangle_bytes, usage_counts, MicromapError, MicromapLimits, MicromapTriangle, OpacityFormat,
+    OpacityIndex,
 };
 
 const LIMITS: MicromapLimits = MicromapLimits {
@@ -136,4 +137,33 @@ fn triangles_stay_within_their_data_and_the_device_levels() {
             max: 0,
         })
     );
+}
+
+#[test]
+fn attached_counts_name_a_format_within_the_device_levels() {
+    let limits = MicromapLimits {
+        max_two_state_level: 3,
+        max_four_state_level: 2,
+    };
+    let check = |format, subdivision_level| {
+        let fine = usage_counts(&[triangle(0, 0, OpacityFormat::TwoState)])[0];
+        let count = vk::MicromapUsageEXT {
+            count: 1,
+            subdivision_level,
+            format,
+        };
+        check_usage_levels(&[fine, count], limits)
+    };
+    let past = |what, value, max| Err(MicromapError::Limit { what, value, max });
+    let unknown = Err(MicromapError::Invalid(
+        "an attachment counts two-state or four-state triangles",
+    ));
+    assert_eq!(check(1, 3), Ok(()));
+    assert_eq!(check(2, 2), Ok(()));
+    let two_state = "a two-state triangle's subdivision level";
+    assert_eq!(check(1, 4), past(two_state, 4, 3));
+    let four_state = "a four-state triangle's subdivision level";
+    assert_eq!(check(2, 3), past(four_state, 3, 2));
+    assert_eq!(check(0, 0), unknown);
+    assert_eq!(check(3, 0), unknown);
 }
