@@ -311,6 +311,36 @@ fn switches_modes_and_releases_images_with_maintenance1() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn describes_only_modes_the_surface_offers() {
+    let test_name = "describes_only_modes_the_surface_offers";
+    let extra = [ash::ext::swapchain_maintenance1::NAME];
+    let Some((test, surface)) = presenting(test_name, &extra, true) else {
+        return;
+    };
+    let offered = surface.support(&test.device).unwrap().present_modes;
+    for mode in [
+        vk::PresentModeKHR::IMMEDIATE,
+        vk::PresentModeKHR::MAILBOX,
+        vk::PresentModeKHR::FIFO,
+        vk::PresentModeKHR::FIFO_RELAXED,
+    ] {
+        let described = surface.mode_support(&test.device, mode);
+        if offered.contains(&mode) {
+            assert!(described.unwrap().compatible_modes.contains(&mode));
+        } else {
+            assert_eq!(
+                refusal(described),
+                "the surface doesn't support this present mode",
+                "{mode:?}"
+            );
+        }
+    }
+    drop(surface);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn refuses_what_the_surface_or_device_lacks() {
     let Some((test, surface)) = presenting("refuses_what_the_surface_or_device_lacks", &[], false)
     else {

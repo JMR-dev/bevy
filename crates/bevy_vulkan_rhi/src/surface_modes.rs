@@ -42,13 +42,14 @@ impl WindowSurface {
     }
 
     /// What the surface supports on `device`, which must be able to present
-    /// to it, under `mode`. Needs `VK_EXT_surface_maintenance1`.
+    /// to it, under `mode`, which the surface must offer. Needs
+    /// `VK_EXT_surface_maintenance1`.
     pub fn mode_support(
         &self,
         device: &DeviceShared,
         mode: vk::PresentModeKHR,
     ) -> Result<PresentModeSupport, VulkanError> {
-        device.ensure_can_present_to(self)?;
+        let offered = self.support(device)?.present_modes;
         let physical_device = device.physical_device;
         let missing = SwapchainError::NeedsExtension("VK_EXT_surface_maintenance1");
         if !self
@@ -57,6 +58,9 @@ impl WindowSurface {
             .contains(&ash::ext::surface_maintenance1::NAME)
         {
             return Err(missing.into());
+        }
+        if !offered.contains(&mode) {
+            return Err(SwapchainError::Unsupported("present mode").into());
         }
         let count = self.compatible_count(physical_device, mode)?;
         let mut modes = alloc::vec![vk::PresentModeKHR::default(); count as usize];
@@ -108,7 +112,8 @@ impl WindowSurface {
             .surface(self.surface)
             .push_next(&mut present_mode);
         // SAFETY: `mode_support` checked the physical device can present to
-        // the surface, and the chained outputs live through the call.
+        // the surface, which offers `mode`, and the chained outputs live
+        // through the call.
         unsafe {
             query.get_physical_device_surface_capabilities2(physical_device, &info, capabilities)
         }
