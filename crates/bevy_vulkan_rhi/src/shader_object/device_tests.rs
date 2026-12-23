@@ -320,6 +320,16 @@ fn refuses_shaders_and_binds_that_break_the_rules() {
     assert!(invalid(
         recorder.bind_shaders(&[(Stage::VERTEX, None), (Stage::VERTEX, None)])
     ));
+    let nothing = recorder.bind_shaders(&[]);
+    assert!(
+        matches!(
+            nothing,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "bind at least one stage"
+            )))
+        ),
+        "{nothing:?}"
+    );
     assert!(matches!(
         recorder.bind_shaders(&[(Stage::TESSELLATION_CONTROL, None)]),
         Err(VulkanError::Pipeline(PipelineError::FeatureNotEnabled(

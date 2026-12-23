@@ -84,14 +84,17 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Checks bindings from `first` fit the device, and each buffer takes
-    /// vertex reads at its offset.
+    /// Checks there is something to bind, bindings from `first` fit the
+    /// device, and each buffer takes vertex reads at its offset.
     fn check_vertex_buffers(
         &self,
         first: u32,
         buffers: &[(&Arc<Buffer>, u64)],
     ) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
+        if buffers.is_empty() {
+            return Err(CommandError::Invalid("bind at least one vertex buffer").into());
+        }
         let max = self.device_shared().limits().max_vertex_input_bindings;
         let count = u32::try_from(buffers.len()).unwrap_or(u32::MAX);
         let end = first.saturating_add(count);

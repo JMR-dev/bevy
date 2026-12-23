@@ -103,6 +103,16 @@ fn pushes_descriptors_directly_and_through_templates() {
             not_push,
             Err(VulkanError::Descriptor(DescriptorError::Invalid(_)))
         ));
+        let nothing = recorder.push_descriptor_set(COMPUTE_POINT, &pipeline_layout, 1, &[]);
+        assert!(
+            matches!(
+                nothing,
+                Err(VulkanError::Descriptor(DescriptorError::Invalid(
+                    "push at least one descriptor write"
+                )))
+            ),
+            "{nothing:?}"
+        );
         recorder
             .push_descriptor_set(COMPUTE_POINT, &pipeline_layout, 1, &write)
             .unwrap();

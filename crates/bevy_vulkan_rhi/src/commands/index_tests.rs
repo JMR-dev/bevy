@@ -124,6 +124,35 @@ fn binds_index_buffers_with_sizes_through_maintenance5() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_bind_no_vertex_buffers() {
+    let Some(test) = test_device("refuses_to_bind_no_vertex_buffers") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "empty binds").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let binds = [
+        recorder.bind_vertex_buffers(0, &[]),
+        recorder.bind_vertex_buffers_with_strides(0, &[]),
+    ];
+    for bound in binds {
+        assert!(
+            matches!(
+                bound,
+                Err(VulkanError::Command(CommandError::Invalid(
+                    "bind at least one vertex buffer"
+                )))
+            ),
+            "{bound:?}"
+        );
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn checks_index_buffer_bindings() {
     let Some(test) = test_device("checks_index_buffer_bindings") else {
         return;

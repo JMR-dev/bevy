@@ -124,12 +124,16 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// Checks each stage is named once, is one a shader object may have, and
-/// has its feature on, and each shader is of its stage and on `device`.
+/// Checks a stage is named, each is named once, is one a shader object may
+/// have, and has its feature on, and each shader is of its stage and on
+/// `device`.
 fn check_binds(
     device: &DeviceShared,
     shaders: &[(Stage, Option<&Arc<ShaderObject>>)],
 ) -> Result<(), PipelineError> {
+    if shaders.is_empty() {
+        return Err(PipelineError::Invalid("bind at least one stage"));
+    }
     let mut seen = Stage::empty();
     for &(stage, shader) in shaders {
         check_next_stage(stage, Stage::empty())?;
