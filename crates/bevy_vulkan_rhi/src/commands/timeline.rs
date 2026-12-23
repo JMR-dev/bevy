@@ -158,7 +158,8 @@ impl QueueTimeline {
     }
 
     /// Submits `lists` in order, waiting on `waits` and signaling `signals`
-    /// and the next timeline value. Refused with
+    /// and the next timeline value. Structs chained to the waits and signals
+    /// are left out: Vulkan takes none. Refused with
     /// [`MemoryError::AlreadyMapped`] while the host has a buffer the lists
     /// use mapped.
     ///
@@ -190,8 +191,9 @@ impl QueueTimeline {
             value,
         };
         self.claim_buffers(&mut lists, submission)?;
-        let mut all_signals = signals.to_vec();
-        all_signals.push(
+        let waits: Vec<_> = waits.iter().map(unchained).collect();
+        let mut signals: Vec<_> = signals.iter().map(unchained).collect();
+        signals.push(
             vk::SemaphoreSubmitInfo::default()
                 .semaphore(self.semaphore)
                 .value(value)
@@ -202,9 +204,9 @@ impl QueueTimeline {
             .map(|list| vk::CommandBufferSubmitInfo::default().command_buffer(list.raw()))
             .collect();
         let info = vk::SubmitInfo2::default()
-            .wait_semaphore_infos(waits)
+            .wait_semaphore_infos(&waits)
             .command_buffer_infos(&buffers)
-            .signal_semaphore_infos(&all_signals);
+            .signal_semaphore_infos(&signals);
         let submitted = {
             let queue = self.queue().lock();
             // SAFETY: the lists were recorded from pools of this queue's
@@ -415,6 +417,15 @@ impl core::fmt::Debug for QueueTimeline {
             .field("semaphore", &self.semaphore)
             .finish_non_exhaustive()
     }
+}
+
+/// `info` without anything chained to it.
+fn unchained(info: &vk::SemaphoreSubmitInfo<'_>) -> vk::SemaphoreSubmitInfo<'static> {
+    vk::SemaphoreSubmitInfo::default()
+        .semaphore(info.semaphore)
+        .value(info.value)
+        .stage_mask(info.stage_mask)
+        .device_index(info.device_index)
 }
 
 /// Takes back what `lists` claimed for `submission`, which wasn't made.

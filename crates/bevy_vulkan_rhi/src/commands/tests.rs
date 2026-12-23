@@ -294,3 +294,28 @@ fn a_new_timeline_refuses_what_a_dropped_one_made() {
     drop(second);
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn submitting_leaves_out_structs_chained_to_semaphores() {
+    let name = "submitting_leaves_out_structs_chained_to_semaphores";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let fixture = fixture(&test);
+    let (waited, signaled) = (Gate::new(&test), Gate::new(&test));
+    waited.open();
+    let stray = vk::MemoryBarrier2::default();
+    let chained = |gate: &Gate| vk::SemaphoreSubmitInfo {
+        p_next: (&raw const stray).cast(),
+        ..gate.wait_info()
+    };
+    let (waits, signals) = ([chained(&waited)], [chained(&signaled)]);
+    // SAFETY: the first semaphore is signaled, the second isn't, and both
+    // outlive the wait below.
+    let submission = unsafe { fixture.timeline.submit(Vec::new(), &waits, &signals) }.unwrap();
+    assert!(fixture.timeline.wait(submission, WAIT).unwrap());
+    fixture.timeline.maintain(usize::MAX);
+    drop((waited, signaled, fixture));
+    test.finish();
+}
