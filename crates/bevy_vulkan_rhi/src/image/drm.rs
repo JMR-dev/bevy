@@ -54,6 +54,13 @@ pub(crate) fn modifier_support(
     modifier: u64,
     handle: vk::ExternalMemoryHandleTypeFlags,
 ) -> Result<Option<ExternalSupport>, VulkanError> {
+    let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
+    if mutable && desc.view_formats.is_empty() {
+        return Err(ImageError::Invalid(
+            "mutable images tiled by a DRM format modifier list their view formats",
+        )
+        .into());
+    }
     let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
         .drm_format_modifier(modifier)
         .sharing_mode(vk::SharingMode::EXCLUSIVE);
