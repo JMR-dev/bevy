@@ -2,6 +2,7 @@
 
 use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::library_parts::stage_parts;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
@@ -98,6 +99,37 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
         (
             patches_match(vertex_input.topology, pre_raster.stages),
             "linked patch lists and tessellation stages go together",
+        ),
+    ];
+    match rules.iter().find(|(holds, _)| !holds) {
+        Some(&(_, reason)) => Err(PipelineError::Invalid(reason)),
+        None => Ok(()),
+    }
+}
+
+/// Checks a pipeline linked with `flags` fits the flags its `libraries`
+/// were made with.
+pub(super) fn check_link_flags(flags: F, libraries: &[F]) -> Result<(), PipelineError> {
+    let all_have = |flag| libraries.iter().all(|library| library.contains(flag));
+    let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
+    let none_captures = !libraries.iter().any(|library| library.contains(capture));
+    let protection = F::NO_PROTECTED_ACCESS_EXT | F::PROTECTED_ACCESS_ONLY_EXT;
+    let same_protection = libraries
+        .iter()
+        .all(|&library| library & protection == flags & protection);
+    let rules = [
+        (
+            !flags.contains(F::LINK_TIME_OPTIMIZATION_EXT)
+                || all_have(F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT),
+            "link-time optimization needs libraries that retained its info",
+        ),
+        (
+            none_captures || all_have(capture),
+            "linked libraries all capture internal representations, or none does",
+        ),
+        (
+            same_protection,
+            "a linked pipeline has its libraries' protected access flags",
         ),
     ];
     match rules.iter().find(|(holds, _)| !holds) {

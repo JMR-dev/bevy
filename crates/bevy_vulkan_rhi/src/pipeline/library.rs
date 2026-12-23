@@ -11,7 +11,7 @@ use ash::vk::PipelineCreateFlags2KHR as F;
 use super::flag_rules::PipelineKind;
 use super::graphics::create_graphics;
 use super::library_parts::{check_library_parts, check_link_parts};
-use super::link_rules::{check_link_states, LinkState};
+use super::link_rules::{check_link_flags, check_link_states, LinkState};
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
 use crate::descriptor::PipelineLayout;
@@ -128,8 +128,8 @@ impl Pipeline {
 }
 
 /// Checks the libraries hold every part once, share the link's layout,
-/// agree on the state their parts share, and retained what link-time
-/// optimization needs.
+/// agree on the state their parts share, and have flags that fit the
+/// link's.
 fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
     let parts: Vec<Parts> = desc.libraries.iter().map(|library| library.parts).collect();
     check_link_parts(&parts)?;
@@ -148,19 +148,12 @@ fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
         .map(|library| library.shared)
         .collect();
     check_link_states(&states)?;
-    let optimizing = desc.flags.contains(F::LINK_TIME_OPTIMIZATION_EXT);
-    let retained = desc.libraries.iter().all(|library| {
-        library
-            .pipeline
-            .flags()
-            .contains(F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT)
-    });
-    if optimizing && !retained {
-        return Err(PipelineError::Invalid(
-            "link-time optimization needs libraries that retained its info",
-        ));
-    }
-    Ok(())
+    let flags: Vec<F> = desc
+        .libraries
+        .iter()
+        .map(|library| library.pipeline.flags())
+        .collect();
+    check_link_flags(desc.flags, &flags)
 }
 
 /// The dynamic states of all `libraries`, each once.

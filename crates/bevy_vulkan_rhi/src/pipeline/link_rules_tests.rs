@@ -2,8 +2,9 @@
 
 use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+use ash::vk::PipelineCreateFlags2KHR as F;
 
-use super::link_rules::{check_link_states, LinkState, LinkTarget};
+use super::link_rules::{check_link_flags, check_link_states, LinkState, LinkTarget};
 use super::{Multisample, PipelineError};
 use crate::shading_rate::FragmentShadingRate;
 
@@ -144,6 +145,42 @@ fn sample_masks_compare_the_words_vulkan_reads() {
         all[OUTPUT].multisample.sample_mask = low_word;
     });
     assert_eq!(read, refused(SAMPLES));
+}
+
+#[test]
+fn a_links_flags_fit_its_libraries() {
+    let retained = "link-time optimization needs libraries that retained its info";
+    let captured = "linked libraries all capture internal representations, or none does";
+    let protected = "a linked pipeline has its libraries' protected access flags";
+    let none = F::empty();
+    let optimize = F::LINK_TIME_OPTIMIZATION_EXT;
+    let retain = F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT;
+    let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
+    let unprotected = F::NO_PROTECTED_ACCESS_EXT;
+    let only = F::PROTECTED_ACCESS_ONLY_EXT;
+    let cases = [
+        (none, [none, none], None),
+        (none, [retain, none], None),
+        (optimize, [retain, retain], None),
+        (optimize, [retain, none], Some(retained)),
+        // The link itself may capture or not.
+        (none, [capture, capture], None),
+        (capture, [none, none], None),
+        (capture, [capture, none], Some(captured)),
+        (none, [none, capture], Some(captured)),
+        (unprotected, [unprotected, unprotected], None),
+        (only, [only, only], None),
+        (unprotected, [unprotected, none], Some(protected)),
+        (none, [unprotected, unprotected], Some(protected)),
+        (only, [none, only], Some(protected)),
+        (none, [only, only], Some(protected)),
+        (unprotected, [only, only], Some(protected)),
+    ];
+    for (flags, libraries, refusal) in cases {
+        let expected = refusal.map_or(Ok(()), refused);
+        let checked = check_link_flags(flags, &libraries);
+        assert_eq!(checked, expected, "{flags:?} of {libraries:?}");
+    }
 }
 
 #[test]

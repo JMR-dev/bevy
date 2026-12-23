@@ -272,6 +272,43 @@ fn refuses_to_link_different_shading_rates() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_libraries_that_capture_differently() {
+    const TEST: &str = "refuses_to_link_libraries_that_capture_differently";
+    let extension = ash::khr::pipeline_executable_properties::NAME;
+    if support_for(TEST, &[extension], &["pipelineExecutableInfo"]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest {
+        extensions: vec![extension],
+        ..DeviceRequest::default()
+    };
+    request.features.enable(
+        |f: vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR| {
+            f.pipeline_executable_info(true)
+        },
+    );
+    let Some(test) = library_device_with(TEST, request) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let quarters = |flags| {
+        scene
+            .with_desc(&test, |_| {}, |desc| libraries(desc, &ONE_EACH, flags))
+            .unwrap()
+    };
+    let capturing = quarters(F::CAPTURE_INTERNAL_REPRESENTATIONS);
+    let mut mixed = quarters(F::empty());
+    mixed[0] = capturing[0].clone();
+    let refused = link(&scene, &mixed, F::empty());
+    let reason = "linked libraries all capture internal representations, or none does";
+    assert!(refused_for(&refused, reason), "{refused:?}");
+    let all = link(&scene, &capturing, F::CAPTURE_INTERNAL_REPRESENTATIONS);
+    drop((all.unwrap(), capturing, mixed, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn refuses_to_link_across_a_render_pass() {
     let Some(test) = library_device("refuses_to_link_across_a_render_pass") else {
         return;
