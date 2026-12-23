@@ -8,6 +8,7 @@ use ash::vk;
 use super::image_commands::require_image_usage;
 use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
+use super::transfer_rules::check_regions;
 use super::CommandError;
 use crate::error::VulkanError;
 use crate::image::format::format_features;
@@ -26,9 +27,9 @@ impl CommandRecorder<'_> {
         color: vk::ClearColorValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(SHADERS)?;
+        self.require_transfer(SHADERS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        check_regions(ranges)?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
             self.device()
@@ -49,9 +50,9 @@ impl CommandRecorder<'_> {
         value: vk::ClearDepthStencilValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(GRAPHICS)?;
+        self.require_transfer(GRAPHICS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        check_regions(ranges)?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
             self.device().cmd_clear_depth_stencil_image(
@@ -98,14 +99,14 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_transfer_pair(src, dst)?;
         if src.samples() != dst.samples() {
             return Err(
                 CommandError::SampleCount("copies need the same count in both images").into(),
             );
         }
+        check_regions(regions)?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
@@ -133,8 +134,7 @@ impl CommandRecorder<'_> {
         regions: &[vk::ImageBlit2<'_>],
         filter: vk::Filter,
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(GRAPHICS)?;
+        self.require_transfer(GRAPHICS)?;
         require_transfer_pair(src, dst)?;
         let one = vk::SampleCountFlags::TYPE_1;
         if src.samples() != one || dst.samples() != one {
@@ -147,6 +147,7 @@ impl CommandRecorder<'_> {
             let feature = vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
             self.require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
         }
+        check_regions(regions)?;
         let info = vk::BlitImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
@@ -173,8 +174,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageResolve2<'_>],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(GRAPHICS)?;
+        self.require_transfer(GRAPHICS)?;
         if src.samples() == vk::SampleCountFlags::TYPE_1 {
             return Err(CommandError::SampleCount("resolve sources must be multisampled").into());
         }
@@ -182,6 +182,7 @@ impl CommandRecorder<'_> {
             return Err(CommandError::SampleCount("resolve targets must be single-sampled").into());
         }
         require_transfer_pair(src, dst)?;
+        check_regions(regions)?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)

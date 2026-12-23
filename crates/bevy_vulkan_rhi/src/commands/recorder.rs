@@ -16,6 +16,7 @@ use super::queue_rules::TRANSFERS;
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
 use super::timeline::TimelineId;
+use super::transfer_rules::check_regions;
 use super::{CommandError, QueueTimeline, Submission};
 use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
@@ -216,7 +217,8 @@ impl<'pool> CommandRecorder<'pool> {
         })
     }
 
-    /// Copies `regions` from `src` to `dst`.
+    /// Copies `regions`, at least one, from `src` to `dst`. Transfers
+    /// record outside rendering and video coding.
     ///
     /// # Safety
     /// Barriers must order the copy against other accesses to both buffers,
@@ -227,11 +229,14 @@ impl<'pool> CommandRecorder<'pool> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferCopy],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        check_regions(regions)?;
         for region in regions {
+            if region.size == 0 {
+                return Err(CommandError::Invalid("a copied region has at least one byte").into());
+            }
             check_range(src, region.src_offset, region.size)?;
             check_range(dst, region.dst_offset, region.size)?;
         }
@@ -255,9 +260,11 @@ impl<'pool> CommandRecorder<'pool> {
         size: u64,
         data: u32,
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        if size == 0 {
+            return Err(CommandError::Invalid("a fill writes at least 4 bytes").into());
+        }
         if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
             return Err(
                 CommandError::Misaligned("fill offset and size must be multiples of 4").into(),
@@ -286,9 +293,11 @@ impl<'pool> CommandRecorder<'pool> {
         offset: u64,
         data: &[u8],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        if data.is_empty() {
+            return Err(CommandError::Invalid("an update writes at least 4 bytes").into());
+        }
         if !offset.is_multiple_of(4)
             || !data.len().is_multiple_of(4)
             || data.len() > MAX_UPDATE_SIZE

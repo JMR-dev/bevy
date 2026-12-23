@@ -224,12 +224,12 @@ fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlag
 }
 
 impl CommandRecorder<'_> {
-    /// Checks no video coding scope is active, as transfers and pipeline
-    /// and shader binds need.
+    /// Checks no video coding scope is active, as transfers, pipeline and
+    /// shader binds, and executing secondary lists need.
     pub(super) fn outside_video_coding(&self) -> Result<(), CommandError> {
         if self.video.is_active() {
             return Err(CommandError::Invalid(
-                "transfers and binds record outside video coding",
+                "transfers, binds and executed lists record outside video coding",
             ));
         }
         Ok(())

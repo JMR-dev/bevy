@@ -128,9 +128,13 @@ impl CommandRecorder<'_> {
     /// have no local read mappings but the defaults, which are all a
     /// secondary list inherits.
     pub unsafe fn execute_commands(&mut self, lists: Vec<CommandList>) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         self.queries.check_finished()?;
         self.feedback.check_finished()?;
+        if lists.is_empty() {
+            return Err(CommandError::Invalid("execute at least one list").into());
+        }
         for list in &lists {
             self.check_executable(list)?;
         }
