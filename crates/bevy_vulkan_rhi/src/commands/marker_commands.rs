@@ -24,6 +24,7 @@ impl CommandRecorder<'_> {
         (buffer, offset): (&Arc<Buffer>, vk::DeviceSize),
         marker: u32,
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         let functions = self
             .device_shared()

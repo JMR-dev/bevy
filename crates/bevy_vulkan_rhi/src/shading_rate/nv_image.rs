@@ -16,7 +16,8 @@ use super::rules::ShadingRateError;
 pub struct ShadingRateImageState<'a> {
     /// Whether the bound shading rate image picks the rates.
     pub enable: bool,
-    /// One palette per viewport, unless the palettes are dynamic.
+    /// One palette per viewport, unless the palettes are dynamic. None
+    /// will do while the image is off.
     pub palettes: &'a [&'a [Entry]],
     /// The order coarse fragments shade their samples in, unless dynamic.
     pub coarse_order: Order,
@@ -49,9 +50,10 @@ pub fn check_image_state(
     }
     if !dynamic.contains(&vk::DynamicState::VIEWPORT_SHADING_RATE_PALETTE_NV) {
         let count = u32::try_from(state.palettes.len()).unwrap_or(u32::MAX);
-        if state.enable && count != viewport_count {
+        // Vulkan reads the palettes given even while the image is off.
+        if (state.enable || count > 0) && count != viewport_count {
             return Err(ShadingRateError::Invalid(
-                "an enabled shading rate image has a palette per viewport",
+                "a shading rate image has a palette per viewport, or none while disabled",
             ));
         }
         if !state.palettes.is_empty() {

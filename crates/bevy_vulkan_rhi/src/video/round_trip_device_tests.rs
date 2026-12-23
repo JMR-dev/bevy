@@ -23,9 +23,9 @@ use super::{
 use crate::barrier::{Access, Contents};
 use crate::buffer::Buffer;
 use crate::commands::gate::assert_unmappable_while_pending;
-use crate::commands::CommandRecorder;
+use crate::commands::{CommandPool, CommandRecorder};
 use crate::device_request::DeviceRequest;
-use crate::image::{full_range, Image, ImageView};
+use crate::image::{full_range, Image, ImageView, ImageViewDesc};
 use crate::memory::MemoryUsage;
 use crate::query::QueryPool;
 use crate::queue_selection::QueueRole;
@@ -344,6 +344,37 @@ fn a_decodes_source_stays_unmapped_until_it_is_read() {
         }
     });
     drop((decoder, src, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_dpb_picture_is_its_own_output_through_another_view() {
+    let test_name = "a_dpb_picture_is_its_own_output_through_another_view";
+    let Some(test) = round_trip_device(test_name) else {
+        return;
+    };
+    let fixture = decode_fixture(&test);
+    let Some(decoder) = Decoder::new(test_name, &test, &fixture) else {
+        return;
+    };
+    let (src, range) = upload_bitstream(&test, &fixture, &[0]);
+    let whole = ImageViewDesc::whole(&decoder.image, vk::ImageViewType::TYPE_2D);
+    let other_view = ImageView::new(&decoder.image, &whole).unwrap();
+    let decode = VideoDecode {
+        dst: whole_picture(&other_view),
+        ..decoder.decode(&src, range, &[0])
+    };
+    let mut pool = CommandPool::new(&fixture.timeline, "decodes").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the DPB picture is readied before the decode, and the list,
+    // whose bitstream holds no slice, is never submitted.
+    unsafe {
+        ready_dpb(&mut recorder, &decoder.image);
+        decoder.record(&mut recorder, &decode, None);
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, other_view, decoder, src, fixture));
     test.finish();
 }
 

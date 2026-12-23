@@ -32,11 +32,15 @@ impl ViewportLimits {
 }
 
 /// Checks `count` slots from `first` fit the device.
-fn check_slots(first: u32, count: usize, limits: &ViewportLimits) -> Result<(), CommandError> {
+pub(super) fn check_slots(
+    first: u32,
+    count: usize,
+    limits: &ViewportLimits,
+) -> Result<(), CommandError> {
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     if count == 0 {
         return Err(CommandError::Invalid(
-            "at least one viewport or scissor is set",
+            "at least one viewport, scissor or palette is set",
         ));
     }
     if (first > 0 || count > 1) && !limits.multi_viewport {

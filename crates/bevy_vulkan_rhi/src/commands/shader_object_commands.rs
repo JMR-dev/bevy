@@ -58,10 +58,12 @@ impl CommandRecorder<'_> {
     /// and keeps the shaders alive until the list's submission completes.
     /// Draws with shader objects need every stage the device enables
     /// bound, null or not, and the state the bound stages read set.
+    /// Refused in a video coding scope.
     pub fn bind_shaders(
         &mut self,
         shaders: &[(Stage, Option<&Arc<ShaderObject>>)],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         let device = self.device_shared();
         let fns = shader_object_fns(device)?;
         check_binds(device, shaders)?;

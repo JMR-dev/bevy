@@ -26,6 +26,7 @@ impl CommandRecorder<'_> {
         color: vk::ClearColorValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(SHADERS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
@@ -48,6 +49,7 @@ impl CommandRecorder<'_> {
         value: vk::ClearDepthStencilValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(GRAPHICS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
@@ -96,6 +98,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_transfer_pair(src, dst)?;
         if src.samples() != dst.samples() {
@@ -130,6 +133,7 @@ impl CommandRecorder<'_> {
         regions: &[vk::ImageBlit2<'_>],
         filter: vk::Filter,
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(GRAPHICS)?;
         require_transfer_pair(src, dst)?;
         let one = vk::SampleCountFlags::TYPE_1;
@@ -169,6 +173,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageResolve2<'_>],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(GRAPHICS)?;
         if src.samples() == vk::SampleCountFlags::TYPE_1 {
             return Err(CommandError::SampleCount("resolve sources must be multisampled").into());

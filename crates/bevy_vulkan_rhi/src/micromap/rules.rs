@@ -200,6 +200,24 @@ pub fn check_triangles(
     if triangles.is_empty() {
         return Err(MicromapError::Invalid("a micromap has triangles"));
     }
+    check_levels(triangles, limits)?;
+    for triangle in triangles {
+        let end = u64::from(triangle.data_offset)
+            + data_bytes(triangle.format, triangle.subdivision_level);
+        if end > data_len {
+            return Err(MicromapError::Invalid(
+                "a triangle's data runs past the data",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks `triangles` stay within the device's subdivision levels.
+pub(crate) fn check_levels(
+    triangles: &[MicromapTriangle],
+    limits: MicromapLimits,
+) -> Result<(), MicromapError> {
     for triangle in triangles {
         let level = u32::from(triangle.subdivision_level);
         let (what, max) = match triangle.format {
@@ -218,13 +236,6 @@ pub fn check_triangles(
                 value: u64::from(level),
                 max: u64::from(max),
             });
-        }
-        let end = u64::from(triangle.data_offset)
-            + data_bytes(triangle.format, triangle.subdivision_level);
-        if end > data_len {
-            return Err(MicromapError::Invalid(
-                "a triangle's data runs past the data",
-            ));
         }
     }
     Ok(())

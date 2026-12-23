@@ -177,6 +177,60 @@ fn a_shading_rate_image_picks_palette_entries() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn palettes_past_the_first_viewport_need_multi_viewport() {
+    let Some(test) = image_device("palettes_past_the_first_viewport_need_multi_viewport") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "palettes").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let palette: &[Entry] = &PALETTE;
+    let cases: [(u32, &[&[Entry]]); 2] = [(1, &[palette]), (0, &[palette, palette])];
+    for (first, palettes) in cases {
+        assert!(matches!(
+            recorder.set_viewport_shading_rate_palettes(first, palettes),
+            Err(VulkanError::Command(CommandError::FeatureNotEnabled(
+                "multiViewport"
+            )))
+        ));
+    }
+    recorder
+        .set_viewport_shading_rate_palettes(0, &[palette])
+        .unwrap();
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn disabled_images_refuse_palettes_past_the_viewports() {
+    let name = "disabled_images_refuse_palettes_past_the_viewports";
+    let Some(test) = image_device(name) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let two = ShadingRateImageState {
+        enable: false,
+        palettes: &[&PALETTE, &PALETTE],
+        ..ShadingRateImageState::enabled()
+    };
+    let made = image_pipeline(&test, &scene, two, |_| {});
+    assert!(
+        matches!(
+            made,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "a shading rate image has a palette per viewport, or none while disabled"
+            )))
+        ),
+        "{made:?}"
+    );
+    drop((made, scene));
+    test.finish();
+}
+
 /// Every pixel of a 2 × 2 fragment at one sample each, column by column.
 const COLUMNS: [vk::CoarseSampleLocationNV; 4] = [
     vk::CoarseSampleLocationNV {
@@ -244,6 +298,32 @@ fn coarse_sample_orders_are_set_custom_or_by_type() {
     });
     assert_eq!(center_rate(&scene), SIZE_TWO_BY_TWO);
     drop((pipeline, dynamic, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_dynamic_sample_order_ignores_the_pipelines() {
+    let Some(test) = image_device("a_dynamic_sample_order_ignores_the_pipelines") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let orders_without_custom = ShadingRateImageState {
+        palettes: &[&PALETTE],
+        custom_orders: &CUSTOM,
+        ..ShadingRateImageState::enabled()
+    };
+    let pipeline = image_pipeline(&test, &scene, orders_without_custom, |state| {
+        state.dynamic_states = &DYNAMIC_ORDER;
+    })
+    .unwrap();
+    draw_with_rate_image(&test, &scene, &pipeline, |recorder| {
+        recorder
+            .set_coarse_sample_order(Order::PIXEL_MAJOR, &[])
+            .unwrap();
+    });
+    assert_eq!(center_rate(&scene), SIZE_TWO_BY_TWO);
+    drop((pipeline, scene));
     test.finish();
 }
 

@@ -47,6 +47,50 @@ fn encodes_a_frame_as_an_h264_idr_picture() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn a_query_measures_one_encode() {
+    let Some(test) = encode_device("a_query_measures_one_encode") else {
+        return;
+    };
+    let fixture = encode_fixture(&test);
+    let frame = Frame::new(&test, &fixture);
+    let slices = frame.slices();
+    let encode = frame.encode(&slices);
+    let feedback = feedback_pool(&test);
+    fixture.run(|recorder| {
+        frame.ready_source(recorder);
+        // SAFETY: the session and the query are reset before any use, the
+        // source is ready, and the refused encode records nothing.
+        let second = unsafe {
+            recorder.reset_queries(&feedback, 0, 1).unwrap();
+            recorder
+                .begin_video_coding(&frame.session, Some(&frame.parameters), &[], None)
+                .unwrap();
+            recorder
+                .control_video_coding(&disabled_rate_control())
+                .unwrap();
+            recorder.begin_query(&feedback, 0, false).unwrap();
+            recorder.encode_video(&encode).unwrap();
+            recorder.encode_video(&encode)
+        };
+        assert!(
+            matches!(
+                second,
+                Err(VulkanError::Query(QueryError::Invalid(
+                    "a video query covers one encode or decode"
+                )))
+            ),
+            "{second:?}"
+        );
+        // SAFETY: as above.
+        unsafe { recorder.end_query(&feedback, 0) }.unwrap();
+        recorder.end_video_coding().unwrap();
+    });
+    drop((frame, feedback, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn an_encodes_output_stays_unmapped_until_it_is_written() {
     let Some(test) = encode_device("an_encodes_output_stays_unmapped_until_it_is_written") else {
         return;

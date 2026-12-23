@@ -2,6 +2,7 @@
 //! picture parameter set by its own ID and its sequence parameter set's.
 //! No Vulkan calls.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use ash::vk::native::{StdVideoH264PictureParameterSet, StdVideoH264SequenceParameterSet};
@@ -28,6 +29,19 @@ impl H264SetIds {
                 .map(|set| (set.seq_parameter_set_id, set.pic_parameter_set_id))
                 .collect(),
         }
+    }
+
+    /// Checks no two SPSs share an ID, nor two PPSs of one SPS.
+    pub fn check_unique(&self) -> Result<(), CommandError> {
+        if repeats(&self.sps) {
+            return Err(CommandError::Invalid("no two SPSs have the same ID"));
+        }
+        if repeats(&self.pps) {
+            return Err(CommandError::Invalid(
+                "no two PPSs of one SPS have the same ID",
+            ));
+        }
+        Ok(())
     }
 
     /// The SPS ID that finds the sets `sps_id` and `pps_id` name: `sps_id`
@@ -60,6 +74,12 @@ impl H264SetIds {
     }
 }
 
+/// Whether an ID is in `ids` more than once.
+fn repeats<T: Copy + Ord>(ids: &[T]) -> bool {
+    let mut seen = BTreeSet::new();
+    ids.iter().any(|&id| !seen.insert(id))
+}
+
 const MISSING_PPS: CommandError =
     CommandError::Invalid("the parameters hold the PPS, for the SPS if one is named");
 
@@ -80,6 +100,25 @@ mod tests {
         match ids().sps_of(sps_id, pps_id) {
             Err(CommandError::Invalid(reason)) => reason,
             other => panic!("{sps_id:?} {pps_id:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sets_have_ids_of_their_own() {
+        let no_sps_twice = "no two SPSs have the same ID";
+        let no_pps_twice = "no two PPSs of one SPS have the same ID";
+        assert!(ids().check_unique().is_ok());
+        assert!(H264SetIds::default().check_unique().is_ok());
+        for (sps, pps, expected) in [
+            (vec![1, 2, 1], vec![], no_sps_twice),
+            (vec![1, 2], vec![(1, 3), (2, 3), (1, 3)], no_pps_twice),
+        ] {
+            let repeated = H264SetIds { sps, pps };
+            let checked = repeated.check_unique();
+            assert!(
+                matches!(checked, Err(CommandError::Invalid(why)) if why == expected),
+                "{repeated:?}: {checked:?}"
+            );
         }
     }
 

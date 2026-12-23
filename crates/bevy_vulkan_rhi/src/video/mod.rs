@@ -39,15 +39,26 @@ pub(crate) mod h264_slice_rules;
 pub(crate) mod h264_test_sets;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]
 mod parameters;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records refused encodes and scopes")]
+mod picture_device_tests;
+pub(crate) mod picture_rules;
+#[cfg(test)]
+mod picture_rules_tests;
 pub(crate) mod profile;
+#[cfg(test)]
+mod profile_list_device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records an encode and a decode in device tests")]
 mod round_trip_device_tests;
 pub(crate) mod rules;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records coding scopes in device tests")]
+mod scope_device_tests;
 #[expect(unsafe_code, reason = "makes sessions and binds their memory")]
-mod session;
+pub(crate) mod session;
 
 use alloc::sync::Arc;
 
@@ -63,6 +74,7 @@ pub use self::session::VideoSession;
 use ash::vk;
 use ash::vk::native::{StdVideoH264ProfileIdc, StdVideoH265ProfileIdc};
 
+use self::picture_rules::{PicturePlace, ViewedPicture};
 use crate::image::ImageView;
 
 /// A codec operation with its codec's profile.
@@ -225,13 +237,35 @@ impl VideoPicture<'_> {
             .image_view_binding(self.view.raw())
     }
 
-    /// Whether `other` is the same picture: the same view, offset, extent
-    /// and layer.
+    /// Where the picture lies in its image.
+    pub(crate) fn place(&self) -> PicturePlace {
+        let range = self.view.range();
+        PicturePlace {
+            image: self.view.image().raw(),
+            mip: range.base_mip_level,
+            layer: range.base_array_layer.saturating_add(self.base_array_layer),
+            offset: self.coded_offset,
+            extent: self.coded_extent,
+        }
+    }
+
+    /// The picture with what its view holds.
+    pub(crate) fn viewed(&self) -> ViewedPicture {
+        ViewedPicture {
+            layer: self.base_array_layer,
+            offset: self.coded_offset,
+            extent: self.coded_extent,
+            view_layers: self.view.layer_count(),
+            view_extent: self.view.extent(),
+            format: self.view.format(),
+            usage: self.view.usage(),
+        }
+    }
+
+    /// Whether `other` is the same picture, through this view or another:
+    /// the same image subresource, offset and extent.
     pub(crate) fn same_as(&self, other: &VideoPicture<'_>) -> bool {
-        Arc::ptr_eq(self.view, other.view)
-            && self.coded_offset == other.coded_offset
-            && self.coded_extent == other.coded_extent
-            && self.base_array_layer == other.base_array_layer
+        self.place() == other.place()
     }
 }
 

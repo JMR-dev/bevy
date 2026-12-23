@@ -13,7 +13,7 @@ use super::{
     OpacityIndex,
 };
 use crate::accel::test_scene::{ray_device, ray_request, Scene, Tracer, BUILD, HITS};
-use crate::accel::{build_sizes, BufferSlice, Geometry, Level, Triangles};
+use crate::accel::{build_sizes, AccelError, BufferSlice, Geometry, Level, Triangles};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandRecorder, CopyMode};
@@ -270,6 +270,13 @@ fn refuses_micromaps_that_break_the_rules() {
         subdivision_level: u16::try_from(limits.max_two_state_level + 1).unwrap(),
         ..TRIANGLES[0]
     }];
+    assert!(matches!(
+        micromap_build_sizes(&test.device, &deep, Flags::PREFER_FAST_TRACE),
+        Err(VulkanError::Micromap(MicromapError::Limit {
+            what: "a two-state triangle's subdivision level",
+            ..
+        }))
+    ));
     let pool = QueryPool::new(
         &test.device,
         "compacted",
@@ -303,6 +310,20 @@ fn refuses_micromaps_that_break_the_rules() {
                     ..build
                 }),
                 Err(VulkanError::Micromap(MicromapError::Limit { .. }))
+            ));
+            let misaligned = MicromapBuildDesc {
+                scratch: BufferSlice {
+                    buffer: &scene.scratch,
+                    offset: 1,
+                },
+                ..build
+            };
+            assert!(matches!(
+                recorder.build_micromap(&misaligned),
+                Err(VulkanError::Accel(AccelError::Unaligned {
+                    what: "scratch address",
+                    ..
+                }))
             ));
             for mode in [CopyMode::Clone, CopyMode::Compact] {
                 assert!(matches!(

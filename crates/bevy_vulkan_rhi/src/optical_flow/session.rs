@@ -157,6 +157,21 @@ impl OpticalFlowSession {
     ///
     /// No recorded execution of the session that hasn't completed reads
     /// the binding being replaced.
+    ///
+    /// The view belongs to the session's device, and its image was made
+    /// with the optical flow usage, format and size `point` takes, going
+    /// by the session's description:
+    ///
+    /// - The input and reference: `INPUT` usage, the image format, and the
+    ///   session's width and height.
+    /// - Flow vectors, forward and backward: `OUTPUT` usage, the flow
+    ///   vector format, and a texel per block of the output grid.
+    /// - Costs, forward and backward: `COST` usage, the cost format, and a
+    ///   texel per block of the output grid.
+    /// - Hints: `HINT` usage, the flow vector format, and a texel per block
+    ///   of the hint grid.
+    /// - The global flow: `GLOBAL_FLOW` usage, a format
+    ///   [`optical_flow_formats`] lists for it, and one texel.
     pub unsafe fn bind_image(
         &self,
         point: vk::OpticalFlowSessionBindingPointNV,

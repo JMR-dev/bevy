@@ -45,6 +45,7 @@ impl CommandRecorder<'_> {
         layout: vk::ImageLayout,
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
@@ -76,6 +77,7 @@ impl CommandRecorder<'_> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;

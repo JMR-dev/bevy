@@ -227,6 +227,7 @@ impl<'pool> CommandRecorder<'pool> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferCopy],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
@@ -254,6 +255,7 @@ impl<'pool> CommandRecorder<'pool> {
         size: u64,
         data: u32,
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
@@ -284,6 +286,7 @@ impl<'pool> CommandRecorder<'pool> {
         offset: u64,
         data: &[u8],
     ) -> Result<(), VulkanError> {
+        self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if !offset.is_multiple_of(4)
@@ -309,10 +312,10 @@ impl<'pool> CommandRecorder<'pool> {
     ///
     /// # Safety
     /// The list's queue family must support graphics. Rendering must not
-    /// already be in progress, whether this list began it or inherited it.
-    /// The attachments must belong to this device, be in the layouts named,
-    /// and outlive the list's submission; barriers must order their
-    /// accesses.
+    /// already be in progress, whether this list began it or inherited it,
+    /// and no video coding scope may be active. The attachments must belong
+    /// to this device, be in the layouts named, and outlive the list's
+    /// submission; barriers must order their accesses.
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };

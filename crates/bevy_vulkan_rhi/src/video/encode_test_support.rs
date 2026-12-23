@@ -386,6 +386,11 @@ impl Frame {
         }
     }
 
+    /// Uploads the source, ready to encode.
+    pub(super) fn ready_source(&self, recorder: &mut CommandRecorder<'_>) {
+        upload(recorder, &self.image, &self.staging);
+    }
+
     /// Uploads the source and encodes it with rate control disabled,
     /// measured by `feedback`'s query 0, if any.
     pub(super) fn record(
@@ -400,7 +405,7 @@ impl Frame {
             quality_level: self.quality_level,
             ..disabled_rate_control()
         };
-        upload(recorder, &self.image, &self.staging);
+        self.ready_source(recorder);
         self.ready_dpb(recorder);
         // SAFETY: the session is reset first, the source and any DPB
         // picture are ready, and the query is reset before it begins.

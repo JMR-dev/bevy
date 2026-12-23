@@ -8,28 +8,32 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::video::capabilities::decode_fns;
 use crate::video::rules::{check_decode_output, check_slice_offsets};
+use crate::video::session::PictureRole;
 use crate::video::{VideoCodec, VideoDecode, VideoDecodeCodec, VideoSession};
 
 impl CommandRecorder<'_> {
     /// Decodes `decode.src` into `decode.dst` with the bound session. The
     /// picture is intra coded, and kept as a reference picture in the
-    /// setup slot its codec names, if any.
+    /// setup slot its codec names, if any. An active query covers one
+    /// decode.
     ///
     /// # Safety
     ///
     /// The output is in its decode output layout, or its DPB layout when
     /// it is also the setup picture; the bitstream range is ordered after
     /// its writes and holds the slices the offsets name; the session's
-    /// parameters hold the sets the picture names. A setup picture is in
-    /// its DPB layout and was bound, with slot index -1, when the scope
-    /// began.
+    /// parameters hold the sets the picture names. The buffer and the
+    /// pictures' images were made for the session's profile. A setup
+    /// picture is in its DPB layout and was bound, with slot index -1,
+    /// when the scope began.
     pub unsafe fn decode_video(&mut self, decode: &VideoDecode<'_>) -> Result<(), VulkanError> {
-        let fns = decode_fns(self.device_shared())?;
+        let decode_video = decode_fns(self.device_shared())?.cmd_decode_video_khr;
         let session = self
             .video_session
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
         check_decode(&session, decode)?;
+        self.queries.note_coding()?;
         let VideoDecodeCodec::H264 {
             picture,
             slice_offsets,
@@ -60,7 +64,7 @@ impl CommandRecorder<'_> {
         // SAFETY: a scope with a decode session is active and the decode
         // checked; the caller vouches for layouts, ordering, the
         // bitstream's contents and the setup picture's binding.
-        unsafe { (fns.cmd_decode_video_khr)(self.raw(), &info) };
+        unsafe { decode_video(self.raw(), &info) };
         self.track_buffer(decode.src);
         self.retain(decode.dst.view.clone());
         if let Some(setup) = setup {
@@ -89,14 +93,7 @@ fn check_decode(session: &VideoSession, decode: &VideoDecode<'_>) -> Result<(), 
     )?;
     session.check_bitstream(decode.src, decode.src_offset, decode.src_range)?;
     session.check_coded_extent(decode.dst.coded_extent)?;
-    if !decode
-        .dst
-        .view
-        .usage()
-        .contains(vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR)
-    {
-        return Err(CommandError::MissingUsage("VIDEO_DECODE_DST_KHR").into());
-    }
+    session.check_picture(PictureRole::Coded, &decode.dst)?;
     session.check_setup(
         setup
             .as_ref()

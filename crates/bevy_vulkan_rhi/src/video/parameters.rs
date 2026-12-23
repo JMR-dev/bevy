@@ -26,9 +26,11 @@ pub enum VideoParameterSets<'a> {
         max_sps: u32,
         /// How many picture parameter sets the parameters may hold.
         max_pps: u32,
-        /// The sequence parameter sets to start with.
+        /// The sequence parameter sets to start with, each with an ID of
+        /// its own.
         sps: &'a [StdVideoH264SequenceParameterSet],
-        /// The picture parameter sets to start with.
+        /// The picture parameter sets to start with, each with an ID its
+        /// sequence parameter set has no other of.
         pps: &'a [StdVideoH264PictureParameterSet],
     },
 }
@@ -84,6 +86,8 @@ impl VideoSessionParameters {
                 return Err(CommandError::OverLimit { what, value, max }.into());
             }
         }
+        let h264_ids = H264SetIds::new(sps, pps);
+        h264_ids.check_unique()?;
         let mut quality = vk::VideoEncodeQualityLevelInfoKHR::default()
             .quality_level(quality_level.unwrap_or_default());
         let mut info =
@@ -119,7 +123,7 @@ impl VideoSessionParameters {
         let parameters = Arc::new(Self {
             raw,
             quality_level: quality_level.unwrap_or_default(),
-            h264_ids: H264SetIds::new(sps, pps),
+            h264_ids,
             session: session.clone(),
         });
         // SAFETY: the parameters were just made on this device.

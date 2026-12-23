@@ -1,6 +1,6 @@
 use ash::vk;
 
-use super::groups::{check_groups, check_recursion, ShaderGroup};
+use super::groups::{check_groups, check_promised_hits, check_recursion, ShaderGroup};
 use super::RayTracingError;
 
 type S = vk::ShaderStageFlags;
@@ -132,4 +132,40 @@ fn groups_become_their_raw_infos() {
     let general = ShaderGroup::General(1).raw();
     assert_eq!(general.ty, vk::RayTracingShaderGroupTypeKHR::GENERAL);
     assert_eq!(general.general_shader, 1);
+}
+
+#[test]
+fn hit_groups_have_the_shaders_flags_promise() {
+    use vk::PipelineCreateFlags2KHR as F;
+    let triangles = |closest_hit, any_hit| ShaderGroup::Triangles {
+        closest_hit,
+        any_hit,
+    };
+    let procedural = |closest_hit, any_hit| ShaderGroup::Procedural {
+        intersection: 3,
+        closest_hit,
+        any_hit,
+    };
+    let general = ShaderGroup::General(0);
+    let any = F::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS;
+    let closest = F::RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS;
+    let no_any = "a flag promises every hit group an any hit shader";
+    let no_closest = "a flag promises every hit group a closest hit shader";
+    for (group, flags, expected) in [
+        (triangles(None, None), F::empty(), None),
+        (triangles(Some(2), Some(4)), any | closest, None),
+        (procedural(Some(2), Some(4)), any | closest, None),
+        (triangles(None, Some(4)), any, None),
+        (triangles(Some(2), None), closest, None),
+        (triangles(Some(2), None), any, Some(no_any)),
+        (procedural(Some(2), None), any, Some(no_any)),
+        (triangles(None, Some(4)), closest, Some(no_closest)),
+        (procedural(None, Some(4)), closest, Some(no_closest)),
+    ] {
+        assert_eq!(
+            check_promised_hits(&[general, group], flags),
+            expected.map_or(Ok(()), |why| Err(RayTracingError::Invalid(why))),
+            "{group:?} {flags:?}"
+        );
+    }
 }

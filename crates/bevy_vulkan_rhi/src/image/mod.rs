@@ -51,6 +51,7 @@ use crate::memory::{
     ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
+use crate::video::rules::check_video_image;
 use crate::video::VideoProfile;
 
 /// How to create an [`Image`]. Images are optimally tiled and device local.
@@ -83,8 +84,8 @@ pub struct ImageDesc<'a> {
     /// How an optical flow session uses the image, if one does: see
     /// [`crate::optical_flow::optical_flow_formats`].
     pub optical_flow_usage: vk::OpticalFlowUsageFlagsNV,
-    /// The video profiles the image is for, as a picture or DPB slot;
-    /// empty for images video doesn't use.
+    /// The video profiles the image is for, as a picture or DPB slot, one
+    /// at most to decode with; empty for images video doesn't use.
     pub video_profiles: &'a [VideoProfile],
 }
 
@@ -235,6 +236,7 @@ impl Image {
         tiling: Tiling<'_>,
         external: vk::ExternalMemoryHandleTypeFlags,
     ) -> Result<vk::Image, VulkanError> {
+        check_video_image(desc.usage, desc.flags, desc.video_profiles)?;
         with_create_info(desc, tiling, external, |info| {
             // SAFETY: the caller checked the description, tiling and handle
             // types against the device.

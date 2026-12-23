@@ -7,7 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use super::profile::{codec_infos, profile_infos};
-use super::rules::check_profile;
+use super::rules::{check_profile, check_profile_list};
 use super::{
     H264EncodeLimits, VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile,
 };
@@ -125,6 +125,24 @@ pub fn video_capabilities(
     }
 }
 
+/// What picture offsets are multiples of with `profile`: 0, so only an
+/// offset of 0 will do, except where H.264 decodes put the fields of
+/// interlaced pictures in separate planes.
+pub(crate) fn picture_offset_granularity(
+    device: &DeviceShared,
+    profile: &VideoProfile,
+) -> Result<vk::Offset2D, VulkanError> {
+    let separate = vk::VideoDecodeH264PictureLayoutFlagsKHR::INTERLACED_SEPARATE_PLANES;
+    match profile.codec {
+        VideoCodec::DecodeH264 { picture_layout, .. } if picture_layout == separate => {
+            let mut h264 = vk::VideoDecodeH264CapabilitiesKHR::default();
+            query(device, profile, &mut h264)?;
+            Ok(h264.field_offset_granularity)
+        }
+        _ => Ok(vk::Offset2D::default()),
+    }
+}
+
 /// Queries `profile`'s capabilities with its codec's struct `codec`, and
 /// the decode or encode struct, chained as the query requires.
 fn query<C: vk::ExtendsVideoCapabilitiesKHR>(
@@ -195,7 +213,7 @@ fn h264_limits(h264: &vk::VideoEncodeH264CapabilitiesKHR<'_>) -> H264EncodeLimit
 }
 
 /// The image formats the device takes for images used as `usage` with
-/// every one of `profiles`.
+/// every one of `profiles`, of which one at most decodes.
 pub fn video_formats(
     device: &DeviceShared,
     profiles: &[VideoProfile],
@@ -204,6 +222,7 @@ pub fn video_formats(
     if profiles.is_empty() {
         return Err(CommandError::Invalid("formats are asked for at least one profile").into());
     }
+    check_profile_list(profiles)?;
     for profile in profiles {
         check_codec(device, profile)?;
     }

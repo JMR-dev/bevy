@@ -1,5 +1,8 @@
+use ash::vk::PipelineCreateFlags2KHR as F;
+
 use super::library::{
-    check_linking, check_replay_handles, LibraryInterface, LinkedLibrary, Linking,
+    check_library_flags, check_linking, check_replay_handles, LibraryInterface, LinkedLibrary,
+    Linking,
 };
 use super::RayTracingError;
 
@@ -133,4 +136,30 @@ fn replay_handles_are_one_per_group() {
         check_replay_handles(0, 3, 0),
         Err(RayTracingError::Invalid(_))
     ));
+}
+
+#[test]
+fn libraries_have_the_pipelines_ray_tracing_flags() {
+    let missing = Err(RayTracingError::Invalid(
+        "libraries have the ray tracing flags of the pipeline linking them",
+    ));
+    for flag in [
+        F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
+        F::RAY_TRACING_SKIP_AABBS,
+        F::RAY_TRACING_SKIP_TRIANGLES,
+        F::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS,
+        F::RAY_TRACING_NO_NULL_CLOSEST_HIT_SHADERS,
+        F::RAY_TRACING_NO_NULL_INTERSECTION_SHADERS,
+        F::RAY_TRACING_NO_NULL_MISS_SHADERS,
+        F::RAY_TRACING_OPACITY_MICROMAP_EXT,
+        F::RAY_TRACING_DISPLACEMENT_MICROMAP_NV,
+    ] {
+        let library = F::LIBRARY | flag;
+        assert_eq!(check_library_flags(flag, [library, library]), Ok(()));
+        assert_eq!(check_library_flags(F::empty(), [library]), Ok(()));
+        let refused = check_library_flags(flag, [library, F::LIBRARY]);
+        assert_eq!(refused, missing, "{flag:?}");
+    }
+    let unshared = F::ALLOW_DERIVATIVES;
+    assert_eq!(check_library_flags(unshared, [F::LIBRARY]), Ok(()));
 }

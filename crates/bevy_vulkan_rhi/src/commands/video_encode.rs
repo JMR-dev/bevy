@@ -13,6 +13,7 @@ use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 use crate::video::capabilities::encode_fns;
 use crate::video::h264_slice_rules::check_h264_slices;
+use crate::video::session::PictureRole;
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
 /// The raw layers of `rate_control`, which [`raw_rate_control`] points
@@ -64,13 +65,15 @@ pub(super) fn encode_session(session: &VideoSession) -> Result<&VideoSession, Co
 impl CommandRecorder<'_> {
     /// Encodes `encode.src` into `encode.dst` with the bound session. The
     /// picture is intra coded, and kept as a reference picture in the
-    /// setup slot its codec names, if any.
+    /// setup slot its codec names, if any. An active query covers one
+    /// encode.
     ///
     /// # Safety
     ///
     /// The source is in its encode source layout, the bitstream range is
     /// ordered after earlier uses, and the session's parameters hold the
-    /// sets the codec parameters name. The session is at the quality level
+    /// sets the codec parameters name. The buffer and the pictures' images
+    /// were made for the session's profile. The session is at the quality level
     /// its parameters were made for, which is checked only once the scope
     /// has set the level or reset the session. A setup picture is in its
     /// DPB layout and was bound, with slot index -1, when the scope began.
@@ -83,7 +86,7 @@ impl CommandRecorder<'_> {
     /// many as the counts beside it say, or be null where the flags and
     /// counts call for none.
     pub unsafe fn encode_video(&mut self, encode: &VideoEncode<'_>) -> Result<(), VulkanError> {
-        let fns = encode_fns(self.device_shared())?;
+        let encode_video = encode_fns(self.device_shared())?.cmd_encode_video_khr;
         let session = self
             .video_session
             .clone()
@@ -91,6 +94,7 @@ impl CommandRecorder<'_> {
         let mode = self.video_encode.mode();
         check_encode(encode_session(&session)?, encode, mode)?;
         self.video_encode.check_quality_level()?;
+        self.queries.note_coding()?;
         let VideoEncodeCodec::H264 {
             picture,
             slices,
@@ -130,7 +134,7 @@ impl CommandRecorder<'_> {
         // SAFETY: a scope with an encode session is active and the encode
         // checked; the caller vouches for layouts, ordering, the codec's
         // parameters with their pointers, and the setup picture's binding.
-        unsafe { (fns.cmd_encode_video_khr)(self.raw(), &info) };
+        unsafe { encode_video(self.raw(), &info) };
         self.track_buffer(encode.dst);
         self.retain(encode.src.view.clone());
         if let Some(setup) = setup {
@@ -160,6 +164,7 @@ fn check_encode(
     )?;
     session.check_bitstream(encode.dst, encode.dst_offset, encode.dst_range)?;
     session.check_coded_extent(encode.src.coded_extent)?;
+    session.check_picture(PictureRole::Coded, &encode.src)?;
     session.check_setup(
         setup
             .as_ref()

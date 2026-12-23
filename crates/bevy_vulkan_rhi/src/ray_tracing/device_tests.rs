@@ -101,3 +101,32 @@ fn refuses_pipelines_tables_and_traces_that_break_the_rules() {
     drop((table, pipeline, bindings, top, scene));
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn hit_groups_need_the_shaders_flags_promise() {
+    let name = "hit_groups_need_the_shaders_flags_promise";
+    let Some(test) = test_device_with(name, &ray_tracing_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let top = scene.structure(Level::Top, BUILD, scene.instance_geometry());
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let made = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+        flags: vk::PipelineCreateFlags2KHR::RAY_TRACING_NO_NULL_ANY_HIT_SHADERS,
+        ..desc(&bindings.layout, &stages)
+    });
+    assert!(
+        matches!(
+            made,
+            Err(VulkanError::RayTracing(RayTracingError::Invalid(
+                "a flag promises every hit group an any hit shader"
+            )))
+        ),
+        "{made:?}"
+    );
+    drop((made, bindings, top, scene));
+    test.finish();
+}

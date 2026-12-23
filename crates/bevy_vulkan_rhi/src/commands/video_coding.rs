@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::secondary::ListKind;
 use super::video_encode::{encode_session, raw_layers, raw_rate_control};
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
@@ -15,7 +16,9 @@ use crate::query::QueryKind;
 use crate::video::capabilities::{family_video, video_fns};
 use crate::video::encode_rules::{check_control, check_rate_control};
 use crate::video::encode_scope::EncodeScope;
+use crate::video::picture_rules::{check_distinct, check_reference_images};
 use crate::video::rules::{check_slots, SlotUse};
+use crate::video::session::PictureRole;
 use crate::video::{
     VideoCodingControl, VideoRateControl, VideoReferenceSlot, VideoSession, VideoSessionParameters,
 };
@@ -23,15 +26,21 @@ use crate::video::{
 impl CommandRecorder<'_> {
     /// Begins coding with `session` and its `parameters`, binding the
     /// pictures `slots` name to their DPB slots. Records outside
-    /// rendering, with no queries active, in a list from the session's
-    /// queue family. An encode session names the rate control it is in,
-    /// or `None` for the default.
+    /// rendering, with no queries active, in a primary list from the
+    /// session's queue family. An encode session names the rate control
+    /// it is in, or `None` for the default.
     ///
     /// # Safety
     ///
     /// The session was reset before any other use, each non-negative slot
     /// is active in it with the picture named, the pictures are in their
-    /// DPB layout, and `rate_control` is the session's current one.
+    /// DPB layout and their images were made for its profile, and
+    /// `rate_control` is the session's current one.
+    ///
+    /// Until the scope ends, the list records only coding commands, video
+    /// queries, timestamps, barriers, events and debug labels. Transfers,
+    /// pipeline and shader binds and other queries are refused; the rest
+    /// is unchecked.
     pub unsafe fn begin_video_coding(
         &mut self,
         session: &Arc<VideoSession>,
@@ -98,6 +107,9 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("video coding scopes").into());
         }
+        if self.kind != ListKind::Primary {
+            return Err(CommandError::Invalid("video coding records in primary lists").into());
+        }
         self.queries.check_finished()?;
         if self.family() != session.family() {
             return Err(CommandError::Invalid(
@@ -120,6 +132,14 @@ impl CommandRecorder<'_> {
             .collect();
         let (min, max) = session.coded_extents();
         check_slots(&uses, session.max_dpb_slots(), min, max)?;
+        let mut places = Vec::new();
+        for picture in slots.iter().filter_map(|slot| slot.picture) {
+            session.check_picture(PictureRole::Reference, &picture)?;
+            places.push(picture.place());
+        }
+        check_distinct(&places)?;
+        let images: Vec<_> = places.iter().map(|place| place.image).collect();
+        check_reference_images(session.capabilities().flags, &images)?;
         Ok(())
     }
 
@@ -204,15 +224,36 @@ fn control_flags(control: &VideoCodingControl<'_>) -> vk::VideoCodingControlFlag
 }
 
 impl CommandRecorder<'_> {
+    /// Checks no video coding scope is active, as transfers and pipeline
+    /// and shader binds need.
+    pub(super) fn outside_video_coding(&self) -> Result<(), CommandError> {
+        if self.video.is_active() {
+            return Err(CommandError::Invalid(
+                "transfers and binds record outside video coding",
+            ));
+        }
+        Ok(())
+    }
+
     /// Checks a query of `kind` may begin: video queries only in a scope
     /// coding their profile, with no other query active, result status
-    /// queries only on families that report it, and other queries only
-    /// outside video coding.
+    /// queries only on families that report it, no query with an inline
+    /// query session bound, and other queries only outside video coding.
     pub(super) fn check_video_query(&self, kind: QueryKind) -> Result<(), VulkanError> {
         if matches!(kind, QueryKind::ResultStatusOnly { .. })
             && !family_video(self.device_shared(), self.family()).result_status
         {
             return Err(CommandError::Invalid("the queue family reports result status").into());
+        }
+        if self
+            .video_session
+            .as_ref()
+            .is_some_and(|s| s.inline_queries())
+        {
+            return Err(CommandError::Invalid(
+                "queries don't begin with an inline query session bound",
+            )
+            .into());
         }
         match (kind.video_profile(), &self.video_session) {
             (Some(profile), Some(session)) if session.profile() == profile => {
