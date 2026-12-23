@@ -302,6 +302,37 @@ fn each_subpass_draws_into_its_own_attachment() {
     test.finish();
 }
 
+/// Makes a render pass of one subpass without attachments that renders the
+/// views `view_mask` names.
+fn viewed_pass(test: &TestDevice, view_mask: u32) -> Result<Arc<RenderPass>, VulkanError> {
+    let subpass = SubpassDesc {
+        view_mask,
+        ..SubpassDesc::default()
+    };
+    let desc = RenderPassDesc {
+        name: "views",
+        attachments: &[],
+        subpasses: &[subpass],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    RenderPass::new(&test.device, &desc)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn multiview_can_come_from_its_own_struct() {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMultiviewFeatures| f.multiview(true));
+    let Some(test) = test_device_with("multiview_can_come_from_its_own_struct", &request) else {
+        return;
+    };
+    viewed_pass(&test, 0b11).unwrap();
+    test.finish();
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn a_subpass_renders_no_more_views_than_the_device_can() {
@@ -318,22 +349,8 @@ fn a_subpass_renders_no_more_views_than_the_device_can() {
         skip(name, &"the device renders every view a mask can name");
         return test.finish();
     }
-    let make = |view_mask| {
-        let subpass = SubpassDesc {
-            view_mask,
-            ..SubpassDesc::default()
-        };
-        let desc = RenderPassDesc {
-            name: "views",
-            attachments: &[],
-            subpasses: &[subpass],
-            dependencies: &[],
-            correlated_view_masks: &[],
-        };
-        RenderPass::new(&test.device, &desc)
-    };
-    make(1 << (max - 1)).unwrap();
-    let refused = make(1 << max);
+    viewed_pass(&test, 1 << (max - 1)).unwrap();
+    let refused = viewed_pass(&test, 1 << max);
     let over = RenderPassError::Limit {
         what: "maxMultiviewViewCount",
         value: max + 1,

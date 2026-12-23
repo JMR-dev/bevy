@@ -254,10 +254,7 @@ fn attachment_samples(
 fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: device.limits().max_color_attachments,
-        multiview: device
-            .enabled_features()
-            .get::<vk::PhysicalDeviceVulkan11Features>()
-            .is_some_and(|features| features.multiview == vk::TRUE),
+        multiview: device.enabled_features().is_on("multiview"),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
     }
 }
