@@ -32,7 +32,20 @@ pub struct CudaModule {
 impl CudaModule {
     /// Builds a module from `data`: a cubin, or PTX text ending in a NUL
     /// byte.
-    pub fn new(
+    ///
+    /// # Safety
+    ///
+    /// `data` must be a whole cubin or valid PTX, from a source trusted to
+    /// run code on the GPU. The driver may trust its contents, and only its
+    /// first and last bytes are checked.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::{cuda::CudaModule, device::DeviceShared};
+    /// # fn build(device: &std::sync::Arc<DeviceShared>) {
+    /// CudaModule::new(device, "module", b"not PTX\0");
+    /// # }
+    /// ```
+    pub unsafe fn new(
         device: &Arc<DeviceShared>,
         name: &str,
         data: &[u8],
@@ -40,7 +53,7 @@ impl CudaModule {
         let fns = cuda_fns(device)?;
         check_module_data(data)?;
         let info = vk::CudaModuleCreateInfoNV::default().data(data);
-        // SAFETY: the extension is enabled and `data` is checked.
+        // SAFETY: the extension is enabled and the caller vouches for `data`.
         let raw = unsafe { fns.create_cuda_module(&info, None) }.during("vkCreateCudaModuleNV")?;
         let module = Arc::new(Self {
             raw,

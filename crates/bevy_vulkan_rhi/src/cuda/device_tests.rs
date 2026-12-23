@@ -101,7 +101,8 @@ fn launches_a_cuda_kernel_from_ptx() {
     let Some(test) = kernel_device("launches_a_cuda_kernel_from_ptx", extension, true) else {
         return;
     };
-    let module = CudaModule::new(&test.device, "fill", &fill_ptx()).unwrap();
+    // SAFETY: the PTX is this crate's own test kernel.
+    let module = unsafe { CudaModule::new(&test.device, "fill", &fill_ptx()) }.unwrap();
     assert!(!module.cache().unwrap().is_empty());
     let function = CudaFunction::new(&module, c"fill").unwrap();
     let fixture = Fixture::new(&test);
@@ -122,7 +123,8 @@ fn launches_an_nvx_binary_import_kernel() {
     let Some(test) = kernel_device("launches_an_nvx_binary_import_kernel", extension, false) else {
         return;
     };
-    let module = CuModule::new(&test.device, "fill", &fill_ptx()).unwrap();
+    // SAFETY: the PTX is this crate's own test kernel.
+    let module = unsafe { CuModule::new(&test.device, "fill", &fill_ptx()) }.unwrap();
     let function = CuFunction::new(&module, c"fill").unwrap();
     let fixture = Fixture::new(&test);
     let written = fill_with(&fixture, |recorder, kernel| {
@@ -146,19 +148,20 @@ fn kernels_need_their_extensions_and_terminated_ptx() {
             Err(VulkanError::Command(CommandError::NeedsExtension(_)))
         )
     };
-    assert!(needs(
-        CudaModule::new(&test.device, "fill", &fill_ptx()).map(drop)
-    ));
-    assert!(needs(
-        CuModule::new(&test.device, "fill", &fill_ptx()).map(drop)
-    ));
+    // SAFETY: the PTX is this crate's own test kernel.
+    let cuda = unsafe { CudaModule::new(&test.device, "fill", &fill_ptx()) };
+    assert!(needs(cuda.map(drop)));
+    // SAFETY: as above.
+    let cu = unsafe { CuModule::new(&test.device, "fill", &fill_ptx()) };
+    assert!(needs(cu.map(drop)));
     test.finish();
     let extension = ash::nv::cuda_kernel_launch::NAME;
     let Some(test) = kernel_device("kernels_need_terminated_ptx", extension, true) else {
         return;
     };
     let unterminated = include_bytes!("../test_shaders/fill.ptx");
-    let refused = CudaModule::new(&test.device, "fill", unterminated);
+    // SAFETY: the missing terminator is refused before the driver reads it.
+    let refused = unsafe { CudaModule::new(&test.device, "fill", unterminated) };
     assert!(matches!(
         refused,
         Err(VulkanError::Command(CommandError::Invalid(_)))

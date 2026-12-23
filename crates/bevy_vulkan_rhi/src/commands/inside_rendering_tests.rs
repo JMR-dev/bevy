@@ -298,12 +298,12 @@ fn rendering_refuses_nvidias_own_commands() {
     let session = flow_session(&test);
     let mut ptx = include_bytes!("../test_shaders/fill.ptx").to_vec();
     ptx.push(0);
-    let cuda = CudaFunction::new(
-        &CudaModule::new(&test.device, "fill", &ptx).unwrap(),
-        c"fill",
-    )
-    .unwrap();
-    let cu = CuFunction::new(&CuModule::new(&test.device, "fill", &ptx).unwrap(), c"fill").unwrap();
+    // SAFETY: the PTX is this crate's own test kernel.
+    let cuda_module = unsafe { CudaModule::new(&test.device, "fill", &ptx) }.unwrap();
+    let cuda = CudaFunction::new(&cuda_module, c"fill").unwrap();
+    // SAFETY: as above.
+    let cu_module = unsafe { CuModule::new(&test.device, "fill", &ptx) }.unwrap();
+    let cu = CuFunction::new(&cu_module, c"fill").unwrap();
     let launch = KernelLaunch {
         grid: [0; 3],
         block: [1; 3],
