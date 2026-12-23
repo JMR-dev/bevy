@@ -134,6 +134,9 @@ impl MemoryBlock {
     /// it runs short, from 0 to 1. Needs the `pageableDeviceLocalMemory`
     /// feature and a block with memory of its own, since a priority covers
     /// a whole `VkDeviceMemory`.
+    ///
+    /// NVIDIA's Linux driver 620.85.02 sometimes deadlocked closing a device
+    /// in tests of this call, probably because of that feature.
     pub fn set_priority(&self, priority: f32) -> Result<(), VulkanError> {
         const FEATURE: &str = "pageableDeviceLocalMemory";
         let device = self.device();
