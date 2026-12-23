@@ -57,3 +57,38 @@ fn reads_a_pps_of_a_nonzero_sps_alone() {
     drop((parameters, frame, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn parameters_refuse_sets_with_repeated_ids() {
+    let Some(test) = encode_device("parameters_refuse_sets_with_repeated_ids") else {
+        return;
+    };
+    let fixture = encode_fixture(&test);
+    let frame = Frame::new(&test, &fixture);
+    let (sps, pps) = (sps(SIDE, SIDE), pps());
+    let two_sps = (&[sps, sps][..], &[pps][..]);
+    let two_pps = (&[sps][..], &[pps, pps][..]);
+    for ((sps, pps), reason) in [
+        (two_sps, "no two SPSs have the same ID"),
+        (two_pps, "no two PPSs of one SPS have the same ID"),
+    ] {
+        let sets = VideoParameterSets::H264 {
+            max_sps: 2,
+            max_pps: 2,
+            sps,
+            pps,
+        };
+        // SAFETY: the sets' pointers are null, and no flag calls for them.
+        let made = unsafe { VideoSessionParameters::new(&frame.session, "repeated", &sets, None) };
+        assert!(
+            matches!(
+                made,
+                Err(VulkanError::Command(CommandError::Invalid(found))) if found == reason
+            ),
+            "{made:?}"
+        );
+    }
+    drop((frame, fixture));
+    test.finish();
+}
