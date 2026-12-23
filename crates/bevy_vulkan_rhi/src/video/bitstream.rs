@@ -12,7 +12,7 @@ use crate::memory::MemoryAllocator;
 impl Buffer {
     /// Creates a buffer for decoding or encoding with `profiles`: its
     /// usage includes a video bitstream usage, and `profiles` a profile
-    /// for each operation that usage names.
+    /// for each operation that usage names, one at most to decode with.
     pub fn for_video(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,

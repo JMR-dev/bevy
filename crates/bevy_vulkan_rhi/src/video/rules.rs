@@ -8,6 +8,17 @@ use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
 use crate::memory::MemoryUsage;
 
+/// The usages of buffers that decodes read or write.
+const DECODE_BUFFER: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
+    vk::BufferUsageFlags::VIDEO_DECODE_SRC_KHR.as_raw()
+        | vk::BufferUsageFlags::VIDEO_DECODE_DST_KHR.as_raw(),
+);
+/// The usages of buffers that encodes read or write.
+const ENCODE_BUFFER: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
+    vk::BufferUsageFlags::VIDEO_ENCODE_SRC_KHR.as_raw()
+        | vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR.as_raw(),
+);
+
 fn one_bit(raw: u32) -> bool {
     raw.count_ones() == 1
 }
@@ -154,19 +165,71 @@ pub(crate) fn check_slots(
     Ok(())
 }
 
+/// Checks a list names at most one decode profile.
+pub(crate) fn check_profile_list(profiles: &[VideoProfile]) -> Result<(), CommandError> {
+    let decodes = profiles.iter().filter(|profile| profile.codec.is_decode());
+    if decodes.count() > 1 {
+        return Err(CommandError::Invalid(
+            "profile lists name at most one decode profile",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `profiles` has a decode profile if `decodes`, and an encode one
+/// if `encodes`.
+fn serves(profiles: &[VideoProfile], decodes: bool, encodes: bool) -> bool {
+    let has = |decode| {
+        profiles
+            .iter()
+            .any(|profile| profile.codec.is_decode() == decode)
+    };
+    (!decodes || has(true)) && (!encodes || has(false))
+}
+
+/// Checks a buffer made with no profiles has no video usage.
+pub(crate) fn check_plain_buffer(usage: vk::BufferUsageFlags) -> Result<(), CommandError> {
+    if usage.intersects(DECODE_BUFFER | ENCODE_BUFFER) {
+        return Err(CommandError::Invalid(
+            "Buffer::for_video makes buffers with video usages",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks an image made for `profiles` has one for each operation `usage`
+/// names, unless `flags` make it independent of them.
+pub(crate) fn check_video_image(
+    usage: vk::ImageUsageFlags,
+    flags: vk::ImageCreateFlags,
+    profiles: &[VideoProfile],
+) -> Result<(), CommandError> {
+    use vk::ImageUsageFlags as U;
+    check_profile_list(profiles)?;
+    let decodes = usage
+        .intersects(U::VIDEO_DECODE_SRC_KHR | U::VIDEO_DECODE_DST_KHR | U::VIDEO_DECODE_DPB_KHR);
+    let encodes = usage
+        .intersects(U::VIDEO_ENCODE_SRC_KHR | U::VIDEO_ENCODE_DST_KHR | U::VIDEO_ENCODE_DPB_KHR);
+    let independent = flags.contains(vk::ImageCreateFlags::VIDEO_PROFILE_INDEPENDENT_KHR);
+    if !independent && !serves(profiles, decodes, encodes) {
+        return Err(CommandError::Invalid(
+            "images with video usages have a profile for each operation",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a buffer made for `profiles` serves video as `usage` says: a
 /// decode profile for each decode usage, an encode one for each encode
-/// usage, and some video usage at all.
+/// usage, no more than one decode profile, and some video usage at all.
 pub(crate) fn check_video_buffer(
     usage: vk::BufferUsageFlags,
     profiles: &[VideoProfile],
 ) -> Result<(), CommandError> {
-    use vk::BufferUsageFlags as U;
-    let decodes = usage.intersects(U::VIDEO_DECODE_SRC_KHR | U::VIDEO_DECODE_DST_KHR);
-    let encodes = usage.intersects(U::VIDEO_ENCODE_SRC_KHR | U::VIDEO_ENCODE_DST_KHR);
-    let has_decode = profiles.iter().any(|profile| profile.codec.is_decode());
-    let has_encode = profiles.iter().any(|profile| !profile.codec.is_decode());
-    if !(decodes || encodes) || (decodes && !has_decode) || (encodes && !has_encode) {
+    check_profile_list(profiles)?;
+    let decodes = usage.intersects(DECODE_BUFFER);
+    let encodes = usage.intersects(ENCODE_BUFFER);
+    if !(decodes || encodes) || !serves(profiles, decodes, encodes) {
         return Err(CommandError::Invalid(
             "video buffers have video usage and a profile for each operation",
         ));

@@ -4,9 +4,9 @@ use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH;
 
 use super::rules::{
-    check_bitstream, check_coded_extent, check_decode_output, check_profile, check_session,
-    check_session_flags, check_setup, check_slice_offsets, check_slots, check_video_buffer,
-    session_memory_usage, Bitstream, SlotUse,
+    check_bitstream, check_coded_extent, check_decode_output, check_plain_buffer, check_profile,
+    check_session, check_session_flags, check_setup, check_slice_offsets, check_slots,
+    check_video_buffer, check_video_image, session_memory_usage, Bitstream, SlotUse,
 };
 use super::{VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
@@ -354,4 +354,83 @@ fn decode_outputs_coincide_with_or_differ_from_their_setup_as_allowed() {
         F::DPB_AND_OUTPUT_DISTINCT,
         Some(true)
     )));
+}
+
+/// A decode and an encode profile.
+fn both_profiles() -> [VideoProfile; 2] {
+    let encode = VideoProfile::new(VideoCodec::EncodeH264 { profile_idc: HIGH });
+    [profile(), encode]
+}
+
+#[test]
+fn profile_lists_name_at_most_one_decode_profile() {
+    let [decode, encode] = both_profiles();
+    let twice = [decode, decode, encode];
+    let expected = "profile lists name at most one decode profile";
+    let buffer = check_video_buffer(vk::BufferUsageFlags::VIDEO_DECODE_SRC_KHR, &twice);
+    assert!(matches!(buffer, Err(CommandError::Invalid(why)) if why == expected));
+    let dpb = vk::ImageUsageFlags::VIDEO_DECODE_DPB_KHR;
+    let image = check_video_image(dpb, vk::ImageCreateFlags::empty(), &twice);
+    assert!(matches!(image, Err(CommandError::Invalid(why)) if why == expected));
+    let encodes = [encode, encode];
+    assert!(check_video_buffer(vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR, &encodes).is_ok());
+}
+
+#[test]
+fn buffers_without_profiles_have_no_video_usage() {
+    use vk::BufferUsageFlags as U;
+    assert!(check_plain_buffer(U::TRANSFER_SRC | U::STORAGE_BUFFER).is_ok());
+    for video in [
+        U::VIDEO_DECODE_SRC_KHR,
+        U::VIDEO_DECODE_DST_KHR,
+        U::VIDEO_ENCODE_SRC_KHR,
+        U::VIDEO_ENCODE_DST_KHR,
+    ] {
+        let checked = check_plain_buffer(U::TRANSFER_DST | video);
+        assert!(
+            matches!(
+                checked,
+                Err(CommandError::Invalid(
+                    "Buffer::for_video makes buffers with video usages"
+                ))
+            ),
+            "{video:?}: {checked:?}"
+        );
+    }
+}
+
+#[test]
+fn video_images_have_a_profile_for_each_operation() {
+    use vk::ImageUsageFlags as U;
+    let [decode, encode] = both_profiles();
+    let none = vk::ImageCreateFlags::empty();
+    let independent = vk::ImageCreateFlags::VIDEO_PROFILE_INDEPENDENT_KHR;
+    let both = U::VIDEO_DECODE_DPB_KHR | U::VIDEO_ENCODE_SRC_KHR;
+    for (usage, flags, profiles) in [
+        (U::SAMPLED, none, &[][..]),
+        (U::VIDEO_DECODE_DST_KHR, none, &[decode]),
+        (U::VIDEO_ENCODE_DPB_KHR, none, &[encode]),
+        (both, none, &[decode, encode]),
+        (both, independent, &[]),
+    ] {
+        let checked = check_video_image(usage, flags, profiles);
+        assert!(checked.is_ok(), "{usage:?} {flags:?}: {checked:?}");
+    }
+    for (usage, profiles) in [
+        (U::VIDEO_DECODE_DPB_KHR, &[][..]),
+        (U::VIDEO_DECODE_DST_KHR, &[encode]),
+        (U::VIDEO_ENCODE_SRC_KHR, &[decode]),
+        (both, &[decode]),
+    ] {
+        let checked = check_video_image(usage, none, profiles);
+        assert!(
+            matches!(
+                checked,
+                Err(CommandError::Invalid(
+                    "images with video usages have a profile for each operation"
+                ))
+            ),
+            "{usage:?}: {checked:?}"
+        );
+    }
 }

@@ -7,7 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use super::profile::{codec_infos, profile_infos};
-use super::rules::check_profile;
+use super::rules::{check_profile, check_profile_list};
 use super::{
     H264EncodeLimits, VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile,
 };
@@ -213,7 +213,7 @@ fn h264_limits(h264: &vk::VideoEncodeH264CapabilitiesKHR<'_>) -> H264EncodeLimit
 }
 
 /// The image formats the device takes for images used as `usage` with
-/// every one of `profiles`.
+/// every one of `profiles`, of which one at most decodes.
 pub fn video_formats(
     device: &DeviceShared,
     profiles: &[VideoProfile],
@@ -222,6 +222,7 @@ pub fn video_formats(
     if profiles.is_empty() {
         return Err(CommandError::Invalid("formats are asked for at least one profile").into());
     }
+    check_profile_list(profiles)?;
     for profile in profiles {
         check_codec(device, profile)?;
     }

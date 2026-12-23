@@ -17,6 +17,7 @@ use crate::memory::{
 };
 use crate::sparse::{Backing, SparseMemory};
 use crate::video::profile::{codec_infos, profile_infos};
+use crate::video::rules::check_plain_buffer;
 use crate::video::VideoProfile;
 
 /// One submission that uses a buffer.
@@ -59,6 +60,7 @@ pub struct Buffer {
 
 impl Buffer {
     /// Creates a buffer, allocates memory for it and binds the two.
+    /// [`Buffer::for_video`] makes the ones with video usages.
     pub fn new(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
@@ -264,6 +266,9 @@ pub(crate) fn create_raw(
     external: vk::ExternalMemoryHandleTypeFlags,
     video_profiles: &[VideoProfile],
 ) -> Result<vk::Buffer, VulkanError> {
+    if video_profiles.is_empty() {
+        check_plain_buffer(usage)?;
+    }
     with_create_info(size, usage, flags, external, video_profiles, |info| {
         // SAFETY: the caller checked the external handle types and sparse
         // flags are supported for this usage.

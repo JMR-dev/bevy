@@ -47,6 +47,8 @@ pub(crate) mod picture_rules;
 mod picture_rules_tests;
 pub(crate) mod profile;
 #[cfg(test)]
+mod profile_list_device_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records an encode and a decode in device tests")]
 mod round_trip_device_tests;
 pub(crate) mod rules;
