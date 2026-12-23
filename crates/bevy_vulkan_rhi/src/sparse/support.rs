@@ -7,6 +7,8 @@ use ash::vk;
 
 use super::SparseFeatures;
 use crate::device::{extension_properties, DeviceShared};
+use crate::error::VulkanError;
+use crate::image::format::image_format_properties;
 
 /// The sparse features the device was made with.
 pub(crate) fn enabled_sparse_features(device: &DeviceShared) -> SparseFeatures {
@@ -52,29 +54,72 @@ pub(crate) fn buffer_address_space(device: &DeviceShared, usage: vk::BufferUsage
     })
 }
 
+/// The kind of image [`sparse_image_format_properties`] asks about.
+#[derive(Clone, Copy, Debug)]
+pub struct SparseImageShape {
+    /// The image's format.
+    pub format: vk::Format,
+    /// How many dimensions it has.
+    pub image_type: vk::ImageType,
+    /// Its one sample count.
+    pub samples: vk::SampleCountFlags,
+    /// What it is used for, one thing at least.
+    pub usage: vk::ImageUsageFlags,
+    /// How its texels are laid out.
+    pub tiling: vk::ImageTiling,
+}
+
 /// What a sparse resident image of this shape would be: each aspect's
-/// block shape and flags. Empty when the device can't make it sparse.
+/// block shape and flags. Empty when the device can't make it sparse, or
+/// can't make such an image at all.
 pub fn sparse_image_format_properties(
     device: &DeviceShared,
-    info: &vk::PhysicalDeviceSparseImageFormatInfo2<'_>,
-) -> Vec<vk::SparseImageFormatProperties> {
+    shape: &SparseImageShape,
+) -> Result<Vec<vk::SparseImageFormatProperties>, VulkanError> {
+    if !can_make(device, shape)? {
+        return Ok(Vec::new());
+    }
+    let info = vk::PhysicalDeviceSparseImageFormatInfo2::default()
+        .format(shape.format)
+        .ty(shape.image_type)
+        .samples(shape.samples)
+        .usage(shape.usage)
+        .tiling(shape.tiling);
     let instance = &device.instance.instance;
-    // SAFETY: the physical device belongs to this instance; the first call
-    // only counts.
+    // SAFETY: the physical device belongs to this instance and can make such
+    // an image; the first call only counts.
     let count = unsafe {
-        instance
-            .get_physical_device_sparse_image_format_properties2_len(device.physical_device(), info)
+        instance.get_physical_device_sparse_image_format_properties2_len(
+            device.physical_device(),
+            &info,
+        )
     };
     let mut properties = alloc::vec![vk::SparseImageFormatProperties2::default(); count];
     // SAFETY: as above, with room for every entry.
     unsafe {
         instance.get_physical_device_sparse_image_format_properties2(
             device.physical_device(),
-            info,
+            &info,
             &mut properties,
         );
     }
-    properties.iter().map(|entry| entry.properties).collect()
+    Ok(properties.iter().map(|entry| entry.properties).collect())
+}
+
+/// Whether the device can make an image of `shape`, sparse or not, which
+/// Vulkan requires before it is asked about sparse blocks.
+fn can_make(device: &DeviceShared, shape: &SparseImageShape) -> Result<bool, VulkanError> {
+    let one_count = shape.samples.as_raw().count_ones() == 1;
+    if !one_count || shape.usage.is_empty() {
+        return Ok(false);
+    }
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(shape.format)
+        .ty(shape.image_type)
+        .tiling(shape.tiling)
+        .usage(shape.usage);
+    let limits = image_format_properties(device, &info)?;
+    Ok(limits.is_some_and(|limits| limits.sample_counts.contains(shape.samples)))
 }
 
 /// The block shapes and mip tails of a sparse resident `image`.

@@ -7,7 +7,10 @@ use core::time::Duration;
 
 use ash::vk;
 
-use super::{BlockBind, PageMemory, RangeBind, SparseBinds, SparseError, SparseUse};
+use super::{
+    sparse_image_format_properties, BlockBind, PageMemory, RangeBind, SparseBinds, SparseError,
+    SparseImageShape, SparseUse,
+};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline, Submission};
@@ -222,6 +225,50 @@ fn resident_image(allocator: &Arc<MemoryAllocator>, blocks: u32) -> (Arc<Image>,
         Image::new_sparse(allocator, &desc, RESIDENT).unwrap(),
         block,
     )
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn sparse_formats_are_described_from_plain_values() {
+    let name = "sparse_formats_are_described_from_plain_values";
+    let Some(test) = sparse_device(name, |f| f.sparse_residency_image2_d(true)) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let shape = SparseImageShape {
+        format: FORMAT,
+        image_type: vk::ImageType::TYPE_2D,
+        samples: vk::SampleCountFlags::TYPE_1,
+        usage: vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST,
+        tiling: vk::ImageTiling::OPTIMAL,
+    };
+    let blocks = |shape| sparse_image_format_properties(&test.device, &shape).unwrap();
+    let (image, block) = resident_image(&allocator, 1);
+    let described = blocks(shape);
+    assert_eq!(described.len(), 1);
+    assert_eq!(described[0].aspect_mask, vk::ImageAspectFlags::COLOR);
+    assert_eq!(described[0].image_granularity, block);
+
+    let two_counts = vk::SampleCountFlags::TYPE_1 | vk::SampleCountFlags::TYPE_4;
+    let unsupported = [
+        SparseImageShape {
+            samples: vk::SampleCountFlags::empty(),
+            ..shape
+        },
+        SparseImageShape {
+            samples: two_counts,
+            ..shape
+        },
+        SparseImageShape {
+            usage: vk::ImageUsageFlags::empty(),
+            ..shape
+        },
+    ];
+    for shape in unsupported {
+        assert!(blocks(shape).is_empty(), "{shape:?}");
+    }
+    drop((image, allocator));
+    test.finish();
 }
 
 #[test]

@@ -9,7 +9,7 @@ use ash::vk;
 use super::rules::{check_features, image_kind, within};
 use super::support::{
     buffer_address_space, enabled_sparse_features, image_requirements,
-    sparse_image_format_properties,
+    sparse_image_format_properties, SparseImageShape,
 };
 use super::{Backing, SparseError, SparseKind, SparseMemory, SparseUse};
 use crate::buffer::{self, Buffer};
@@ -68,7 +68,7 @@ impl Image {
             ..*desc
         };
         image::check_support(allocator, &desc)?;
-        if use_.residency && !resident_format(device, &desc) {
+        if use_.residency && !resident_format(device, &desc)? {
             return Err(SparseError::Invalid("the format can't be sparse resident").into());
         }
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
@@ -116,12 +116,13 @@ fn image_flags(use_: SparseUse) -> vk::ImageCreateFlags {
 }
 
 /// Whether the device can make `desc`'s format sparse resident.
-fn resident_format(device: &DeviceShared, desc: &ImageDesc<'_>) -> bool {
-    let info = vk::PhysicalDeviceSparseImageFormatInfo2::default()
-        .format(desc.format)
-        .ty(desc.image_type)
-        .samples(desc.samples)
-        .usage(desc.usage)
-        .tiling(vk::ImageTiling::OPTIMAL);
-    !sparse_image_format_properties(device, &info).is_empty()
+fn resident_format(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<bool, VulkanError> {
+    let shape = SparseImageShape {
+        format: desc.format,
+        image_type: desc.image_type,
+        samples: desc.samples,
+        usage: desc.usage,
+        tiling: vk::ImageTiling::OPTIMAL,
+    };
+    Ok(!sparse_image_format_properties(device, &shape)?.is_empty())
 }
