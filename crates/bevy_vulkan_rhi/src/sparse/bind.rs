@@ -147,7 +147,8 @@ fn can_bind_sparse(device: &DeviceShared, family: u32) -> bool {
 }
 
 /// Checks every bind and turns it into Vulkan's form; each resource keeps
-/// the memory bound to it, and the result retains the resources.
+/// the memory bound to it, and the result retains the resources. Leaves out
+/// resources with nothing to bind, since Vulkan refuses an empty list.
 fn build(binds: &SparseBinds<'_>) -> Result<Built, VulkanError> {
     let mut built = Built::default();
     for &(buffer, ranges) in binds.buffers {
@@ -158,23 +159,28 @@ fn build(binds: &SparseBinds<'_>) -> Result<Built, VulkanError> {
             return Err(SparseError::Invalid("a buffer has no metadata").into());
         }
         let raw = ranges_to_raw(sparse, ranges)?;
-        built.buffers.push((buffer.raw(), raw));
-        built.retained.push(buffer.clone());
+        if !raw.is_empty() {
+            built.buffers.push((buffer.raw(), raw));
+            built.retained.push(buffer.clone());
+        }
     }
     for &(image, ranges) in binds.opaque {
-        let sparse = image_sparse(image)?;
-        built
-            .opaque
-            .push((image.raw(), ranges_to_raw(sparse, ranges)?));
-        built.retained.push(image.clone());
+        let raw = ranges_to_raw(image_sparse(image)?, ranges)?;
+        if !raw.is_empty() {
+            built.opaque.push((image.raw(), raw));
+            built.retained.push(image.clone());
+        }
     }
     for &(image, blocks) in binds.images {
+        let sparse = image_sparse(image)?;
         let raw = blocks
             .iter()
-            .map(|block| block_to_raw(image, block))
+            .map(|block| block_to_raw(image, sparse, block))
             .collect::<Result<Vec<_>, _>>()?;
-        built.images.push((image.raw(), raw));
-        built.retained.push(image.clone());
+        if !raw.is_empty() {
+            built.images.push((image.raw(), raw));
+            built.retained.push(image.clone());
+        }
     }
     Ok(built)
 }
@@ -212,12 +218,13 @@ fn ranges_to_raw(
         .collect()
 }
 
-/// Checks a block bind of `image` and keeps its memory.
+/// Checks a block bind of `image`, whose memory is `sparse`, and keeps the
+/// memory it binds.
 fn block_to_raw(
     image: &Image,
+    sparse: &SparseMemory,
     block: &BlockBind<'_>,
 ) -> Result<vk::SparseImageMemoryBind, SparseError> {
-    let sparse = image_sparse(image)?;
     let granularity = block_granularity(image, sparse, block.subresource)?;
     let mip = mip_extent(image.extent(), block.subresource.mip_level);
     check_block(granularity, mip, block.offset, block.extent)?;
@@ -240,6 +247,9 @@ fn block_granularity(
     sparse: &SparseMemory,
     subresource: vk::ImageSubresource,
 ) -> Result<vk::Extent3D, SparseError> {
+    if subresource.aspect_mask.is_empty() {
+        return Err(SparseError::Invalid("a block bind names no aspect"));
+    }
     let aspect = sparse
         .image_requirements()
         .iter()

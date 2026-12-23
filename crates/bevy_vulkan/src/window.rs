@@ -229,7 +229,7 @@ fn rebuild_reason(
         return Some("window resized");
     }
     let swapchain = state.swapchain.as_ref()?;
-    let built = swapchain.extent;
+    let built = swapchain.extent();
     let window_matches = (built.width, built.height) == window.physical_size;
     // Only query the surface while the window and swapchain disagree (X11 resize lag).
     if window_matches {

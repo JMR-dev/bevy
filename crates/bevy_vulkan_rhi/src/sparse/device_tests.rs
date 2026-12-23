@@ -16,7 +16,7 @@ use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryBlock, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device_with, TestDevice};
+use crate::test_support::{skip, test_device_with, TestDevice};
 
 const WAIT: Duration = Duration::from_secs(10);
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -275,6 +275,77 @@ fn binds_blocks_of_a_resident_image() {
     let region = vk::Extent3D { depth: 1, ..block };
     round_trip(&allocator, &timeline, bound, (&image, region));
     drop((image, memory, timeline, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_a_sparse_buffer_larger_than_the_address_space() {
+    let test_name = "refuses_a_sparse_buffer_larger_than_the_address_space";
+    let Some(test) = sparse_device(test_name, |f| f) else {
+        return;
+    };
+    let space = test.device.limits().sparse_address_space_size;
+    let Some(too_big) = space.checked_add(1) else {
+        test.finish();
+        return skip(test_name, &"the address space has no end");
+    };
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    let whole = SparseUse::default();
+    let refused = Buffer::new_sparse(&test.device, "huge", (too_big, usage), whole);
+    let expected = SparseError::OutOfRange {
+        what: "a sparse buffer",
+        end: too_big,
+        size: space,
+    };
+    assert!(
+        matches!(refused, Err(VulkanError::Sparse(error)) if error == expected),
+        "{refused:?}"
+    );
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect() {
+    let test_name = "binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect";
+    let Some(test) = sparse_device(test_name, |f| f.sparse_residency_image2_d(true)) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let (image, block) = resident_image(&allocator, 1);
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    let whole = SparseUse::default();
+    let buffer = Buffer::new_sparse(&test.device, "sparse", (1, usage), whole).unwrap();
+    let no_aspect = [BlockBind {
+        subresource: vk::ImageSubresource::default(),
+        offset: vk::Offset3D::default(),
+        extent: block,
+        memory: None,
+    }];
+    let binds = SparseBinds {
+        images: &[(&image, &no_aspect)],
+        ..SparseBinds::default()
+    };
+    let refused = bind(&timeline, &binds);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Sparse(SparseError::Invalid(
+                "a block bind names no aspect"
+            )))
+        ),
+        "{refused:?}"
+    );
+    let binds = SparseBinds {
+        buffers: &[(&buffer, &[])],
+        opaque: &[(&image, &[])],
+        images: &[(&image, &[])],
+    };
+    let bound = bind(&timeline, &binds).unwrap();
+    assert!(timeline.wait(bound, WAIT).unwrap());
+    drop((image, buffer, timeline, allocator));
     test.finish();
 }
 

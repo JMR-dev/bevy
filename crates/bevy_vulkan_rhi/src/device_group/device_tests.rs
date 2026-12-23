@@ -19,8 +19,7 @@ use crate::pipeline::compute_tests::{scale_layout, scale_set, storage, COMPUTE, 
 use crate::pipeline::test_modules::test_module;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::queue_selection::QueueRole;
-use crate::surface::WindowSurface;
-use crate::test_support::{skip, test_device, test_device_with};
+use crate::test_support::{headless_surface, test_device, test_device_with};
 
 const WORKGROUP: u32 = 64;
 
@@ -127,19 +126,10 @@ fn a_single_device_group_presents_its_own_images() {
     assert!(capabilities
         .modes
         .contains(vk::DeviceGroupPresentModeFlagsKHR::LOCAL));
-    // The loader offers headless surfaces when any driver does, so the
-    // device's own driver may still refuse them.
-    let surface = WindowSurface::headless(&test.device.instance).and_then(|surface| {
-        test.device.ensure_can_present_to(&surface)?;
-        Ok(surface)
-    });
-    match surface {
-        Ok(surface) => {
-            let modes = surface_present_modes(&test.device, &surface).unwrap();
-            assert!(modes.contains(vk::DeviceGroupPresentModeFlagsKHR::LOCAL));
-            present_rectangles(&test.device, &surface).unwrap();
-        }
-        Err(error) => skip(test_name, &error),
+    if let Some(surface) = headless_surface(&test) {
+        let modes = surface_present_modes(&test.device, &surface).unwrap();
+        assert!(modes.contains(vk::DeviceGroupPresentModeFlagsKHR::LOCAL));
+        present_rectangles(&test.device, &surface).unwrap();
     }
     test.finish();
 }

@@ -6,6 +6,8 @@ use core::ffi::CStr;
 use core::time::Duration;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use ash::vk;
+
 use crate::capabilities::query::DeviceSupport;
 use crate::capabilities::resolver::ResolveError;
 use crate::device::DeviceShared;
@@ -218,13 +220,38 @@ pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
     println!("SKIP: {test_name}: {reason}");
 }
 
-/// A surface from an instance no test device uses, or `None` after a skip
-/// line when no driver makes one without a window.
-pub(crate) fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
+/// A surface from an instance no test device uses.
+pub(crate) fn another_instances_surface() -> WindowSurface {
     let other = InstanceShared::new(InstanceOptions::default()).unwrap();
-    WindowSurface::headless(&other)
-        .inspect_err(|error| skip(test_name, error))
-        .ok()
+    WindowSurface::headless(&other).unwrap()
+}
+
+/// A surface without a window that `test`'s device presents to, or `None`
+/// after a skip line when its driver can't. The loader offers headless
+/// surfaces when any driver does, so this one may not. Any other failure
+/// fails the test.
+pub(crate) fn headless_surface(test: &TestDevice) -> Option<WindowSurface> {
+    let surface = WindowSurface::headless(&test.device.instance).unwrap();
+    match test.device.ensure_can_present_to(&surface) {
+        Ok(()) => Some(surface),
+        Err(error) if cannot_present(&error) => {
+            skip(test.name, &error);
+            None
+        }
+        Err(error) => panic!("{}: {error}", test.name),
+    }
+}
+
+/// Whether `error`, from asking if a device presents to a surface, says it
+/// can't, rather than that the question failed.
+pub(crate) fn cannot_present(error: &VulkanError) -> bool {
+    matches!(
+        error,
+        VulkanError::Call {
+            call,
+            result: vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
+        } if call.starts_with("vkGetPhysicalDeviceSurfaceSupportKHR")
+    )
 }
 
 /// Prints a skip line and returns `true` when GPU-assisted validation is
@@ -240,6 +267,12 @@ pub(crate) fn skip_under_gpu_assisted(test_name: &str, reason: &str) -> bool {
 fn extras_from_env() -> ValidationExtras {
     let value = std::env::var(VALIDATION_EXTRA_ENV).unwrap_or_default();
     ValidationExtras::parse(&value).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Whether all `count` errors were `expected`, and there was one. The log
+/// keeps only the last IDs, `reported`, so any it dropped count against it.
+fn only_reported(expected: &str, reported: &[String], count: u32) -> bool {
+    count > 0 && reported.len() == count as usize && reported.iter().all(|id| id == expected)
 }
 
 impl TestDevice {
@@ -259,16 +292,18 @@ impl TestDevice {
         DeviceShared::new(&self.instance, request, None).unwrap()
     }
 
-    /// Asserts the validation layer reported `message_id` since the last check,
-    /// and counts the errors reported so far as expected.
+    /// Asserts the validation layer reported `message_id`, and no other
+    /// error, since the last check, and counts those errors as expected.
     pub(crate) fn expect_validation_error(&mut self, message_id: &str) {
+        let count = self.log.error_count();
         let reported = self.log.take_recent_error_ids();
         assert!(
-            reported.iter().any(|id| id == message_id),
-            "{}: expected {message_id}, got {reported:?}",
-            self.name
+            only_reported(message_id, &reported, count - self.expected_errors),
+            "{}: expected only {message_id}, got {} errors, the last being {reported:?}",
+            self.name,
+            count - self.expected_errors,
         );
-        self.expected_errors = self.log.error_count();
+        self.expected_errors = count;
     }
 
     /// Destroys the device and instance, then fails on unexpected validation errors.
@@ -295,6 +330,7 @@ impl TestDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::swapchain::SwapchainError;
 
     #[test]
     fn hands_out_slots_up_to_capacity() {
@@ -311,6 +347,31 @@ mod tests {
         let slot = pool.acquire(Duration::ZERO).unwrap();
         drop(slot);
         assert!(pool.acquire(Duration::ZERO).is_ok());
+    }
+
+    #[test]
+    fn an_expected_error_hides_no_other() {
+        let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert!(only_reported("A", &ids(&["A"]), 1));
+        assert!(only_reported("A", &ids(&["A", "A"]), 2));
+        assert!(!only_reported("A", &[], 0), "nothing was reported");
+        assert!(!only_reported("A", &ids(&["A", "B"]), 2));
+        assert!(!only_reported("A", &ids(&["A"]), 2), "an ID was dropped");
+    }
+
+    #[test]
+    fn only_a_driver_that_cannot_present_is_skipped() {
+        let failed = |call, result| VulkanError::Call { call, result };
+        let support = "vkGetPhysicalDeviceSurfaceSupportKHR";
+        let incompatible = vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR;
+        assert!(cannot_present(&failed(support, incompatible)));
+        for error in [
+            failed(support, vk::Result::ERROR_OUT_OF_HOST_MEMORY),
+            failed("vkCreateHeadlessSurfaceEXT", incompatible),
+            SwapchainError::Invalid("the surface is from another instance").into(),
+        ] {
+            assert!(!cannot_present(&error), "{error}");
+        }
     }
 
     #[test]

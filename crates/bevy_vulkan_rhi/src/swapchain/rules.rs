@@ -36,6 +36,7 @@ pub struct SwapchainDesc<'a> {
     /// offers.
     pub format: Option<vk::SurfaceFormatKHR>,
     /// The present mode to prefer; FIFO when it isn't offered or is `None`.
+    /// The shared modes aren't supported.
     pub present_mode: Option<vk::PresentModeKHR>,
     /// Modes a present may switch to without a rebuild, including the one
     /// chosen; empty for none. Needs `swapchainMaintenance1`.
@@ -164,6 +165,34 @@ pub fn check_usage_features(
         Some(&(_, feature)) => Err(SwapchainError::FeatureNotEnabled(feature)),
         None => Ok(()),
     }
+}
+
+/// `VK_PRESENT_MODE_FIFO_LATEST_READY_KHR`, which ash 0.38 doesn't name.
+const FIFO_LATEST_READY: vk::PresentModeKHR = vk::PresentModeKHR::from_raw(1_000_361_000);
+
+/// Checks a swapchain can use every one of `modes`, all offered by its
+/// surface, given which features `is_on`.
+pub fn check_present_modes(
+    modes: &[vk::PresentModeKHR],
+    is_on: impl Fn(&str) -> bool,
+) -> Result<(), SwapchainError> {
+    const FEATURE: &str = "presentModeFifoLatestReady";
+    let shared = |mode: &vk::PresentModeKHR| {
+        [
+            vk::PresentModeKHR::SHARED_DEMAND_REFRESH,
+            vk::PresentModeKHR::SHARED_CONTINUOUS_REFRESH,
+        ]
+        .contains(mode)
+    };
+    if modes.iter().any(shared) {
+        return Err(SwapchainError::Invalid(
+            "swapchains of one shared image aren't supported",
+        ));
+    }
+    if modes.contains(&FIFO_LATEST_READY) && !is_on(FEATURE) {
+        return Err(SwapchainError::FeatureNotEnabled(FEATURE));
+    }
+    Ok(())
 }
 
 /// Checks that images of `extent` can be made, given the `limits` for

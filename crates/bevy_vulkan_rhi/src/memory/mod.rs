@@ -26,6 +26,7 @@ use gpu_allocator::vulkan::{
 };
 use gpu_allocator::{AllocationSizes, AllocatorDebugSettings};
 
+use self::block::check_priority_range;
 pub(crate) use self::block::HostAccess;
 pub use self::block::MemoryBlock;
 pub use self::budget::HeapBudget;
@@ -153,6 +154,13 @@ pub(crate) struct AllocationRequest<'a> {
     pub device_address: bool,
 }
 
+impl AllocationRequest<'_> {
+    /// Refuses a priority out of range, even where it would be ignored.
+    fn check_priority(&self) -> Result<(), MemoryError> {
+        self.priority.map_or(Ok(()), check_priority_range)
+    }
+}
+
 /// Allocates device memory for one device.
 pub struct MemoryAllocator {
     general: Mutex<Allocator>,
@@ -217,6 +225,7 @@ impl MemoryAllocator {
         self: &Arc<Self>,
         request: &AllocationRequest<'_>,
     ) -> Result<MemoryBlock, VulkanError> {
+        request.check_priority()?;
         retry::retry_after_release(
             || self.allocate_once(request),
             || {
@@ -236,6 +245,7 @@ impl MemoryAllocator {
         request: &AllocationRequest<'_>,
         external: RawExternal<'_>,
     ) -> Result<MemoryBlock, VulkanError> {
+        request.check_priority()?;
         let options = RawOptions {
             priority: request.priority.filter(|_| self.priority_enabled),
             external,
