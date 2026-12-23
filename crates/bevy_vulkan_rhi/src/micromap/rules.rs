@@ -218,25 +218,53 @@ pub(crate) fn check_levels(
     triangles: &[MicromapTriangle],
     limits: MicromapLimits,
 ) -> Result<(), MicromapError> {
-    for triangle in triangles {
-        let level = u32::from(triangle.subdivision_level);
-        let (what, max) = match triangle.format {
-            OpacityFormat::TwoState => (
-                "a two-state triangle's subdivision level",
-                limits.max_two_state_level,
-            ),
-            OpacityFormat::FourState => (
-                "a four-state triangle's subdivision level",
-                limits.max_four_state_level,
-            ),
-        };
-        if level > max {
-            return Err(MicromapError::Limit {
-                what,
-                value: u64::from(level),
-                max: u64::from(max),
-            });
-        }
+    triangles.iter().try_for_each(|triangle| {
+        check_level(
+            triangle.format,
+            u32::from(triangle.subdivision_level),
+            limits,
+        )
+    })
+}
+
+/// Checks the usage `counts` of an attachment name a format micromaps
+/// have, within the device's subdivision levels.
+pub(crate) fn check_usage_levels(
+    counts: &[vk::MicromapUsageEXT],
+    limits: MicromapLimits,
+) -> Result<(), MicromapError> {
+    counts.iter().try_for_each(|usage| {
+        let format = [OpacityFormat::TwoState, OpacityFormat::FourState]
+            .into_iter()
+            .find(|format| u32::from(format.raw_u16()) == usage.format)
+            .ok_or(MicromapError::Invalid(
+                "an attachment counts two-state or four-state triangles",
+            ))?;
+        check_level(format, usage.subdivision_level, limits)
+    })
+}
+
+fn check_level(
+    format: OpacityFormat,
+    level: u32,
+    limits: MicromapLimits,
+) -> Result<(), MicromapError> {
+    let (what, max) = match format {
+        OpacityFormat::TwoState => (
+            "a two-state triangle's subdivision level",
+            limits.max_two_state_level,
+        ),
+        OpacityFormat::FourState => (
+            "a four-state triangle's subdivision level",
+            limits.max_four_state_level,
+        ),
+    };
+    if level > max {
+        return Err(MicromapError::Limit {
+            what,
+            value: u64::from(level),
+            max: u64::from(max),
+        });
     }
     Ok(())
 }

@@ -301,6 +301,11 @@ fn check_properties(
             ))
         }
     };
+    if structures.is_empty() {
+        return Err(AccelError::Invalid(
+            "a property query names at least one structure",
+        ));
+    }
     let count = u32::try_from(structures.len()).unwrap_or(u32::MAX);
     if first.checked_add(count).is_none_or(|end| end > pool.size()) {
         return Err(AccelError::Invalid("the queries run past the pool"));

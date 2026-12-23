@@ -40,16 +40,20 @@ fn sessions_fit_the_size_range() {
         };
         assert!(invalid(check_session(&small, &SUPPORT)), "{width}x{height}");
     }
-    for (width, height) in [(4097, 64), (128, 2049)] {
+    for ((width, height), expected) in [
+        ((4097, 64), ("maxWidth", 4097, 4096)),
+        ((128, 2049), ("maxHeight", 2049, 2048)),
+    ] {
         let large = OpticalFlowSessionDesc {
             width,
             height,
             ..desc()
         };
-        assert!(matches!(
-            check_session(&large, &SUPPORT),
-            Err(CommandError::OverLimit { .. })
-        ));
+        let Err(CommandError::OverLimit { what, value, max }) = check_session(&large, &SUPPORT)
+        else {
+            panic!("{width}x{height} is over a limit");
+        };
+        assert_eq!((what, value, max), expected);
     }
 }
 
@@ -132,6 +136,10 @@ fn regions_need_a_session_that_allows_them() {
     assert!(check_execute(&[region; 4], Flags::ALLOW_REGIONS, 4).is_ok());
     assert!(matches!(
         check_execute(&[region; 5], Flags::ALLOW_REGIONS, 4),
-        Err(CommandError::OverLimit { .. })
+        Err(CommandError::OverLimit {
+            what: "maxNumRegionsOfInterest",
+            value: 5,
+            max: 4
+        })
     ));
 }

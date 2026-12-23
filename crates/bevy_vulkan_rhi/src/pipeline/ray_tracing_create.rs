@@ -44,6 +44,8 @@ pub(super) fn create_ray_tracing(
         desc.flags,
         library_flag,
     )?;
+    let linked_flags = desc.libraries.iter().map(|l| l.pipeline().flags());
+    check_library_flags(flags.all, linked_flags)?;
     let mut raw_stages = RawStages::new(desc.stages, &StageSupport::of(device, flags.all))?;
     let stage_infos = raw_stages.infos();
     let groups = raw_groups(desc, ray_tracing_limits(device)?.replay_handle_size);
@@ -165,8 +167,6 @@ fn check_desc(
         );
     }
     check_recursion(desc.max_recursion_depth, limits.max_recursion_depth)?;
-    let library_flags = desc.libraries.iter().map(|l| l.pipeline().flags());
-    check_library_flags(desc.flags, library_flags)?;
     let linked: Vec<LinkedLibrary> = desc.libraries.iter().map(|l| l.linked()).collect();
     let own_groups = u32::try_from(desc.groups.len())
         .map_err(|_| RayTracingError::Invalid("too many groups"))?;

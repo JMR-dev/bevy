@@ -18,7 +18,7 @@ use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_fixture::{read, Fixture};
+use crate::test_fixture::{assert_refused, read, Fixture};
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
 /// How far, in texels, the second frame moves the first to the right.
@@ -368,5 +368,26 @@ fn optical_flow_needs_the_extension() {
         Err(VulkanError::Command(CommandError::NeedsExtension(_)))
     ));
     assert!(OpticalFlowSupport::of_device(&test.device).is_none());
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn optical_flow_needs_the_feature() {
+    let name = "optical_flow_needs_the_feature";
+    let extension = ash::nv::optical_flow::NAME;
+    if support_for(name, &[extension], &[]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let desc = OpticalFlowSessionDesc::new("flow", 64, 64, vk::Format::R8_UNORM, Grid::TYPE_4X4);
+    assert_refused(
+        OpticalFlowSession::new(&test.device, &desc),
+        CommandError::FeatureNotEnabled("opticalFlow"),
+    );
     test.finish();
 }

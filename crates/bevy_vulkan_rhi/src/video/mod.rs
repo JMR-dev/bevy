@@ -49,6 +49,9 @@ pub(crate) mod profile;
 #[cfg(test)]
 mod profile_list_device_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records refused coding in device tests")]
+mod refusal_device_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records an encode and a decode in device tests")]
 mod round_trip_device_tests;
 pub(crate) mod rules;
@@ -59,6 +62,15 @@ mod rules_tests;
 mod scope_device_tests;
 #[expect(unsafe_code, reason = "makes sessions and binds their memory")]
 pub(crate) mod session;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "makes session parameters in device tests")]
+mod session_refusal_device_tests;
+#[cfg(test)]
+#[expect(
+    unsafe_code,
+    reason = "records refused coding commands in device tests"
+)]
+mod unscoped_device_tests;
 
 use alloc::sync::Arc;
 

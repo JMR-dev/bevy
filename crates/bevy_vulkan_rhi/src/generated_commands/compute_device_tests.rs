@@ -28,7 +28,7 @@ const GROUPS: u32 = VALUES / 64;
 
 /// A device with generated compute commands that bind pipelines, or
 /// `None` without them.
-fn compute_device(test_name: &'static str) -> Option<TestDevice> {
+pub(super) fn compute_device(test_name: &'static str) -> Option<TestDevice> {
     let extensions = [
         ash::nv::device_generated_commands::NAME,
         ash::nv::device_generated_commands_compute::NAME,
@@ -67,7 +67,10 @@ fn dispatch_device(test_name: &'static str) -> Option<TestDevice> {
 
 /// The scale shader as a pipeline generated commands can bind, with its
 /// metadata buffer.
-fn indirect_scale(test: &TestDevice, layout: &Arc<PipelineLayout>) -> (Arc<Pipeline>, Arc<Buffer>) {
+pub(super) fn indirect_scale(
+    test: &TestDevice,
+    layout: &Arc<PipelineLayout>,
+) -> (Arc<Pipeline>, Arc<Buffer>) {
     let module = test_module(&test.device, "scale", SCALE);
     let desc =
         ComputePipelineDesc::new("indirect scale", layout, ShaderStage::new(COMPUTE, &module));
@@ -80,7 +83,11 @@ fn indirect_scale(test: &TestDevice, layout: &Arc<PipelineLayout>) -> (Arc<Pipel
     (pipeline, metadata)
 }
 
-fn layout_of(test: &TestDevice, tokens: &[Token<'_>], stride: u32) -> Arc<IndirectCommandsLayout> {
+pub(super) fn layout_of(
+    test: &TestDevice,
+    tokens: &[Token<'_>],
+    stride: u32,
+) -> Arc<IndirectCommandsLayout> {
     let desc = IndirectCommandsLayoutDesc {
         name: "generated dispatch",
         bind_point: vk::PipelineBindPoint::COMPUTE,
@@ -142,7 +149,7 @@ fn push_token<'a>(layout: &'a Arc<PipelineLayout>, offset: u32) -> Token<'a> {
     }
 }
 
-fn dispatch_token(offset: u32) -> Token<'static> {
+pub(super) fn dispatch_token(offset: u32) -> Token<'static> {
     Token {
         kind: TokenKind::Dispatch,
         stream: 0,

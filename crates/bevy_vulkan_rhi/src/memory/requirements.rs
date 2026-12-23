@@ -9,7 +9,7 @@ use super::{DedicatedRequirements, MemoryAllocator};
 use crate::buffer::{self, Buffer, BufferDesc};
 use crate::error::VulkanError;
 use crate::image::{check_support, check_whole, with_create_info, Image, ImageDesc, Tiling};
-use crate::video::rules::check_video_image;
+use crate::video::capabilities::check_image_profiles;
 
 /// The memory a buffer or image needs.
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +77,12 @@ impl Image {
     ) -> Result<ResourceRequirements, VulkanError> {
         check_whole(allocator.device(), desc)?;
         check_support(allocator, desc)?;
-        check_video_image(desc.usage, desc.flags, desc.video_profiles)?;
+        check_image_profiles(
+            allocator.device(),
+            desc.usage,
+            desc.flags,
+            desc.video_profiles,
+        )?;
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         Ok(with_create_info(desc, Tiling::Optimal, none, |info| {
             let query = vk::DeviceImageMemoryRequirements::default().create_info(info);

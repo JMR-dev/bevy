@@ -84,7 +84,8 @@ const LINKED_FLAGS: [F; 9] = [
 ];
 
 /// Checks libraries made with `libraries` flags have the ray tracing flags
-/// of the pipeline with `flags` that links them.
+/// of the pipeline with `flags` that links them, and use descriptor buffers
+/// only if it does. All the flags include any the RHI adds.
 pub(crate) fn check_library_flags(
     flags: F,
     libraries: impl IntoIterator<Item = F>,
@@ -93,15 +94,20 @@ pub(crate) fn check_library_flags(
         .into_iter()
         .filter(|flag| flags.contains(*flag))
         .fold(F::empty(), |shared, flag| shared | flag);
-    if libraries
-        .into_iter()
-        .all(|library| library.contains(shared))
-    {
-        return Ok(());
+    let buffers = flags.contains(F::DESCRIPTOR_BUFFER_EXT);
+    for library in libraries {
+        if !library.contains(shared) {
+            return Err(RayTracingError::Invalid(
+                "libraries have the ray tracing flags of the pipeline linking them",
+            ));
+        }
+        if library.contains(F::DESCRIPTOR_BUFFER_EXT) != buffers {
+            return Err(RayTracingError::Invalid(
+                "a pipeline and its libraries all use descriptor buffers or none do",
+            ));
+        }
     }
-    Err(RayTracingError::Invalid(
-        "libraries have the ray tracing flags of the pipeline linking them",
-    ))
+    Ok(())
 }
 
 /// Checks a library or linking pipeline has an interface, within the

@@ -14,7 +14,7 @@ use crate::buffer::Buffer;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::MemoryUsage;
-use crate::test_fixture::{address, read, Fixture};
+use crate::test_fixture::{address, assert_refused, read, Fixture};
 use crate::test_gdeflate::encode_literals;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
@@ -230,6 +230,33 @@ fn decompression_needs_the_extension() {
             refused,
             Err(VulkanError::Command(CommandError::NeedsExtension(_)))
         ));
+    });
+    drop(fixture);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn decompression_needs_the_feature() {
+    let name = "decompression_needs_the_feature";
+    let extension = ash::nv::memory_decompression::NAME;
+    if support_for(name, &[extension], &[]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    fixture.run(|recorder| {
+        let region = vk::DecompressMemoryRegionNV::default();
+        // SAFETY: refused before recording.
+        let refused = unsafe { recorder.decompress_memory(&[region]) };
+        assert_refused(
+            refused,
+            CommandError::FeatureNotEnabled("memoryDecompression"),
+        );
     });
     drop(fixture);
     test.finish();

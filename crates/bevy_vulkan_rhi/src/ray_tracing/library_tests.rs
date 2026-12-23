@@ -163,3 +163,23 @@ fn libraries_have_the_pipelines_ray_tracing_flags() {
     let unshared = F::ALLOW_DERIVATIVES;
     assert_eq!(check_library_flags(unshared, [F::LIBRARY]), Ok(()));
 }
+
+#[test]
+fn libraries_and_their_pipeline_agree_on_descriptor_buffers() {
+    let plain = F::LIBRARY;
+    let buffers = F::LIBRARY | F::DESCRIPTOR_BUFFER_EXT;
+    let mixed = Err(RayTracingError::Invalid(
+        "a pipeline and its libraries all use descriptor buffers or none do",
+    ));
+    assert_eq!(check_library_flags(F::empty(), [plain, plain]), Ok(()));
+    assert_eq!(
+        check_library_flags(F::DESCRIPTOR_BUFFER_EXT, [buffers]),
+        Ok(())
+    );
+    assert_eq!(check_library_flags(F::DESCRIPTOR_BUFFER_EXT, []), Ok(()));
+    assert_eq!(
+        check_library_flags(F::DESCRIPTOR_BUFFER_EXT, [buffers, plain]),
+        mixed
+    );
+    assert_eq!(check_library_flags(F::empty(), [plain, buffers]), mixed);
+}

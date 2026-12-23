@@ -13,7 +13,7 @@ use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::Level;
 use crate::error::VulkanError;
 use crate::pipeline::{Pipeline, PipelineError, RayTracingPipelineDesc};
-use crate::test_support::test_device_with;
+use crate::test_support::{support_for, test_device_with};
 
 #[test]
 #[ignore = "needs a Vulkan device"]
@@ -123,6 +123,49 @@ fn hit_groups_need_the_shaders_flags_promise() {
             made,
             Err(VulkanError::RayTracing(RayTracingError::Invalid(
                 "a flag promises every hit group an any hit shader"
+            )))
+        ),
+        "{made:?}"
+    );
+    drop((made, bindings, top, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn pipelines_skip_one_kind_of_geometry_at_most() {
+    use vk::PipelineCreateFlags2KHR as F;
+    let name = "pipelines_skip_one_kind_of_geometry_at_most";
+    if support_for(name, &[], &["rayTraversalPrimitiveCulling"]).is_none() {
+        return;
+    }
+    let mut request = ray_tracing_request();
+    request
+        .features
+        .enable::<vk::PhysicalDeviceRayTracingPipelineFeaturesKHR>(|f| {
+            f.ray_traversal_primitive_culling(true)
+        });
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let top = scene.structure(Level::Top, BUILD, scene.instance_geometry());
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let make = |flags| {
+        Pipeline::ray_tracing(&RayTracingPipelineDesc {
+            flags,
+            ..desc(&bindings.layout, &stages)
+        })
+    };
+    drop(make(F::RAY_TRACING_SKIP_AABBS).unwrap());
+    let made = make(F::RAY_TRACING_SKIP_AABBS | F::RAY_TRACING_SKIP_TRIANGLES);
+    assert!(
+        matches!(
+            made,
+            Err(VulkanError::Pipeline(PipelineError::Invalid(
+                "a pipeline can't skip both triangles and AABBs"
             )))
         ),
         "{made:?}"

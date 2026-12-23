@@ -149,3 +149,24 @@ fn record_data_stays_in_its_record() {
         Err(RayTracingError::Invalid(_))
     ));
 }
+
+#[test]
+fn records_in_a_region_are_a_stride_apart() {
+    let limits = SbtLimits {
+        handle_size: 4,
+        handle_alignment: 8,
+        base_alignment: 32,
+        max_stride: 64,
+    };
+    let groups = groups(&[3, 1, 2], &[], &[]);
+    // Five bytes of data after each handle round the stride up to 16.
+    let layout = SbtLayout::new(&limits, &groups, 5).unwrap();
+    assert_eq!((layout.miss.offset, layout.miss.stride), (32, 16));
+    let handles = [9, 9, 9, 9, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+    let table = layout.fill(&groups, &handles).unwrap();
+    let mut expected = [0_u8; 80];
+    for (start, group) in [(0, 9), (32, 3), (48, 1), (64, 2)] {
+        expected[start..start + 4].fill(group);
+    }
+    assert_eq!(table, expected);
+}

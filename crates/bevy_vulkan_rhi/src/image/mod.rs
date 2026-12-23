@@ -56,7 +56,7 @@ use crate::memory::{
     ResourceRequirements,
 };
 use crate::sparse::{Backing, SparseMemory};
-use crate::video::rules::check_video_image;
+use crate::video::capabilities::check_image_profiles;
 use crate::video::VideoProfile;
 
 /// How to create an [`Image`]. Images are optimally tiled and device local.
@@ -243,7 +243,7 @@ impl Image {
         tiling: Tiling<'_>,
         external: vk::ExternalMemoryHandleTypeFlags,
     ) -> Result<vk::Image, VulkanError> {
-        check_video_image(desc.usage, desc.flags, desc.video_profiles)?;
+        check_image_profiles(device, desc.usage, desc.flags, desc.video_profiles)?;
         with_create_info(desc, tiling, external, |info| {
             // SAFETY: the caller checked the description, tiling and handle
             // types against the device.
@@ -294,6 +294,11 @@ impl Image {
     /// The usage flags the image was created with.
     pub fn usage(&self) -> vk::ImageUsageFlags {
         self.usage
+    }
+
+    /// The flags the image was created with.
+    pub(crate) fn flags(&self) -> vk::ImageCreateFlags {
+        self.flags
     }
 
     /// What views and host copies of the image have to fit.

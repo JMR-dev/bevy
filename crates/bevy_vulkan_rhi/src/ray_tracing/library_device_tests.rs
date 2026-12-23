@@ -10,6 +10,7 @@ use super::test_pipeline::{
 use super::{LibraryInterface, RayTracingError, ShaderGroup};
 use crate::accel::test_scene::Scene;
 use crate::commands::{CommandError, CommandPool};
+use crate::descriptor::PipelineLayout;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::{Pipeline, PipelineError, RayTracingLibrary, RayTracingPipelineDesc};
@@ -213,6 +214,63 @@ fn refuses_links_that_break_the_rules() {
     drop(recorder.finish().unwrap());
     drop(pool);
     drop((libraries, other, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn libraries_share_the_pipelines_descriptor_buffer_flag() {
+    type F = vk::PipelineCreateFlags2KHR;
+    let name = "libraries_share_the_pipelines_descriptor_buffer_flag";
+    let extension = ash::ext::descriptor_buffer::NAME;
+    if support_for(name, &[extension], &["descriptorBuffer"]).is_none() {
+        return;
+    }
+    let mut request = library_request();
+    request.extensions.push(extension);
+    request
+        .features
+        .enable::<vk::PhysicalDeviceDescriptorBufferFeaturesEXT>(|f| f.descriptor_buffer(true));
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    // Without sets, only the flags given here say anything of descriptor
+    // buffers. The library's shaders use none, and the links are refused.
+    let layout = PipelineLayout::new(&test.device, "no sets", &[], &[]).unwrap();
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let base = desc(&layout, &stages);
+    for (library_flags, flags) in [
+        (F::empty(), F::DESCRIPTOR_BUFFER_EXT),
+        (F::DESCRIPTOR_BUFFER_EXT, F::empty()),
+    ] {
+        let library_desc = RayTracingPipelineDesc {
+            stages: &stages[1..],
+            groups: &LIBRARY_GROUPS,
+            dynamic_stack_size: false,
+            flags: library_flags,
+            ..base
+        };
+        let libraries = [RayTracingLibrary::new(&library_desc, INTERFACE).unwrap()];
+        let linked = Pipeline::ray_tracing(&RayTracingPipelineDesc {
+            stages: &stages[..1],
+            groups: &[ShaderGroup::General(0)],
+            libraries: &libraries,
+            interface: Some(INTERFACE),
+            flags,
+            ..base
+        });
+        assert!(
+            matches!(
+                linked,
+                Err(VulkanError::RayTracing(RayTracingError::Invalid(
+                    "a pipeline and its libraries all use descriptor buffers or none do"
+                )))
+            ),
+            "{linked:?}"
+        );
+    }
+    drop((modules, layout));
     test.finish();
 }
 

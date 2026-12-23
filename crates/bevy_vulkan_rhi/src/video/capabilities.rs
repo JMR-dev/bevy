@@ -7,7 +7,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use super::profile::{codec_infos, profile_infos};
-use super::rules::{check_profile, check_profile_list};
+use super::rules::{check_profile, check_profile_list, check_video_image};
 use super::{
     H264EncodeLimits, VideoCapabilities, VideoCodec, VideoEncodeLimits, VideoFormat, VideoProfile,
 };
@@ -86,6 +86,20 @@ pub(crate) fn check_codec(
         return Err(CommandError::NeedsExtension(name));
     }
     check_profile(profile)
+}
+
+/// Checks an image of `usage` and `flags` is made for `profiles` that
+/// serve it, whose codec extensions are enabled.
+pub(crate) fn check_image_profiles(
+    device: &DeviceShared,
+    usage: vk::ImageUsageFlags,
+    flags: vk::ImageCreateFlags,
+    profiles: &[VideoProfile],
+) -> Result<(), CommandError> {
+    check_video_image(usage, flags, profiles)?;
+    profiles
+        .iter()
+        .try_for_each(|profile| check_codec(device, profile))
 }
 
 fn instance_fns(device: &DeviceShared) -> ash::khr::video_queue::Instance {

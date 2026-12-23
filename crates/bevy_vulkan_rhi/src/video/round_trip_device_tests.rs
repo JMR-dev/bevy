@@ -37,7 +37,7 @@ use crate::test_support::{skip, support_for, test_device_with, TestDevice};
 const MAX_MEAN_ERROR: f64 = 3.0;
 
 /// A device with both an encode and a decode queue for H.264.
-fn round_trip_device(test_name: &'static str) -> Option<TestDevice> {
+pub(super) fn round_trip_device(test_name: &'static str) -> Option<TestDevice> {
     support_for(test_name, &EXTENSIONS, &[])?;
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoEncode, QueueRole::VideoDecode],
@@ -78,7 +78,11 @@ fn slice_offsets(bytes: &[u8]) -> Vec<u32> {
 
 /// `bytes` in a decode bitstream buffer, padded to the profile's size
 /// alignment; returns the buffer and the padded range.
-fn upload_bitstream(test: &TestDevice, fixture: &Fixture, bytes: &[u8]) -> (Arc<Buffer>, u64) {
+pub(super) fn upload_bitstream(
+    test: &TestDevice,
+    fixture: &Fixture,
+    bytes: &[u8],
+) -> (Arc<Buffer>, u64) {
     let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
     let alignment = caps.min_bitstream_buffer_size_alignment.max(1);
     let range = (bytes.len() as u64).next_multiple_of(alignment);
@@ -91,11 +95,11 @@ fn upload_bitstream(test: &TestDevice, fixture: &Fixture, bytes: &[u8]) -> (Arc<
 
 /// A one-slot decode session whose output picture is also its DPB
 /// picture, with the parameter sets the encoder used.
-struct Decoder {
-    session: Arc<VideoSession>,
-    parameters: Arc<VideoSessionParameters>,
-    image: Arc<Image>,
-    view: Arc<ImageView>,
+pub(super) struct Decoder {
+    pub(super) session: Arc<VideoSession>,
+    pub(super) parameters: Arc<VideoSessionParameters>,
+    pub(super) image: Arc<Image>,
+    pub(super) view: Arc<ImageView>,
     picture: StdVideoDecodeH264PictureInfo,
     reference: StdVideoDecodeH264ReferenceInfo,
 }
@@ -103,7 +107,7 @@ struct Decoder {
 impl Decoder {
     /// The decoder, or `None` after a skip line when the device can't
     /// decode into the DPB picture itself.
-    fn new(test_name: &str, test: &TestDevice, fixture: &Fixture) -> Option<Self> {
+    pub(super) fn new(test_name: &str, test: &TestDevice, fixture: &Fixture) -> Option<Self> {
         let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
         let coincide = vk::VideoDecodeCapabilityFlagsKHR::DPB_AND_OUTPUT_COINCIDE;
         if !caps.decode_flags.contains(coincide) {
@@ -148,7 +152,7 @@ impl Decoder {
 
     /// Decodes `range` bytes of `src`, whose slices start at `offsets`,
     /// into the DPB picture as slot 0.
-    fn decode<'a>(
+    pub(super) fn decode<'a>(
         &'a self,
         src: &'a Arc<Buffer>,
         range: u64,
@@ -214,7 +218,7 @@ impl Decoder {
 /// # Safety
 ///
 /// Nothing used the image before.
-unsafe fn ready_dpb(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>) {
+pub(super) unsafe fn ready_dpb(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>) {
     // SAFETY: the barrier orders the decode's write after nothing.
     unsafe {
         recorder

@@ -11,15 +11,16 @@ use super::test_pipeline::{
     EXPECTED, RECORD_VALUE,
 };
 use super::{indirect2_arguments, SbtRegionKind, ShaderBindingTable};
-use crate::accel::test_scene::Scene;
+use crate::accel::test_scene::{ray_request, Scene};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::gate::while_pending;
-use crate::commands::{CommandPool, CommandRecorder};
+use crate::commands::{CommandError, CommandPool, CommandRecorder};
 use crate::deferred::DeferredOperation;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryError, MemoryUsage};
 use crate::pipeline::{Deferral, Pipeline, PipelineError, RayTracingPipelineDesc};
+use crate::test_fixture::assert_refused;
 use crate::test_support::test_device_with;
 
 /// Where the second trace's arguments start in the argument buffer.
@@ -214,16 +215,70 @@ fn refuses_indirect_traces_that_break_the_rules() {
     let table = table(&scene, &pipeline);
     let args = arguments(&scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &[0; 128]);
     let storage = arguments(&scene, vk::BufferUsageFlags::STORAGE_BUFFER, &[0; 128]);
-    let refused = |result: Result<(), VulkanError>| result.is_err();
+    let past = |offset, size| CommandError::OutOfRange {
+        offset,
+        size,
+        buffer_size: 128,
+    };
     scene.run(|recorder| {
         // SAFETY: every trace here is refused, so nothing is recorded.
         unsafe {
-            assert!(refused(recorder.trace_rays_indirect(&table, (&args, 2))));
-            assert!(refused(recorder.trace_rays_indirect(&table, (&args, 120))));
-            assert!(refused(recorder.trace_rays_indirect(&table, (&storage, 0))));
-            assert!(refused(recorder.trace_rays_indirect2(&table, (&args, 64))));
+            assert_refused(
+                recorder.trace_rays_indirect(&table, (&args, 2)),
+                CommandError::Misaligned("indirect arguments start on a multiple of 4 bytes"),
+            );
+            assert_refused(
+                recorder.trace_rays_indirect(&table, (&args, 120)),
+                past(120, 12),
+            );
+            assert_refused(
+                recorder.trace_rays_indirect(&table, (&storage, 0)),
+                CommandError::MissingUsage("INDIRECT_BUFFER"),
+            );
+            assert_refused(
+                recorder.trace_rays_indirect2(&table, (&args, 64)),
+                past(64, 104),
+            );
         }
     });
     drop((storage, args, table, pipeline, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn indirect_traces_need_their_features() {
+    let mut request = ray_request();
+    request
+        .extensions
+        .push(ash::khr::ray_tracing_pipeline::NAME);
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceRayTracingPipelineFeaturesKHR| f.ray_tracing_pipeline(true));
+    let Some(test) = test_device_with("indirect_traces_need_their_features", &request) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let pipeline = Pipeline::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
+    let table = table(&scene, &pipeline);
+    let args = arguments(&scene, vk::BufferUsageFlags::INDIRECT_BUFFER, &[0; 128]);
+    scene.run(|recorder| {
+        // SAFETY: every trace here is refused, so nothing is recorded.
+        unsafe {
+            assert_refused(
+                recorder.trace_rays_indirect(&table, (&args, 0)),
+                CommandError::FeatureNotEnabled("rayTracingPipelineTraceRaysIndirect"),
+            );
+            assert_refused(
+                recorder.trace_rays_indirect2(&table, (&args, 0)),
+                CommandError::FeatureNotEnabled("rayTracingPipelineTraceRaysIndirect2"),
+            );
+        }
+    });
+    drop((args, table, pipeline, bindings, top, bottom, scene));
     test.finish();
 }
