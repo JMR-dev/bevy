@@ -5,9 +5,11 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::desc::SamplerError;
+use super::ycbcr_rules::check_conversion;
 use crate::capabilities::feature_set::FeatureSet;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::image::all_features;
 
 /// How to create a [`YcbcrConversion`].
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +36,9 @@ pub struct YcbcrConversionDesc<'a> {
 }
 
 impl<'a> YcbcrConversionDesc<'a> {
-    /// BT.709, narrow range, midpoint chroma, linear filtering.
+    /// BT.709, narrow range, midpoint chroma, linear filtering. Not every
+    /// device offers those two for every format; see
+    /// [`crate::image::format::format_features`].
     pub fn new(name: &'a str, format: vk::Format) -> Self {
         Self {
             name,
@@ -87,7 +91,8 @@ pub struct YcbcrConversion {
 }
 
 impl YcbcrConversion {
-    /// Creates a conversion; the `samplerYcbcrConversion` feature must be on.
+    /// Creates a conversion; the `samplerYcbcrConversion` feature must be on,
+    /// and the format must support the chroma locations and filter.
     pub fn new(
         device: &Arc<DeviceShared>,
         desc: &YcbcrConversionDesc<'_>,
@@ -95,6 +100,7 @@ impl YcbcrConversion {
         if !ycbcr_enabled(device.enabled_features()) {
             return Err(SamplerError::FeatureNotEnabled("samplerYcbcrConversion").into());
         }
+        check_conversion(desc, all_features(device, desc.format)?)?;
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
             .format(desc.format)
             .ycbcr_model(desc.model)
@@ -104,7 +110,8 @@ impl YcbcrConversion {
             .y_chroma_offset(desc.y_chroma_offset)
             .chroma_filter(desc.chroma_filter)
             .force_explicit_reconstruction(desc.force_explicit_reconstruction);
-        // SAFETY: the feature is enabled; validation checks the format.
+        // SAFETY: the feature is enabled, and the format was checked to
+        // support the conversion.
         let raw = unsafe { device.raw().create_sampler_ycbcr_conversion(&info, None) }
             .during("vkCreateSamplerYcbcrConversion")?;
         let conversion = Arc::new(Self {

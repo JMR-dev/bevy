@@ -3,7 +3,7 @@
 
 use ash::vk;
 
-use super::format::{aspects, plane_count};
+use super::format::{aspects, chroma_divisor, plane_count};
 use super::range_rules::{covered, planes};
 use super::view_rules::ImageFacts;
 use super::{HostImageRegion, ImageError};
@@ -147,29 +147,5 @@ fn plane_extent(
         width: extent.width / across,
         height: extent.height / down,
         depth: extent.depth,
-    }
-}
-
-/// How many texels of a multi-planar `format` each chroma texel spans.
-fn chroma_divisor(format: vk::Format) -> (u32, u32) {
-    use vk::Format as F;
-    match format {
-        F::G8_B8_R8_3PLANE_420_UNORM
-        | F::G8_B8R8_2PLANE_420_UNORM
-        | F::G10X6_B10X6_R10X6_3PLANE_420_UNORM_3PACK16
-        | F::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16
-        | F::G12X4_B12X4_R12X4_3PLANE_420_UNORM_3PACK16
-        | F::G12X4_B12X4R12X4_2PLANE_420_UNORM_3PACK16
-        | F::G16_B16_R16_3PLANE_420_UNORM
-        | F::G16_B16R16_2PLANE_420_UNORM => (2, 2),
-        F::G8_B8_R8_3PLANE_422_UNORM
-        | F::G8_B8R8_2PLANE_422_UNORM
-        | F::G10X6_B10X6_R10X6_3PLANE_422_UNORM_3PACK16
-        | F::G10X6_B10X6R10X6_2PLANE_422_UNORM_3PACK16
-        | F::G12X4_B12X4_R12X4_3PLANE_422_UNORM_3PACK16
-        | F::G12X4_B12X4R12X4_2PLANE_422_UNORM_3PACK16
-        | F::G16_B16_R16_3PLANE_422_UNORM
-        | F::G16_B16R16_2PLANE_422_UNORM => (2, 1),
-        _ => (1, 1),
     }
 }
