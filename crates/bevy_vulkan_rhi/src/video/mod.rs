@@ -262,13 +262,10 @@ impl VideoPicture<'_> {
         }
     }
 
-    /// Whether `other` is the same picture: the same view, offset, extent
-    /// and layer.
+    /// Whether `other` is the same picture, through this view or another:
+    /// the same image subresource, offset and extent.
     pub(crate) fn same_as(&self, other: &VideoPicture<'_>) -> bool {
-        Arc::ptr_eq(self.view, other.view)
-            && self.coded_offset == other.coded_offset
-            && self.coded_extent == other.coded_extent
-            && self.base_array_layer == other.base_array_layer
+        self.place() == other.place()
     }
 }
 
