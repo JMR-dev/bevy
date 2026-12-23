@@ -83,6 +83,10 @@ fn check_flags(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
             has(F::MUTABLE_FORMAT) || desc.view_formats.len() <= 1,
             "an image that isn't mutable lists at most one view format",
         ),
+        (
+            !desc.view_formats.contains(&vk::Format::UNDEFINED),
+            "an image's view formats are defined ones",
+        ),
     ];
     first_broken(&rules)
 }

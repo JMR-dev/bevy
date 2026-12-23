@@ -169,6 +169,22 @@ fn only_mutable_images_list_several_view_formats() {
 }
 
 #[test]
+fn view_formats_are_defined() {
+    let undefined = "an image's view formats are defined ones";
+    for view_formats in [
+        &[vk::Format::UNDEFINED][..],
+        &[vk::Format::R8G8B8A8_UNORM, vk::Format::UNDEFINED],
+    ] {
+        let desc = ImageDesc {
+            view_formats,
+            flags: vk::ImageCreateFlags::MUTABLE_FORMAT,
+            ..image(4, 4)
+        };
+        assert_refused(&[(desc, undefined)]);
+    }
+}
+
+#[test]
 fn sizes_are_even_where_chroma_is_downsampled() {
     let sized = |format, width, height| ImageDesc {
         format,
