@@ -236,6 +236,9 @@ fn check_desc(
                 layout.require_on(device)?;
                 check_push(layout.push_constant_ranges(), stages, offset, size)?;
             }
+            TokenKind::StateFlags(flags) if flags.is_empty() => {
+                return Err(CommandError::Invalid("a state flags token sets some state").into());
+            }
             TokenKind::IndexBuffer {
                 index_types,
                 values,
