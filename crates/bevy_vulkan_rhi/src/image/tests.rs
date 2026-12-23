@@ -9,11 +9,12 @@ use super::{full_range, Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::format::first_supported;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device, TestDevice};
+use crate::test_support::{test_device, test_device_offering, TestDevice};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const SAMPLED: vk::ImageUsageFlags = vk::ImageUsageFlags::SAMPLED;
@@ -229,6 +230,42 @@ fn rejects_flags_an_image_bound_whole_cant_have() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_usages_whose_feature_is_off() {
+    use vk::ImageUsageFlags as U;
+    let Some(test) = test_device("rejects_usages_whose_feature_is_off") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let refusals = [
+        (
+            U::ATTACHMENT_FEEDBACK_LOOP_EXT | U::COLOR_ATTACHMENT,
+            "feedback loop images need the attachmentFeedbackLoopLayout feature",
+        ),
+        (
+            U::HOST_TRANSFER_EXT,
+            "host transfer images need the hostImageCopy feature",
+        ),
+    ];
+    for (usage, reason) in refusals {
+        let desc = ImageDesc::new("gated", RGBA8, SAMPLED | usage);
+        let made = Image::new(&allocator, &desc).map(drop);
+        let measured = Image::requirements(&allocator, &desc).map(drop);
+        for refused in [made, measured] {
+            assert!(
+                matches!(
+                    &refused,
+                    Err(VulkanError::Image(ImageError::Invalid(why))) if *why == reason
+                ),
+                "{usage:?}: {refused:?}"
+            );
+        }
+    }
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn rejects_views_that_dont_fit_their_image() {
     let Some(test) = test_device("rejects_views_that_dont_fit_their_image") else {
         return;
@@ -261,6 +298,45 @@ fn rejects_views_that_dont_fit_their_image() {
     }
     drop((image, allocator));
     test.finish();
+}
+
+/// A view of `test`'s cube image of 12 layers as a cube array.
+fn cube_array(test: &TestDevice) -> Result<Arc<ImageView>, VulkanError> {
+    let desc = ImageDesc {
+        array_layers: 12,
+        flags: vk::ImageCreateFlags::CUBE_COMPATIBLE,
+        ..ImageDesc::new("cubes", RGBA8, SAMPLED)
+    };
+    let image = Image::new(&allocator(test), &desc).unwrap();
+    view(&image, vk::ImageViewType::CUBE_ARRAY)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn views_cube_arrays_only_with_the_feature() {
+    const TEST: &str = "views_cube_arrays_only_with_the_feature";
+    let mut request = DeviceRequest::default();
+    let Some(without) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let refused = cube_array(&without);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Image(ImageError::Invalid(
+                "cube array views need the imageCubeArray feature"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(refused);
+    without.finish();
+    request.features.enable_core(|f| f.image_cube_array(true));
+    let Some(with) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    drop(cube_array(&with).unwrap());
+    with.finish();
 }
 
 #[test]

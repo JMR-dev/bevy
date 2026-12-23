@@ -8,6 +8,9 @@
 mod cache;
 mod desc;
 mod limits;
+mod swizzle_rules;
+#[cfg(test)]
+mod swizzle_rules_tests;
 #[cfg(test)]
 mod tests;
 mod ycbcr;

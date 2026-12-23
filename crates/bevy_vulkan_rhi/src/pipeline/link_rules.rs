@@ -2,17 +2,30 @@
 
 use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::library_parts::stage_parts;
+use super::tessellation::fixed_topology;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
+use crate::shading_rate::FragmentShadingRate;
+
+/// What a library's parts draw into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkTarget {
+    /// Dynamic rendering of the views in this mask.
+    Rendering(u32),
+    /// The subpass at this index of a render pass.
+    Subpass(u32),
+}
 
 /// The state of a library that other libraries' parts depend on.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct LinkState {
     /// The parts it holds.
     pub parts: Parts,
-    /// The views it renders with dynamic rendering; `None` in a subpass.
-    pub view_mask: Option<u32>,
+    pub target: LinkTarget,
+    /// The fragment size and combiners it was made with, or Vulkan's default.
+    pub shading_rate: FragmentShadingRate,
     pub multisample: Multisample,
     /// What primitives are assembled from; `None` when recording picks any.
     pub topology: Option<vk::PrimitiveTopology>,
@@ -25,9 +38,6 @@ impl LinkState {
     /// a dynamic topology can be of another class than the pipeline's.
     pub fn new(desc: &GraphicsPipelineDesc<'_>, parts: Parts, any_topology: bool) -> Self {
         let state = &desc.state;
-        let recorded = state
-            .dynamic_states
-            .contains(&vk::DynamicState::PRIMITIVE_TOPOLOGY);
         let stages = state
             .stages
             .iter()
@@ -36,9 +46,13 @@ impl LinkState {
             .fold(vk::ShaderStageFlags::empty(), |all, stage| all | stage);
         Self {
             parts,
-            view_mask: desc.subpass.is_none().then_some(state.targets.view_mask),
+            target: match desc.subpass {
+                Some(subpass) => LinkTarget::Subpass(subpass.index),
+                None => LinkTarget::Rendering(state.targets.view_mask),
+            },
+            shading_rate: state.shading_rate.unwrap_or(FragmentShadingRate::new(1, 1)),
             multisample: state.multisample,
-            topology: (!(recorded && any_topology)).then_some(state.primitive.topology),
+            topology: fixed_topology(state, any_topology),
             stages,
         }
     }
@@ -62,14 +76,19 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
             "a linked pipeline needs all four library parts",
         ));
     };
-    let same_views = match (pre_raster.view_mask, fragment.view_mask) {
-        (Some(vertices), Some(fragments)) => vertices == fragments,
-        _ => true,
-    };
+    let subpass = subpass_of(fragment);
     let rules = [
         (
-            same_views,
+            subpass_of(pre_raster) == subpass && subpass_of(output) == subpass,
+            "linked libraries draw in the same subpass, or all outside one",
+        ),
+        (
+            pre_raster.target == fragment.target,
             "linked shader libraries render the same view mask",
+        ),
+        (
+            pre_raster.shading_rate == fragment.shading_rate,
+            "linked shader libraries have the same shading rate",
         ),
         (
             same_multisample(&fragment.multisample, &output.multisample),
@@ -83,6 +102,46 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
     match rules.iter().find(|(holds, _)| !holds) {
         Some(&(_, reason)) => Err(PipelineError::Invalid(reason)),
         None => Ok(()),
+    }
+}
+
+/// Checks a pipeline linked with `flags` fits the flags its `libraries`
+/// were made with.
+pub(super) fn check_link_flags(flags: F, libraries: &[F]) -> Result<(), PipelineError> {
+    let all_have = |flag| libraries.iter().all(|library| library.contains(flag));
+    let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
+    let none_captures = !libraries.iter().any(|library| library.contains(capture));
+    let protection = F::NO_PROTECTED_ACCESS_EXT | F::PROTECTED_ACCESS_ONLY_EXT;
+    let same_protection = libraries
+        .iter()
+        .all(|&library| library & protection == flags & protection);
+    let rules = [
+        (
+            !flags.contains(F::LINK_TIME_OPTIMIZATION_EXT)
+                || all_have(F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT),
+            "link-time optimization needs libraries that retained its info",
+        ),
+        (
+            none_captures || all_have(capture),
+            "linked libraries all capture internal representations, or none does",
+        ),
+        (
+            same_protection,
+            "a linked pipeline has its libraries' protected access flags",
+        ),
+    ];
+    match rules.iter().find(|(holds, _)| !holds) {
+        Some(&(_, reason)) => Err(PipelineError::Invalid(reason)),
+        None => Ok(()),
+    }
+}
+
+/// The index of the subpass `library` draws in; `None` with dynamic
+/// rendering.
+fn subpass_of(library: &LinkState) -> Option<u32> {
+    match library.target {
+        LinkTarget::Subpass(index) => Some(index),
+        LinkTarget::Rendering(_) => None,
     }
 }
 

@@ -79,6 +79,10 @@ fn check_flags(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
             !has(F::PROTECTED) || !sparse,
             "a protected image isn't sparse",
         ),
+        (
+            has(F::MUTABLE_FORMAT) || desc.view_formats.len() <= 1,
+            "an image that isn't mutable lists at most one view format",
+        ),
     ];
     first_broken(&rules)
 }

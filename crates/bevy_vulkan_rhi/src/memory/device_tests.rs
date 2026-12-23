@@ -132,7 +132,7 @@ fn requirements_are_known_before_the_resource_exists() {
     };
     let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
     let desc = buffer_desc(1000, None);
-    let expected = Buffer::requirements(&allocator, &desc);
+    let expected = Buffer::requirements(&allocator, &desc).unwrap();
     let buffer = Buffer::new(&allocator, &desc).unwrap();
     assert!(expected.memory.size >= desc.size);
     assert_eq!(expected.memory.size, buffer.memory().unwrap().size());
@@ -163,6 +163,43 @@ fn requirements_are_known_before_the_resource_exists() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn requirements_refuse_the_buffers_making_one_does() {
+    let Some(test) = test_device("requirements_refuse_the_buffers_making_one_does") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
+    let valid = buffer_desc(1000, None);
+    let used_for = |usage| BufferDesc { usage, ..valid };
+    let too_large = test.device.max_buffer_size().saturating_add(1);
+    let refusals = [
+        (buffer_desc(0, None), "a buffer holds at least one byte"),
+        (
+            buffer_desc(too_large, None),
+            "gpu-allocator: Invalid AllocationCreateDesc",
+        ),
+        (
+            used_for(vk::BufferUsageFlags::empty()),
+            "the resource was not created with any usage",
+        ),
+        (
+            used_for(vk::BufferUsageFlags::VIDEO_DECODE_SRC_KHR),
+            "Buffer::for_video makes buffers with video usages",
+        ),
+    ];
+    for (desc, reason) in refusals {
+        let measured = Buffer::requirements(&allocator, &desc).map(drop);
+        let made = Buffer::new(&allocator, &desc).map(drop);
+        for refused in [measured, made] {
+            let why = refused.unwrap_err().to_string();
+            assert_eq!(why, reason, "{desc:?}");
+        }
+    }
+    drop(allocator);
+    test.finish();
+}
+
 /// Both sizes end between two multiples of any real atom size, in a
 /// `VkDeviceMemory` that ends with the buffer.
 #[test]
@@ -186,7 +223,7 @@ fn flushes_all_of_a_buffer_with_memory_of_its_own() {
         };
         let buffer = Buffer::new(&allocator, &desc).unwrap();
         let mapping = buffer.map().unwrap();
-        let needed = Buffer::requirements(&allocator, &desc).memory.size;
+        let needed = Buffer::requirements(&allocator, &desc).unwrap().memory.size;
         assert_eq!(mapping.len(), needed);
         mapping.flush(0, mapping.len()).unwrap();
         mapping.invalidate(0, mapping.len()).unwrap();

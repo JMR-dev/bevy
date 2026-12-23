@@ -121,6 +121,7 @@ fn merges_caches() {
     let target = PipelineCache::new(&test.device, "target").unwrap();
     let source = PipelineCache::new(&test.device, "source").unwrap();
     target.merge(&[&source]).unwrap();
+    target.merge(&[]).unwrap();
     assert!(
         target.merge(&[&target]).is_err(),
         "a cache can't merge into itself"

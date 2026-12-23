@@ -180,6 +180,12 @@ pub(crate) fn chroma_divisor(format: vk::Format) -> (u32, u32) {
     }
 }
 
+/// Whether shaders sample `format` only through a YCbCr conversion: the
+/// multi-planar formats and those with downsampled chroma.
+pub(crate) fn needs_conversion(format: vk::Format) -> bool {
+    plane_count(format) > 1 || chroma_divisor(format) != (1, 1)
+}
+
 /// Whether `format` stores blocks of texels compressed together. Each family
 /// of these formats is numbered together.
 pub(crate) fn is_compressed(format: vk::Format) -> bool {

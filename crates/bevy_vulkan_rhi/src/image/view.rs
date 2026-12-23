@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::view_rules::check_view;
+use super::view_rules::{check_conversion, check_view, ConvertedView};
 use super::{full_range, Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
@@ -62,8 +62,15 @@ pub struct ImageView {
 impl ImageView {
     /// Checks `desc` against `image`, then creates the view.
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        check_view(&image.facts(), desc)?;
         let device = image.device();
+        let cube_arrays = device.enabled_features().is_on("imageCubeArray");
+        check_view(&image.facts(), desc, cube_arrays)?;
+        check_conversion(&ConvertedView {
+            format: desc.format,
+            usage: desc.usage.unwrap_or(image.usage()),
+            identity_swizzle: is_identity(desc.components),
+            conversion: desc.ycbcr.map(|ycbcr| ycbcr.format()),
+        })?;
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()
             .image(image.raw())

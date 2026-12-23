@@ -213,6 +213,7 @@ fn open(
         support,
         workarounds: Workarounds::for_vendor(properties.vendor_id),
         properties,
+        max_buffer_size: max_buffer_size(instance, physical_device),
         timelines: TimelineRegistry::default(),
         lost: AtomicBool::new(false),
         name,
@@ -285,6 +286,20 @@ fn log_device_order(candidates: &[DeviceCandidate]) {
             vk::api_version_patch(candidate.api_version),
         );
     }
+}
+
+/// `physical`'s `maxBufferSize`.
+fn max_buffer_size(instance: &InstanceShared, physical: vk::PhysicalDevice) -> u64 {
+    let mut vulkan13 = vk::PhysicalDeviceVulkan13Properties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut vulkan13);
+    // SAFETY: `physical` came from this instance's enumeration, and an opened
+    // device has at least Vulkan 1.3.
+    unsafe {
+        instance
+            .instance
+            .get_physical_device_properties2(physical, &mut properties);
+    }
+    vulkan13.max_buffer_size
 }
 
 fn properties(

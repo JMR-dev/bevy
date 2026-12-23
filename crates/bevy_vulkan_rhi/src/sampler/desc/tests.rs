@@ -94,6 +94,31 @@ fn anisotropy_needs_the_feature_and_a_valid_amount() {
 }
 
 #[test]
+fn cubic_filters_are_not_anisotropic() {
+    let cubic = vk::Filter::CUBIC_EXT;
+    let magnified = SamplerDesc {
+        mag_filter: cubic,
+        ..SamplerDesc::linear()
+    };
+    let minified = SamplerDesc {
+        min_filter: cubic,
+        ..SamplerDesc::linear()
+    };
+    for desc in [magnified, minified] {
+        assert_eq!(check(&desc, &limits()), Ok(()), "{desc:?}");
+        let anisotropic = SamplerDesc {
+            max_anisotropy: Some(8.0),
+            ..desc
+        };
+        assert_eq!(
+            check(&anisotropic, &limits()),
+            Err(SamplerError::Invalid("cubic filters can't be anisotropic")),
+            "{anisotropic:?}"
+        );
+    }
+}
+
+#[test]
 fn lod_values_must_be_ordered_and_in_range() {
     let backwards = SamplerDesc {
         min_lod: 4.0,

@@ -33,9 +33,9 @@ struct GpuUse {
 pub struct BufferDesc<'a> {
     /// Debug name, for tools and validation messages.
     pub name: &'a str,
-    /// Size in bytes, at least one.
+    /// Size in bytes: at least one, and at most `maxBufferSize`.
     pub size: u64,
-    /// What the buffer is used for.
+    /// What the buffer is used for, one thing at least.
     pub usage: vk::BufferUsageFlags,
     /// Whether and how the CPU touches the memory.
     pub memory: MemoryUsage,
@@ -82,10 +82,6 @@ impl Buffer {
         video_profiles: &[VideoProfile],
         allocate: impl FnOnce(&AllocationRequest<'_>) -> Result<MemoryBlock, VulkanError>,
     ) -> Result<Arc<Self>, VulkanError> {
-        if desc.size == 0 {
-            let invalid = AllocationError::InvalidAllocationCreateDesc;
-            return Err(MemoryError::Allocator(invalid).into());
-        }
         let device = allocator.device();
         let flags = vk::BufferCreateFlags::empty();
         let raw = create_raw(
@@ -301,7 +297,31 @@ pub(crate) fn with_create_info<R>(
     use_info(&info)
 }
 
-/// Makes a buffer of `size` bytes, at least one, with no memory bound yet,
+/// Checks a buffer of `size` bytes for `usage` and `video_profiles` is one
+/// that `device` could make.
+pub(crate) fn check_creation(
+    device: &DeviceShared,
+    size: u64,
+    usage: vk::BufferUsageFlags,
+    video_profiles: &[VideoProfile],
+) -> Result<(), VulkanError> {
+    if usage.is_empty() {
+        return Err(MemoryError::MissingUsage("any usage").into());
+    }
+    if size == 0 {
+        return Err(MemoryError::EmptyBuffer.into());
+    }
+    if size > device.max_buffer_size() {
+        let invalid = AllocationError::InvalidAllocationCreateDesc;
+        return Err(MemoryError::Allocator(invalid).into());
+    }
+    if video_profiles.is_empty() {
+        check_plain_buffer(usage)?;
+    }
+    Ok(())
+}
+
+/// Makes a buffer of `size` bytes with no memory bound yet,
 /// whose memory may use the `external` handle types, for use with
 /// `video_profiles`.
 pub(crate) fn create_raw(
@@ -312,9 +332,7 @@ pub(crate) fn create_raw(
     external: vk::ExternalMemoryHandleTypeFlags,
     video_profiles: &[VideoProfile],
 ) -> Result<vk::Buffer, VulkanError> {
-    if video_profiles.is_empty() {
-        check_plain_buffer(usage)?;
-    }
+    check_creation(device, size, usage, video_profiles)?;
     with_create_info(size, usage, flags, external, video_profiles, |info| {
         // SAFETY: the caller checked the external handle types and sparse
         // flags are supported for this usage.
@@ -432,24 +450,41 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
-    fn refuses_empty_buffers() {
-        let Some(test) = test_device("refuses_empty_buffers") else {
+    fn refuses_buffers_of_no_usage_or_an_impossible_size() {
+        const TEST: &str = "refuses_buffers_of_no_usage_or_an_impossible_size";
+        let Some(test) = test_device(TEST) else {
             return;
         };
         let allocator = small_allocator(&test);
-        let usage = vk::BufferUsageFlags::TRANSFER_SRC;
-        let empty = Buffer::new(
-            &allocator,
-            &desc("empty", 0, usage, MemoryUsage::DeviceLocal),
-        );
+        let make = |size, usage| {
+            Buffer::new(
+                &allocator,
+                &desc("no", size, usage, MemoryUsage::DeviceLocal),
+            )
+        };
+        let unused = make(64, vk::BufferUsageFlags::empty());
         assert!(
             matches!(
-                empty,
+                unused,
+                Err(VulkanError::Memory(MemoryError::MissingUsage("any usage")))
+            ),
+            "{unused:?}"
+        );
+        let empty = make(0, vk::BufferUsageFlags::TRANSFER_SRC);
+        assert!(
+            matches!(empty, Err(VulkanError::Memory(MemoryError::EmptyBuffer))),
+            "{empty:?}"
+        );
+        let too_large = test.device.max_buffer_size().saturating_add(1);
+        let huge = make(too_large, vk::BufferUsageFlags::TRANSFER_SRC);
+        assert!(
+            matches!(
+                huge,
                 Err(VulkanError::Memory(MemoryError::Allocator(
                     AllocationError::InvalidAllocationCreateDesc
                 )))
             ),
-            "{empty:?}"
+            "{huge:?}"
         );
         drop(allocator);
         test.finish();

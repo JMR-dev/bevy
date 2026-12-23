@@ -8,6 +8,7 @@ use ash::vk;
 use thiserror::Error;
 
 use crate::image::format::viewable;
+use crate::image::unmet_usage;
 
 /// A refused swapchain description or image operation.
 #[derive(Debug, Error)]
@@ -135,34 +136,14 @@ pub fn check_desc(
     Ok(())
 }
 
-/// Usages a surface may offer whatever the device was opened with, each
-/// with the feature it needs.
-const USAGE_FEATURES: [(vk::ImageUsageFlags, &str); 4] = [
-    (
-        vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT,
-        "attachmentFeedbackLoopLayout",
-    ),
-    (vk::ImageUsageFlags::HOST_TRANSFER_EXT, "hostImageCopy"),
-    (
-        vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
-        "attachmentFragmentShadingRate",
-    ),
-    (
-        vk::ImageUsageFlags::FRAGMENT_DENSITY_MAP_EXT,
-        "fragmentDensityMap",
-    ),
-];
-
-/// Checks that every feature `usage` needs `is_on`.
+/// Checks that every feature `usage` needs `is_on`: a surface may offer
+/// usages whatever the device was opened with.
 pub fn check_usage_features(
     usage: vk::ImageUsageFlags,
     is_on: impl Fn(&str) -> bool,
 ) -> Result<(), SwapchainError> {
-    let missing = USAGE_FEATURES
-        .iter()
-        .find(|(needing, feature)| usage.contains(*needing) && !is_on(feature));
-    match missing {
-        Some(&(_, feature)) => Err(SwapchainError::FeatureNotEnabled(feature)),
+    match unmet_usage(usage, is_on) {
+        Some(gated) => Err(SwapchainError::FeatureNotEnabled(gated.feature())),
         None => Ok(()),
     }
 }

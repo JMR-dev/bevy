@@ -13,10 +13,12 @@ use super::test_modules::test_module;
 use super::triangle_scene::{pixel, TriangleScene, INSIDE, SIZE, VERTEX};
 use super::{
     GraphicsPipelineDesc, GraphicsState, LinkDesc, Pipeline, PipelineError, PipelineLibrary,
-    ShaderStage, Tessellation, ALL_PARTS,
+    ShaderStage, Subpass, Tessellation, ALL_PARTS,
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::shading_rate::FragmentShadingRate;
+use crate::test_fixture::empty_framebuffer;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
 const CONTROL: &[u8] = include_bytes!("../test_shaders/passthrough.tesc.spv");
@@ -219,6 +221,121 @@ fn refuses_to_link_libraries_that_disagree() {
     });
     agreeing.unwrap();
     drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_different_shading_rates() {
+    const TEST: &str = "refuses_to_link_different_shading_rates";
+    let extension = ash::khr::fragment_shading_rate::NAME;
+    let feature = "pipelineFragmentShadingRate";
+    if support_for(TEST, &[extension], &[feature]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest {
+        extensions: vec![extension],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceFragmentShadingRateFeaturesKHR| {
+            f.pipeline_fragment_shading_rate(true)
+        });
+    let Some(mut test) = library_device_with(TEST, request) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let link_rates = |vertices, fragments| {
+        link_with(&scene, &test, &[], |part, state| {
+            state.shading_rate = match part {
+                P::PRE_RASTERIZATION_SHADERS => vertices,
+                P::FRAGMENT_SHADER => fragments,
+                _ => None,
+            };
+        })
+    };
+    let coarse = Some(FragmentShadingRate::new(2, 2));
+    let mixed = link_rates(coarse, None);
+    let reason = "linked shader libraries have the same shading rate";
+    assert!(refused_for(&mixed, reason), "{mixed:?}");
+    link_rates(coarse, coarse).unwrap();
+    // Vulkan takes a missing rate as this one; the validation layer only
+    // sees that one library names it and the other doesn't.
+    link_rates(Some(FragmentShadingRate::new(1, 1)), None).unwrap();
+    if test.validation_enabled() {
+        test.expect_validation_error("VUID-VkGraphicsPipelineCreateInfo-pLibraries-06639");
+    }
+    drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_libraries_that_capture_differently() {
+    const TEST: &str = "refuses_to_link_libraries_that_capture_differently";
+    let extension = ash::khr::pipeline_executable_properties::NAME;
+    if support_for(TEST, &[extension], &["pipelineExecutableInfo"]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest {
+        extensions: vec![extension],
+        ..DeviceRequest::default()
+    };
+    request.features.enable(
+        |f: vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR| {
+            f.pipeline_executable_info(true)
+        },
+    );
+    let Some(test) = library_device_with(TEST, request) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let quarters = |flags| {
+        scene
+            .with_desc(&test, |_| {}, |desc| libraries(desc, &ONE_EACH, flags))
+            .unwrap()
+    };
+    let capturing = quarters(F::CAPTURE_INTERNAL_REPRESENTATIONS);
+    let mut mixed = quarters(F::empty());
+    mixed[0] = capturing[0].clone();
+    let refused = link(&scene, &mixed, F::empty());
+    let reason = "linked libraries all capture internal representations, or none does";
+    assert!(refused_for(&refused, reason), "{refused:?}");
+    let all = link(&scene, &capturing, F::CAPTURE_INTERNAL_REPRESENTATIONS);
+    drop((all.unwrap(), capturing, mixed, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_across_a_render_pass() {
+    let Some(test) = library_device("refuses_to_link_across_a_render_pass") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let framebuffer = empty_framebuffer(&test);
+    let link_in = |passes: &[P]| {
+        let mut quarters = Vec::new();
+        for part in ONE_EACH {
+            let subpass = passes.contains(&part).then_some(Subpass {
+                render_pass: framebuffer.render_pass(),
+                index: 0,
+            });
+            quarters.push(scene.with_desc(
+                &test,
+                |state| state.targets.colors = &[],
+                |desc| PipelineLibrary::new(&GraphicsPipelineDesc { subpass, ..*desc }, part),
+            )?);
+        }
+        link(&scene, &quarters, F::empty())
+    };
+    let crossing = link_in(&[P::PRE_RASTERIZATION_SHADERS, P::FRAGMENT_SHADER]);
+    let reason = "linked libraries draw in the same subpass, or all outside one";
+    assert!(refused_for(&crossing, reason), "{crossing:?}");
+    link_in(&ONE_EACH).unwrap();
+    link_in(&[]).unwrap();
+    drop((framebuffer, scene));
     test.finish();
 }
 

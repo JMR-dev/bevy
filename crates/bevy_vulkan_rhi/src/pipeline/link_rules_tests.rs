@@ -2,13 +2,17 @@
 
 use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
+use ash::vk::PipelineCreateFlags2KHR as F;
 
-use super::link_rules::{check_link_states, LinkState};
+use super::link_rules::{check_link_flags, check_link_states, LinkState, LinkTarget};
 use super::{Multisample, PipelineError};
+use crate::shading_rate::FragmentShadingRate;
 
 const VIEWS: &str = "linked shader libraries render the same view mask";
+const SUBPASSES: &str = "linked libraries draw in the same subpass, or all outside one";
 const SAMPLES: &str = "linked fragment libraries have the same multisample state";
 const PATCHES: &str = "linked patch lists and tessellation stages go together";
+const RATES: &str = "linked shader libraries have the same shading rate";
 
 const VERTEX_INPUT: usize = 0;
 const PRE_RASTER: usize = 1;
@@ -20,7 +24,8 @@ const OUTPUT: usize = 3;
 fn quarters() -> [LinkState; 4] {
     let library = |parts, stages| LinkState {
         parts,
-        view_mask: Some(0),
+        target: LinkTarget::Rendering(0),
+        shading_rate: FragmentShadingRate::new(1, 1),
         multisample: Multisample::default(),
         topology: Some(vk::PrimitiveTopology::TRIANGLE_LIST),
         stages,
@@ -51,15 +56,60 @@ fn refused(reason: &'static str) -> Result<(), PipelineError> {
 #[test]
 fn shader_libraries_share_a_view_mask() {
     assert_eq!(linked(|_| {}), Ok(()));
-    let one_sided = linked(|all| all[PRE_RASTER].view_mask = Some(0b11));
+    let both_eyes = LinkTarget::Rendering(0b11);
+    let one_sided = linked(|all| all[PRE_RASTER].target = both_eyes);
     assert_eq!(one_sided, refused(VIEWS));
     let both = linked(|all| {
-        all[PRE_RASTER].view_mask = Some(0b11);
-        all[FRAGMENT].view_mask = Some(0b11);
+        all[PRE_RASTER].target = both_eyes;
+        all[FRAGMENT].target = both_eyes;
     });
     assert_eq!(both, Ok(()), "only the shader parts compare view masks");
-    let subpass = linked(|all| all[PRE_RASTER].view_mask = None);
-    assert_eq!(subpass, Ok(()), "a subpass has its own view mask");
+}
+
+#[test]
+fn libraries_draw_in_the_same_subpass() {
+    let drawing_in = |parts: &[usize], index| {
+        linked(|all| {
+            for &part in parts {
+                all[part].target = LinkTarget::Subpass(index);
+            }
+        })
+    };
+    let drawing = [PRE_RASTER, FRAGMENT, OUTPUT];
+    assert_eq!(drawing_in(&drawing, 1), Ok(()));
+    let unrelated = drawing_in(&[VERTEX_INPUT], 0);
+    assert_eq!(unrelated, Ok(()), "vertex input draws in no subpass");
+    for part in drawing {
+        let alone = drawing_in(&[part], 0);
+        assert_eq!(alone, refused(SUBPASSES), "only part {part} in a pass");
+        let elsewhere = linked(|all| {
+            for library in all.iter_mut() {
+                library.target = LinkTarget::Subpass(0);
+            }
+            all[part].target = LinkTarget::Subpass(1);
+        });
+        assert_eq!(elsewhere, refused(SUBPASSES), "part {part} elsewhere");
+    }
+}
+
+#[test]
+fn shader_libraries_share_a_shading_rate() {
+    let coarse = FragmentShadingRate::new(2, 2);
+    let replaced = FragmentShadingRate {
+        combiner_ops: [vk::FragmentShadingRateCombinerOpKHR::REPLACE; 2],
+        ..FragmentShadingRate::new(1, 1)
+    };
+    for rate in [coarse, replaced] {
+        for part in [PRE_RASTER, FRAGMENT] {
+            let one_sided = linked(|all| all[part].shading_rate = rate);
+            assert_eq!(one_sided, refused(RATES), "{rate:?} in part {part}");
+        }
+        let both = linked(|all| {
+            all[PRE_RASTER].shading_rate = rate;
+            all[FRAGMENT].shading_rate = rate;
+        });
+        assert_eq!(both, Ok(()), "only the shader parts compare rates");
+    }
 }
 
 #[test]
@@ -95,6 +145,42 @@ fn sample_masks_compare_the_words_vulkan_reads() {
         all[OUTPUT].multisample.sample_mask = low_word;
     });
     assert_eq!(read, refused(SAMPLES));
+}
+
+#[test]
+fn a_links_flags_fit_its_libraries() {
+    let retained = "link-time optimization needs libraries that retained its info";
+    let captured = "linked libraries all capture internal representations, or none does";
+    let protected = "a linked pipeline has its libraries' protected access flags";
+    let none = F::empty();
+    let optimize = F::LINK_TIME_OPTIMIZATION_EXT;
+    let retain = F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT;
+    let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
+    let unprotected = F::NO_PROTECTED_ACCESS_EXT;
+    let only = F::PROTECTED_ACCESS_ONLY_EXT;
+    let cases = [
+        (none, [none, none], None),
+        (none, [retain, none], None),
+        (optimize, [retain, retain], None),
+        (optimize, [retain, none], Some(retained)),
+        // The link itself may capture or not.
+        (none, [capture, capture], None),
+        (capture, [none, none], None),
+        (capture, [capture, none], Some(captured)),
+        (none, [none, capture], Some(captured)),
+        (unprotected, [unprotected, unprotected], None),
+        (only, [only, only], None),
+        (unprotected, [unprotected, none], Some(protected)),
+        (none, [unprotected, unprotected], Some(protected)),
+        (only, [none, only], Some(protected)),
+        (none, [only, only], Some(protected)),
+        (unprotected, [only, only], Some(protected)),
+    ];
+    for (flags, libraries, refusal) in cases {
+        let expected = refusal.map_or(Ok(()), refused);
+        let checked = check_link_flags(flags, &libraries);
+        assert_eq!(checked, expected, "{flags:?} of {libraries:?}");
+    }
 }
 
 #[test]

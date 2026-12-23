@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::write_check::{check_target, template_data_size, WriteKind};
+use super::write_check::{check_entries, check_target, template_data_size, WriteKind};
 use super::SetBacking;
 use super::{BindingDesc, DescriptorError, SetLayoutDesc};
 
@@ -134,6 +134,25 @@ fn template_entries_need_a_count_and_a_known_type() {
     assert_eq!(
         template_data_size(&[entry(vk::DescriptorType::STORAGE_BUFFER, 2, usize::MAX, 8)]),
         None
+    );
+}
+
+#[test]
+fn template_entries_have_their_bindings_type() {
+    let desc = layout();
+    let check = |kind| check_entries(&desc, 100, &[entry(kind, 1, 0, 0)]);
+    assert_eq!(check(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC), Ok(()));
+    assert_eq!(
+        check(vk::DescriptorType::UNIFORM_BUFFER),
+        Err(DescriptorError::Invalid(
+            "a template entry's type must equal its binding's"
+        ))
+    );
+    assert_eq!(
+        check(vk::DescriptorType::MUTABLE_EXT),
+        Err(DescriptorError::Invalid(
+            "templates of this descriptor type aren't wrapped yet"
+        ))
     );
 }
 

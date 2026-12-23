@@ -45,6 +45,16 @@ impl MultiviewLimits {
     }
 }
 
+/// Whether `device` lets a dynamic topology be of another class than the
+/// pipeline's (`dynamicPrimitiveTopologyUnrestricted`).
+pub(super) fn any_dynamic_topology(device: &DeviceShared) -> bool {
+    extension_properties::<vk::PhysicalDeviceExtendedDynamicState3PropertiesEXT>(
+        device,
+        ash::ext::extended_dynamic_state3::NAME,
+    )
+    .is_some_and(|p| p.dynamic_primitive_topology_unrestricted == vk::TRUE)
+}
+
 /// Checks the states of `state` that `parts` hold against these rules.
 pub(super) fn check_state_rules(
     state: &GraphicsState<'_>,

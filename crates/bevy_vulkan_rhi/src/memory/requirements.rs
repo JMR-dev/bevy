@@ -40,20 +40,31 @@ impl ResourceRequirements {
 
 impl Buffer {
     /// The memory a buffer made from `desc` would need, without making it.
+    /// Fails, as making it would, when `desc` breaks a rule.
     pub fn requirements(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
-    ) -> ResourceRequirements {
+    ) -> Result<ResourceRequirements, VulkanError> {
+        buffer::check_creation(allocator.device(), desc.size, desc.usage, &[])?;
         let flags = vk::BufferCreateFlags::empty();
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
-        buffer::with_create_info(desc.size, desc.usage, flags, none, &[], |info| {
+        let query = |info: &vk::BufferCreateInfo<'_>| {
             let query = vk::DeviceBufferMemoryRequirements::default().create_info(info);
             let device = allocator.device().raw();
             ResourceRequirements::from_query(|out| {
                 // SAFETY: the create info is one this crate makes buffers with.
                 unsafe { device.get_device_buffer_memory_requirements(&query, out) };
             })
-        })
+        };
+        let (size, usage) = (desc.size, desc.usage);
+        Ok(buffer::with_create_info(
+            size,
+            usage,
+            flags,
+            none,
+            &[],
+            query,
+        ))
     }
 }
 

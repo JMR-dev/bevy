@@ -8,7 +8,7 @@ use ash::vk;
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
 use super::mesh::check_mesh;
 use super::shading_rate_state::check_shading_rates;
-use super::state_rules::{check_state_rules, MultiviewLimits};
+use super::state_rules::{any_dynamic_topology, check_state_rules, MultiviewLimits};
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, ShaderStage, VertexInput};
@@ -73,9 +73,7 @@ impl GraphicsLimits {
         let mesh_features = enabled.get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>();
         Self {
             features: enabled.core(),
-            multiview: enabled
-                .get::<vk::PhysicalDeviceVulkan11Features>()
-                .is_some_and(|f| f.multiview == vk::TRUE),
+            multiview: enabled.is_on("multiview"),
             multiview_limits: MultiviewLimits::of(device),
             list_restart: enabled.is_on("primitiveTopologyListRestart"),
             patch_list_restart: enabled.is_on("primitiveTopologyPatchListRestart"),
@@ -94,7 +92,11 @@ impl GraphicsLimits {
             enum_rates: enum_rate_support(device),
             image_rates: image_rate_support(device),
             max_tessellation_patch_size: limits.max_tessellation_patch_size,
-            dynamic: DynamicFeatures::of(enabled, device.enabled_extensions()),
+            dynamic: DynamicFeatures::of(
+                enabled,
+                device.enabled_extensions(),
+                any_dynamic_topology(device),
+            ),
             viewport_extras: ViewportExtraLimits::of(device),
         }
     }
