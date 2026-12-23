@@ -182,9 +182,10 @@ impl Displays {
         self.check_plane(plane_index)?;
         self.check_any_mode(mode)?;
         let physical = self.physical();
+        let _exclusive = self.device.instance.exclusive_displays();
         let Some(properties2) = &self.fns.properties2 else {
-            // SAFETY: `mode` belongs to a display of `physical`; the plane
-            // index is in range.
+            // SAFETY: `mode` belongs to a display of `physical`, and no other
+            // call uses it meanwhile; the plane index is in range.
             return unsafe {
                 self.fns
                     .display
@@ -218,17 +219,17 @@ impl Displays {
         self.check_display(display)?;
         check_mode_parameters(&parameters)?;
         let info = vk::DisplayModeCreateInfoKHR::default().parameters(parameters);
-        // Held through the call, which needs the display to itself.
-        let mut known = self.known_modes.lock();
-        // SAFETY: `display` belongs to this physical device, and the
-        // parameters were checked.
+        let exclusive = self.device.instance.exclusive_displays();
+        // SAFETY: `display` belongs to this physical device, and no other
+        // call uses it meanwhile; the parameters were checked.
         let mode = unsafe {
             self.fns
                 .display
                 .create_display_mode(self.physical(), display, &info, None)
         }
         .during("vkCreateDisplayModeKHR")?;
-        known.insert((display, mode));
+        drop(exclusive);
+        self.known_modes.lock().insert((display, mode));
         Ok(mode)
     }
 

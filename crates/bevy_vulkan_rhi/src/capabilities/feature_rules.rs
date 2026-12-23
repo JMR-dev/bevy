@@ -124,6 +124,29 @@ pub(crate) fn exclusive_pair(
         .find(|(first, second)| is_on(first) && is_on(second))
 }
 
+/// `robustBufferAccess` and a feature that updates buffers after binding,
+/// if both are on and the device's `robustBufferAccessUpdateAfterBind`,
+/// `updates_stay_robust`, doesn't allow it
+/// (VUID-VkDeviceCreateInfo-robustBufferAccess-10247).
+pub(crate) fn unrobust_update(
+    features: &FeatureSet,
+    updates_stay_robust: bool,
+) -> Option<(&'static str, &'static str)> {
+    const BUFFER_UPDATES: [&str; 4] = [
+        "descriptorBindingUniformBufferUpdateAfterBind",
+        "descriptorBindingStorageBufferUpdateAfterBind",
+        "descriptorBindingUniformTexelBufferUpdateAfterBind",
+        "descriptorBindingStorageTexelBufferUpdateAfterBind",
+    ];
+    if updates_stay_robust || !features.is_on("robustBufferAccess") {
+        return None;
+    }
+    BUFFER_UPDATES
+        .into_iter()
+        .find(|update| features.is_on(update))
+        .map(|update| ("robustBufferAccess", update))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +232,31 @@ mod tests {
             exclusive_pair(&features, &[]),
             Some(("shadingRateImage", "primitiveFragmentShadingRate"))
         );
+    }
+
+    #[test]
+    fn robust_access_may_exclude_buffers_updated_after_binding() {
+        let mut features = FeatureSet::default();
+        features.enable(|f: vk::PhysicalDeviceVulkan12Features| {
+            f.descriptor_binding_storage_buffer_update_after_bind(true)
+        });
+        assert_eq!(unrobust_update(&features, false), None);
+        features.enable_core(|f| f.robust_buffer_access(true));
+        assert_eq!(
+            unrobust_update(&features, false),
+            Some((
+                "robustBufferAccess",
+                "descriptorBindingStorageBufferUpdateAfterBind"
+            ))
+        );
+        assert_eq!(unrobust_update(&features, true), None);
+
+        let mut images = FeatureSet::default();
+        images.enable_core(|f| f.robust_buffer_access(true));
+        images.enable(|f: vk::PhysicalDeviceVulkan12Features| {
+            f.descriptor_binding_sampled_image_update_after_bind(true)
+        });
+        assert_eq!(unrobust_update(&images, false), None);
     }
 
     #[test]

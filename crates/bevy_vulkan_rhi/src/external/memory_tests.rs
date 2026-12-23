@@ -88,6 +88,37 @@ fn shares_buffer_memory_through_opaque_fds_and_dma_bufs() {
     test.finish();
 }
 
+/// Drivers may share memory as either type and still not as both.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn makes_buffers_exportable_only_as_types_that_go_together() {
+    let test_name = "makes_buffers_exportable_only_as_types_that_go_together";
+    let Some((test, allocator)) = memory_device(test_name) else {
+        return;
+    };
+    let both = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD
+        | vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
+    let desc = desc(vk::BufferUsageFlags::TRANSFER_SRC);
+    match Buffer::new_exportable(&allocator, &desc, both) {
+        Ok(buffer) => {
+            let refused = buffer.export_memory(both);
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::External(ExternalError::Unsupported(
+                        "one handle type"
+                    )))
+                ),
+                "{refused:?}"
+            );
+        }
+        Err(VulkanError::External(ExternalError::Unsupported("handle types together"))) => {}
+        Err(error) => panic!("{error}"),
+    }
+    drop(allocator);
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_an_opaque_fd_smaller_than_the_buffer() {

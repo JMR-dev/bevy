@@ -4,7 +4,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_desc, choose_image_count_for, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
+    check_desc, check_image_limits, check_usage_features, choose_image_count_for, AcquiredImages,
+    SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
@@ -79,6 +80,69 @@ fn unsupported_choices_are_named() {
                 Err(SwapchainError::Unsupported(named)) if named == what
             ),
             "{what}"
+        );
+    }
+}
+
+#[test]
+fn images_need_a_usage_views_can_have() {
+    let copies = vk::ImageUsageFlags::TRANSFER_DST;
+    for usage in [vk::ImageUsageFlags::empty(), copies] {
+        let desc = SwapchainDesc {
+            usage,
+            ..SwapchainDesc::default()
+        };
+        assert!(matches!(
+            check_desc(&desc, SRGB, vk::PresentModeKHR::FIFO, &offer()),
+            Err(SwapchainError::Invalid(
+                "swapchain images need a usage that views can have"
+            ))
+        ));
+    }
+    let drawn_too = SwapchainDesc {
+        usage: copies | vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        ..SwapchainDesc::default()
+    };
+    assert!(check_desc(&drawn_too, SRGB, vk::PresentModeKHR::FIFO, &offer()).is_ok());
+}
+
+#[test]
+fn some_usages_need_a_feature() {
+    let color = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+    let feedback = color | vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT;
+    assert!(check_usage_features(color, |_| false).is_ok());
+    assert!(check_usage_features(feedback, |name| name == "attachmentFeedbackLoopLayout").is_ok());
+    assert!(matches!(
+        check_usage_features(feedback, |_| false),
+        Err(SwapchainError::FeatureNotEnabled(
+            "attachmentFeedbackLoopLayout"
+        ))
+    ));
+}
+
+#[test]
+fn images_fit_what_their_format_allows() {
+    let limits = Some(vk::ImageFormatProperties {
+        max_extent: vk::Extent3D {
+            width: 64,
+            height: 32,
+            depth: 1,
+        },
+        ..vk::ImageFormatProperties::default()
+    });
+    let extent = |width, height| vk::Extent2D { width, height };
+    assert!(check_image_limits(limits, extent(64, 32)).is_ok());
+    for (limits, extent, what) in [
+        (None, extent(64, 32), "image usage with this format"),
+        (limits, extent(65, 32), "image size with this format"),
+        (limits, extent(64, 33), "image size with this format"),
+    ] {
+        assert!(
+            matches!(
+                check_image_limits(limits, extent),
+                Err(SwapchainError::Unsupported(named)) if named == what
+            ),
+            "{extent:?}: {what}"
         );
     }
 }

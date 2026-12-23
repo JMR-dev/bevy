@@ -46,6 +46,9 @@ pub struct InstanceShared {
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     validation_layer: bool,
     enabled_extensions: Vec<&'static CStr>,
+    /// Held by calls that need a display or a display mode to themselves.
+    /// Every user of the instance may get the same handles.
+    display_calls: Mutex<()>,
     /// The messenger callback holds a raw pointer to this log, so it must outlive
     /// the messenger and the instance; `Drop` destroys both before fields drop.
     validation_log: Arc<ValidationLog>,
@@ -95,8 +98,17 @@ impl InstanceShared {
             debug,
             validation_layer: debug_setup.validation_layer,
             enabled_extensions: extensions,
+            display_calls: Mutex::new(()),
             validation_log: log,
         }))
+    }
+
+    /// Keeps other calls that need a display or a display mode to themselves
+    /// out until the guard drops.
+    pub(crate) fn exclusive_displays(&self) -> MutexGuard<'_, ()> {
+        self.display_calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The instance extensions that were enabled.

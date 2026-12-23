@@ -3,8 +3,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_exportable, check_host_import, check_import_size, check_one, check_payload_import,
-    check_support, Direction, ExternalError, ExternalSupport, Payload,
+    check_export, check_exportable, check_host_import, check_import_size, check_one,
+    check_payload_import, check_support, Direction, ExternalError, ExternalSupport, Payload,
 };
 
 const OPAQUE: u32 = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD.as_raw();
@@ -86,6 +86,20 @@ fn refusals_are_named() {
 }
 
 #[test]
+fn exported_types_must_go_together() {
+    let both = ExternalSupport {
+        compatible: OPAQUE | DMA_BUF,
+        ..exportable()
+    };
+    assert!(check_export(&both, OPAQUE, OPAQUE | DMA_BUF).is_ok());
+    assert!(check_export(&exportable(), OPAQUE, OPAQUE).is_ok());
+    assert!(matches!(
+        check_export(&exportable(), OPAQUE, OPAQUE | DMA_BUF),
+        Err(ExternalError::Unsupported("handle types together"))
+    ));
+}
+
+#[test]
 fn queries_take_exactly_one_handle_type() {
     assert!(check_one(DMA_BUF).is_ok());
     for handle in [0, OPAQUE | DMA_BUF] {
@@ -105,6 +119,12 @@ fn exports_only_the_handle_types_the_object_was_made_for() {
             "a handle type the object was made to export"
         ))
     ));
+    for handle in [0, OPAQUE | DMA_BUF] {
+        assert!(matches!(
+            check_exportable(OPAQUE | DMA_BUF, handle),
+            Err(ExternalError::Unsupported("one handle type"))
+        ));
+    }
 }
 
 #[test]

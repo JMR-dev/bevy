@@ -199,7 +199,7 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     if let Some((timing, id)) = timed {
         timing.mark(swapchain, id, ash::vk::LatencyMarkerNV::RENDERSUBMIT_START)?;
     }
-    submit_frame(device, slot, &ticket, frames.timeline, &image)?;
+    submit_frame(device, slot, &ticket, frames.timeline(), &image)?;
     frames.mark_submitted(&ticket);
     let present_wants_rebuild = match timed {
         Some((timing, id)) => {

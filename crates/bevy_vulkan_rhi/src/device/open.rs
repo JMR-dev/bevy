@@ -14,6 +14,7 @@ use super::maintain::TimelineRegistry;
 use super::queue::Queue;
 use super::workarounds::Workarounds;
 use super::DeviceShared;
+use crate::capabilities::feature_rules::unrobust_update;
 use crate::capabilities::query::{query_device_support, DeviceSupport};
 use crate::capabilities::raw_features::RawFeatureChain;
 use crate::device_request::{
@@ -110,7 +111,8 @@ fn evaluate(
             Some(_) => Presentation::Required,
             None => Presentation::NotNeeded,
         },
-    });
+    })
+    .and_then(|validated| check_robust_updates(instance, physical, validated));
     if let Err(error) = &validated {
         info!("Vulkan device {name} doesn't meet the request: {error}");
     }
@@ -126,6 +128,29 @@ fn evaluate(
         support,
         validated,
     })
+}
+
+/// Passes `validated` through unless its features need `physical` to keep
+/// buffers updated after binding robust, and it can't.
+fn check_robust_updates(
+    instance: &InstanceShared,
+    physical: vk::PhysicalDevice,
+    validated: ValidatedRequest,
+) -> Result<ValidatedRequest, DeviceRequestError> {
+    let mut vulkan12 = vk::PhysicalDeviceVulkan12Properties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut vulkan12);
+    // SAFETY: `physical` came from this instance's enumeration, and a device
+    // that meets a request has at least Vulkan 1.3.
+    unsafe {
+        instance
+            .instance
+            .get_physical_device_properties2(physical, &mut properties);
+    }
+    let stay_robust = vulkan12.robust_buffer_access_update_after_bind == vk::TRUE;
+    match unrobust_update(&validated.features, stay_robust) {
+        Some((robustness, update)) => Err(DeviceRequestError::Exclusive(robustness, update)),
+        None => Ok(validated),
+    }
 }
 
 /// Each queue family, and whether it can present to `surface` when there is one.
@@ -226,8 +251,8 @@ fn create_logical_device(
         .queue_create_infos(&queue_infos)
         .enabled_extension_names(&extensions)
         .push_next(&mut features);
-    // SAFETY: `validate_request` checked every extension, feature and queue
-    // against this device; all pointers refer to locals that outlive the call.
+    // SAFETY: `evaluate` checked every extension, feature and queue against
+    // this device; all pointers refer to locals that outlive the call.
     unsafe {
         instance
             .instance

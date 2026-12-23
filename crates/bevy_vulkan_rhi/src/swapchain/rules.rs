@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use ash::vk;
 use thiserror::Error;
 
+use crate::image::format::viewable;
+
 /// A refused swapchain description or image operation.
 #[derive(Debug, Error)]
 pub enum SwapchainError {
@@ -38,7 +40,8 @@ pub struct SwapchainDesc<'a> {
     /// Modes a present may switch to without a rebuild, including the one
     /// chosen; empty for none. Needs `swapchainMaintenance1`.
     pub switchable_modes: &'a [vk::PresentModeKHR],
-    /// How the images are used.
+    /// How the images are used. The format must support it all, and at
+    /// least one usage must be one that views can have.
     pub usage: vk::ImageUsageFlags,
     /// How the images' alpha blends with other windows; exactly one bit.
     pub composite_alpha: vk::CompositeAlphaFlagsKHR,
@@ -111,6 +114,11 @@ pub fn check_desc(
     if !offer.usage.contains(desc.usage) {
         return Err(SwapchainError::Unsupported("image usage"));
     }
+    if !viewable(desc.usage) {
+        return Err(SwapchainError::Invalid(
+            "swapchain images need a usage that views can have",
+        ));
+    }
     if !offer.formats.contains(&format) {
         return Err(SwapchainError::Unsupported("format and color space"));
     }
@@ -122,6 +130,54 @@ pub fn check_desc(
     check_switchable(desc.switchable_modes, mode, offer.compatible_modes)?;
     if desc.scaling.as_raw().count_ones() > 1 || !offer.scaling.contains(desc.scaling) {
         return Err(SwapchainError::Unsupported("present scaling"));
+    }
+    Ok(())
+}
+
+/// Usages a surface may offer whatever the device was opened with, each
+/// with the feature it needs.
+const USAGE_FEATURES: [(vk::ImageUsageFlags, &str); 4] = [
+    (
+        vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT,
+        "attachmentFeedbackLoopLayout",
+    ),
+    (vk::ImageUsageFlags::HOST_TRANSFER_EXT, "hostImageCopy"),
+    (
+        vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
+        "attachmentFragmentShadingRate",
+    ),
+    (
+        vk::ImageUsageFlags::FRAGMENT_DENSITY_MAP_EXT,
+        "fragmentDensityMap",
+    ),
+];
+
+/// Checks that every feature `usage` needs `is_on`.
+pub fn check_usage_features(
+    usage: vk::ImageUsageFlags,
+    is_on: impl Fn(&str) -> bool,
+) -> Result<(), SwapchainError> {
+    let missing = USAGE_FEATURES
+        .iter()
+        .find(|(needing, feature)| usage.contains(*needing) && !is_on(feature));
+    match missing {
+        Some(&(_, feature)) => Err(SwapchainError::FeatureNotEnabled(feature)),
+        None => Ok(()),
+    }
+}
+
+/// Checks that images of `extent` can be made, given the `limits` for
+/// their format and usage, which are `None` when it doesn't support them.
+pub fn check_image_limits(
+    limits: Option<vk::ImageFormatProperties>,
+    extent: vk::Extent2D,
+) -> Result<(), SwapchainError> {
+    let Some(limits) = limits else {
+        return Err(SwapchainError::Unsupported("image usage with this format"));
+    };
+    let max = limits.max_extent;
+    if extent.width > max.width || extent.height > max.height {
+        return Err(SwapchainError::Unsupported("image size with this format"));
     }
     Ok(())
 }

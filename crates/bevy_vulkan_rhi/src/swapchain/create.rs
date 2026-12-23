@@ -7,11 +7,15 @@ use alloc::vec::Vec;
 use ash::vk;
 use tracing::info;
 
-use super::rules::{check_desc, choose_image_count_for, AcquiredImages, SurfaceOffer};
+use super::rules::{
+    check_desc, check_image_limits, check_usage_features, choose_image_count_for, AcquiredImages,
+    SurfaceOffer,
+};
 use super::timing_rules::PresentIds;
 use super::{Swapchain, SwapchainDesc, SwapchainError};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::image::format::image_format_properties;
 use crate::surface::{SurfaceSupport, WindowSurface};
 use crate::surface_config::{
     choose_extent, choose_image_count, choose_present_mode, choose_surface_format,
@@ -154,6 +158,9 @@ fn choose(
         low_latency: device.extension_fns.low_latency2.is_some(),
     };
     check_desc(desc, format, mode, &offer)?;
+    check_usage_features(desc.usage, |name| device.enabled_features().is_on(name))?;
+    let limits = image_limits(device, format.format, desc.usage)?;
+    check_image_limits(limits, extent)?;
     let image_count = image_count(device, surface, caps, desc.switchable_modes)?;
     Ok(Some(Chosen {
         format,
@@ -162,6 +169,21 @@ fn choose(
         image_count,
         pre_transform: caps.current_transform,
     }))
+}
+
+/// The limits for swapchain images of `format` and `usage`, or `None` when
+/// the format doesn't support the usage.
+fn image_limits(
+    device: &DeviceShared,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+) -> Result<Option<vk::ImageFormatProperties>, VulkanError> {
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(format)
+        .ty(vk::ImageType::TYPE_2D)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(usage);
+    image_format_properties(device, &info)
 }
 
 /// Enough images for every mode a present may switch to.

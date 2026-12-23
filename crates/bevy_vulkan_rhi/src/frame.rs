@@ -29,7 +29,7 @@ pub struct FrameSync {
     device: Arc<DeviceShared>,
     slots: Vec<FrameSlot>,
     /// Frame `n` signals value `n` when its commands complete.
-    pub timeline: vk::Semaphore,
+    timeline: vk::Semaphore,
     /// Timeline value of the last submitted frame.
     submitted: u64,
     /// Whether the last ticket's frame hasn't been submitted.
@@ -124,6 +124,12 @@ impl FrameSync {
         // signaled this semaphore was never submitted.
         unsafe { device.destroy_semaphore(old, None) };
         Ok(())
+    }
+
+    /// The timeline semaphore every submitted frame signals with its
+    /// ticket's value when its commands complete.
+    pub fn timeline(&self) -> vk::Semaphore {
+        self.timeline
     }
 
     /// The slot named by a ticket.

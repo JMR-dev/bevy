@@ -245,13 +245,14 @@ fn refuses_unsupported_sharing() {
         ),
         "{refused:?}"
     );
-    let refused = ExternalSemaphore::new(
-        &test.device,
-        vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD | SYNC_SEMAPHORE,
-        Some(0),
-    );
+    let refused = ExternalSemaphore::new(&test.device, SYNC_SEMAPHORE, Some(0));
     assert!(
-        refused.is_err(),
+        matches!(
+            refused.as_ref().err(),
+            Some(VulkanError::External(ExternalError::Unsupported(
+                "handle type"
+            )))
+        ),
         "a timeline semaphore can't export sync fds"
     );
     let opaque_fd = vk::ExternalFenceHandleTypeFlags::OPAQUE_FD;
@@ -267,5 +268,29 @@ fn refuses_unsupported_sharing() {
         "{refused:?}"
     );
     drop(fence);
+    test.finish();
+}
+
+/// Checks that a pair of handle types was accepted, which validation
+/// checks, or refused for not going together.
+fn assert_together_or_refused<T>(test_name: &str, made: Result<T, VulkanError>) {
+    match made {
+        Err(VulkanError::External(ExternalError::Unsupported("handle types together"))) => {}
+        made => drop(unless_unsupported(test_name, made)),
+    }
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn makes_payloads_exportable_only_as_types_that_go_together() {
+    let test_name = "makes_payloads_exportable_only_as_types_that_go_together";
+    let Some(test) = sync_device(test_name) else {
+        return;
+    };
+    let both = OPAQUE_SEMAPHORE | SYNC_SEMAPHORE;
+    assert_together_or_refused(test_name, ExternalSemaphore::new(&test.device, both, None));
+    let both =
+        vk::ExternalFenceHandleTypeFlags::OPAQUE_FD | vk::ExternalFenceHandleTypeFlags::SYNC_FD;
+    assert_together_or_refused(test_name, ExternalFence::new(&test.device, both, false));
     test.finish();
 }

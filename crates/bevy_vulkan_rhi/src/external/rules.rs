@@ -87,6 +87,21 @@ pub(crate) fn check_support(
     }
 }
 
+/// Checks that the device can export `handle`, one of the `together`
+/// types an object is to be exportable as, and that it goes with the rest.
+pub(crate) fn check_export(
+    support: &ExternalSupport,
+    handle: u32,
+    together: u32,
+) -> Result<(), ExternalError> {
+    check_support(support, handle, Direction::Export)?;
+    if support.compatible & together == together {
+        Ok(())
+    } else {
+        Err(ExternalError::Unsupported("handle types together"))
+    }
+}
+
 /// How an imported semaphore or fence payload behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Payload {
@@ -106,9 +121,10 @@ pub(crate) fn check_one(handle: u32) -> Result<(), ExternalError> {
     }
 }
 
-/// Checks that `handle` is among the types an object was `made` to export.
+/// Checks that `handle` is one of the types an object was `made` to export.
 pub(crate) fn check_exportable(made: u32, handle: u32) -> Result<(), ExternalError> {
-    if handle != 0 && made & handle == handle {
+    check_one(handle)?;
+    if made & handle == handle {
         Ok(())
     } else {
         Err(ExternalError::Unsupported(

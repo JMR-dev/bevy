@@ -41,21 +41,23 @@ impl Buffer {
 }
 
 impl Image {
-    /// A sparse image as `desc` describes, with no memory bound yet.
+    /// A sparse image as `desc` describes, with no memory bound yet. Its
+    /// sparse flags come from `use_`; `desc.flags` can't hold any.
     pub fn new_sparse(
         allocator: &Arc<MemoryAllocator>,
         desc: &ImageDesc<'_>,
         use_: SparseUse,
     ) -> Result<Arc<Self>, VulkanError> {
+        if desc.flags.intersects(image::SPARSE_FLAGS) {
+            return Err(
+                SparseError::Invalid("an image's sparse flags come from its `SparseUse`").into(),
+            );
+        }
         let device = allocator.device();
         let kind = image_kind(desc.image_type, desc.samples, use_.residency)?;
         check_features(kind, use_, &enabled_sparse_features(device))?;
-        let sparse_flags = image_flags(use_);
-        if !sparse_flags.contains(desc.flags & image::SPARSE_FLAGS) {
-            return Err(SparseError::Invalid("the flags name a sparse use not asked for").into());
-        }
         let desc = ImageDesc {
-            flags: desc.flags | sparse_flags,
+            flags: desc.flags | image_flags(use_),
             ..*desc
         };
         image::check_support(allocator, &desc)?;

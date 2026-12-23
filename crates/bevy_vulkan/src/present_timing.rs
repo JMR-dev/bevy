@@ -246,17 +246,28 @@ impl Drop for PresentTiming {
             .semaphores(&semaphores)
             .values(&values);
         // SAFETY: the semaphore belongs to this device.
-        let signaled = unsafe { self.device.raw().wait_semaphores(&info, 1_000_000_000) };
-        if let Err(result) = signaled {
-            // A sleep that never signaled may still; leaking is safer than
-            // destroying a semaphore the driver will touch.
-            warn!("Latency sleep never signaled ({result}); leaking its semaphore");
-            return;
+        let waited = unsafe { self.device.raw().wait_semaphores(&info, 1_000_000_000) };
+        if sleeps_are_over(&self.device, waited) {
+            // SAFETY: the driver no longer touches the semaphore.
+            unsafe { self.device.raw().destroy_semaphore(semaphore, None) };
         }
-        // SAFETY: every latency sleep has signaled, so the driver no longer
-        // touches the semaphore.
-        unsafe { self.device.raw().destroy_semaphore(semaphore, None) };
     }
+}
+
+/// Whether the driver is done with a window's sleep semaphore, given the
+/// result of waiting for its last sleep. Nothing runs on a lost device.
+fn sleeps_are_over(device: &DeviceShared, waited: Result<(), vk::Result>) -> bool {
+    let Err(error) = waited.during("vkWaitSemaphores (last latency sleep)") else {
+        return true;
+    };
+    let error = device.note_error(error);
+    if device.is_lost() {
+        return true;
+    }
+    // A sleep that never signaled may still; leaking is safer than destroying
+    // a semaphore the driver will touch.
+    warn!("Latency sleep never signaled ({error}); leaking its semaphore");
+    false
 }
 
 fn timeline_semaphore(device: &DeviceShared) -> Result<vk::Semaphore, VulkanError> {
@@ -266,4 +277,26 @@ fn timeline_semaphore(device: &DeviceShared) -> Result<vk::Semaphore, VulkanErro
     let info = vk::SemaphoreCreateInfo::default().push_next(&mut timeline);
     // SAFETY: plain object creation on a live device.
     unsafe { device.raw().create_semaphore(&info, None) }.during("vkCreateSemaphore")
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy_vulkan_rhi::instance::InstanceOptions;
+
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn only_a_finished_sleep_or_a_lost_device_frees_the_semaphore() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
+        assert!(sleeps_are_over(&device, Ok(())));
+        for unfinished in [vk::Result::TIMEOUT, vk::Result::ERROR_OUT_OF_HOST_MEMORY] {
+            assert!(!sleeps_are_over(&device, Err(unfinished)));
+        }
+        assert!(!device.is_lost());
+
+        assert!(sleeps_are_over(&device, Err(vk::Result::ERROR_DEVICE_LOST)));
+        assert!(device.is_lost());
+    }
 }

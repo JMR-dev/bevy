@@ -2,17 +2,10 @@
 
 use ash::vk;
 
-use super::format::{aspects, plane_count};
+use super::format::{aspects, plane_count, viewable};
 use super::range_rules::{covered, has_aspect, planes};
 use super::{ImageError, ImageViewDesc};
 use crate::sparse::mip_extent;
-
-/// Usages that only copy an image: one with no others can't be viewed.
-const VIEWLESS: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
-    vk::ImageUsageFlags::TRANSFER_SRC.as_raw()
-        | vk::ImageUsageFlags::TRANSFER_DST.as_raw()
-        | vk::ImageUsageFlags::HOST_TRANSFER_EXT.as_raw(),
-);
 
 /// What views and host copies of an image have to fit.
 #[derive(Clone, Copy, Debug)]
@@ -122,5 +115,5 @@ fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
 }
 
 fn usage_fits(image: vk::ImageUsageFlags, view: vk::ImageUsageFlags) -> bool {
-    image.contains(view) && !VIEWLESS.contains(view)
+    image.contains(view) && viewable(view)
 }
