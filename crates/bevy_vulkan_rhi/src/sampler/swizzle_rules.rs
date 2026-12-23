@@ -18,7 +18,11 @@ pub(super) fn check_swizzle(desc: &YcbcrConversionDesc<'_>) -> Result<(), Sample
         && matches!(a, C::A | C::ONE | C::ZERO);
     let converts = desc.model != vk::SamplerYcbcrModelConversion::RGB_IDENTITY;
     let bits = component_bits(desc.format);
-    let all_present = [r, g, b].iter().all(|&read| bits_of(read, bits) > 0);
+    let depths = [r, g, b].map(|read| bits_of(read, bits));
+    let all_present = depths.iter().all(|&depth| depth > 0);
+    let narrow = desc.range == vk::SamplerYcbcrRange::ITU_NARROW;
+    // A constant or a component the format lacks has no depth to be short of.
+    let any_shallow = depths.iter().any(|depth| (1..DEEP).contains(depth));
     let rules = [
         (
             !downsampled || swaps_at_most,
@@ -27,6 +31,10 @@ pub(super) fn check_swizzle(desc: &YcbcrConversionDesc<'_>) -> Result<(), Sample
         (
             !converts || all_present,
             "a YCbCr model converts red, green and blue the format has",
+        ),
+        (
+            !narrow || !any_shallow,
+            "narrow range colors have at least 8 bits",
         ),
     ];
     match rules.iter().find(|(holds, _)| !holds) {

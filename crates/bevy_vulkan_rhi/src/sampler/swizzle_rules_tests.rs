@@ -57,6 +57,29 @@ fn downsampled_chroma_only_swaps() {
 }
 
 #[test]
+fn narrow_ranges_need_eight_bits() {
+    let refused = Some("narrow range colors have at least 8 bits");
+    let narrow = |format, swizzle| YcbcrConversionDesc {
+        range: vk::SamplerYcbcrRange::ITU_NARROW,
+        ..swizzled(format, swizzle)
+    };
+    let of_alpha = [C::A, C::G, C::B, C::A];
+    assert_checked(&[
+        (narrow(NV12, OWN), None),
+        (narrow(F::R8G8B8A8_UNORM, OWN), None),
+        (narrow(F::R16G16B16A16_UNORM, OWN), None),
+        (narrow(F::BC7_UNORM_BLOCK, OWN), None),
+        (narrow(F::R4G4B4A4_UNORM_PACK16, OWN), refused),
+        (narrow(F::R5G6B5_UNORM_PACK16, OWN), refused),
+        (narrow(F::A1R5G5B5_UNORM_PACK16, OWN), refused),
+        (narrow(F::A2B10G10R10_UNORM_PACK32, OWN), None),
+        (narrow(F::A2B10G10R10_UNORM_PACK32, of_alpha), refused),
+        (swizzled(F::R5G6B5_UNORM_PACK16, OWN), None),
+        (swizzled(F::A2B10G10R10_UNORM_PACK32, of_alpha), None),
+    ]);
+}
+
+#[test]
 fn converted_colors_come_from_the_format() {
     let refused = Some("a YCbCr model converts red, green and blue the format has");
     let unconverted = |desc| YcbcrConversionDesc {
