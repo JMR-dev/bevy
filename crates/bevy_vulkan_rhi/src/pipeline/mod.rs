@@ -89,6 +89,9 @@ mod shading_rate_state;
 mod stage;
 #[cfg(test)]
 mod stage_tests;
+mod state_rules;
+#[cfg(test)]
+mod state_rules_tests;
 mod tessellation;
 #[cfg(test)]
 mod tessellation_device_tests;
@@ -131,6 +134,7 @@ pub use self::shader::ShaderModule;
 pub use self::stage::{
     check_spirv, spirv_words, split_flags, ShaderCode, ShaderStage, Specialization,
 };
+pub use self::state_rules::MultiviewLimits;
 pub use self::viewport_extras::{ViewportExtraLimits, ViewportExtras};
 
 /// Why a shader module or pipeline couldn't be made.

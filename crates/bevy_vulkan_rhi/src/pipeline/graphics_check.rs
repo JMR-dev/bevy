@@ -8,6 +8,7 @@ use ash::vk;
 use super::dynamic_rules::{check_dynamic_states, DynamicFeatures};
 use super::mesh::check_mesh;
 use super::shading_rate_state::check_shading_rates;
+use super::state_rules::{check_state_rules, MultiviewLimits};
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, ShaderStage, VertexInput};
@@ -25,6 +26,14 @@ pub struct GraphicsLimits {
     pub features: vk::PhysicalDeviceFeatures,
     /// Whether `multiview` is enabled.
     pub multiview: bool,
+    /// What multiview allows beyond vertex and fragment shaders.
+    pub multiview_limits: MultiviewLimits,
+    /// Whether `primitiveTopologyListRestart` is enabled.
+    pub list_restart: bool,
+    /// Whether `primitiveTopologyPatchListRestart` is enabled.
+    pub patch_list_restart: bool,
+    /// Whether `VK_EXT_depth_range_unrestricted` is enabled.
+    pub unrestricted_depth: bool,
     /// `maxColorAttachments`.
     pub max_color_attachments: u32,
     /// `maxVertexInputBindings`.
@@ -67,6 +76,12 @@ impl GraphicsLimits {
             multiview: enabled
                 .get::<vk::PhysicalDeviceVulkan11Features>()
                 .is_some_and(|f| f.multiview == vk::TRUE),
+            multiview_limits: MultiviewLimits::of(device),
+            list_restart: enabled.is_on("primitiveTopologyListRestart"),
+            patch_list_restart: enabled.is_on("primitiveTopologyPatchListRestart"),
+            unrestricted_depth: device
+                .enabled_extensions()
+                .contains(&ash::ext::depth_range_unrestricted::NAME),
             max_color_attachments: limits.max_color_attachments,
             max_vertex_input_bindings: limits.max_vertex_input_bindings,
             max_vertex_input_attributes: limits.max_vertex_input_attributes,
@@ -115,7 +130,8 @@ pub fn check_part_state(
     check_tessellation(state, limits, parts)?;
     check_mesh(state, limits, parts)?;
     check_shading_rates(state, limits)?;
-    check_features(state, limits)
+    check_features(state, limits)?;
+    check_state_rules(state, limits, parts)
 }
 
 fn check_stages(
