@@ -8,6 +8,7 @@ use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
+use super::flag_rules::PipelineKind;
 use super::graphics::create_graphics;
 use super::library_parts::{check_library_parts, check_link_parts};
 use super::link_rules::{check_link_states, LinkState};
@@ -83,7 +84,7 @@ impl Pipeline {
         let device = desc.layout.device();
         require_library_support(device)?;
         check_link(desc)?;
-        let mut flags = check_flags(device, desc.layout, desc.flags)?;
+        let mut flags = check_flags(desc.layout, PipelineKind::Graphics, desc.flags, F::empty())?;
         let raw: Vec<vk::Pipeline> = desc.libraries.iter().map(|library| library.raw()).collect();
         let mut libraries = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let mut info = vk::GraphicsPipelineCreateInfo::default()

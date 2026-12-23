@@ -114,11 +114,16 @@ pub fn keep_dynamic_states(states: &[S], parts: P) -> Vec<S> {
         .collect()
 }
 
-/// Checks a library names some parts, and only known ones.
+/// Checks a library names some parts, only known ones, and not all.
 pub fn check_library_parts(parts: P) -> Result<(), PipelineError> {
     if parts.is_empty() || !ALL_PARTS.contains(parts) {
         return Err(PipelineError::Invalid(
             "a pipeline library holds some of the four known parts",
+        ));
+    }
+    if parts == ALL_PARTS {
+        return Err(PipelineError::Invalid(
+            "a library of all four parts is a whole pipeline",
         ));
     }
     Ok(())

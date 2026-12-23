@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
+use super::flag_rules::{check_no_null_stages, PipelineKind};
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::ray_tracing_library::require_pipeline_library;
 use super::stage::{RawStages, StageSupport};
@@ -36,7 +37,12 @@ pub(super) fn create_ray_tracing(
     } else {
         F::empty()
     };
-    let mut flags = check_flags(device, desc.layout, desc.flags | library_flag)?;
+    let mut flags = check_flags(
+        desc.layout,
+        PipelineKind::RayTracing,
+        desc.flags,
+        library_flag,
+    )?;
     let mut raw_stages = RawStages::new(desc.stages, &StageSupport::of(device, flags.all))?;
     let stage_infos = raw_stages.infos();
     let groups = raw_groups(desc, ray_tracing_limits(device)?.replay_handle_size);
@@ -150,6 +156,12 @@ fn check_desc(
     let raygen_elsewhere =
         building_library || desc.libraries.iter().any(|library| library.has_raygen());
     check_groups(&stages, desc.groups, raygen_elsewhere)?;
+    check_no_null_stages(desc.flags, desc.groups)?;
+    if desc.deferred.is_some() && desc.flags.contains(F::EARLY_RETURN_ON_FAILURE) {
+        return Err(
+            PipelineError::Invalid("a deferred pipeline can't return early on failure").into(),
+        );
+    }
     check_recursion(desc.max_recursion_depth, limits.max_recursion_depth)?;
     let linked: Vec<LinkedLibrary> = desc.libraries.iter().map(|l| l.linked()).collect();
     let own_groups = u32::try_from(desc.groups.len())

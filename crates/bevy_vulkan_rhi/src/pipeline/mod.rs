@@ -39,6 +39,9 @@ pub mod envelope;
 mod envelope_tests;
 #[expect(unsafe_code, reason = "reads what drivers compiled pipelines into")]
 mod executable;
+mod flag_rules;
+#[cfg(test)]
+mod flag_rules_tests;
 mod format_rules;
 #[cfg(test)]
 mod format_rules_tests;

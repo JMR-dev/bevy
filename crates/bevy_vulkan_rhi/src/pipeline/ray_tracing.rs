@@ -62,12 +62,6 @@ impl Pipeline {
     /// A ray tracing pipeline, which can trace; make libraries with
     /// [`RayTracingLibrary::new`].
     pub fn ray_tracing(desc: &RayTracingPipelineDesc<'_>) -> Result<Arc<Self>, VulkanError> {
-        if desc.flags.contains(vk::PipelineCreateFlags2KHR::LIBRARY) {
-            return Err(PipelineError::Invalid(
-                "make ray tracing libraries with RayTracingLibrary",
-            )
-            .into());
-        }
         create_ray_tracing(desc, false)
     }
 

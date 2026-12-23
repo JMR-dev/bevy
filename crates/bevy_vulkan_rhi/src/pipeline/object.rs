@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::flag_rules::{check_asked_flags, PipelineKind};
 use super::stage::split_flags;
 use super::{PipelineError, PipelineLibrary};
 use crate::buffer::Buffer;
@@ -185,57 +186,27 @@ pub(super) struct CheckedFlags {
     pub all: vk::PipelineCreateFlags2KHR,
 }
 
-/// The features `flags` need, in a fixed order.
-pub(super) fn flag_features(flags: vk::PipelineCreateFlags2KHR) -> Vec<&'static str> {
-    use vk::PipelineCreateFlags2KHR as F;
-    let needs = [
-        (
-            F::FAIL_ON_PIPELINE_COMPILE_REQUIRED | F::EARLY_RETURN_ON_FAILURE,
-            "pipelineCreationCacheControl",
-        ),
-        (
-            F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
-            "pipelineExecutableInfo",
-        ),
-        (
-            F::RAY_TRACING_SKIP_TRIANGLES | F::RAY_TRACING_SKIP_AABBS,
-            "rayTraversalPrimitiveCulling",
-        ),
-        (
-            F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
-            "rayTracingPipelineShaderGroupHandleCaptureReplay",
-        ),
-        (F::RAY_TRACING_OPACITY_MICROMAP_EXT, "micromap"),
-        (
-            F::RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT,
-            "attachmentFragmentShadingRate",
-        ),
-    ];
-    needs
-        .iter()
-        .filter(|(bits, _)| flags.intersects(*bits))
-        .map(|&(_, feature)| feature)
-        .collect()
-}
-
-/// Checks `flags` need nothing the device lacks, adds the descriptor
-/// buffer flag when `layout`'s sets live in descriptor buffers, and
-/// splits them.
+/// Checks the flags a caller `asked` for on a pipeline of `kind`, joins the
+/// ones the crate `added` and the descriptor buffer flag when `layout`'s
+/// sets live in descriptor buffers, and splits them.
 pub(super) fn check_flags(
-    device: &DeviceShared,
     layout: &PipelineLayout,
-    mut flags: vk::PipelineCreateFlags2KHR,
+    kind: PipelineKind,
+    asked: vk::PipelineCreateFlags2KHR,
+    added: vk::PipelineCreateFlags2KHR,
 ) -> Result<CheckedFlags, PipelineError> {
-    if layout.uses_descriptor_buffers() {
-        flags |= vk::PipelineCreateFlags2KHR::DESCRIPTOR_BUFFER_EXT;
-    }
+    let device = layout.device();
     let features = device.enabled_features();
-    if let Some(missing) = flag_features(flags)
-        .into_iter()
-        .find(|name| !features.is_on(name))
-    {
-        return Err(PipelineError::FeatureNotEnabled(missing));
+    let mut flags = asked | added;
+    let buffers = vk::PipelineCreateFlags2KHR::DESCRIPTOR_BUFFER_EXT;
+    if layout.uses_descriptor_buffers() {
+        flags |= buffers;
+    } else if asked.contains(buffers) && !layout.set_layouts().is_empty() {
+        return Err(PipelineError::Invalid(
+            "DESCRIPTOR_BUFFER_EXT needs sets that live in descriptor buffers",
+        ));
     }
+    check_asked_flags(kind, asked & !added, |name| features.is_on(name))?;
     let (legacy, extended) = split_flags(flags, device.maintenance5().is_some())?;
     let extended =
         extended.map(|flags| vk::PipelineCreateFlags2CreateInfoKHR::default().flags(flags));

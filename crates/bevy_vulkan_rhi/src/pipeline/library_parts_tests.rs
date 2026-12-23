@@ -71,7 +71,12 @@ fn libraries_keep_only_the_dynamic_states_of_their_parts() {
 #[test]
 fn a_library_has_some_parts_and_only_known_ones() {
     assert!(check_library_parts(P::FRAGMENT_SHADER).is_ok());
-    assert!(check_library_parts(ALL_PARTS).is_ok());
+    assert_eq!(
+        check_library_parts(ALL_PARTS),
+        Err(PipelineError::Invalid(
+            "a library of all four parts is a whole pipeline"
+        ))
+    );
     assert!(matches!(
         check_library_parts(P::empty()),
         Err(PipelineError::Invalid(_))

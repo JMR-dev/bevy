@@ -7,6 +7,7 @@ use ash::vk;
 
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
+use super::flag_rules::PipelineKind;
 use super::format_rules::check_formats;
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
@@ -252,12 +253,16 @@ fn check_graphics(
             desc.state.targets.view_mask,
         )?;
     }
-    let library_flag = library.map_or(vk::PipelineCreateFlags2KHR::empty(), |_| {
-        vk::PipelineCreateFlags2KHR::LIBRARY
-    });
+    let (kind, library_flag) = match library {
+        Some(_) => (
+            PipelineKind::GraphicsLibrary,
+            vk::PipelineCreateFlags2KHR::LIBRARY,
+        ),
+        None => (PipelineKind::Graphics, vk::PipelineCreateFlags2KHR::empty()),
+    };
     let group_flag = check_shader_groups(device, &desc.state, library.is_some())?;
-    let flags = desc.flags | library_flag | group_flag;
-    Ok(check_flags(device, desc.layout, flags)?)
+    let added = library_flag | group_flag;
+    Ok(check_flags(desc.layout, kind, desc.flags, added)?)
 }
 
 /// The stages that belong to `parts`.
