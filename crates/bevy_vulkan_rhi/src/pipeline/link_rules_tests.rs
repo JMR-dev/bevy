@@ -5,11 +5,13 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
 use super::link_rules::{check_link_states, LinkState, LinkTarget};
 use super::{Multisample, PipelineError};
+use crate::shading_rate::FragmentShadingRate;
 
 const VIEWS: &str = "linked shader libraries render the same view mask";
 const SUBPASSES: &str = "linked libraries draw in the same subpass, or all outside one";
 const SAMPLES: &str = "linked fragment libraries have the same multisample state";
 const PATCHES: &str = "linked patch lists and tessellation stages go together";
+const RATES: &str = "linked shader libraries have the same shading rate";
 
 const VERTEX_INPUT: usize = 0;
 const PRE_RASTER: usize = 1;
@@ -22,6 +24,7 @@ fn quarters() -> [LinkState; 4] {
     let library = |parts, stages| LinkState {
         parts,
         target: LinkTarget::Rendering(0),
+        shading_rate: FragmentShadingRate::new(1, 1),
         multisample: Multisample::default(),
         topology: Some(vk::PrimitiveTopology::TRIANGLE_LIST),
         stages,
@@ -85,6 +88,26 @@ fn libraries_draw_in_the_same_subpass() {
             all[part].target = LinkTarget::Subpass(1);
         });
         assert_eq!(elsewhere, refused(SUBPASSES), "part {part} elsewhere");
+    }
+}
+
+#[test]
+fn shader_libraries_share_a_shading_rate() {
+    let coarse = FragmentShadingRate::new(2, 2);
+    let replaced = FragmentShadingRate {
+        combiner_ops: [vk::FragmentShadingRateCombinerOpKHR::REPLACE; 2],
+        ..FragmentShadingRate::new(1, 1)
+    };
+    for rate in [coarse, replaced] {
+        for part in [PRE_RASTER, FRAGMENT] {
+            let one_sided = linked(|all| all[part].shading_rate = rate);
+            assert_eq!(one_sided, refused(RATES), "{rate:?} in part {part}");
+        }
+        let both = linked(|all| {
+            all[PRE_RASTER].shading_rate = rate;
+            all[FRAGMENT].shading_rate = rate;
+        });
+        assert_eq!(both, Ok(()), "only the shader parts compare rates");
     }
 }
 

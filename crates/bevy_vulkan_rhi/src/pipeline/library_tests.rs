@@ -17,6 +17,7 @@ use super::{
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
+use crate::shading_rate::FragmentShadingRate;
 use crate::test_fixture::empty_framebuffer;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
@@ -219,6 +220,52 @@ fn refuses_to_link_libraries_that_disagree() {
         state.multisample.samples = vk::SampleCountFlags::TYPE_4;
     });
     agreeing.unwrap();
+    drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_different_shading_rates() {
+    const TEST: &str = "refuses_to_link_different_shading_rates";
+    let extension = ash::khr::fragment_shading_rate::NAME;
+    let feature = "pipelineFragmentShadingRate";
+    if support_for(TEST, &[extension], &[feature]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest {
+        extensions: vec![extension],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceFragmentShadingRateFeaturesKHR| {
+            f.pipeline_fragment_shading_rate(true)
+        });
+    let Some(mut test) = library_device_with(TEST, request) else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let link_rates = |vertices, fragments| {
+        link_with(&scene, &test, &[], |part, state| {
+            state.shading_rate = match part {
+                P::PRE_RASTERIZATION_SHADERS => vertices,
+                P::FRAGMENT_SHADER => fragments,
+                _ => None,
+            };
+        })
+    };
+    let coarse = Some(FragmentShadingRate::new(2, 2));
+    let mixed = link_rates(coarse, None);
+    let reason = "linked shader libraries have the same shading rate";
+    assert!(refused_for(&mixed, reason), "{mixed:?}");
+    link_rates(coarse, coarse).unwrap();
+    // Vulkan takes a missing rate as this one; the validation layer only
+    // sees that one library names it and the other doesn't.
+    link_rates(Some(FragmentShadingRate::new(1, 1)), None).unwrap();
+    if test.validation_enabled() {
+        test.expect_validation_error("VUID-VkGraphicsPipelineCreateInfo-pLibraries-06639");
+    }
     drop(scene);
     test.finish();
 }

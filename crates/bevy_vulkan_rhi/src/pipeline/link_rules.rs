@@ -5,6 +5,7 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
 use super::library_parts::stage_parts;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
+use crate::shading_rate::FragmentShadingRate;
 
 /// What a library's parts draw into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub(super) struct LinkState {
     /// The parts it holds.
     pub parts: Parts,
     pub target: LinkTarget,
+    /// The fragment size and combiners it was made with, or Vulkan's default.
+    pub shading_rate: FragmentShadingRate,
     pub multisample: Multisample,
     /// What primitives are assembled from; `None` when recording picks any.
     pub topology: Option<vk::PrimitiveTopology>,
@@ -48,6 +51,7 @@ impl LinkState {
                 Some(subpass) => LinkTarget::Subpass(subpass.index),
                 None => LinkTarget::Rendering(state.targets.view_mask),
             },
+            shading_rate: state.shading_rate.unwrap_or(FragmentShadingRate::new(1, 1)),
             multisample: state.multisample,
             topology: (!(recorded && any_topology)).then_some(state.primitive.topology),
             stages,
@@ -82,6 +86,10 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
         (
             pre_raster.target == fragment.target,
             "linked shader libraries render the same view mask",
+        ),
+        (
+            pre_raster.shading_rate == fragment.shading_rate,
+            "linked shader libraries have the same shading rate",
         ),
         (
             same_multisample(&fragment.multisample, &output.multisample),
