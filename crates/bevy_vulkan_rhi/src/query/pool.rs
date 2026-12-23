@@ -237,6 +237,7 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         host_reset: on(v12.host_query_reset),
         transform_feedback: on(feedback.transform_feedback),
         acceleration_structure: on(structures.acceleration_structure),
+        ray_tracing_maintenance1: features.is_on("rayTracingMaintenance1"),
         micromap: features.is_on("micromap"),
         mesh_queries: features
             .get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>()

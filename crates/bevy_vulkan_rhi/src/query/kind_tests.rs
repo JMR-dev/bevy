@@ -81,6 +81,35 @@ fn kinds_need_their_features() {
 }
 
 #[test]
+fn newer_structure_queries_need_ray_tracing_maintenance1() {
+    let first = QueryFeatures {
+        acceleration_structure: true,
+        ..QueryFeatures::default()
+    };
+    let maintained = QueryFeatures {
+        ray_tracing_maintenance1: true,
+        ..first
+    };
+    for kind in [
+        QueryKind::AccelerationStructureCompactedSize,
+        QueryKind::AccelerationStructureSerializationSize,
+    ] {
+        assert_eq!(check_kind(kind, &first), Ok(()), "{kind:?}");
+    }
+    for kind in [
+        QueryKind::AccelerationStructureSize,
+        QueryKind::AccelerationStructureSerializationBottomLevelPointers,
+    ] {
+        assert_eq!(
+            check_kind(kind, &first),
+            Err(QueryError::FeatureNotEnabled("rayTracingMaintenance1")),
+            "{kind:?}"
+        );
+        assert_eq!(check_kind(kind, &maintained), Ok(()), "{kind:?}");
+    }
+}
+
+#[test]
 fn ranges_stay_within_the_pool() {
     assert_eq!(check_range(0, 4, 4), Ok(()));
     assert_eq!(check_range(3, 1, 4), Ok(()));

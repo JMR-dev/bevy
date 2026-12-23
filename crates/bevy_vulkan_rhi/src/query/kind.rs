@@ -22,9 +22,10 @@ pub enum QueryKind {
     AccelerationStructureCompactedSize,
     /// An acceleration structure's serialized size.
     AccelerationStructureSerializationSize,
-    /// Bottom-level pointers in a serialized top-level structure.
+    /// Bottom-level pointers in a serialized top-level structure. Needs
+    /// `rayTracingMaintenance1`.
     AccelerationStructureSerializationBottomLevelPointers,
-    /// An acceleration structure's size.
+    /// An acceleration structure's size. Needs `rayTracingMaintenance1`.
     AccelerationStructureSize,
     /// A micromap's size after compaction.
     MicromapCompactedSize,
@@ -64,6 +65,8 @@ pub struct QueryFeatures {
     pub transform_feedback: bool,
     /// `accelerationStructure`, with `VK_KHR_acceleration_structure`.
     pub acceleration_structure: bool,
+    /// `rayTracingMaintenance1`, with `VK_KHR_ray_tracing_maintenance1`.
+    pub ray_tracing_maintenance1: bool,
     /// `micromap`, with `VK_EXT_opacity_micromap`.
     pub micromap: bool,
     /// `meshShaderQueries`, with `VK_EXT_mesh_shader`.
@@ -164,7 +167,15 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
             check_feedback(&profile, flags, features)
         }
         QueryKind::ResultStatusOnly { .. } => require(features.video_queue, "VK_KHR_video_queue"),
-        _ => require(features.acceleration_structure, "accelerationStructure"),
+        QueryKind::AccelerationStructureCompactedSize
+        | QueryKind::AccelerationStructureSerializationSize => {
+            require(features.acceleration_structure, "accelerationStructure")
+        }
+        QueryKind::AccelerationStructureSize
+        | QueryKind::AccelerationStructureSerializationBottomLevelPointers => {
+            require(features.acceleration_structure, "accelerationStructure")?;
+            require(features.ray_tracing_maintenance1, "rayTracingMaintenance1")
+        }
     }
 }
 
