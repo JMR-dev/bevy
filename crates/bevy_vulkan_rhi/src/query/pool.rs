@@ -13,8 +13,9 @@ use super::kind::{
 use super::QueryError;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
+use crate::video::capabilities::check_codec;
 use crate::video::profile::{codec_infos, profile_infos};
-use crate::video::VideoProfile;
+use crate::video::{video_capabilities, VideoProfile};
 
 /// A pool of queries of one kind.
 #[derive(Debug)]
@@ -35,6 +36,7 @@ impl QueryPool {
         size: u32,
     ) -> Result<Arc<Self>, VulkanError> {
         check_kind(kind, &query_features(device))?;
+        check_video_kind(kind, device)?;
         if size == 0 {
             return Err(QueryError::Invalid("a pool holds at least one query").into());
         }
@@ -53,7 +55,8 @@ impl QueryPool {
         if let Some(profile) = infos.first_mut() {
             info = info.push_next(profile);
         }
-        // SAFETY: the kind was checked against the enabled features.
+        // SAFETY: the kind was checked against the enabled features and,
+        // for video, what the device does with the profile.
         let raw =
             unsafe { device.raw().create_query_pool(&info, None) }.during("vkCreateQueryPool")?;
         let pool = Arc::new(Self {
@@ -178,6 +181,25 @@ impl Drop for QueryPool {
         // SAFETY: the last `Arc` is gone, so no list or submission uses it.
         unsafe { self.device.raw().destroy_query_pool(self.raw, None) };
     }
+}
+
+/// Checks a video kind's profile is well formed with its codec enabled, and
+/// that encodes with it report the feedback asked for.
+fn check_video_kind(kind: QueryKind, device: &DeviceShared) -> Result<(), VulkanError> {
+    match kind {
+        QueryKind::ResultStatusOnly { profile } => check_codec(device, &profile)?,
+        QueryKind::VideoEncodeFeedback { profile, flags } => {
+            let reported = video_capabilities(device, &profile)?.encode.feedback_flags;
+            if !reported.contains(flags) {
+                return Err(QueryError::Invalid(
+                    "the encode profile doesn't report all the feedback asked for",
+                )
+                .into());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The profile a video query pool is for, as a one-entry list; empty

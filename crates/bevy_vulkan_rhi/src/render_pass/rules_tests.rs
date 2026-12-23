@@ -64,6 +64,19 @@ fn a_subpass_drawing_into_one_attachment_passes() {
 }
 
 #[test]
+fn attachments_left_at_their_defaults_are_refused() {
+    let attachments = [vk::AttachmentDescription2::default().format(vk::Format::R8G8B8A8_UNORM)];
+    let colors = [reference(0)];
+    let subpasses = [SubpassDesc::colors(&colors)];
+    assert_eq!(
+        check_render_pass(&desc(&attachments, &subpasses), &limits()),
+        Err(RenderPassError::Invalid(
+            "an attachment can't end UNDEFINED or PREINITIALIZED"
+        ))
+    );
+}
+
+#[test]
 fn references_name_attachments_in_usable_layouts() {
     let attachments = [attachment()];
     let past_the_end = [reference(1)];
@@ -189,7 +202,7 @@ fn color_attachments_stay_within_the_limit() {
 
 #[test]
 fn subpasses_advance_one_at_a_time_and_end_on_the_last() {
-    let mut progress = SubpassProgress::new(2);
+    let mut progress = SubpassProgress::new(2, false);
     assert!(invalid(progress.check_last()));
     assert_eq!(progress.advance(), Ok(()));
     assert_eq!(progress.check_last(), Ok(()));

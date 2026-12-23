@@ -1,6 +1,7 @@
 //! Recording for device groups: which devices run later commands, and
 //! dispatches that start from a base workgroup.
 
+use super::queue_rules::{COMPUTE, TRANSFERS};
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device_group::{check_device_mask, check_dispatch_base, GROUP_DEVICES};
@@ -10,6 +11,7 @@ impl CommandRecorder<'_> {
     /// Runs later commands on the devices `mask` names. A mask naming no
     /// device, or one outside the logical device's group, is refused.
     pub fn set_device_mask(&mut self, mask: u32) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         check_device_mask(mask, GROUP_DEVICES)?;
         // SAFETY: the mask names devices of this group; it orders nothing.
         unsafe { self.device().cmd_set_device_mask(self.raw(), mask) };
@@ -29,6 +31,7 @@ impl CommandRecorder<'_> {
         base: [u32; 3],
         count: [u32; 3],
     ) -> Result<(), VulkanError> {
+        self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("dispatches").into());
         }

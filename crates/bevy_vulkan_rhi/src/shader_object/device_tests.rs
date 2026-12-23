@@ -104,15 +104,19 @@ fn make_linked(descs: &[ShaderObjectDesc<'_>]) -> Result<Vec<Arc<ShaderObject>>,
 fn set_triangle_state(recorder: &mut CommandRecorder<'_>) -> Result<(), VulkanError> {
     recorder.set_viewports_with_count(&[viewport()])?;
     recorder.set_scissors_with_count(&[area()])?;
-    recorder.set_rasterizer_discard_enable(false);
-    recorder.set_cull_mode(vk::CullModeFlags::NONE);
-    recorder.set_front_face(vk::FrontFace::COUNTER_CLOCKWISE);
-    recorder.set_depth_test_enable(false);
-    recorder.set_depth_write_enable(false);
-    recorder.set_depth_bias_enable(false);
-    recorder.set_stencil_test_enable(false);
-    recorder.set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    recorder.set_primitive_restart_enable(false);
+    recorder.set_rasterizer_discard_enable(false).unwrap();
+    recorder.set_cull_mode(vk::CullModeFlags::NONE).unwrap();
+    recorder
+        .set_front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        .unwrap();
+    recorder.set_depth_test_enable(false).unwrap();
+    recorder.set_depth_write_enable(false).unwrap();
+    recorder.set_depth_bias_enable(false).unwrap();
+    recorder.set_stencil_test_enable(false).unwrap();
+    recorder
+        .set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST)
+        .unwrap();
+    recorder.set_primitive_restart_enable(false).unwrap();
     recorder.set_polygon_mode(vk::PolygonMode::FILL)?;
     recorder.set_rasterization_samples(vk::SampleCountFlags::TYPE_1)?;
     recorder.set_sample_mask(vk::SampleCountFlags::TYPE_1, &[u32::MAX])?;
@@ -268,7 +272,7 @@ fn refuses_draws_missing_state_or_stages() {
         ));
         recorder.set_viewports(0, &[viewport()]).unwrap();
         recorder.set_scissors(0, &[area()]).unwrap();
-        recorder.set_cull_mode(vk::CullModeFlags::NONE);
+        recorder.set_cull_mode(vk::CullModeFlags::NONE).unwrap();
         assert!(matches!(
             recorder.draw(3, 1, 0, 0),
             Err(VulkanError::Command(CommandError::DynamicStateStatic(

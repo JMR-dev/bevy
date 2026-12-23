@@ -28,7 +28,7 @@ impl CommandRecorder<'_> {
         source: &Arc<AccelerationStructure>,
         destination: BufferSlice<'_>,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         if source.built().is_none() {
             return Err(AccelError::Invalid("only a built structure serializes").into());
@@ -66,7 +66,7 @@ impl CommandRecorder<'_> {
         destination: &Arc<AccelerationStructure>,
         bottom_levels: &[&Arc<AccelerationStructure>],
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         check_bottom_levels(destination.level(), bottom_levels)?;
         let address = serial_address("the serialized structure", source)?;

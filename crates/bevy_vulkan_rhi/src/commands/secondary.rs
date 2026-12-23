@@ -6,11 +6,14 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::dynamic_tracker::DynamicTracker;
+use super::inheritance_rules::{check_inherited, Inherited};
 use super::pool::CommandPool;
+use super::queue_rules::TRANSFERS;
 use super::recorder::{CommandList, CommandRecorder};
 use super::shader_object_commands::BoundShaders;
 use super::CommandError;
 use crate::error::VulkanError;
+use crate::image::format::format_features;
 
 /// Where a secondary list will be executed.
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +66,8 @@ impl ListKind {
 }
 
 impl CommandPool {
-    /// Starts recording a one-time-submit secondary list for `usage`.
+    /// Starts recording a one-time-submit secondary list for `usage`, whose
+    /// formats must be ones the device renders to.
     pub fn begin_secondary(
         &mut self,
         usage: &SecondaryUsage<'_>,
@@ -79,6 +83,13 @@ impl CommandPool {
                 stencil_format,
                 samples,
             } => {
+                let inherited = Inherited {
+                    colors: color_formats,
+                    depth: depth_format,
+                    stencil: stencil_format,
+                    samples,
+                };
+                check_inherited(&inherited, |format| self.potential_features(format))?;
                 rendering = rendering
                     .color_attachment_formats(color_formats)
                     .depth_attachment_format(depth_format)
@@ -94,6 +105,12 @@ impl CommandPool {
             .inheritance_info(&inheritance);
         self.begin_kind(kind, &info)
     }
+
+    /// What `format` supports with one tiling or another.
+    fn potential_features(&self, format: vk::Format) -> vk::FormatFeatureFlags2 {
+        let features = format_features(self.device(), format);
+        features.linear | features.optimal
+    }
 }
 
 impl CommandRecorder<'_> {
@@ -101,13 +118,19 @@ impl CommandRecorder<'_> {
     /// alive until this list's submission finishes. Afterwards nothing this
     /// list bound or set before counts: bind pipelines, shader objects,
     /// descriptors and buffers and set push constants and dynamic state
-    /// again. Rendering stays in progress.
+    /// again. Rendering stays in progress. Queries and transform feedback
+    /// must have ended: secondary lists don't inherit them.
     ///
     /// # Safety
     /// Lists for use inside rendering must have been recorded with the
     /// current rendering's attachment formats and sample count, and their
-    /// commands must be synchronized with this list's.
+    /// commands must be synchronized with this list's. The rendering must
+    /// have no local read mappings but the defaults, which are all a
+    /// secondary list inherits.
     pub unsafe fn execute_commands(&mut self, lists: Vec<CommandList>) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
+        self.queries.check_finished()?;
+        self.feedback.check_finished()?;
         for list in &lists {
             self.check_executable(list)?;
         }
@@ -131,6 +154,7 @@ impl CommandRecorder<'_> {
         self.shaders = BoundShaders::default();
         self.pipeline_stages = vk::ShaderStageFlags::empty();
         self.descriptor_heaps.clear();
+        self.feedback_slots.clear();
     }
 
     fn check_executable(&self, list: &CommandList) -> Result<(), CommandError> {
@@ -140,18 +164,31 @@ impl CommandRecorder<'_> {
         if list.timeline() != self.timeline() {
             return Err(CommandError::WrongTimeline);
         }
-        let secondary_contents = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS;
         match (list.kind, self.rendering) {
             (ListKind::Standalone, None) => Ok(()),
-            (ListKind::InsideRendering, Some(flags)) if flags.contains(secondary_contents) => {
-                Ok(())
-            }
+            (ListKind::InsideRendering, Some(flags)) => self.check_inheritable(flags),
             (ListKind::Standalone, Some(_)) => Err(CommandError::SecondaryContext(
                 "a standalone list runs outside rendering",
             )),
             _ => Err(CommandError::SecondaryContext(
-                "this list runs inside rendering begun with CONTENTS_SECONDARY_COMMAND_BUFFERS",
+                "this list runs inside rendering, not outside it",
             )),
         }
+    }
+
+    /// Checks the rendering in progress, begun with `flags`, is what lists
+    /// inherit: no other flags, and no multiview.
+    fn check_inheritable(&self, flags: vk::RenderingFlags) -> Result<(), CommandError> {
+        if flags != vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS {
+            return Err(CommandError::SecondaryContext(
+                "this list runs inside rendering with no flag but CONTENTS_SECONDARY_COMMAND_BUFFERS",
+            ));
+        }
+        if self.begun.is_some_and(|begun| begun.view_mask != 0) {
+            return Err(CommandError::SecondaryContext(
+                "secondary lists don't run inside multiview rendering",
+            ));
+        }
+        Ok(())
     }
 }

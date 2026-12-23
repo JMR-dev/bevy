@@ -13,6 +13,7 @@ use super::feedback_rules::{
     FeedbackRange,
 };
 use super::indirect_rules::check_args;
+use super::queue_rules::GRAPHICS;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -84,20 +85,23 @@ impl CommandRecorder<'_> {
                 sizes.as_ptr(),
             );
         }
-        for bound in buffers {
+        for (slot, bound) in (first..).zip(buffers) {
             self.track_buffer(bound.buffer);
+            self.feedback_slots.insert(slot);
         }
         Ok(())
     }
 
     /// Begins capturing the bound pipeline's transform feedback outputs
-    /// into the bound buffers, inside rendering. A counter given for a
-    /// slot resumes capture where it says; `None` starts at the buffer's
-    /// offset.
+    /// into the bound buffers, inside rendering without multiview. A
+    /// counter given for a slot, none past the buffers bound, resumes
+    /// capture where it says; `None` starts at the buffer's offset.
     ///
     /// # Safety
     ///
-    /// The bound buffers' captured ranges are ordered against other
+    /// The bound pipeline's, or shader objects', last stage before
+    /// rasterization was compiled with the `Xfb` execution mode. The bound
+    /// buffers' captured ranges are ordered against other
     /// accesses as [`crate::barrier::Access::TransformFeedbackWrite`], and
     /// the counters given were written by an earlier end and ordered as
     /// [`crate::barrier::Access::TransformFeedbackCounterRead`].
@@ -112,10 +116,12 @@ impl CommandRecorder<'_> {
         let (fns, limits) = self.feedback()?;
         let begin = fns.cmd_begin_transform_feedback_ext;
         check_counters(first_counter, counters, &limits)?;
+        self.check_feedback_state(first_counter, counters.len())?;
         self.feedback.begin(self.rendering_scope())?;
         let (raw, offsets) = raw_counters(counters);
         // SAFETY: inside rendering, with transform feedback not active
-        // before and the counters checked; the caller vouches for ordering.
+        // before and the counters and bound state checked; the caller
+        // vouches for ordering and the pipeline's execution mode.
         unsafe {
             begin(
                 self.raw(),
@@ -221,6 +227,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream,
         };
         self.queries
             .begin(id, pool.kind().raw(), self.rendering_scope())?;
@@ -239,7 +246,8 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Ends a stream query begun with [`Self::begin_stream_query`].
+    /// Ends a stream query begun with [`Self::begin_stream_query`] on the
+    /// same `stream`.
     ///
     /// # Safety
     ///
@@ -256,6 +264,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream,
         };
         self.queries.end(id, self.rendering_scope())?;
         // SAFETY: the query is active in this list, in this scope.
@@ -280,6 +289,7 @@ impl CommandRecorder<'_> {
 
     /// The functions and limits; needs `transformFeedback`.
     fn feedback(&self) -> Result<(&DeviceFn, FeedbackLimits), CommandError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("transformFeedback")?;
         let device = self.device_shared();
         let missing = || CommandError::NeedsExtension("VK_EXT_transform_feedback");
@@ -302,6 +312,33 @@ impl CommandRecorder<'_> {
             draw: properties.transform_feedback_draw == vk::TRUE,
         };
         Ok((fns, limits))
+    }
+
+    /// Checks what is bound, and the rendering in progress, let transform
+    /// feedback begin with `counters` counters from slot `first`.
+    fn check_feedback_state(&self, first: u32, counters: usize) -> Result<(), CommandError> {
+        let subpass_views = self.subpass.is_some_and(|subpass| subpass.is_multiview());
+        let rendering_views = self.begun.is_some_and(|begun| begun.view_mask != 0);
+        if subpass_views || rendering_views {
+            return Err(CommandError::InsideRendering(
+                "transform feedback with multiview",
+            ));
+        }
+        let shader_objects = self
+            .device_shared()
+            .enabled_features()
+            .is_on("shaderObject");
+        if self.pipeline_stages.is_empty() && !shader_objects {
+            return Err(CommandError::Invalid(
+                "transform feedback needs a bound graphics pipeline",
+            ));
+        }
+        if first as usize + counters > self.feedback_slots.len() {
+            return Err(CommandError::Invalid(
+                "transform feedback counters reach past the buffers bound",
+            ));
+        }
+        Ok(())
     }
 
     fn track_counters(&mut self, counters: &[Option<FeedbackCounter<'_>>]) {

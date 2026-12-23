@@ -53,6 +53,10 @@ pub enum BarrierError {
     /// A set of image accesses needed different layouts.
     #[error("the accesses in one set need different image layouts")]
     LayoutMismatch,
+    /// An image barrier named no access to come, and so no layout to change
+    /// the image to.
+    #[error("an image's layout changes to the one its next access needs, so name that access")]
+    NoNewLayout,
 }
 
 /// Masks for a buffer or global memory barrier between `before` and `after`,
@@ -85,6 +89,9 @@ pub fn image_masks(
     };
     let new_layout = common_layout(after)?;
     let transition = old_layout != new_layout;
+    if transition && new_layout == vk::ImageLayout::UNDEFINED {
+        return Err(BarrierError::NoNewLayout);
+    }
     if !transition && (before.is_empty() || (!before_writes && !after_writes)) {
         return Ok(None);
     }
@@ -114,6 +121,19 @@ pub fn ownership_masks(
         old_layout,
         new_layout: common_layout(after)?,
     })
+}
+
+/// As [`ownership_masks`], for an image, whose move names a layout.
+pub(crate) fn image_ownership_masks(
+    before: &[Access],
+    after: &[Access],
+    contents: Contents,
+) -> Result<ImageMasks, BarrierError> {
+    let masks = ownership_masks(before, after, contents)?;
+    if masks.new_layout == vk::ImageLayout::UNDEFINED {
+        return Err(BarrierError::NoNewLayout);
+    }
+    Ok(masks)
 }
 
 /// Whether `set` writes; fails when a write shares the set.

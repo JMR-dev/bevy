@@ -329,3 +329,22 @@ fn task_and_mesh_shaders_have_their_own_stages() {
         vk::PipelineStageFlags2::TASK_SHADER_EXT | vk::PipelineStageFlags2::MESH_SHADER_EXT
     );
 }
+
+#[test]
+fn an_image_barrier_to_no_access_has_no_layout_to_change_to() {
+    let before = [Access::ColorAttachmentWrite];
+    assert_eq!(
+        image_masks(&before, &[], Contents::Keep),
+        Err(BarrierError::NoNewLayout)
+    );
+    assert_eq!(image_masks(&[], &[], Contents::Keep), Ok(None));
+    for contents in [Contents::Keep, Contents::Discard] {
+        assert_eq!(
+            image_ownership_masks(&before, &[], contents),
+            Err(BarrierError::NoNewLayout),
+            "{contents:?}"
+        );
+    }
+    let buffer = ownership_masks(&[Access::TransferWrite], &[], Contents::Keep);
+    assert!(buffer.is_ok(), "buffers have no layout: {buffer:?}");
+}

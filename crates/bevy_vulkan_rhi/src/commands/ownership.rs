@@ -6,10 +6,11 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::BARRIERS;
 use super::recorder::CommandRecorder;
 use super::timeline::QueueTimeline;
 use super::CommandError;
-use crate::barrier::{ownership_masks, Access, Contents};
+use crate::barrier::{image_ownership_masks, ownership_masks, Access, Contents, ImageMasks};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 use crate::image::Image;
@@ -163,12 +164,11 @@ impl CommandRecorder<'_> {
         }
     }
 
-    fn half_barrier(
-        &self,
-        transfer: &QueueTransfer<'_>,
-        half: Half,
-    ) -> Result<HalfBarrier, CommandError> {
-        let masks = ownership_masks(transfer.before, transfer.after, transfer.contents)?;
+    fn half_barrier(&self, masks: &ImageMasks, half: Half) -> Result<HalfBarrier, CommandError> {
+        self.require_queue(BARRIERS)?;
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("ownership transfers"));
+        }
         let (src_stage, src_access, dst_stage, dst_access) = match half {
             Half::Release => (
                 self.source_stage(masks.masks.src_stage),
@@ -183,6 +183,7 @@ impl CommandRecorder<'_> {
                 masks.masks.dst_access,
             ),
         };
+        self.require_pipeline_stages(src_stage | dst_stage)?;
         Ok(HalfBarrier {
             src_stage,
             src_access,
@@ -199,7 +200,9 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
         half: Half,
     ) -> Result<(), VulkanError> {
-        let fields = self.half_barrier(transfer, half)?;
+        let masks = ownership_masks(transfer.before, transfer.after, transfer.contents)
+            .map_err(CommandError::from)?;
+        let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::BufferMemoryBarrier2::default()
             .src_stage_mask(fields.src_stage)
             .src_access_mask(fields.src_access)
@@ -223,7 +226,9 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
         half: Half,
     ) -> Result<(), VulkanError> {
-        let fields = self.half_barrier(transfer, half)?;
+        let masks = image_ownership_masks(transfer.before, transfer.after, transfer.contents)
+            .map_err(CommandError::from)?;
+        let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::ImageMemoryBarrier2::default()
             .src_stage_mask(fields.src_stage)
             .src_access_mask(fields.src_access)

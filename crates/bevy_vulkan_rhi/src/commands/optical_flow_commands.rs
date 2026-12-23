@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::OPTICAL_FLOW;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
@@ -32,13 +33,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("optical flow executions").into());
         }
-        let family = self.device_shared().queue_family_flags(self.family());
-        if !family.contains(vk::QueueFlags::OPTICAL_FLOW_NV) {
-            return Err(CommandError::Invalid(
-                "optical flow records on a queue family that supports it",
-            )
-            .into());
-        }
+        self.require_queue(OPTICAL_FLOW)?;
         check_execute(regions, session.flags(), session.max_regions())?;
         let mut info = vk::OpticalFlowExecuteInfoNV::default();
         if let Some(regions) = non_empty(regions) {

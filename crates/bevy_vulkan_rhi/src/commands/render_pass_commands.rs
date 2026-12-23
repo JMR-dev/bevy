@@ -7,7 +7,9 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
+use super::secondary::ListKind;
 use super::CommandError;
 use crate::error::VulkanError;
 use crate::render_pass::{Framebuffer, RenderPassError, SubpassProgress};
@@ -16,8 +18,8 @@ const NO_RENDER_PASS: RenderPassError = RenderPassError::Invalid("no render pass
 
 impl CommandRecorder<'_> {
     /// Begins `framebuffer`'s render pass over `area`, in its first
-    /// subpass. `clears` holds a value for each attachment up to the last
-    /// one cleared.
+    /// subpass, in a primary list. `clears` holds a value for each
+    /// attachment up to the last one cleared.
     ///
     /// # Safety
     ///
@@ -30,6 +32,10 @@ impl CommandRecorder<'_> {
         area: vk::Rect2D,
         clears: &[vk::ClearValue],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
+        if self.kind != ListKind::Primary {
+            return Err(CommandError::WrongLevel.into());
+        }
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("render passes").into());
         }
@@ -53,19 +59,23 @@ impl CommandRecorder<'_> {
                 .cmd_begin_render_pass2(self.raw(), &info, &begin);
         }
         self.rendering = Some(vk::RenderingFlags::empty());
-        self.subpass = Some(SubpassProgress::new(render_pass.subpass_count()));
+        self.subpass = Some(SubpassProgress::new(
+            render_pass.subpass_count(),
+            render_pass.is_multiview(),
+        ));
         self.rendering_count = self.rendering_count.wrapping_add(1);
         self.retain(framebuffer.clone());
         Ok(())
     }
 
     /// Moves to the render pass's next subpass. Queries begun in a subpass
-    /// must end in it.
+    /// must end in it, and transform feedback must have ended.
     ///
     /// # Safety
     ///
     /// The pass's dependencies must order the subpasses' accesses.
     pub unsafe fn next_subpass(&mut self) -> Result<(), VulkanError> {
+        self.feedback.check_finished()?;
         self.subpass.as_mut().ok_or(NO_RENDER_PASS)?.advance()?;
         let begin = vk::SubpassBeginInfo::default().contents(vk::SubpassContents::INLINE);
         let end = vk::SubpassEndInfo::default();

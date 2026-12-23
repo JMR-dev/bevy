@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::shading_rate::{check_fragment_shading_rate, shading_rate_support, FragmentShadingRate};
@@ -14,6 +15,7 @@ impl CommandRecorder<'_> {
         &mut self,
         rate: FragmentShadingRate,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         let device = self.device_shared();
         let fns = device
             .extension_fns

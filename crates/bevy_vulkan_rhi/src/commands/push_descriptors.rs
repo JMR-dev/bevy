@@ -25,6 +25,7 @@ impl CommandRecorder<'_> {
         set: u32,
         writes: &[DescriptorWrite<'_>],
     ) -> Result<(), VulkanError> {
+        self.require_bind_point(bind_point)?;
         let fns = self.push_fns()?;
         let set_layout = push_set_layout(layout, set)?;
         let mut prepared = prepare_writes(set_layout.desc(), 0, writes, layout.buffer_limits())?;
@@ -60,9 +61,15 @@ impl CommandRecorder<'_> {
         data: &[u8],
     ) -> Result<(), VulkanError> {
         let fns = self.push_fns()?;
-        let TemplateTarget::Push { layout, set, .. } = template.target() else {
+        let TemplateTarget::Push {
+            layout,
+            bind_point,
+            set,
+        } = template.target()
+        else {
             return Err(DescriptorError::Invalid("set templates update sets, not pushes").into());
         };
+        self.require_bind_point(*bind_point)?;
         template.check_data(data)?;
         // SAFETY: `data` covers every byte the checked entries read; the
         // caller vouches for its handles. The template is retained below.

@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::COMPUTE;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::pipeline::Pipeline;
@@ -14,6 +15,7 @@ impl CommandRecorder<'_> {
     /// completes. Refused while transform feedback is active, and for a
     /// ray tracing library's pipeline or another device's.
     pub fn bind_pipeline(&mut self, pipeline: &Arc<Pipeline>) -> Result<(), VulkanError> {
+        self.require_bind_point(pipeline.bind_point())?;
         pipeline.require_on(self.device_shared())?;
         if self.feedback.is_active() {
             return Err(CommandError::AlreadyActive("transform feedback").into());
@@ -52,6 +54,7 @@ impl CommandRecorder<'_> {
     /// constants it reads, and barriers order its accesses against other
     /// work.
     pub unsafe fn dispatch(&mut self, x: u32, y: u32, z: u32) -> Result<(), VulkanError> {
+        self.require_queue(COMPUTE)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("dispatches").into());
         }

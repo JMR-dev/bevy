@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::image_commands::require_image_usage;
+use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
@@ -25,6 +26,7 @@ impl CommandRecorder<'_> {
         color: vk::ClearColorValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.require_queue(SHADERS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -46,6 +48,7 @@ impl CommandRecorder<'_> {
         value: vk::ClearDepthStencilValue,
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -64,8 +67,9 @@ impl CommandRecorder<'_> {
     /// Clears regions of the current rendering's attachments.
     ///
     /// # Safety
-    /// Must be recorded inside dynamic rendering, with attachments and
-    /// rectangles inside the render area.
+    /// Must be recorded inside dynamic rendering, on a queue family that
+    /// supports graphics, with attachments and rectangles inside the render
+    /// area.
     pub unsafe fn clear_attachments(
         &mut self,
         attachments: &[vk::ClearAttachment],
@@ -78,7 +82,8 @@ impl CommandRecorder<'_> {
         }
     }
 
-    /// Copies `regions` from `src` to `dst`.
+    /// Copies `regions` from `src` to `dst`, which have the same sample
+    /// count.
     ///
     /// # Safety
     /// Layouts must be current and valid for transfers; regions must lie in
@@ -91,20 +96,28 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         require_transfer_pair(src, dst)?;
+        if src.samples() != dst.samples() {
+            return Err(
+                CommandError::SampleCount("copies need the same count in both images").into(),
+            );
+        }
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages checked; the caller vouches for the rest.
+        // SAFETY: usages and sample counts checked; the caller vouches for
+        // the rest.
         unsafe { self.device().cmd_copy_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
     }
 
-    /// Scales and converts `regions` from `src` to `dst` with `filter`.
+    /// Scales and converts `regions` from `src` to `dst`, both
+    /// single-sampled, with `filter`.
     ///
     /// # Safety
     /// As for [`Self::copy_image`].
@@ -117,7 +130,12 @@ impl CommandRecorder<'_> {
         regions: &[vk::ImageBlit2<'_>],
         filter: vk::Filter,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         require_transfer_pair(src, dst)?;
+        let one = vk::SampleCountFlags::TYPE_1;
+        if src.samples() != one || dst.samples() != one {
+            return Err(CommandError::SampleCount("blits take single-sampled images").into());
+        }
         let linear = filter == vk::Filter::LINEAR;
         self.require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
         self.require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
@@ -132,8 +150,8 @@ impl CommandRecorder<'_> {
             .dst_image_layout(dst_layout)
             .regions(regions)
             .filter(filter);
-        // SAFETY: usages and format features checked; the caller vouches for
-        // the rest.
+        // SAFETY: usages, sample counts and format features checked; the
+        // caller vouches for the rest.
         unsafe { self.device().cmd_blit_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
@@ -151,6 +169,7 @@ impl CommandRecorder<'_> {
         dst_layout: vk::ImageLayout,
         regions: &[vk::ImageResolve2<'_>],
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         if src.samples() == vk::SampleCountFlags::TYPE_1 {
             return Err(CommandError::SampleCount("resolve sources must be multisampled").into());
         }

@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::indirect_rules::check_args;
+use super::queue_rules::SHADERS;
 use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -27,6 +28,7 @@ impl CommandRecorder<'_> {
         offset: u64,
         inverted: bool,
     ) -> Result<(), VulkanError> {
+        self.require_queue(SHADERS)?;
         self.require_feature("conditionalRendering")?;
         let begin = self.conditional_fns()?.cmd_begin_conditional_rendering_ext;
         require_usage(

@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::{check_range, require_usage, CommandRecorder};
 use super::CommandError;
 use crate::buffer::Buffer;
@@ -37,8 +38,8 @@ impl IndexType {
 
 impl CommandRecorder<'_> {
     /// Binds `buffer` from `offset` as the index buffer for later draws. With
-    /// `size`, draws can't read past `offset + size`; that needs
-    /// `VK_KHR_maintenance5`.
+    /// `size`, a whole number of indices, draws can't read past
+    /// `offset + size`; that needs `VK_KHR_maintenance5`.
     pub fn bind_index_buffer(
         &mut self,
         buffer: &Arc<Buffer>,
@@ -46,6 +47,7 @@ impl CommandRecorder<'_> {
         size: Option<u64>,
         index_type: IndexType,
     ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_own_buffer(buffer)?;
         require_usage(buffer, vk::BufferUsageFlags::INDEX_BUFFER, "INDEX_BUFFER")?;
         if !offset.is_multiple_of(index_type.bytes()) {
@@ -70,8 +72,15 @@ impl CommandRecorder<'_> {
                 }
             }
             (Some(size), Some(fns)) => {
-                check_range(buffer, offset, size)?;
-                // SAFETY: as above, with the size inside the buffer.
+                if !size.is_multiple_of(index_type.bytes()) {
+                    return Err(CommandError::Misaligned(
+                        "index buffer sizes are multiples of the index size",
+                    )
+                    .into());
+                }
+                // Even with no size, the offset must be inside the buffer.
+                check_range(buffer, offset, size.max(1))?;
+                // SAFETY: as above, with whole indices inside the buffer.
                 unsafe {
                     fns.cmd_bind_index_buffer2(
                         self.raw(),

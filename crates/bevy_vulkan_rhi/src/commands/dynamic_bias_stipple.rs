@@ -8,6 +8,7 @@ use core::ffi::CStr;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
@@ -59,6 +60,7 @@ impl CommandRecorder<'_> {
     /// Sets the line stipple: each pattern bit repeats `factor` times, from
     /// 1 to 256. Needs a line rasterization extension.
     pub fn set_line_stipple(&mut self, factor: u32, pattern: u16) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         if !(1..=256).contains(&factor) {
             return Err(CommandError::Invalid("line stipple factors run from 1 to 256").into());
         }
@@ -84,6 +86,7 @@ impl CommandRecorder<'_> {
     /// Sets the depth bias with an explicit representation. Needs
     /// `depthBiasControl`, and the feature each choice in `bias` names.
     pub fn set_depth_bias2(&mut self, bias: &DepthBias2) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("depthBiasControl")?;
         for feature in depth_bias_features(bias)? {
             self.require_feature(feature)?;

@@ -12,6 +12,7 @@ fn id(pool: u64, query: u32) -> QueryId {
     QueryId {
         pool: vk::QueryPool::from_raw(pool),
         query,
+        stream: 0,
     }
 }
 
@@ -58,4 +59,42 @@ fn the_list_finishes_with_no_query_active() {
     assert_eq!(active.check_finished(), Ok(()));
     active.begin(id(1, 0), OCCLUSION, None).unwrap();
     assert_eq!(active.check_finished(), Err(QueryError::StillActive(1)));
+}
+
+#[test]
+fn finds_active_queries_in_a_range_of_their_pool() {
+    let mut active = ActiveQueries::default();
+    active.begin(id(1, 4), OCCLUSION, None).unwrap();
+    let cases = [
+        (1, 4, 1, true),
+        (1, 0, 5, true),
+        (1, 0, 4, false),
+        (1, 5, 3, false),
+        (2, 4, 1, false),
+    ];
+    for (pool, first, count, expected) in cases {
+        let pool = vk::QueryPool::from_raw(pool);
+        assert_eq!(
+            active.any_in(pool, first, count),
+            expected,
+            "{count} from {first} in {pool:?}"
+        );
+    }
+    active.end(id(1, 4), None).unwrap();
+    assert!(!active.any_in(vk::QueryPool::from_raw(1), 4, 1));
+}
+
+#[test]
+fn a_query_ends_on_the_stream_it_began_on() {
+    let on_stream = |stream| QueryId { stream, ..id(1, 0) };
+    let kind = vk::QueryType::TRANSFORM_FEEDBACK_STREAM_EXT;
+    let mut active = ActiveQueries::default();
+    active.begin(on_stream(2), kind, None).unwrap();
+    assert_eq!(
+        active.end(on_stream(0), None),
+        Err(QueryError::Invalid(
+            "a stream query ends on the stream it began on"
+        ))
+    );
+    assert_eq!(active.end(on_stream(2), None), Ok(()));
 }

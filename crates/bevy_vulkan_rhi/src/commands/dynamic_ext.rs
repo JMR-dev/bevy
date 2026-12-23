@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
@@ -16,6 +17,7 @@ use crate::pipeline::{check_vertex_input, GraphicsLimits, VertexInput};
 impl CommandRecorder<'_> {
     /// Sets the logic op. Needs `extendedDynamicState2LogicOp`.
     pub fn set_logic_op(&mut self, op: vk::LogicOp) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("extendedDynamicState2LogicOp")?;
         let functions = self.eds2()?;
         // SAFETY: the extension and feature are on.
@@ -28,6 +30,7 @@ impl CommandRecorder<'_> {
     /// `maxTessellationPatchSize`. Needs
     /// `extendedDynamicState2PatchControlPoints`.
     pub fn set_patch_control_points(&mut self, points: u32) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("extendedDynamicState2PatchControlPoints")?;
         let device = self.device_shared();
         let max = device.limits().max_tessellation_patch_size;
@@ -50,6 +53,7 @@ impl CommandRecorder<'_> {
     /// would be. Every binding advances once per vertex or instance; step
     /// divisors aren't wrapped yet. Also sets the binding strides.
     pub fn set_vertex_input(&mut self, input: &VertexInput<'_>) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("vertexInputDynamicState")?;
         let device = self.device_shared();
         check_vertex_input(input, &GraphicsLimits::of(device))?;
@@ -92,6 +96,7 @@ impl CommandRecorder<'_> {
     /// Turns writes to each color attachment on or off, one entry per
     /// attachment. Needs `colorWriteEnable`.
     pub fn set_color_write_enable(&mut self, enables: &[bool]) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
         self.require_feature("colorWriteEnable")?;
         let device = self.device_shared();
         let max = device.limits().max_color_attachments;
@@ -119,7 +124,7 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Checks the feature named , such as , is on.
+    /// Checks the feature named `name`, such as `wideLines`, is on.
     pub(super) fn require_feature(&self, name: &'static str) -> Result<(), CommandError> {
         if self.device_shared().enabled_features().is_on(name) {
             Ok(())

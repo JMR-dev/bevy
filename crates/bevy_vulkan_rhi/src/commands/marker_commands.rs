@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::queue_rules::TRANSFERS;
 use super::recorder::{require_usage, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::diagnostics::DiagnosticsError;
@@ -23,6 +24,7 @@ impl CommandRecorder<'_> {
         (buffer, offset): (&Arc<Buffer>, vk::DeviceSize),
         marker: u32,
     ) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         let functions = self
             .device_shared()
             .extension_fns
@@ -32,6 +34,9 @@ impl CommandRecorder<'_> {
         if stage.as_raw().count_ones() != 1 {
             return Err(DiagnosticsError::Invalid("a marker names exactly one stage").into());
         }
+        // The newer flags keep every older stage's bit.
+        let stage_bit = u64::from(stage.as_raw());
+        self.require_pipeline_stages(vk::PipelineStageFlags2::from_raw(stage_bit))?;
         require_usage(buffer, vk::BufferUsageFlags::TRANSFER_DST, "buffer markers")?;
         let fits = offset
             .checked_add(4)
@@ -54,6 +59,7 @@ impl CommandRecorder<'_> {
     /// Records checkpoint `marker`. After a device loss, the queue reports
     /// the last checkpoints each stage reached.
     pub fn set_checkpoint(&mut self, marker: usize) -> Result<(), VulkanError> {
+        self.require_queue(TRANSFERS)?;
         let functions = self
             .device_shared()
             .extension_fns

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::queue_rules::COMPUTE;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::accel::{
@@ -46,7 +47,7 @@ impl CommandRecorder<'_> {
         &mut self,
         build: &BuildDesc<'_>,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let device = self.device_shared();
         let fns = functions(device)?;
         let (built, source) = check_build(device, build)?;
@@ -99,7 +100,7 @@ impl CommandRecorder<'_> {
         destination: &Arc<AccelerationStructure>,
         mode: CopyMode,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         check_copy(source, destination, mode)?;
         let raw_mode = match mode {
@@ -131,7 +132,7 @@ impl CommandRecorder<'_> {
         pool: &Arc<QueryPool>,
         first: u32,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         check_properties(structures, pool, first)?;
         let handles: Vec<_> = structures.iter().map(|structure| structure.raw()).collect();
@@ -153,7 +154,9 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    pub(super) fn outside_rendering(&self) -> Result<(), CommandError> {
+    /// Checks acceleration structure and micromap commands may record here.
+    pub(super) fn check_build_scope(&self) -> Result<(), CommandError> {
+        self.require_queue(COMPUTE)?;
         match self.rendering {
             Some(_) => Err(CommandError::InsideRendering(
                 "acceleration structure commands",

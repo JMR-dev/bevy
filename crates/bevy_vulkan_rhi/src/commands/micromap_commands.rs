@@ -34,7 +34,7 @@ impl CommandRecorder<'_> {
         &mut self,
         build: &MicromapBuildDesc<'_>,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let device = self.device_shared();
         let fns = functions(device)?;
         check_build(device, build)?;
@@ -81,7 +81,7 @@ impl CommandRecorder<'_> {
         destination: &Arc<Micromap>,
         mode: CopyMode,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         let flags = check_copy(source, destination, mode)?;
         let raw_mode = match mode {
@@ -113,7 +113,7 @@ impl CommandRecorder<'_> {
         pool: &Arc<QueryPool>,
         first: u32,
     ) -> Result<(), VulkanError> {
-        self.outside_rendering()?;
+        self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
         check_properties(micromaps, pool, first)?;
         let handles: Vec<_> = micromaps.iter().map(|micromap| micromap.raw()).collect();

@@ -3,6 +3,9 @@
 //! `vkCreateRenderPass2`. Dynamic rendering is the main path; these serve
 //! code and tools that need subpasses.
 
+mod attachment_rules;
+#[cfg(test)]
+mod attachment_rules_tests;
 mod desc;
 #[cfg(test)]
 mod device_tests;

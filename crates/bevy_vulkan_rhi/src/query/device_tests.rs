@@ -219,6 +219,17 @@ fn refuses_unpaired_queries_and_missing_features() {
             recorder.begin_query(&occlusion, 1, false).is_err(),
             "one occlusion query at a time"
         );
+        let active = recorder.reset_queries(&occlusion, 0, 2);
+        assert!(
+            matches!(
+                active,
+                Err(VulkanError::Query(QueryError::Invalid(
+                    "a query being reset is still active"
+                )))
+            ),
+            "{active:?}"
+        );
+        recorder.reset_queries(&occlusion, 1, 1).unwrap();
     }
     assert!(matches!(
         recorder.finish(),

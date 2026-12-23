@@ -186,12 +186,16 @@ fn feedback(flags: vk::VideoEncodeFeedbackFlagsKHR) -> QueryKind {
     QueryKind::VideoEncodeFeedback { profile, flags }
 }
 
-#[test]
-fn result_status_queries_report_only_a_status() {
-    let profile = VideoProfile::new(VideoCodec::DecodeH264 {
+fn decode_profile() -> VideoProfile {
+    VideoProfile::new(VideoCodec::DecodeH264 {
         profile_idc: vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH,
         picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::PROGRESSIVE,
-    });
+    })
+}
+
+#[test]
+fn result_status_queries_report_only_a_status() {
+    let profile = decode_profile();
     let kind = QueryKind::ResultStatusOnly { profile };
     assert_eq!(kind.raw(), vk::QueryType::RESULT_STATUS_ONLY_KHR);
     assert_eq!(kind.values(), 0);
@@ -237,6 +241,16 @@ fn encode_feedback_reports_its_flags_and_a_status() {
         check_kind(feedback(F::empty()), &encoding),
         Err(QueryError::Invalid(_))
     ));
+    let decoding = QueryKind::VideoEncodeFeedback {
+        profile: decode_profile(),
+        flags: F::BITSTREAM_BYTES_WRITTEN,
+    };
+    assert_eq!(
+        check_kind(decoding, &encoding),
+        Err(QueryError::Invalid(
+            "encode feedback queries take an encode profile"
+        ))
+    );
 }
 
 #[test]

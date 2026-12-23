@@ -17,8 +17,8 @@ use crate::pipeline::triangle_scene::{
     area, pixel, submit_and_wait, viewport, TriangleScene, INSIDE, SIZE,
 };
 use crate::pipeline::Pipeline;
-use crate::query::{QueryKind, QueryPool};
-use crate::test_fixture::Fixture;
+use crate::query::{QueryError, QueryKind, QueryPool};
+use crate::test_fixture::{empty_framebuffer, Fixture};
 use crate::test_support::{test_device, test_device_offering};
 
 /// Inside rendering to the triangle scene's target.
@@ -169,6 +169,141 @@ fn a_secondary_list_leaves_the_primarys_rendering_open() {
     ));
     drop(recorder.finish().unwrap());
     drop((pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_begins_no_render_pass() {
+    let Some(test) = test_device("a_secondary_list_begins_no_render_pass") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let framebuffer = empty_framebuffer(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let mut recorder = pool.begin_secondary(&SecondaryUsage::Standalone).unwrap();
+    // SAFETY: there are no attachments to order.
+    let begun = unsafe { recorder.begin_render_pass(&framebuffer, area(), &[]) };
+    assert!(
+        matches!(begun, Err(VulkanError::Command(CommandError::WrongLevel))),
+        "{begun:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, framebuffer, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_inherits_only_formats_it_can_render_to() {
+    let name = "a_secondary_list_inherits_only_formats_it_can_render_to";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let usage = SecondaryUsage::InsideRendering {
+        color_formats: &[vk::Format::D32_SFLOAT],
+        depth_format: vk::Format::UNDEFINED,
+        stencil_format: vk::Format::UNDEFINED,
+        samples: vk::SampleCountFlags::TYPE_1,
+    };
+    let refused = pool.begin_secondary(&usage).map(drop);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::Invalid(
+                "an inherited color format can't be a color attachment"
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(pool.begin_secondary(&IN_SCENE).unwrap().finish().unwrap());
+    drop((pool, fixture));
+    test.finish();
+}
+
+/// Asserts lists executed in rendering begun with `info` are refused for
+/// `reason`.
+fn assert_context_refused(fixture: &Fixture, info: &vk::RenderingInfo<'_>, reason: &str) {
+    let mut secondary_pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let secondary = secondary_pool.begin_secondary(&IN_SCENE).unwrap();
+    let secondary = secondary.finish().unwrap();
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the rendering has no attachments, and the list is refused.
+    let refused = unsafe {
+        recorder.begin_rendering(info);
+        let refused = recorder.execute_commands(vec![secondary]);
+        recorder.end_rendering();
+        refused
+    };
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::SecondaryContext(why))) if why == reason
+        ),
+        "{refused:?}"
+    );
+    drop(recorder.finish().unwrap());
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn executed_lists_match_the_renderings_flags_and_views() {
+    let name = "executed_lists_match_the_renderings_flags_and_views";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let contents = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS;
+    let info = vk::RenderingInfo::default()
+        .render_area(area())
+        .layer_count(1);
+    assert_context_refused(
+        &fixture,
+        &info.flags(contents | vk::RenderingFlags::SUSPENDING),
+        "this list runs inside rendering with no flag but CONTENTS_SECONDARY_COMMAND_BUFFERS",
+    );
+    assert_context_refused(
+        &fixture,
+        &info.flags(contents).view_mask(0b11),
+        "secondary lists don't run inside multiview rendering",
+    );
+    drop(fixture);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn lists_dont_execute_while_a_query_is_active() {
+    let Some(test) = test_device("lists_dont_execute_while_a_query_is_active") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let queries = QueryPool::new(&test.device, "queries", QueryKind::Occlusion, 1).unwrap();
+    let mut secondary_pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let secondary = empty_standalone(&mut secondary_pool);
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: only this list uses the query, and the lists are refused.
+    let refused = unsafe {
+        recorder.reset_queries(&queries, 0, 1).unwrap();
+        recorder.begin_query(&queries, 0, false).unwrap();
+        let refused = recorder.execute_commands(vec![secondary]);
+        recorder.end_query(&queries, 0).unwrap();
+        refused
+    };
+    assert!(
+        matches!(refused, Err(VulkanError::Query(QueryError::StillActive(1)))),
+        "{refused:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, secondary_pool, queries, fixture));
     test.finish();
 }
 

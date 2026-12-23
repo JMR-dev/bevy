@@ -81,25 +81,33 @@ fn draws_with_state_set_while_recording() {
         assert_eq!(unset(recorder.draw(3, 1, 0, 0)), Some(S::LINE_WIDTH));
         recorder.set_line_width(1.0).unwrap();
         recorder.set_depth_bias(0.0, 0.0, 0.0).unwrap();
-        recorder.set_blend_constants([0.0; 4]);
+        recorder.set_blend_constants([0.0; 4]).unwrap();
         recorder.set_depth_bounds(0.0, 1.0).unwrap();
         recorder.set_stencil_compare_mask(both, 0xff).unwrap();
         recorder.set_stencil_write_mask(both, 0xff).unwrap();
         recorder.set_stencil_reference(both, 0).unwrap();
-        recorder.set_front_face(vk::FrontFace::COUNTER_CLOCKWISE);
-        recorder.set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        recorder
+            .set_front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .unwrap();
+        recorder
+            .set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST)
+            .unwrap();
         recorder.set_viewports_with_count(&[viewport()]).unwrap();
         recorder.set_scissors_with_count(&[area()]).unwrap();
-        recorder.set_depth_test_enable(false);
-        recorder.set_depth_write_enable(false);
-        recorder.set_depth_compare_op(vk::CompareOp::ALWAYS);
+        recorder.set_depth_test_enable(false).unwrap();
+        recorder.set_depth_write_enable(false).unwrap();
+        recorder
+            .set_depth_compare_op(vk::CompareOp::ALWAYS)
+            .unwrap();
         recorder.set_depth_bounds_test_enable(false).unwrap();
-        recorder.set_stencil_test_enable(false);
+        recorder.set_stencil_test_enable(false).unwrap();
         recorder.set_stencil_op(both, ops).unwrap();
-        recorder.set_rasterizer_discard_enable(false);
-        recorder.set_depth_bias_enable(false);
-        recorder.set_primitive_restart_enable(false);
-        recorder.set_cull_mode(vk::CullModeFlags::FRONT_AND_BACK);
+        recorder.set_rasterizer_discard_enable(false).unwrap();
+        recorder.set_depth_bias_enable(false).unwrap();
+        recorder.set_primitive_restart_enable(false).unwrap();
+        recorder
+            .set_cull_mode(vk::CullModeFlags::FRONT_AND_BACK)
+            .unwrap();
         recorder
             .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
             .unwrap();
@@ -113,7 +121,7 @@ fn draws_with_state_set_while_recording() {
         recorder.begin_query(&occlusion, 0, false).unwrap();
         recorder.draw(3, 1, 0, 0).unwrap();
         recorder.end_query(&occlusion, 0).unwrap();
-        recorder.set_cull_mode(vk::CullModeFlags::NONE);
+        recorder.set_cull_mode(vk::CullModeFlags::NONE).unwrap();
         recorder.begin_query(&occlusion, 1, false).unwrap();
         recorder.draw(3, 1, 0, 0).unwrap();
         recorder.end_query(&occlusion, 1).unwrap();

@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use ash::vk;
 
+use super::queue_rules::LABELS;
 use super::recorder::CommandRecorder;
 use super::timeline::QueueTimeline;
 use super::CommandError;
@@ -59,7 +60,7 @@ impl CommandRecorder<'_> {
     /// Opens a labeled region of the list; close it with [`Self::end_label`].
     pub fn begin_label(&mut self, name: &str, color: [f32; 4]) {
         let raw = self.raw();
-        with_label(self.device_shared(), name, color, |fns, label| {
+        self.with_label(name, color, |fns, label| {
             // SAFETY: the buffer is recording, and the label outlives the call.
             unsafe { fns.cmd_begin_debug_utils_label(raw, label) };
         });
@@ -69,7 +70,9 @@ impl CommandRecorder<'_> {
     /// Closes the innermost label this list opened.
     pub fn end_label(&mut self) -> Result<(), VulkanError> {
         self.labels.close()?;
-        if let Some(fns) = &self.device_shared().extension_fns.debug_utils {
+        if self.records_on(LABELS)
+            && let Some(fns) = &self.device_shared().extension_fns.debug_utils
+        {
             // SAFETY: the buffer is recording and has an open label.
             unsafe { fns.cmd_end_debug_utils_label(self.raw()) };
         }
@@ -79,10 +82,23 @@ impl CommandRecorder<'_> {
     /// Marks a single point in the list.
     pub fn insert_label(&mut self, name: &str, color: [f32; 4]) {
         let raw = self.raw();
-        with_label(self.device_shared(), name, color, |fns, label| {
+        self.with_label(name, color, |fns, label| {
             // SAFETY: the buffer is recording, and the label outlives the call.
             unsafe { fns.cmd_insert_debug_utils_label(raw, label) };
         });
+    }
+
+    /// As [`with_label`], on the few queue families that take no labels
+    /// doing nothing.
+    fn with_label(
+        &self,
+        name: &str,
+        color: [f32; 4],
+        call: impl FnOnce(&ash::ext::debug_utils::Device, &vk::DebugUtilsLabelEXT<'_>),
+    ) {
+        if self.records_on(LABELS) {
+            with_label(self.device_shared(), name, color, call);
+        }
     }
 }
 

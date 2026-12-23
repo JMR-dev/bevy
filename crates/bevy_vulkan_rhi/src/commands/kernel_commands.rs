@@ -7,6 +7,7 @@ use core::ffi::c_void;
 
 use ash::vk;
 
+use super::queue_rules::SHADERS;
 use super::{CommandError, CommandRecorder};
 use crate::cuda::{
     binary_import_fns, check_launch, cuda_fns, CuFunction, CudaFunction, KernelLaunch, LaunchLimits,
@@ -81,6 +82,7 @@ impl CommandRecorder<'_> {
     }
 
     fn check_kernel_launch(&self, launch: &KernelLaunch<'_>) -> Result<(), CommandError> {
+        self.require_queue(SHADERS)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("kernel launches"));
         }

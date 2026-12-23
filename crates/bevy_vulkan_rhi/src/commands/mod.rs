@@ -11,6 +11,12 @@ mod accel_serial_commands;
 mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;
+mod barrier_commands;
+mod barrier_rules;
+#[cfg(test)]
+mod barrier_rules_tests;
+#[cfg(test)]
+mod barrier_tests;
 mod conditional;
 mod decompress_commands;
 #[cfg(test)]
@@ -62,10 +68,15 @@ mod index_tests;
 mod indirect_rules;
 #[cfg(test)]
 mod indirect_rules_tests;
+mod inheritance_rules;
+#[cfg(test)]
+mod inheritance_rules_tests;
 mod kernel_commands;
 mod labels;
 #[cfg(test)]
 mod labels_tests;
+#[cfg(test)]
+mod local_read_tests;
 #[cfg(test)]
 mod mapping_tests;
 mod marker_commands;
@@ -92,6 +103,9 @@ mod pipeline_metadata;
 mod pool;
 mod push_descriptors;
 mod query_commands;
+mod queue_rules;
+#[cfg(test)]
+mod queue_rules_tests;
 mod ray_tracing_commands;
 mod recorder;
 mod render_pass_commands;
@@ -102,6 +116,9 @@ mod secondary_state_tests;
 mod secondary_tests;
 mod shader_object_commands;
 mod shading_rate_commands;
+mod stage_rules;
+#[cfg(test)]
+mod stage_rules_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;
@@ -165,8 +182,12 @@ pub enum CommandError {
     /// A release or acquire was recorded on the wrong queue family.
     #[error("releases record on the source family and acquires on the destination")]
     WrongQueueFamily,
-    /// A secondary list was submitted, or a primary list executed.
-    #[error("primary lists are submitted and secondary lists executed, not the reverse")]
+    /// The list's queue family has none of the capabilities a command needs.
+    #[error("this records on a queue family with one of {0:?}")]
+    WrongQueue(vk::QueueFlags),
+    /// A secondary list was submitted or began a render pass, or a primary
+    /// list was executed.
+    #[error("only primary lists are submitted and begin render passes, and only secondary lists are executed")]
     WrongLevel,
     /// A secondary list was executed in the wrong rendering context.
     #[error("{0}")]

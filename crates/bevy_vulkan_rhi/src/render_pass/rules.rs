@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use super::attachment_rules::check_attachment;
 use super::{RenderPassDesc, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
@@ -40,12 +41,22 @@ pub struct RenderPassLimits {
 pub(crate) struct SubpassProgress {
     current: u32,
     count: u32,
+    multiview: bool,
 }
 
 impl SubpassProgress {
-    /// The first of `count` subpasses.
-    pub(crate) fn new(count: u32) -> Self {
-        Self { current: 0, count }
+    /// The first of `count` subpasses, which render with multiview or not.
+    pub(crate) fn new(count: u32, multiview: bool) -> Self {
+        Self {
+            current: 0,
+            count,
+            multiview,
+        }
+    }
+
+    /// Whether the subpasses render with multiview.
+    pub(crate) fn is_multiview(&self) -> bool {
+        self.multiview
     }
 
     /// Moves to the next subpass, refusing past the last.
@@ -87,6 +98,7 @@ pub(crate) fn check_render_pass(
     if desc.subpasses.is_empty() {
         return Err(RenderPassError::Invalid("a render pass needs a subpass"));
     }
+    desc.attachments.iter().try_for_each(check_attachment)?;
     let attachments = count(desc.attachments.len());
     for subpass in desc.subpasses {
         check_subpass(subpass, attachments, limits)?;

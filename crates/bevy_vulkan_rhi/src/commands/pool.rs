@@ -22,6 +22,8 @@ pub(super) struct PoolShared {
     pub timeline: TimelineId,
     /// The queue family the pool records for.
     pub family: u32,
+    /// What that family's queues can do.
+    pub queue_flags: vk::QueueFlags,
     /// How the family counts time, when it has timestamps.
     pub timestamps: Option<TimestampClock>,
     pub device: Arc<DeviceShared>,
@@ -54,17 +56,19 @@ impl CommandPool {
     /// Creates a pool for lists submitted on `timeline`.
     pub fn new(timeline: &Arc<QueueTimeline>, name: &str) -> Result<Self, VulkanError> {
         let device = timeline.device();
+        let family = timeline.queue().slot().family;
         let info = vk::CommandPoolCreateInfo::default()
             .flags(vk::CommandPoolCreateFlags::TRANSIENT)
-            .queue_family_index(timeline.queue().slot().family);
+            .queue_family_index(family);
         // SAFETY: plain object creation on a live device.
         let raw = unsafe { device.raw().create_command_pool(&info, None) }
             .during("vkCreateCommandPool")?;
         let shared = Arc::new(PoolShared {
             raw,
             timeline: timeline.id(),
-            family: timeline.queue().slot().family,
-            timestamps: timestamp_clock(device, timeline.queue().slot().family),
+            family,
+            queue_flags: device.queue_family_flags(family),
+            timestamps: timestamp_clock(device, family),
             device: device.clone(),
         });
         // SAFETY: the pool belongs to this device.
@@ -83,6 +87,10 @@ impl CommandPool {
     /// its queue family has no timestamps.
     pub fn timestamp_clock(&self) -> Option<TimestampClock> {
         self.shared.timestamps
+    }
+
+    pub(super) fn device(&self) -> &DeviceShared {
+        &self.shared.device
     }
 
     /// Starts recording a one-time-submit command list.
