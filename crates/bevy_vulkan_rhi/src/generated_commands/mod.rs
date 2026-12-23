@@ -18,6 +18,9 @@ mod layout_device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records generated mesh draws in device tests")]
 mod mesh_device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
+mod refusal_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;

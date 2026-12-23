@@ -244,3 +244,62 @@ fn offsets_meet_the_lesser_alignment() {
         Err(CommandError::Misaligned(_))
     ));
 }
+
+#[test]
+fn each_limit_is_refused_by_name_one_past_it() {
+    let draw = [token(Kind::DRAW, 0, 0)];
+    let pushes = |count: u32| -> Vec<TokenShape> {
+        (0..count)
+            .map(|index| token(Kind::PUSH_CONSTANT, 0, index * 8))
+            .chain([token(Kind::DRAW, 0, count * 8)])
+            .collect()
+    };
+    let near = GeneratedLimits {
+        max_token_offset: 16,
+        ..LIMITS
+    };
+    let at = |offset| [token(Kind::DRAW, 0, offset)];
+    let limit = |tokens: &[TokenShape], strides: &[u32]| match check_layout(
+        Bind::GRAPHICS,
+        tokens,
+        strides,
+        &near,
+    ) {
+        Ok(()) => None,
+        Err(CommandError::OverLimit { what, value, max }) => Some((what, value, max)),
+        Err(other) => panic!("{other:?}"),
+    };
+    assert_eq!(limit(&pushes(2), &[64]), None);
+    assert_eq!(limit(&draw, &[64, 64]), None);
+    assert_eq!(limit(&at(16), &[64]), None);
+    assert_eq!(
+        limit(&pushes(4), &[64]),
+        Some(("maxIndirectCommandsTokenCount", 5, 4))
+    );
+    assert_eq!(
+        limit(&draw, &[64; 3]),
+        Some(("maxIndirectCommandsStreamCount", 3, 2))
+    );
+    assert_eq!(
+        limit(&draw, &[64, 65]),
+        Some(("maxIndirectCommandsStreamStride", 65, 64))
+    );
+    assert_eq!(
+        limit(&at(17), &[64]),
+        Some(("maxIndirectCommandsTokenOffset", 17, 16))
+    );
+}
+
+#[test]
+fn empty_layouts_and_strides_are_refused_by_name() {
+    let draw = [token(Kind::DRAW, 0, 0)];
+    let why = |tokens: &[TokenShape], strides: &[u32]| match check(Bind::GRAPHICS, tokens, strides)
+    {
+        Err(CommandError::Invalid(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why(&[], &[16]), "a layout has tokens and streams");
+    assert_eq!(why(&draw, &[]), "a layout has tokens and streams");
+    // No token reads the second stream.
+    assert_eq!(why(&draw, &[16, 0]), "stream strides aren't 0");
+}

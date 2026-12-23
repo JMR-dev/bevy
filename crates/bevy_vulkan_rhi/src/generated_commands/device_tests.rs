@@ -25,7 +25,7 @@ use crate::test_support::{support_for, test_device, test_device_with, TestDevice
 
 const BLANK: [u8; 4] = [0; 4];
 /// One `VkDrawIndirectCommand` drawing the triangle once.
-const TRIANGLE: [u32; 4] = [3, 1, 0, 0];
+pub(super) const TRIANGLE: [u32; 4] = [3, 1, 0, 0];
 const DRAW_STRIDE: u32 = 16;
 
 /// A device with generated graphics commands, or `None` without them.
@@ -41,7 +41,7 @@ pub(super) fn generated_device(test_name: &'static str) -> Option<TestDevice> {
     test_device_with(test_name, &request)
 }
 
-fn draw_layout(
+pub(super) fn draw_layout(
     test: &TestDevice,
     usage: Usage,
 ) -> Result<Arc<IndirectCommandsLayout>, VulkanError> {

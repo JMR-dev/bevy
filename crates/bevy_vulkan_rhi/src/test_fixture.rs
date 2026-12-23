@@ -4,12 +4,14 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt::Debug;
 
 use ash::vk;
 
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
 use crate::device::DeviceShared;
+use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::{submit_and_wait, SIZE};
 use crate::queue_selection::QueueRole;
@@ -99,4 +101,19 @@ pub(crate) fn read(buffer: &Buffer) -> Vec<u8> {
     let mut bytes = alloc::vec![0; usize::try_from(buffer.size()).unwrap()];
     buffer.map().unwrap().read(0, &mut bytes).unwrap();
     bytes
+}
+
+/// Asserts `result` is the refusal `expected`. Not every error compares, so
+/// their debug forms do.
+#[track_caller]
+pub(crate) fn assert_refused<T: Debug>(
+    result: Result<T, VulkanError>,
+    expected: impl Into<VulkanError>,
+) {
+    let expected = expected.into();
+    let same = |error: &VulkanError| format!("{error:?}") == format!("{expected:?}");
+    assert!(
+        matches!(&result, Err(error) if same(error)),
+        "expected {expected:?}, got {result:?}"
+    );
 }
