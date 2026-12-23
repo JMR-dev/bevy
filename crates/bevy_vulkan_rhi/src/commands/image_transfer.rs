@@ -8,7 +8,7 @@ use ash::vk;
 use super::image_commands::require_image_usage;
 use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
-use super::transfer_rules::check_regions;
+use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
 use crate::image::format::format_features;
@@ -86,11 +86,13 @@ impl CommandRecorder<'_> {
     }
 
     /// Copies `regions` from `src` to `dst`, which have the same sample
-    /// count.
+    /// count. On queues without graphics, depth and stencil copy only to
+    /// depth and stencil, single-sampled.
     ///
     /// # Safety
     /// Layouts must be current and valid for transfers; regions must lie in
-    /// both images; barriers must order the copy.
+    /// both images and on the queue family's image transfer granularity;
+    /// barriers must order the copy.
     pub unsafe fn copy_image(
         &mut self,
         src: &Arc<Image>,
@@ -107,6 +109,7 @@ impl CommandRecorder<'_> {
             );
         }
         check_regions(regions)?;
+        check_image_regions(self.queue_flags(), src.samples(), regions)?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
