@@ -48,7 +48,7 @@ impl ShaderModule {
     }
 
     /// The device it was made on.
-    pub(super) fn device(&self) -> &Arc<DeviceShared> {
+    pub fn device(&self) -> &Arc<DeviceShared> {
         &self.device
     }
 }

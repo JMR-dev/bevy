@@ -1,30 +1,35 @@
 //! The triangle's graphics pipeline, built for dynamic rendering.
 
+use alloc::ffi::CString;
 use alloc::sync::Arc;
 
 use ash::vk;
 use bevy_log::error;
+use naga::ShaderStage;
 
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
+use bevy_vulkan_rhi::pipeline::ColorTarget;
+
+use crate::interface_check::{check_render, DeviceRules, RenderState, SharedLayout};
+use crate::pipeline_builder::BuildError;
+use crate::shader::CompiledShader;
 
 /// A graphics pipeline with no vertex buffers or bindings, drawing into one color attachment.
 pub struct TrianglePipeline {
     device: Arc<DeviceShared>,
     layout: vk::PipelineLayout,
-    /// The pipeline handle.
-    pub pipeline: vk::Pipeline,
-    /// The color attachment format it was built for.
-    pub color_format: vk::Format,
+    pipeline: vk::Pipeline,
+    color_format: vk::Format,
 }
 
 impl TrianglePipeline {
-    /// Builds the pipeline from a module with `vertex` and `fragment` entry points.
-    pub fn new(
-        device: &Arc<DeviceShared>,
-        module: vk::ShaderModule,
-        color_format: vk::Format,
-    ) -> Result<Self, VulkanError> {
+    /// Builds the pipeline from the `vertex` and `fragment` entry points
+    /// of `shader`, on its device. Refuses a shader without them, or one
+    /// that uses descriptors, immediates or vertex buffers.
+    pub fn new(shader: &CompiledShader, color_format: vk::Format) -> Result<Self, BuildError> {
+        let device = shader.module.device();
+        let entries = Entries::of(shader, color_format)?;
         // SAFETY: an empty layout on a live device.
         let layout = unsafe {
             device
@@ -32,7 +37,7 @@ impl TrianglePipeline {
                 .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default(), None)
         }
         .during("vkCreatePipelineLayout")?;
-        let pipeline = create_pipeline(device.raw(), module, layout, color_format);
+        let pipeline = create_pipeline(device.raw(), &entries, layout, color_format);
         match pipeline {
             Ok(pipeline) => Ok(Self {
                 device: device.clone(),
@@ -43,9 +48,52 @@ impl TrianglePipeline {
             Err(error) => {
                 // SAFETY: the layout is unused, since pipeline creation failed.
                 unsafe { device.raw().destroy_pipeline_layout(layout, None) };
-                Err(error)
+                Err(error.into())
             }
         }
+    }
+
+    /// The pipeline handle.
+    pub(crate) fn raw(&self) -> vk::Pipeline {
+        self.pipeline
+    }
+
+    /// The color attachment format it was built for.
+    pub fn color_format(&self) -> vk::Format {
+        self.color_format
+    }
+}
+
+/// The triangle's two entry points, checked to fit its pipeline.
+struct Entries {
+    module: vk::ShaderModule,
+    vertex: CString,
+    fragment: CString,
+}
+
+impl Entries {
+    fn of(shader: &CompiledShader, color_format: vk::Format) -> Result<Self, BuildError> {
+        let vertex = shader.entry_point(ShaderStage::Vertex, Some("vertex"))?;
+        let fragment = shader.entry_point(ShaderStage::Fragment, Some("fragment"))?;
+        check_render(
+            &vertex.interface,
+            Some(&fragment.interface),
+            SharedLayout {
+                sets: &[],
+                immediate_size: 0,
+            },
+            &RenderState {
+                attributes: &[],
+                colors: &[ColorTarget::new(color_format)],
+                alpha_to_coverage: false,
+            },
+            &DeviceRules::of(shader.module.device()),
+        )?;
+        Ok(Self {
+            module: shader.module.raw(),
+            vertex: vertex.name,
+            fragment: fragment.name,
+        })
     }
 }
 
@@ -67,19 +115,19 @@ impl Drop for TrianglePipeline {
 
 fn create_pipeline(
     device: &ash::Device,
-    module: vk::ShaderModule,
+    entries: &Entries,
     layout: vk::PipelineLayout,
     color_format: vk::Format,
 ) -> Result<vk::Pipeline, VulkanError> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
-            .module(module)
-            .name(c"vertex"),
+            .module(entries.module)
+            .name(&entries.vertex),
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(module)
-            .name(c"fragment"),
+            .module(entries.module)
+            .name(&entries.fragment),
     ];
     let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
     let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
@@ -114,8 +162,8 @@ fn create_pipeline(
         .dynamic_state(&dynamic)
         .layout(layout)
         .push_next(&mut rendering);
-    // SAFETY: all state structs are locals that outlive the call; the module has
-    // the named entry points (checked by naga when it was compiled).
+    // SAFETY: all state structs are locals that outlive the call; the module is
+    // from this device, and `Entries` checked its entry points fit the state.
     let pipelines = unsafe {
         device.create_graphics_pipelines(vk::PipelineCache::null(), &[create_info], None)
     }

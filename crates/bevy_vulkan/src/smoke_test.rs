@@ -38,8 +38,7 @@ fn builds_a_pipeline_headless() {
         &ValidateShader::Disabled,
     )
     .expect("shader module");
-    let pipeline = TrianglePipeline::new(&device, module.module.raw(), vk::Format::B8G8R8A8_SRGB)
-        .expect("pipeline");
+    let pipeline = TrianglePipeline::new(&module, vk::Format::B8G8R8A8_SRGB).expect("pipeline");
 
     drop((pipeline, module, device, instance));
     assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
