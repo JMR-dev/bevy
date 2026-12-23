@@ -4,7 +4,7 @@ use ash::vk;
 use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, ImageViewType as V};
 
 use super::range_rules::{covered, has_aspect};
-use super::view_rules::{check_view, ImageFacts};
+use super::view_rules::{check_conversion, check_view, ConvertedView, ImageFacts};
 use super::{ImageError, ImageViewDesc};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -237,6 +237,53 @@ fn view_formats_are_the_images_unless_it_is_mutable() {
             Some(FORMAT),
         ),
     ]);
+}
+
+#[test]
+fn views_in_ycbcr_formats_are_sampled_through_a_conversion() {
+    let packed = vk::Format::G8B8G8R8_422_UNORM;
+    let full = vk::Format::G8_B8R8_2PLANE_444_UNORM;
+    let plain = |format| ConvertedView {
+        format,
+        usage: SAMPLED,
+        identity_swizzle: true,
+        conversion: None,
+    };
+    let converted = |format| ConvertedView {
+        conversion: Some(format),
+        ..plain(format)
+    };
+    let decoded = ConvertedView {
+        usage: vk::ImageUsageFlags::VIDEO_DECODE_DST_KHR,
+        ..plain(NV12)
+    };
+    let swizzled = |view| ConvertedView {
+        identity_swizzle: false,
+        ..view
+    };
+    let elsewhere = ConvertedView {
+        conversion: Some(full),
+        ..plain(NV12)
+    };
+    let missing = Some("sampled views in a YCbCr format need a conversion");
+    let mapped = Some("a view with a YCbCr conversion can't have a swizzle");
+    let other = Some("a view's YCbCr conversion is for the view's format");
+    let cases = [
+        (plain(RGBA8), None),
+        (swizzled(plain(RGBA8)), None),
+        (converted(NV12), None),
+        (converted(RGBA8), None),
+        (decoded, None),
+        (plain(NV12), missing),
+        (plain(packed), missing),
+        (plain(full), missing),
+        (swizzled(converted(NV12)), mapped),
+        (elsewhere, other),
+    ];
+    for (view, refusal) in cases {
+        let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
+        assert_eq!(check_conversion(&view), expected, "{view:?}");
+    }
 }
 
 #[test]

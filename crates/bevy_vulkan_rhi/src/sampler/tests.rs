@@ -10,7 +10,7 @@ use super::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::format::format_features;
-use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::image::{Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::test_support::{skip, test_device, test_device_offering, test_device_with};
 
@@ -290,6 +290,31 @@ fn samples_through_a_ycbcr_conversion() {
         ..ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D)
     };
     let view = ImageView::new(&image, &desc).unwrap();
+    let unconverted = ImageViewDesc {
+        ycbcr: None,
+        ..desc
+    };
+    let mut swizzled = desc;
+    swizzled.components.r = vk::ComponentSwizzle::B;
+    for (desc, reason) in [
+        (
+            unconverted,
+            "sampled views in a YCbCr format need a conversion",
+        ),
+        (
+            swizzled,
+            "a view with a YCbCr conversion can't have a swizzle",
+        ),
+    ] {
+        let refused = ImageView::new(&image, &desc);
+        assert!(
+            matches!(
+                &refused,
+                Err(VulkanError::Image(ImageError::Invalid(why))) if *why == reason
+            ),
+            "{reason}: {refused:?}"
+        );
+    }
     drop((view, image, allocator, sampler, cache, conversion));
     test.finish();
 }

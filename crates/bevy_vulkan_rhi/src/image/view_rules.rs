@@ -2,8 +2,9 @@
 
 use ash::vk;
 
-use super::format::{aspects, plane_count, viewable};
+use super::format::{aspects, needs_conversion, plane_count, viewable};
 use super::range_rules::{covered, has_aspect, planes};
+use super::shape_rules::first_broken;
 use super::{ImageError, ImageViewDesc};
 use crate::sparse::mip_extent;
 
@@ -19,6 +20,36 @@ pub(super) struct ImageFacts<'a> {
     pub usage: vk::ImageUsageFlags,
     pub flags: vk::ImageCreateFlags,
     pub view_formats: &'a [vk::Format],
+}
+
+/// What a view's YCbCr conversion, or lack of one, has to fit.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ConvertedView {
+    pub format: vk::Format,
+    pub usage: vk::ImageUsageFlags,
+    pub identity_swizzle: bool,
+    /// The format its conversion is for, if it has one.
+    pub conversion: Option<vk::Format>,
+}
+
+/// Checks `view` has a conversion if it needs one, and one that fits it.
+pub(super) fn check_conversion(view: &ConvertedView) -> Result<(), ImageError> {
+    let sampled = view.usage.contains(vk::ImageUsageFlags::SAMPLED);
+    let converted = view.conversion.is_some();
+    first_broken(&[
+        (
+            converted || !sampled || !needs_conversion(view.format),
+            "sampled views in a YCbCr format need a conversion",
+        ),
+        (
+            !converted || view.identity_swizzle,
+            "a view with a YCbCr conversion can't have a swizzle",
+        ),
+        (
+            view.conversion.is_none_or(|format| format == view.format),
+            "a view's YCbCr conversion is for the view's format",
+        ),
+    ])
 }
 
 /// Checks `desc`'s type, range, format and usage against `image`, on a
