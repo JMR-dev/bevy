@@ -47,6 +47,8 @@ pub(crate) struct SubpassTargets {
     /// How many color attachments it has, unused ones included.
     pub colors: u32,
     pub samples: SubpassSamples,
+    /// How many views it renders; 0 without multiview.
+    pub views: u32,
 }
 
 impl SubpassTargets {
@@ -55,36 +57,34 @@ impl SubpassTargets {
         Self {
             colors: count(subpass.colors.len()),
             samples: SubpassSamples::of(subpass, attachments),
+            views: subpass.view_mask.count_ones(),
         }
     }
 }
 
 /// Which subpass of a render pass a recording is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SubpassProgress {
-    current: u32,
-    count: u32,
-    multiview: bool,
+    current: usize,
+    /// How many views each subpass renders; 0 without multiview.
+    views: Vec<u32>,
 }
 
 impl SubpassProgress {
-    /// The first of `count` subpasses, which render with multiview or not.
-    pub(crate) fn new(count: u32, multiview: bool) -> Self {
-        Self {
-            current: 0,
-            count,
-            multiview,
-        }
+    /// The first of the subpasses that render `views` views each.
+    pub(crate) fn new(views: Vec<u32>) -> Self {
+        Self { current: 0, views }
     }
 
-    /// Whether the subpasses render with multiview.
-    pub(crate) fn is_multiview(&self) -> bool {
-        self.multiview
+    /// How many views the subpass in progress renders; 0 without
+    /// multiview.
+    pub(crate) fn views(&self) -> u32 {
+        self.views.get(self.current).copied().unwrap_or(0)
     }
 
     /// Moves to the next subpass, refusing past the last.
     pub(crate) fn advance(&mut self) -> Result<(), RenderPassError> {
-        if self.current + 1 < self.count {
+        if self.current + 1 < self.views.len() {
             self.current += 1;
             Ok(())
         } else {
@@ -96,7 +96,7 @@ impl SubpassProgress {
 
     /// Checks the subpass in progress is the last, so the pass can end.
     pub(crate) fn check_last(&self) -> Result<(), RenderPassError> {
-        if self.current + 1 == self.count {
+        if self.current + 1 == self.views.len() {
             Ok(())
         } else {
             Err(RenderPassError::Invalid(

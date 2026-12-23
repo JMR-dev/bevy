@@ -356,6 +356,14 @@ impl<'pool> CommandRecorder<'pool> {
         self.begun = None;
     }
 
+    /// How many views the rendering in progress renders; 0 without
+    /// multiview, which lists that inherit their rendering never have.
+    pub(super) fn rendered_views(&self) -> u32 {
+        let subpass = self.subpass.as_ref().map(SubpassProgress::views);
+        let begun = self.begun.map(|begun| begun.view_mask.count_ones());
+        subpass.or(begun).unwrap_or(0)
+    }
+
     fn inherits_rendering(&self) -> bool {
         self.kind.inherited_rendering().is_some()
     }

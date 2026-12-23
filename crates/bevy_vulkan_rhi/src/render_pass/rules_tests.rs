@@ -230,9 +230,11 @@ fn color_attachments_stay_within_the_limit() {
 
 #[test]
 fn subpasses_advance_one_at_a_time_and_end_on_the_last() {
-    let mut progress = SubpassProgress::new(2, false);
+    let mut progress = SubpassProgress::new(vec![2, 1]);
+    assert_eq!(progress.views(), 2);
     assert!(invalid(progress.check_last()));
     assert_eq!(progress.advance(), Ok(()));
+    assert_eq!(progress.views(), 1);
     assert_eq!(progress.check_last(), Ok(()));
     assert!(invalid(progress.advance()));
 }
@@ -245,6 +247,7 @@ fn a_subpass_pipeline_blends_each_of_its_colors() {
             color: Some(vk::SampleCountFlags::TYPE_1),
             depth_stencil: None,
         },
+        views: 0,
     });
     let check =
         |subpass, blended, view_mask| check_subpass_target(&targets, subpass, blended, view_mask);

@@ -53,11 +53,14 @@ impl CommandRecorder<'_> {
     /// feedback query `query`. `precise` counts samples exactly rather
     /// than reporting only zero or not. Encode feedback queries begin in
     /// a scope coding their profile, with a session made without inline
-    /// queries; the rest outside video coding.
+    /// queries; the rest outside video coding. Multiview rendering uses a
+    /// query for each view, from `query`, and the pool must have them all.
     ///
     /// # Safety
     /// The query was reset since its last use, and no other list uses it
-    /// until this list's submission finishes.
+    /// until this list's submission finishes. In multiview rendering, so
+    /// were the queries after it, one for each further view, and this list
+    /// uses them for nothing else.
     pub unsafe fn begin_query(
         &mut self,
         pool: &Arc<QueryPool>,
@@ -68,14 +71,18 @@ impl CommandRecorder<'_> {
         self.check_video_query(pool.kind())?;
         self.require_query_queue(pool.kind())?;
         self.require_own_pool(pool)?;
-        check_range(query, 1, pool.size())?;
+        check_range(query, self.queries_used(), pool.size())?;
         let id = QueryId {
             pool: pool.raw(),
             query,
             stream: 0,
         };
-        self.queries
-            .begin(id, pool.kind().raw(), self.rendering_scope())?;
+        self.queries.begin(
+            id,
+            self.queries_used(),
+            pool.kind().raw(),
+            self.rendering_scope(),
+        )?;
         // SAFETY: the query is in the pool and not active in this list; the
         // caller vouches for its state across lists.
         unsafe {
@@ -108,7 +115,8 @@ impl CommandRecorder<'_> {
     }
 
     /// Writes the device clock to timestamp query `query` once every
-    /// command before it has finished `stage`.
+    /// command before it has finished `stage`. Multiview rendering uses a
+    /// query for each view, as in [`Self::begin_query`].
     ///
     /// # Safety
     /// As for [`Self::begin_query`].
@@ -130,7 +138,7 @@ impl CommandRecorder<'_> {
         }
         self.require_pipeline_stages(stage)?;
         self.require_own_pool(pool)?;
-        check_range(query, 1, pool.size())?;
+        check_range(query, self.queries_used(), pool.size())?;
         // SAFETY: the family has timestamps, the query is in the pool and
         // the caller vouches for its state across lists.
         unsafe {
@@ -200,6 +208,12 @@ impl CommandRecorder<'_> {
         self.track_buffer(buffer);
         self.retain(pool.clone());
         Ok(())
+    }
+
+    /// How many queries one that begins or is written here uses: one for
+    /// each view in multiview rendering.
+    pub(super) fn queries_used(&self) -> u32 {
+        self.rendered_views().max(1)
     }
 
     pub(super) fn rendering_scope(&self) -> Option<u32> {

@@ -227,8 +227,12 @@ impl CommandRecorder<'_> {
             query,
             stream,
         };
-        self.queries
-            .begin(id, pool.kind().raw(), self.rendering_scope())?;
+        self.queries.begin(
+            id,
+            self.queries_used(),
+            pool.kind().raw(),
+            self.rendering_scope(),
+        )?;
         // SAFETY: the query is in the pool and not active in this list, and
         // the stream exists; the caller vouches for its state across lists.
         unsafe {
@@ -281,7 +285,7 @@ impl CommandRecorder<'_> {
             return Err(QueryError::Invalid("stream queries count transform feedback").into());
         }
         self.require_own_pool(pool)?;
-        check_range(query, 1, pool.size())?;
+        check_range(query, self.queries_used(), pool.size())?;
         check_stream(stream, &limits)?;
         Ok(fns)
     }
@@ -316,9 +320,7 @@ impl CommandRecorder<'_> {
     /// Checks what is bound, and the rendering in progress, let transform
     /// feedback begin with `counters` counters from slot `first`.
     fn check_feedback_state(&self, first: u32, counters: usize) -> Result<(), CommandError> {
-        let subpass_views = self.subpass.is_some_and(|subpass| subpass.is_multiview());
-        let rendering_views = self.begun.is_some_and(|begun| begun.view_mask != 0);
-        if subpass_views || rendering_views {
+        if self.rendered_views() > 0 {
             return Err(CommandError::InsideRendering(
                 "transform feedback with multiview",
             ));

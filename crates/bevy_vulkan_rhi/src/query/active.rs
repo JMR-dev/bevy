@@ -25,6 +25,8 @@ type Scope = Option<u32>;
 #[derive(Clone, Copy, Debug)]
 struct Active {
     id: QueryId,
+    /// How many queries it uses, from its own on: one for each view.
+    count: u32,
     kind: vk::QueryType,
     scope: Scope,
     /// Whether it covers a video encode or decode yet.
@@ -38,11 +40,13 @@ pub struct ActiveQueries {
 }
 
 impl ActiveQueries {
-    /// Records that `id`, of type `kind`, begins in `scope`. At most one
-    /// query of each type is active at a time.
+    /// Records that `id`, of type `kind`, begins in `scope` and uses
+    /// `count` queries. At most one query of each type is active at a
+    /// time.
     pub fn begin(
         &mut self,
         id: QueryId,
+        count: u32,
         kind: vk::QueryType,
         scope: Scope,
     ) -> Result<(), QueryError> {
@@ -53,6 +57,7 @@ impl ActiveQueries {
         }
         self.active.push(Active {
             id,
+            count,
             kind,
             scope,
             coded: false,
@@ -84,10 +89,12 @@ impl ActiveQueries {
 
     /// Whether one of `count` queries from `first` in `pool` is active.
     pub fn any_in(&self, pool: vk::QueryPool, first: u32, count: u32) -> bool {
-        let range = first..first.saturating_add(count);
-        self.active
-            .iter()
-            .any(|active| active.id.pool == pool && range.contains(&active.id.query))
+        let end = first.saturating_add(count);
+        self.active.iter().any(|active| {
+            let used = active.id.query;
+            let used_end = used.saturating_add(active.count);
+            active.id.pool == pool && first < used_end && used < end
+        })
     }
 
     /// Records an encode or decode, which the active query, if any, covers.

@@ -76,9 +76,9 @@ impl RenderPass {
         &self.subpasses
     }
 
-    /// Whether its subpasses render with multiview; all do or none does.
-    pub(crate) fn is_multiview(&self) -> bool {
-        self.targets.layers_viewed > 0
+    /// How many views each subpass renders; 0 without multiview.
+    pub(crate) fn subpass_views(&self) -> Vec<u32> {
+        self.subpasses.iter().map(|subpass| subpass.views).collect()
     }
 
     /// How many clear values beginning the pass takes.

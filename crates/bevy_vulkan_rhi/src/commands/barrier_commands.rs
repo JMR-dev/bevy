@@ -149,10 +149,8 @@ impl CommandRecorder<'_> {
         if self.subpass.is_some() {
             return BarrierPlace::RenderPass;
         }
-        // Lists that inherit their rendering inherit no multiview.
-        let views = self.begun.map_or(0, |begun| begun.view_mask.count_ones());
         BarrierPlace::DynamicRendering {
-            views,
+            views: self.rendered_views(),
             reads: self.local_reads(),
         }
     }

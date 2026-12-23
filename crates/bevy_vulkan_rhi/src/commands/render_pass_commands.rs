@@ -63,10 +63,7 @@ impl CommandRecorder<'_> {
                 .cmd_begin_render_pass2(self.raw(), &info, &begin);
         }
         self.rendering = Some(vk::RenderingFlags::empty());
-        self.subpass = Some(SubpassProgress::new(
-            render_pass.subpass_count(),
-            render_pass.is_multiview(),
-        ));
+        self.subpass = Some(SubpassProgress::new(render_pass.subpass_views()));
         self.rendering_count = self.rendering_count.wrapping_add(1);
         self.retain(framebuffer.clone());
         Ok(())

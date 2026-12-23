@@ -94,6 +94,8 @@ mod mesh_rules;
 mod mesh_rules_tests;
 mod micromap_commands;
 mod micromap_serial_commands;
+#[cfg(test)]
+mod multiview_query_tests;
 mod nv_copy_commands;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records indirect copies and image barriers")]
