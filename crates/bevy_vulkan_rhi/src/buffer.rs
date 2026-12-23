@@ -297,21 +297,26 @@ pub(crate) fn with_create_info<R>(
     use_info(&info)
 }
 
-/// Checks a buffer of `size` bytes for `usage` is one that `device` could
-/// make.
-fn check_size_and_usage(
+/// Checks a buffer of `size` bytes for `usage` and `video_profiles` is one
+/// that `device` could make.
+pub(crate) fn check_creation(
     device: &DeviceShared,
     size: u64,
     usage: vk::BufferUsageFlags,
-) -> Result<(), MemoryError> {
+    video_profiles: &[VideoProfile],
+) -> Result<(), VulkanError> {
     if usage.is_empty() {
-        return Err(MemoryError::MissingUsage("any usage"));
+        return Err(MemoryError::MissingUsage("any usage").into());
     }
     if size == 0 {
-        return Err(MemoryError::EmptyBuffer);
+        return Err(MemoryError::EmptyBuffer.into());
     }
     if size > device.max_buffer_size() {
-        return Err(AllocationError::InvalidAllocationCreateDesc.into());
+        let invalid = AllocationError::InvalidAllocationCreateDesc;
+        return Err(MemoryError::Allocator(invalid).into());
+    }
+    if video_profiles.is_empty() {
+        check_plain_buffer(usage)?;
     }
     Ok(())
 }
@@ -327,10 +332,7 @@ pub(crate) fn create_raw(
     external: vk::ExternalMemoryHandleTypeFlags,
     video_profiles: &[VideoProfile],
 ) -> Result<vk::Buffer, VulkanError> {
-    check_size_and_usage(device, size, usage)?;
-    if video_profiles.is_empty() {
-        check_plain_buffer(usage)?;
-    }
+    check_creation(device, size, usage, video_profiles)?;
     with_create_info(size, usage, flags, external, video_profiles, |info| {
         // SAFETY: the caller checked the external handle types and sparse
         // flags are supported for this usage.
