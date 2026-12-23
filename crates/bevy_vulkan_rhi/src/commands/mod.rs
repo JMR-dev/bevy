@@ -71,6 +71,9 @@ mod indirect_rules_tests;
 mod inheritance_rules;
 #[cfg(test)]
 mod inheritance_rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
+pub(crate) mod inside_rendering_tests;
 mod kernel_commands;
 mod labels;
 #[cfg(test)]

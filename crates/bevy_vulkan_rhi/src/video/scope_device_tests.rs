@@ -12,6 +12,7 @@ use super::device_tests::{
 };
 use super::{video_capabilities, VideoSession, VideoSessionDesc};
 use crate::buffer::Buffer;
+use crate::commands::inside_rendering_tests::{assert_refused_inside_rendering, row};
 use crate::commands::{CommandError, CommandPool, CommandRecorder, SecondaryUsage};
 use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc};
 use crate::device::DeviceShared;
@@ -230,5 +231,25 @@ fn coding_scopes_begin_in_primary_lists() {
     );
     drop(recorder.finish().unwrap());
     drop((pool, parameters, session, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn rendering_refuses_coding_scopes() {
+    let Some(test) = video_device("rendering_refuses_coding_scopes") else {
+        return;
+    };
+    let caps = video_capabilities(&test.device, &decode_profile()).unwrap();
+    let desc = session_desc(&test, &caps);
+    let fixture = decode_fixture(&test);
+    let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
+    let begin = row("begin_video_coding", "video coding scopes", |recorder| {
+        // SAFETY: the scope is refused before it records.
+        unsafe { recorder.begin_video_coding(&session, None, &[], None) }
+    });
+    let graphics = Fixture::new(&test);
+    assert_refused_inside_rendering(&graphics.timeline, vec![begin]);
+    drop((session, graphics, fixture));
     test.finish();
 }

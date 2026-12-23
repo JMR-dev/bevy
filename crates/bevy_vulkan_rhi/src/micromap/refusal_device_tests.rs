@@ -15,6 +15,7 @@ use super::{
 };
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::{accel_limits, build_sizes, AccelError, BufferSlice, Level};
+use crate::commands::inside_rendering_tests::{assert_refused_inside_rendering, row};
 use crate::commands::{CommandRecorder, CopyMode};
 use crate::error::VulkanError;
 use crate::query::{QueryKind, QueryPool};
@@ -327,5 +328,48 @@ fn refuses_serialization_its_micromap_or_memory_rule_out() {
         }
     });
     drop((unbuilt, built, inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn rendering_refuses_micromap_commands() {
+    let Some(test) = micromap_device("rendering_refuses_micromap_commands") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let micromap = Micromap::new(&scene.allocator, "micromap", size).unwrap();
+    let kind = QueryKind::MicromapSerializationSize;
+    let pool = QueryPool::new(&test.device, "sizes", kind, 1).unwrap();
+    let misaligned = inputs.at(1);
+    let build = MicromapBuildDesc {
+        data: misaligned,
+        ..inputs.build(&scene, &micromap, PLAIN)
+    };
+    let kind = "acceleration structure commands";
+    // SAFETY: every command is refused before it records.
+    let rows = unsafe {
+        vec![
+            row("build_micromap", kind, |recorder| {
+                recorder.build_micromap(&build)
+            }),
+            row("copy_micromap", kind, |recorder| {
+                recorder.copy_micromap(&micromap, &micromap, CopyMode::Clone)
+            }),
+            row("write_micromap_properties", kind, |recorder| {
+                recorder.write_micromap_properties(&[], &pool, 0)
+            }),
+            row("serialize_micromap", kind, |recorder| {
+                recorder.serialize_micromap(&micromap, misaligned)
+            }),
+            row("deserialize_micromap", kind, |recorder| {
+                recorder.deserialize_micromap(misaligned, &micromap)
+            }),
+        ]
+    };
+    assert_refused_inside_rendering(&scene.timeline, rows);
+    drop((pool, micromap, inputs, scene));
     test.finish();
 }
