@@ -2,6 +2,8 @@
 
 use ash::vk;
 
+use crate::capabilities::format_info::format_info;
+pub use crate::capabilities::format_info::Integers;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
@@ -112,6 +114,12 @@ pub fn aspects(format: vk::Format) -> vk::ImageAspectFlags {
         }
         _ => vk::ImageAspectFlags::COLOR,
     }
+}
+
+/// Whether shaders see `format`'s texels, or the vertex attributes it
+/// describes, as integers; not for formats ash 0.38 doesn't know.
+pub fn integers(format: vk::Format) -> Integers {
+    format_info(format).map_or(Integers::None, |info| info.integers)
 }
 
 /// How many memory planes `format` has: 1, or 2 or 3 for multi-planar

@@ -4,6 +4,7 @@ use bevy_shader::{ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
+use crate::shader_interface::EntryInterface;
 
 /// A shader entry point naga found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +13,8 @@ pub struct EntryPoint {
     pub stage: naga::ShaderStage,
     /// Its name.
     pub name: String,
+    /// What it needs from the rest of its pipeline.
+    pub interface: EntryInterface,
 }
 
 /// SPIR-V naga wrote, and its entry points.
@@ -92,9 +95,11 @@ fn write_spirv(
     let entry_points = module
         .entry_points
         .iter()
-        .map(|entry| EntryPoint {
+        .enumerate()
+        .map(|(index, entry)| EntryPoint {
             stage: entry.stage,
             name: entry.name.clone(),
+            interface: EntryInterface::of(module, info, index),
         })
         .collect();
     Ok(Translated {

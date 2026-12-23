@@ -3,7 +3,17 @@
 use alloc::ffi::CString;
 use alloc::string::String;
 
+use crate::shader_interface::EntryInterface;
 use crate::shader_translation::EntryPoint;
+
+/// The entry point chosen for a stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChosenEntry {
+    /// Its name, as Vulkan takes it.
+    pub name: CString,
+    /// What it needs from the rest of its pipeline.
+    pub interface: EntryInterface,
+}
 
 /// Why a stage's entry point can't be chosen.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -30,22 +40,24 @@ pub fn choose_entry_point(
     known: &[EntryPoint],
     stage: naga::ShaderStage,
     requested: Option<&str>,
-) -> Result<CString, EntryPointError> {
+) -> Result<ChosenEntry, EntryPointError> {
     let mut candidates = known.iter().filter(|entry| entry.stage == stage);
-    let name = match requested {
-        Some(name) if candidates.any(|entry| entry.name == name) => String::from(name),
-        Some(name) => {
-            return Err(EntryPointError::NotFound {
+    let entry = match requested {
+        Some(name) => candidates.find(|entry| entry.name == name).ok_or_else(|| {
+            EntryPointError::NotFound {
                 stage,
                 name: String::from(name),
-            });
-        }
+            }
+        })?,
         None => match (candidates.next(), candidates.next()) {
-            (Some(only), None) => only.name.clone(),
+            (Some(only), None) => only,
             _ => return Err(EntryPointError::Ambiguous(stage)),
         },
     };
-    CString::new(name).map_err(|_| EntryPointError::Nul)
+    Ok(ChosenEntry {
+        name: CString::new(entry.name.as_str()).map_err(|_| EntryPointError::Nul)?,
+        interface: entry.interface.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -59,6 +71,7 @@ mod tests {
         EntryPoint {
             stage,
             name: name.to_string(),
+            interface: EntryInterface::default(),
         }
     }
 
@@ -68,6 +81,7 @@ mod tests {
         assert_eq!(
             choose_entry_point(&known, Fragment, None)
                 .unwrap()
+                .name
                 .as_c_str(),
             c"fs"
         );
@@ -87,6 +101,7 @@ mod tests {
         assert_eq!(
             choose_entry_point(&known, Compute, Some("b"))
                 .unwrap()
+                .name
                 .as_c_str(),
             c"b"
         );

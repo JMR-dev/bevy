@@ -59,7 +59,7 @@ fn loads_a_spirv_file() {
     )
     .expect("shader module");
     let entry = module.entry_point(naga::ShaderStage::Vertex, None);
-    assert_eq!(entry.as_deref(), Ok(c"main"));
+    assert_eq!(entry.unwrap().name.as_c_str(), c"main");
 
     drop((module, device, instance));
     assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());

@@ -1,7 +1,6 @@
 //! Builds RHI pipelines from Bevy's render and compute pipeline descriptors.
 
 use alloc::borrow::Cow;
-use alloc::ffi::CString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -11,7 +10,7 @@ use bevy_material::descriptor::{
     BindGroupLayoutDescriptor, ComputePipelineDescriptor, FragmentState, RenderPipelineDescriptor,
 };
 use bevy_shader::{CachedPipelineId, Shader, ShaderCacheError, ShaderDefVal};
-use bevy_vulkan_rhi::descriptor::{PipelineLayout, SetLayoutCache};
+use bevy_vulkan_rhi::descriptor::{PipelineLayout, SetLayoutCache, SetLayoutDesc};
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::pipeline::{
@@ -22,7 +21,10 @@ use crate::adapter::{
     graphics_state, immediate_range, set_layout_desc, vertex_input, AdapterError, DepthFormats,
     StateInput,
 };
-use crate::entry_point::EntryPointError;
+use crate::entry_point::{ChosenEntry, EntryPointError};
+use crate::interface_check::{
+    check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
+};
 use crate::shader::{CompiledShader, VulkanShaderCache};
 
 /// Why a Bevy pipeline descriptor couldn't become an RHI pipeline.
@@ -34,6 +36,9 @@ pub enum BuildError {
     /// A stage's entry point couldn't be chosen.
     #[error(transparent)]
     EntryPoint(#[from] EntryPointError),
+    /// A shader doesn't fit the layout, the state or the other stage.
+    #[error(transparent)]
+    Interface(#[from] InterfaceError),
     /// The descriptor holds something the adapter can't convert.
     #[error(transparent)]
     Adapter(#[from] AdapterError),
@@ -51,6 +56,22 @@ struct StageSource<'a> {
     defs: &'a [ShaderDefVal],
     entry: Option<&'a str>,
     constants: &'a [(Cow<'static, str>, f64)],
+}
+
+/// A pipeline layout, and what it was made from.
+struct BuiltLayout {
+    layout: Arc<PipelineLayout>,
+    sets: Vec<SetLayoutDesc>,
+    immediate_size: u32,
+}
+
+impl BuiltLayout {
+    fn shared(&self) -> SharedLayout<'_> {
+        SharedLayout {
+            sets: &self.sets,
+            immediate_size: self.immediate_size,
+        }
+    }
 }
 
 /// Converts Bevy descriptors, sharing set layouts between pipelines.
@@ -92,10 +113,11 @@ impl PipelineBuilder {
         };
         let (module, entry) = compile(shaders, id, &source, naga::ShaderStage::Compute)?;
         let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, &module.module);
-        stage.entry = &entry;
-        let desc = ComputePipelineDesc::new(name, &layout, stage);
+        stage.entry = &entry.name;
+        check_compute(&entry.interface, layout.shared(), self.device.limits())?;
+        let desc = ComputePipelineDesc::new(name, &layout.layout, stage);
         // SAFETY: naga validated the module, set its constants and has the
-        // entry point. That the shader fits the layout isn't checked yet.
+        // entry point, and the shader was just checked to fit the layout.
         Ok(unsafe { Pipeline::compute(&desc) }?)
     }
 
@@ -145,6 +167,17 @@ impl PipelineBuilder {
             &self.depth,
         )?;
         let vertex_input = vertex_input(&desc.vertex.buffers)?;
+        check_render(
+            &vertex.1.interface,
+            fragment.as_ref().map(|(_, entry)| &entry.interface),
+            layout.shared(),
+            &RenderState {
+                attributes: &vertex_input.attributes,
+                colors: &converted.colors,
+                alpha_to_coverage: converted.multisample.alpha_to_coverage,
+            },
+            &DeviceRules::of(&self.device),
+        )?;
         let mut state = GraphicsState::new(
             &stages,
             Targets {
@@ -161,9 +194,9 @@ impl PipelineBuilder {
         state.multisample = converted.multisample;
         state.depth_stencil = converted.depth_stencil;
         state.dynamic_states = &converted.dynamic_states;
-        let desc = GraphicsPipelineDesc::new(name, &layout, state);
-        // SAFETY: as in `compute`. That the stages fit each other and the
-        // state isn't checked yet either.
+        let desc = GraphicsPipelineDesc::new(name, &layout.layout, state);
+        // SAFETY: as in `compute`, and the stages were just checked to fit
+        // each other and the state.
         Ok(unsafe { Pipeline::graphics(&desc) }?)
     }
 
@@ -173,21 +206,21 @@ impl PipelineBuilder {
         name: &str,
         groups: &[BindGroupLayoutDescriptor],
         immediate_size: u32,
-    ) -> Result<Arc<PipelineLayout>, BuildError> {
-        let set_layouts = groups
+    ) -> Result<BuiltLayout, BuildError> {
+        let sets = groups
             .iter()
-            .map(|group| {
-                let desc = set_layout_desc(&group.entries, false)?;
-                Ok(self.set_layouts.get(&desc)?)
-            })
-            .collect::<Result<Vec<_>, BuildError>>()?;
+            .map(|group| set_layout_desc(&group.entries, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        let set_layouts = sets
+            .iter()
+            .map(|desc| self.set_layouts.get(desc))
+            .collect::<Result<Vec<_>, _>>()?;
         let ranges: Vec<_> = immediate_range(immediate_size)?.into_iter().collect();
-        Ok(PipelineLayout::new(
-            &self.device,
-            name,
-            &set_layouts,
-            &ranges,
-        )?)
+        Ok(BuiltLayout {
+            layout: PipelineLayout::new(&self.device, name, &set_layouts, &ranges)?,
+            sets,
+            immediate_size,
+        })
     }
 }
 
@@ -206,7 +239,7 @@ fn compile(
     id: CachedPipelineId,
     source: &StageSource<'_>,
     stage: naga::ShaderStage,
-) -> Result<(Arc<CompiledShader>, CString), BuildError> {
+) -> Result<(Arc<CompiledShader>, ChosenEntry), BuildError> {
     if !source.constants.is_empty() {
         return Err(BuildError::OverridableConstants);
     }
@@ -217,9 +250,9 @@ fn compile(
 
 fn stage(
     flags: vk::ShaderStageFlags,
-    (module, entry): &(Arc<CompiledShader>, CString),
+    (module, entry): &(Arc<CompiledShader>, ChosenEntry),
 ) -> ShaderStage<'_> {
     let mut stage = ShaderStage::new(flags, &module.module);
-    stage.entry = entry;
+    stage.entry = &entry.name;
     stage
 }

@@ -7,10 +7,12 @@ use super::generated::FORMAT_TABLES;
 
 /// Whether a format's texels are integers in shaders, and of which kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Integers {
+pub enum Integers {
     /// Not integers, or a mix of depth and stencil.
     None,
+    /// Signed integers.
     Signed,
+    /// Unsigned integers.
     Unsigned,
 }
 

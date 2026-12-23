@@ -1,6 +1,5 @@
 //! `VkShaderModule` creation behind Bevy's [`ShaderCache`].
 
-use alloc::ffi::CString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use std::time::Instant;
@@ -14,7 +13,7 @@ use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::pipeline::ShaderModule;
 
 use crate::adapter::ShaderSupport;
-use crate::entry_point::{choose_entry_point, EntryPointError};
+use crate::entry_point::{choose_entry_point, ChosenEntry, EntryPointError};
 use crate::shader_translation::{translate_spirv, wgsl_to_spirv, EntryPoint};
 
 /// What the shader cache compiles for: the device and what its shaders may use.
@@ -47,7 +46,7 @@ impl CompiledShader {
         &self,
         stage: naga::ShaderStage,
         requested: Option<&str>,
-    ) -> Result<CString, EntryPointError> {
+    ) -> Result<ChosenEntry, EntryPointError> {
         choose_entry_point(&self.entry_points, stage, requested)
     }
 }

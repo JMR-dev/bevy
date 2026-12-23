@@ -17,6 +17,9 @@ pub mod commands;
 mod device_loss;
 pub mod entry_point;
 pub mod extract;
+pub mod interface_check;
+#[cfg(test)]
+mod interface_check_tests;
 pub mod pipeline;
 pub mod pipeline_builder;
 #[cfg(test)]
@@ -27,6 +30,7 @@ pub mod resources;
 pub mod shader;
 #[cfg(test)]
 mod shader_feature_tests;
+pub mod shader_interface;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;

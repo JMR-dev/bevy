@@ -318,3 +318,41 @@ fn builds_a_point_list_from_a_shader_without_a_point_size() {
     setup.builder.render(&mut setup.shaders, 0, &desc).unwrap();
     setup.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_compute_shaders_that_do_not_fit_their_layout() {
+    let mut setup = Setup::new();
+    let shader = setup.shader(SCALE_WGSL, 4);
+    let fits = scale_descriptor(shader);
+    let mut without_bindings = fits.clone();
+    without_bindings.layout.clear();
+    let mut without_immediates = fits.clone();
+    without_immediates.immediate_size = 0;
+    for (id, desc) in [without_bindings, without_immediates].iter().enumerate() {
+        let built = setup.builder.compute(&mut setup.shaders, id, desc);
+        assert!(matches!(built, Err(BuildError::Interface(_))), "case {id}");
+    }
+    setup.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_render_shaders_that_do_not_fit_their_state() {
+    let mut setup = Setup::new();
+    let shader = setup.shader(MESH_WGSL, 5);
+    let fits = mesh_descriptor(&shader, wgt::TextureFormat::Depth32Float);
+    let mut without_attributes = fits.clone();
+    without_attributes.vertex.buffers.clear();
+    let mut integer_target = fits.clone();
+    integer_target.fragment.as_mut().unwrap().targets = vec![Some(wgt::ColorTargetState {
+        format: wgt::TextureFormat::Rgba8Uint,
+        blend: None,
+        write_mask: wgt::ColorWrites::ALL,
+    })];
+    for (id, desc) in [without_attributes, integer_target].iter().enumerate() {
+        let built = setup.builder.render(&mut setup.shaders, id, desc);
+        assert!(matches!(built, Err(BuildError::Interface(_))), "case {id}");
+    }
+    setup.finish();
+}
