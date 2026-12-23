@@ -188,6 +188,8 @@ fn updates_copies_and_binds_sets_by_stage() {
     let target = descriptors.allocate(&layout, "target").unwrap();
     let template = DescriptorUpdateTemplate::for_set(&layout, "set", &[entry(1)]).unwrap();
     let foreign = DescriptorUpdateTemplate::for_set(&other, "other", &[entry(1)]).unwrap();
+    let empty = DescriptorUpdateTemplate::for_set(&other, "empty", &[]);
+    assert_refused(empty.map(drop), "a template needs at least one entry");
     let data = buffer_info_bytes(&buffer);
     let buffers = [BufferBinding::whole(&buffer)];
     let copy = SetCopy {

@@ -91,6 +91,9 @@ impl DescriptorUpdateTemplate {
         name: &str,
         entries: &[vk::DescriptorUpdateTemplateEntry],
     ) -> Result<Arc<Self>, VulkanError> {
+        if entries.is_empty() {
+            return Err(DescriptorError::Invalid("a template needs at least one entry").into());
+        }
         check_entries(set_layout.desc(), set_layout.max_variable_count(), entries)?;
         let data_size = template_data_size(entries).ok_or(DescriptorError::Invalid(
             "template entries need counts, wrapped types and sizes that fit",
