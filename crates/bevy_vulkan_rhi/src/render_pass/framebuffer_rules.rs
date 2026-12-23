@@ -192,3 +192,29 @@ fn check_view_size(
     }
     Ok(())
 }
+
+/// Checks `area` covers part of a framebuffer of `extent`, and nothing
+/// outside it.
+pub(crate) fn check_render_area(
+    area: vk::Rect2D,
+    extent: vk::Extent2D,
+) -> Result<(), RenderPassError> {
+    if area.extent.width == 0 || area.extent.height == 0 {
+        return Err(RenderPassError::Invalid("a render area isn't empty"));
+    }
+    let inside = |offset: i32, length: u32, whole: u32| {
+        u32::try_from(offset)
+            .ok()
+            .and_then(|start| start.checked_add(length))
+            .is_some_and(|end| end <= whole)
+    };
+    if inside(area.offset.x, area.extent.width, extent.width)
+        && inside(area.offset.y, area.extent.height, extent.height)
+    {
+        Ok(())
+    } else {
+        Err(RenderPassError::Invalid(
+            "a render area stays inside its framebuffer",
+        ))
+    }
+}

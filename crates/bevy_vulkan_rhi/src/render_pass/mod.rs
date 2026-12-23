@@ -30,6 +30,7 @@ mod sample_rules_tests;
 pub use self::desc::{
     AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc,
 };
+pub(crate) use self::framebuffer_rules::check_render_area;
 pub use self::framebuffer_rules::FramebufferLimits;
 pub use self::object::{Framebuffer, RenderPass};
 pub use self::rules::RenderPassError;

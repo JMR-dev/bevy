@@ -99,6 +99,7 @@ impl Drop for RenderPass {
 #[derive(Debug)]
 pub struct Framebuffer {
     raw: vk::Framebuffer,
+    extent: vk::Extent2D,
     render_pass: Arc<RenderPass>,
     _views: Vec<Arc<ImageView>>,
 }
@@ -142,6 +143,7 @@ impl Framebuffer {
             .during("vkCreateFramebuffer")?;
         let framebuffer = Arc::new(Self {
             raw,
+            extent,
             render_pass: render_pass.clone(),
             _views: views.iter().map(|&view| view.clone()).collect(),
         });
@@ -153,6 +155,11 @@ impl Framebuffer {
     /// The raw handle.
     pub fn raw(&self) -> vk::Framebuffer {
         self.raw
+    }
+
+    /// Its width and height, which render areas stay inside.
+    pub fn extent(&self) -> vk::Extent2D {
+        self.extent
     }
 
     /// The render pass the framebuffer was made for.

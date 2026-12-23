@@ -322,9 +322,12 @@ impl<'pool> CommandRecorder<'pool> {
     /// # Safety
     /// The list's queue family must support graphics. Rendering must not
     /// already be in progress, whether this list began it or inherited it,
-    /// and no video coding scope may be active. The attachments must belong
-    /// to this device, be in the layouts named, and outlive the list's
-    /// submission; barriers must order their accesses.
+    /// and no video coding scope may be active. `info` must follow Vulkan's
+    /// rules, whatever is chained to it included: its render area isn't
+    /// empty and stays inside every attachment, which has the layers or
+    /// views rendered, and its features are on. The attachments must
+    /// belong to this device, be in the layouts named, and outlive the
+    /// list's submission; barriers must order their accesses.
     pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
         // SAFETY: the caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };

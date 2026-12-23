@@ -12,13 +12,14 @@ use super::recorder::CommandRecorder;
 use super::secondary::ListKind;
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::render_pass::{Framebuffer, RenderPassError, SubpassProgress};
+use crate::render_pass::{check_render_area, Framebuffer, RenderPassError, SubpassProgress};
 
 const NO_RENDER_PASS: RenderPassError = RenderPassError::Invalid("no render pass is in progress");
 
 impl CommandRecorder<'_> {
-    /// Begins `framebuffer`'s render pass over `area`, in its first
-    /// subpass, in a primary list. `clears` holds a value for each
+    /// Begins `framebuffer`'s render pass over `area`, part or all of the
+    /// framebuffer, in its first subpass, in a primary list. `clears`
+    /// holds a value for each
     /// attachment up to the last one cleared.
     ///
     /// # Safety
@@ -39,6 +40,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("render passes").into());
         }
+        check_render_area(area, framebuffer.extent())?;
         let render_pass = framebuffer.render_pass();
         if clears.len() < render_pass.clear_count() as usize {
             return Err(RenderPassError::Invalid(
@@ -52,8 +54,9 @@ impl CommandRecorder<'_> {
             .render_area(area)
             .clear_values(clears);
         let begin = vk::SubpassBeginInfo::default().contents(vk::SubpassContents::INLINE);
-        // SAFETY: outside rendering, with enough clear values; the caller
-        // vouches for the layouts and ordering.
+        // SAFETY: outside rendering, with enough clear values and an area
+        // inside the framebuffer; the caller vouches for the layouts and
+        // ordering.
         unsafe {
             self.device()
                 .cmd_begin_render_pass2(self.raw(), &info, &begin);

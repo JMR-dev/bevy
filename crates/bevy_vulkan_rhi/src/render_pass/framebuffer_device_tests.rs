@@ -8,10 +8,13 @@ use super::{
     AttachmentDesc, AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, RenderPassError,
     SubpassDesc,
 };
+use crate::commands::{CommandPool, QueueTimeline};
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
-use crate::test_fixture::assert_refused;
+use crate::pipeline::triangle_scene::submit_and_wait;
+use crate::queue_selection::QueueRole;
+use crate::test_fixture::{assert_refused, empty_framebuffer};
 use crate::test_support::{test_device, TestDevice};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -152,5 +155,50 @@ fn framebuffers_refuse_views_unlike_their_attachments() {
     assert_eq!(full_range(level.image()).level_count, 2);
     drop(framebuffer(&render_pass, &level).unwrap());
     drop((level, render_pass, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn render_areas_stay_inside_their_framebuffer() {
+    let Some(test) = test_device("render_areas_stay_inside_their_framebuffer") else {
+        return;
+    };
+    let framebuffer = empty_framebuffer(&test);
+    let vk::Extent2D { width, height } = framebuffer.extent();
+    let area = |x, y, width, height| vk::Rect2D {
+        offset: vk::Offset2D { x, y },
+        extent: vk::Extent2D { width, height },
+    };
+    let empty = "a render area isn't empty";
+    let outside = "a render area stays inside its framebuffer";
+    let refusals = [
+        (area(0, 0, 0, height), empty),
+        (area(0, 0, width, 0), empty),
+        (area(-1, 0, width, height), outside),
+        (area(0, -1, width, height), outside),
+        (area(1, 0, width, height), outside),
+        (area(0, 1, width, height), outside),
+        (area(i32::MAX, 0, u32::MAX, height), outside),
+        (area(0, 1, width, u32::MAX), outside),
+    ];
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "render areas").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    for (area, reason) in refusals {
+        // SAFETY: the framebuffer has no images.
+        let begun = unsafe { recorder.begin_render_pass(&framebuffer, area, &[]) };
+        assert_refused(begun, RenderPassError::Invalid(reason));
+    }
+    // SAFETY: as above, and nothing is begun inside the pass.
+    unsafe {
+        let corner = area(1, 2, width - 1, height - 2);
+        recorder
+            .begin_render_pass(&framebuffer, corner, &[])
+            .unwrap();
+        recorder.end_render_pass().unwrap();
+    }
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+    drop((pool, timeline, framebuffer));
     test.finish();
 }
