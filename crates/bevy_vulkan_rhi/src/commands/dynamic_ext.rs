@@ -12,7 +12,8 @@ use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::pipeline::{check_vertex_input, GraphicsLimits, VertexInput};
+use crate::image::all_features;
+use crate::pipeline::{check_attribute_formats, check_vertex_input, GraphicsLimits, VertexInput};
 
 impl CommandRecorder<'_> {
     /// Sets the logic op. Needs `extendedDynamicState2LogicOp`.
@@ -57,6 +58,7 @@ impl CommandRecorder<'_> {
         self.require_feature("vertexInputDynamicState")?;
         let device = self.device_shared();
         check_vertex_input(input, &GraphicsLimits::of(device))?;
+        check_attribute_formats(input.attributes, |format| all_features(device, format))?;
         let bindings: Vec<_> = input
             .bindings
             .iter()

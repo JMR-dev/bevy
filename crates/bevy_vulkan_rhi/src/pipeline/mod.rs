@@ -128,6 +128,7 @@ pub use self::envelope::{CacheIdentity, EnvelopeError};
 pub use self::executable::{
     ExecutableStatistic, InternalRepresentation, PipelineExecutable, StatisticValue,
 };
+pub(crate) use self::format_rules::check_attribute_formats;
 pub(crate) use self::graphics_check::check_vertex_input;
 pub use self::graphics_check::GraphicsLimits;
 pub use self::graphics_desc::{

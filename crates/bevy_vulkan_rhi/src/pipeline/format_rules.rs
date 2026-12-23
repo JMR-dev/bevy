@@ -1,5 +1,5 @@
-//! Which formats a graphics pipeline can read vertices from and render to.
-//! No Vulkan calls.
+//! Which formats a graphics pipeline, or dynamic vertex input, can read
+//! vertices from, and which a pipeline can render to. No Vulkan calls.
 
 use ash::vk;
 use ash::vk::FormatFeatureFlags2 as Features;
@@ -24,12 +24,7 @@ pub(super) fn check_formats(
         && !has_mesh_stage(state.stages)
         && !dynamic(vk::DynamicState::VERTEX_INPUT_EXT);
     if reads_vertices {
-        for attribute in state.vertex_input.attributes {
-            require(
-                features(attribute.format)?.contains(Features::VERTEX_BUFFER),
-                "a vertex attribute's format can't be read from vertex buffers",
-            )?;
-        }
+        check_attribute_formats(state.vertex_input.attributes, &features)?;
     }
     if parts.contains(Parts::FRAGMENT_OUTPUT_INTERFACE) && dynamic_rendering {
         let blend_set = !dynamic(vk::DynamicState::COLOR_BLEND_ENABLE_EXT);
@@ -37,6 +32,21 @@ pub(super) fn check_formats(
             check_color(color, blend_set, &features)?;
         }
         check_depth_stencil(&state.targets, &features)?;
+    }
+    Ok(())
+}
+
+/// Checks vertex buffers can hold the formats of `attributes`, whose
+/// features `features` looks up.
+pub(crate) fn check_attribute_formats(
+    attributes: &[vk::VertexInputAttributeDescription],
+    features: impl Fn(vk::Format) -> Result<Features, VulkanError>,
+) -> Result<(), VulkanError> {
+    for attribute in attributes {
+        require(
+            features(attribute.format)?.contains(Features::VERTEX_BUFFER),
+            "a vertex attribute's format can't be read from vertex buffers",
+        )?;
     }
     Ok(())
 }
