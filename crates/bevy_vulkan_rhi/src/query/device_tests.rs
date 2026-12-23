@@ -266,6 +266,16 @@ fn samples_device_and_host_clocks_together() {
     assert!(calibrated_timestamps(&test.device, &[]).is_err());
     let unsupported = vk::TimeDomainKHR::QUERY_PERFORMANCE_COUNTER;
     assert!(calibrated_timestamps(&test.device, &[unsupported]).is_err());
+    let repeated = calibrated_timestamps(&test.device, &[pair[0], pair[1], pair[0]]);
+    assert!(
+        matches!(
+            repeated,
+            Err(VulkanError::Query(QueryError::Invalid(
+                "each time domain is sampled once per call"
+            )))
+        ),
+        "{repeated:?}"
+    );
 
     let (first, deviation) = calibrated_timestamps(&test.device, &pair).unwrap();
     std::thread::sleep(Duration::from_millis(2));
