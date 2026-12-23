@@ -21,24 +21,24 @@ if ! command -v glslc >/dev/null; then
     exit 1
 fi
 
-output_dir="$shader_dir"
-if "$check"; then
+output_dir="${shader_dir}"
+if "${check}"; then
     output_dir="$(mktemp -d)"
-    trap 'rm -rf "$output_dir"' EXIT
+    trap 'rm -rf "${output_dir}"' EXIT
 fi
 
 status=0
-for source in "$shader_dir"/*.comp "$shader_dir"/*.vert "$shader_dir"/*.tesc \
-    "$shader_dir"/*.tese "$shader_dir"/*.frag "$shader_dir"/*.rgen \
-    "$shader_dir"/*.rmiss "$shader_dir"/*.rchit "$shader_dir"/*.task \
-    "$shader_dir"/*.mesh; do
+for source in "${shader_dir}"/*.comp "${shader_dir}"/*.vert "${shader_dir}"/*.tesc \
+    "${shader_dir}"/*.tese "${shader_dir}"/*.frag "${shader_dir}"/*.rgen \
+    "${shader_dir}"/*.rmiss "${shader_dir}"/*.rchit "${shader_dir}"/*.task \
+    "${shader_dir}"/*.mesh; do
     # Skip a pattern that matched no files.
-    [[ -e "$source" ]] || continue
-    name="$(basename "$source")"
-    glslc --target-env=vulkan1.3 -O -o "$output_dir/$name.spv" "$source"
-    if "$check" && ! cmp -s "$output_dir/$name.spv" "$shader_dir/$name.spv"; then
-        echo "stale: $name.spv" >&2
+    [[ -e "${source}" ]] || continue
+    name="$(basename "${source}")"
+    glslc --target-env=vulkan1.3 -O -o "${output_dir}/${name}.spv" "${source}"
+    if "${check}" && ! cmp -s "${output_dir}/${name}.spv" "${shader_dir}/${name}.spv"; then
+        echo "stale: ${name}.spv" >&2
         status=1
     fi
 done
-exit "$status"
+exit "${status}"
