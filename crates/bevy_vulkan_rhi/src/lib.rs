@@ -47,6 +47,9 @@ pub mod error;
 pub mod external;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod frame;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits frames through ash")]
+mod frame_tests;
 #[expect(unsafe_code, reason = "builds layouts and queries their memory")]
 pub mod generated_commands;
 pub mod image;
