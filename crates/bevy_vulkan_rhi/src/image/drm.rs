@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
-use super::format::image_format_properties_with;
+use super::format::{format_features, image_format_properties_with};
 use super::{check_limits, Image, ImageDesc, ImageError, Tiling};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -43,6 +43,22 @@ pub fn drm_format_modifiers(
             features: listed.drm_format_modifier_tiling_features,
         })
         .collect())
+}
+
+/// Every feature `format` has on `device`: with any tiling, DRM format
+/// modifiers included when they are enabled, or in buffers.
+pub(crate) fn all_features(
+    device: &DeviceShared,
+    format: vk::Format,
+) -> Result<vk::FormatFeatureFlags2, VulkanError> {
+    let fixed = format_features(device, format);
+    let mut features = fixed.linear | fixed.optimal | fixed.buffer;
+    if device.extension_fns.image_drm_format_modifier.is_some() {
+        for listed in drm_format_modifiers(device, format)? {
+            features |= listed.features;
+        }
+    }
+    Ok(features)
 }
 
 /// How the device shares `desc` tiled by `modifier` through `handle`, or

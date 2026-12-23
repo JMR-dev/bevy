@@ -39,6 +39,9 @@ pub mod envelope;
 mod envelope_tests;
 #[expect(unsafe_code, reason = "reads what drivers compiled pipelines into")]
 mod executable;
+mod format_rules;
+#[cfg(test)]
+mod format_rules_tests;
 #[expect(unsafe_code, reason = "creates graphics pipelines")]
 mod graphics;
 mod graphics_check;

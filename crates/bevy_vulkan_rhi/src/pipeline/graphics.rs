@@ -7,6 +7,7 @@ use ash::vk;
 
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
+use super::format_rules::check_formats;
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
@@ -22,6 +23,7 @@ use super::{
     PipelineCache, PipelineError, Rasterization, ShaderStage,
 };
 use crate::error::VulkanError;
+use crate::image::all_features;
 use crate::render_pass::check_subpass_target;
 
 /// Arrays the create infos point into.
@@ -236,6 +238,9 @@ fn check_graphics(
     let device = desc.layout.device();
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
+    check_formats(&desc.state, parts, desc.subpass.is_none(), |format| {
+        all_features(device, format)
+    })?;
     if let Some(subpass) = desc.subpass {
         let refusal = PipelineError::Invalid("the render pass is from another device");
         device.require_same(subpass.render_pass.device(), refusal)?;

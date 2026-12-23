@@ -35,7 +35,7 @@ use ash::vk;
 
 pub(crate) use self::create_info::{with_create_info, Tiling};
 pub use self::drm::drm_format_modifiers;
-pub(crate) use self::drm::{modifier_support, offered};
+pub(crate) use self::drm::{all_features, modifier_support, offered};
 pub(crate) use self::drm_rules::check_planes;
 pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
