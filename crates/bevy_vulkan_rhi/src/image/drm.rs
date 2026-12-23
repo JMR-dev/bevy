@@ -8,7 +8,7 @@ use ash::vk;
 
 use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
 use super::format::{format_features, image_format_properties_with};
-use super::{check_limits, Image, ImageDesc, ImageError, Tiling};
+use super::{check_limits, check_whole, Image, ImageDesc, ImageError, Tiling};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::external::{check_one, check_support, needs_extension_for, Direction, ExternalSupport};
@@ -70,6 +70,7 @@ pub(crate) fn modifier_support(
     modifier: u64,
     handle: vk::ExternalMemoryHandleTypeFlags,
 ) -> Result<Option<ExternalSupport>, VulkanError> {
+    check_whole(device, desc)?;
     let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
     if mutable && desc.view_formats.is_empty() {
         return Err(ImageError::Invalid(

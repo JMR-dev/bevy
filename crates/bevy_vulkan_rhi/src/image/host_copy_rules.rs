@@ -5,6 +5,7 @@ use ash::vk;
 
 use super::format::{aspects, chroma_divisor, plane_count};
 use super::range_rules::{covered, planes};
+use super::shape_rules::first_broken;
 use super::view_rules::ImageFacts;
 use super::{HostImageRegion, ImageError};
 use crate::sparse::mip_extent;
@@ -95,13 +96,6 @@ pub(super) fn check_transition(
         ),
     ];
     first_broken(&rules)
-}
-
-fn first_broken(rules: &[(bool, &'static str)]) -> Result<(), ImageError> {
-    match rules.iter().find(|(holds, _)| !holds) {
-        Some((_, reason)) => Err(ImageError::Invalid(reason)),
-        None => Ok(()),
-    }
 }
 
 /// Whether `aspect` is one that a region can name in an image of `format`:

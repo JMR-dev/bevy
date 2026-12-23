@@ -41,7 +41,8 @@ pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
-use self::shape_rules::check_shape;
+pub(crate) use self::shape_rules::SPARSE_FLAGS;
+use self::shape_rules::{check_shape, check_whole_flags};
 pub use self::view::{ImageView, ImageViewDesc};
 use self::view_rules::ImageFacts;
 use crate::device::DeviceShared;
@@ -174,6 +175,7 @@ impl Image {
         allocator: &Arc<MemoryAllocator>,
         desc: &ImageDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
+        check_whole(allocator.device(), desc)?;
         check_support(allocator, desc)?;
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         Self::create(allocator, desc, Tiling::Optimal, none, |request| {
@@ -340,6 +342,12 @@ pub fn full_range(image: &Image) -> vk::ImageSubresourceRange {
         .level_count(image.mip_levels)
         .base_array_layer(0)
         .layer_count(image.array_layers)
+}
+
+/// Checks `desc`'s flags suit an image `device` binds to memory whole.
+pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+    let protected_memory = device.enabled_features().is_on("protectedMemory");
+    check_whole_flags(desc.flags, protected_memory)
 }
 
 pub(crate) fn check_support(

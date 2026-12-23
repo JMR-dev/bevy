@@ -50,8 +50,12 @@ impl Image {
         let device = allocator.device();
         let kind = image_kind(desc.image_type, desc.samples, use_.residency)?;
         check_features(kind, use_, &enabled_sparse_features(device))?;
+        let sparse_flags = image_flags(use_);
+        if !sparse_flags.contains(desc.flags & image::SPARSE_FLAGS) {
+            return Err(SparseError::Invalid("the flags name a sparse use not asked for").into());
+        }
         let desc = ImageDesc {
-            flags: desc.flags | image_flags(use_),
+            flags: desc.flags | sparse_flags,
             ..*desc
         };
         image::check_support(allocator, &desc)?;

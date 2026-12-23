@@ -171,6 +171,18 @@ pub(crate) fn chroma_divisor(format: vk::Format) -> (u32, u32) {
     }
 }
 
+/// Whether `format` stores blocks of texels compressed together. Each family
+/// of these formats is numbered together.
+pub(crate) fn is_compressed(format: vk::Format) -> bool {
+    use vk::Format as F;
+    let families = [
+        F::BC1_RGB_UNORM_BLOCK..=F::ASTC_12X12_SRGB_BLOCK,
+        F::ASTC_4X4_SFLOAT_BLOCK..=F::ASTC_12X12_SFLOAT_BLOCK,
+        F::PVRTC1_2BPP_UNORM_BLOCK_IMG..=F::PVRTC2_4BPP_SRGB_BLOCK_IMG,
+    ];
+    families.iter().any(|family| family.contains(&format))
+}
+
 #[cfg(test)]
 mod tests {
     use ash::vk;

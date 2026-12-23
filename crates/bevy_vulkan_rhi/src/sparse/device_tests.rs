@@ -296,6 +296,15 @@ fn binds_a_whole_image_opaquely() {
         extent,
         ..ImageDesc::new("opaque", FORMAT, usage)
     };
+    let resident = ImageDesc {
+        flags: vk::ImageCreateFlags::SPARSE_RESIDENCY,
+        ..desc
+    };
+    let refused = Image::new_sparse(&allocator, &resident, SparseUse::default());
+    assert!(
+        matches!(refused, Err(VulkanError::Sparse(SparseError::Invalid(_)))),
+        "{refused:?}"
+    );
     let image = Image::new_sparse(&allocator, &desc, SparseUse::default()).unwrap();
     let sparse = image.sparse().unwrap();
     let blocks = [BlockBind {

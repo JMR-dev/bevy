@@ -184,6 +184,51 @@ fn rejects_images_the_device_cannot_make() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn rejects_flags_an_image_bound_whole_cant_have() {
+    use vk::ImageCreateFlags as F;
+    let Some(test) = test_device("rejects_flags_an_image_bound_whole_cant_have") else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let flagged = |flags| ImageDesc {
+        flags,
+        ..ImageDesc::new("flagged", RGBA8, SAMPLED)
+    };
+    let sparse = "sparse images are made with Image::new_sparse";
+    let refusals = [
+        (flagged(F::SPARSE_BINDING), sparse),
+        (flagged(F::SPARSE_BINDING | F::SPARSE_RESIDENCY), sparse),
+        (
+            flagged(F::PROTECTED),
+            "a protected image needs the protectedMemory feature",
+        ),
+    ];
+    for (desc, reason) in refusals {
+        let made = Image::new(&allocator, &desc).map(drop);
+        let measured = Image::requirements(&allocator, &desc).map(drop);
+        for refused in [made, measured] {
+            assert!(
+                matches!(
+                    &refused,
+                    Err(VulkanError::Image(ImageError::Invalid(why))) if *why == reason
+                ),
+                "{:?}: {refused:?}",
+                desc.flags
+            );
+        }
+    }
+    let volume = ImageDesc {
+        image_type: vk::ImageType::TYPE_3D,
+        extent: extent(16, 16, 16),
+        ..flagged(F::TYPE_2D_ARRAY_COMPATIBLE)
+    };
+    drop(Image::new(&allocator, &volume).unwrap());
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn rejects_views_that_dont_fit_their_image() {
     let Some(test) = test_device("rejects_views_that_dont_fit_their_image") else {
         return;
