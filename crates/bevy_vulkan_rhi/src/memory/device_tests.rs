@@ -72,6 +72,44 @@ fn changes_the_priority_of_memory_a_resource_owns() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn refuses_to_allocate_with_a_priority_out_of_range() {
+    let mut request = DeviceRequest {
+        extensions: alloc::vec![
+            ash::ext::memory_priority::NAME,
+            ash::khr::external_memory_fd::NAME,
+        ],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMemoryPriorityFeaturesEXT| f.memory_priority(true));
+    const TEST: &str = "refuses_to_allocate_with_a_priority_out_of_range";
+    let Some(test) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, CONFIG).unwrap();
+    let opaque_fd = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+    for priority in [-0.1, 5.0, f32::NAN] {
+        let desc = buffer_desc(2 << 20, Some(priority));
+        for refused in [
+            Buffer::new(&allocator, &desc),
+            Buffer::new_exportable(&allocator, &desc, opaque_fd),
+        ] {
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::Memory(MemoryError::InvalidPriority(_)))
+                ),
+                "{priority}: {refused:?}"
+            );
+        }
+    }
+    drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn changing_priorities_needs_pageable_memory() {
     let Some(test) = test_device("changing_priorities_needs_pageable_memory") else {
         return;

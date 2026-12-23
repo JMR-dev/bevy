@@ -228,13 +228,19 @@ impl MemoryBlock {
 /// Checks `priority` may be set on a block, which `is_dedicated` says has
 /// memory of its own.
 fn check_priority(priority: f32, is_dedicated: bool) -> Result<(), MemoryError> {
-    if !(0.0..=1.0).contains(&priority) {
-        return Err(MemoryError::InvalidPriority(priority));
-    }
+    check_priority_range(priority)?;
     if !is_dedicated {
         return Err(MemoryError::SharedMemory);
     }
     Ok(())
+}
+
+pub(super) fn check_priority_range(priority: f32) -> Result<(), MemoryError> {
+    if (0.0..=1.0).contains(&priority) {
+        Ok(())
+    } else {
+        Err(MemoryError::InvalidPriority(priority))
+    }
 }
 
 impl Drop for MemoryBlock {
