@@ -68,12 +68,9 @@ pub struct Swapchain {
     acquired: AcquiredImages,
     /// Modes a present may switch to; empty when it may not switch.
     switchable_modes: Vec<vk::PresentModeKHR>,
-    /// Format and color space of the images.
-    pub format: vk::SurfaceFormatKHR,
-    /// Size of the images.
-    pub extent: vk::Extent2D,
-    /// The present mode it was made with.
-    pub present_mode: vk::PresentModeKHR,
+    format: vk::SurfaceFormatKHR,
+    extent: vk::Extent2D,
+    present_mode: vk::PresentModeKHR,
     /// Whether it was made ready for NVIDIA low latency mode.
     low_latency: bool,
     /// The present IDs used so far.
@@ -143,6 +140,21 @@ impl Swapchain {
     /// The images, in index order.
     pub fn images(&self) -> &[vk::Image] {
         &self.images
+    }
+
+    /// Format and color space of the images.
+    pub fn format(&self) -> vk::SurfaceFormatKHR {
+        self.format
+    }
+
+    /// Size of the images.
+    pub fn extent(&self) -> vk::Extent2D {
+        self.extent
+    }
+
+    /// The present mode it was made with.
+    pub fn present_mode(&self) -> vk::PresentModeKHR {
+        self.present_mode
     }
 
     /// The swapchain handle.

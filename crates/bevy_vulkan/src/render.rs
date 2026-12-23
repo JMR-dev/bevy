@@ -69,7 +69,7 @@ pub fn prepare_pipelines(
         let Some(format) = state
             .swapchain
             .as_ref()
-            .map(|swapchain| swapchain.format.format)
+            .map(|swapchain| swapchain.format().format)
         else {
             continue;
         };
@@ -191,7 +191,7 @@ fn render_window(device: &DeviceShared, state: &mut VulkanWindowState) -> Result
     };
     let target = FrameTarget {
         image: &image,
-        extent: swapchain.extent,
+        extent: swapchain.extent(),
         pipeline: pipeline.pipeline,
     };
     record_frame(device.raw(), slot, &target)?;

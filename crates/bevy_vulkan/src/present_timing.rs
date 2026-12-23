@@ -167,7 +167,7 @@ impl PresentTiming {
     ) -> Result<bool, VulkanError> {
         let whole = [vk::RectLayerKHR {
             offset: vk::Offset2D::default(),
-            extent: swapchain.extent,
+            extent: swapchain.extent(),
             layer: 0,
         }];
         let options = PresentOptions {
