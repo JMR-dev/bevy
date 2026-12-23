@@ -17,7 +17,7 @@ use crate::commands::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
-use crate::query::{QueryKind, QueryPool};
+use crate::query::{QueryError, QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::render_pass::{Framebuffer, RenderPass, RenderPassDesc, SubpassDesc};
 use crate::test_fixture::empty_framebuffer_of_views;
@@ -466,5 +466,37 @@ fn transform_feedback_refuses_multiview() {
     unsafe { recorder.end_render_pass() }.unwrap();
     drop(recorder.finish().unwrap());
     drop((pool, timeline, framebuffer, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn stream_queries_end_on_their_own_stream() {
+    let Some(test) = feedback_device("stream_queries_end_on_their_own_stream") else {
+        return;
+    };
+    let capture = Capture::new(&test);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "streams").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: only this list uses the query, and it is reset first.
+    let ended = unsafe {
+        recorder.reset_queries(&capture.queries, 0, 1).unwrap();
+        recorder.begin_stream_query(&capture.queries, 0, 0).unwrap();
+        recorder.end_stream_query(&capture.queries, 0, 1)
+    };
+    assert!(
+        matches!(
+            ended,
+            Err(VulkanError::Query(QueryError::Invalid(
+                "a stream query ends on the stream it began on"
+            )))
+        ),
+        "{ended:?}"
+    );
+    // SAFETY: the query is still active.
+    unsafe { recorder.end_stream_query(&capture.queries, 0, 0) }.unwrap();
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline, capture));
     test.finish();
 }

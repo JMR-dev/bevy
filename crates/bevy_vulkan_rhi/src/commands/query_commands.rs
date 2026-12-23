@@ -69,6 +69,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream: 0,
         };
         self.queries
             .begin(id, pool.kind().raw(), self.rendering_scope())?;
@@ -95,6 +96,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream: 0,
         };
         self.queries.end(id, self.rendering_scope())?;
         // SAFETY: the query is active in this list, in this scope.

@@ -227,6 +227,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream,
         };
         self.queries
             .begin(id, pool.kind().raw(), self.rendering_scope())?;
@@ -245,7 +246,8 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Ends a stream query begun with [`Self::begin_stream_query`].
+    /// Ends a stream query begun with [`Self::begin_stream_query`] on the
+    /// same `stream`.
     ///
     /// # Safety
     ///
@@ -262,6 +264,7 @@ impl CommandRecorder<'_> {
         let id = QueryId {
             pool: pool.raw(),
             query,
+            stream,
         };
         self.queries.end(id, self.rendering_scope())?;
         // SAFETY: the query is active in this list, in this scope.

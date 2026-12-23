@@ -7,13 +7,15 @@ use ash::vk;
 
 use super::QueryError;
 
-/// One query in one pool.
+/// One query in one pool, on one vertex stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueryId {
     /// The pool.
     pub pool: vk::QueryPool,
     /// The query's index in the pool.
     pub query: u32,
+    /// The stream a transform feedback query counts; 0 for other queries.
+    pub stream: u32,
 }
 
 /// Where a query began: inside the numbered rendering instance of the list,
@@ -51,13 +53,19 @@ impl ActiveQueries {
         Ok(())
     }
 
-    /// Records that `id` ends in `scope`, which must be where it began.
+    /// Records that `id` ends in `scope`, which must be where it began, on
+    /// the stream it began on.
     pub fn end(&mut self, id: QueryId, scope: Scope) -> Result<(), QueryError> {
         let index = self
             .active
             .iter()
-            .position(|query| query.id == id)
+            .position(|query| query.id.pool == id.pool && query.id.query == id.query)
             .ok_or(QueryError::Invalid("the query isn't active in this list"))?;
+        if self.active[index].id.stream != id.stream {
+            return Err(QueryError::Invalid(
+                "a stream query ends on the stream it began on",
+            ));
+        }
         if self.active[index].scope != scope {
             return Err(QueryError::Invalid(
                 "a query ends in the rendering instance, or outside rendering, where it began",
