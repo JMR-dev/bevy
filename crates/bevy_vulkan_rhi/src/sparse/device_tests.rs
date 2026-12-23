@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 use core::time::Duration;
 
 use ash::vk;
+use gpu_allocator::AllocationError;
 
 use super::{BlockBind, PageMemory, RangeBind, SparseBinds, SparseError, SparseUse};
 use crate::barrier::{Access, Contents};
@@ -14,7 +15,9 @@ use crate::commands::{CommandPool, CommandRecorder, QueueTimeline, Submission};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
-use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryBlock, MemoryUsage};
+use crate::memory::{
+    AllocatorConfig, Lifetime, MemoryAllocator, MemoryBlock, MemoryError, MemoryUsage,
+};
 use crate::queue_selection::QueueRole;
 use crate::test_support::{test_device_with, TestDevice};
 
@@ -105,6 +108,17 @@ fn binds_pages_of_a_resident_buffer() {
     let page = probe.sparse().unwrap().page_size();
     let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
     let empty = Buffer::new_sparse(&test.device, "empty", (0, usage), RESIDENT);
+    let too_large = test.device.max_buffer_size().saturating_add(1);
+    let huge = Buffer::new_sparse(&test.device, "huge", (too_large, usage), RESIDENT);
+    assert!(
+        matches!(
+            huge,
+            Err(VulkanError::Memory(MemoryError::Allocator(
+                AllocationError::InvalidAllocationCreateDesc
+            )))
+        ),
+        "{huge:?}"
+    );
     assert!(
         matches!(
             empty,

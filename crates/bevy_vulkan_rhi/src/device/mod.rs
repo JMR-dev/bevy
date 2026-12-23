@@ -50,6 +50,8 @@ pub struct DeviceShared {
     workarounds: Workarounds,
     /// Core properties, read once at open.
     properties: vk::PhysicalDeviceProperties,
+    /// `maxBufferSize`, read once at open.
+    max_buffer_size: u64,
     /// Every queue timeline made for this device, for [`Self::maintain`].
     timelines: maintain::TimelineRegistry,
     /// Set once a call reports `VK_ERROR_DEVICE_LOST`.
@@ -158,6 +160,11 @@ impl DeviceShared {
     /// The device's core limits.
     pub fn limits(&self) -> &vk::PhysicalDeviceLimits {
         &self.properties.limits
+    }
+
+    /// The most bytes a buffer can hold.
+    pub(crate) fn max_buffer_size(&self) -> u64 {
+        self.max_buffer_size
     }
 
     /// `VK_KHR_maintenance5`'s functions, when it and its feature are on.
