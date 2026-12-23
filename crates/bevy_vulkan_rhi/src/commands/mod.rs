@@ -122,6 +122,8 @@ mod stage_rules_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;
+#[cfg(test)]
+mod timeline_ownership_tests;
 mod transfer_rules;
 #[cfg(test)]
 pub(crate) mod transfer_tests;
