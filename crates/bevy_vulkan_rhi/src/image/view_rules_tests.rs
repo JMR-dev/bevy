@@ -92,7 +92,11 @@ fn viewed_as(format: vk::Format, aspect: A) -> ImageViewDesc<'static> {
 fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]) {
     for (image, desc, refusal) in cases {
         let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
-        assert_eq!(check_view(image, desc), expected, "{image:?} {desc:?}");
+        assert_eq!(
+            check_view(image, desc, true),
+            expected,
+            "{image:?} {desc:?}"
+        );
     }
 }
 
@@ -159,6 +163,21 @@ fn view_types_fit_their_images() {
         (one_slice, view(V::TYPE_2D_ARRAY, one, one), Some(TYPE)),
         (slices, view(V::TYPE_2D_ARRAY, one, (0, 16)), None),
     ]);
+}
+
+#[test]
+fn only_cube_arrays_need_the_cube_array_feature() {
+    let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
+    let of_type = |view_type| view(view_type, (0, 1), (0, 6));
+    for view_type in [V::CUBE, V::TYPE_2D_ARRAY] {
+        assert_eq!(check_view(&cube, &of_type(view_type), false), Ok(()));
+    }
+    assert_eq!(
+        check_view(&cube, &of_type(V::CUBE_ARRAY), false),
+        Err(ImageError::Invalid(
+            "cube array views need the imageCubeArray feature"
+        ))
+    );
 }
 
 #[test]

@@ -21,12 +21,18 @@ pub(super) struct ImageFacts<'a> {
     pub view_formats: &'a [vk::Format],
 }
 
-/// Checks `desc`'s type, range, format and usage against `image`.
+/// Checks `desc`'s type, range, format and usage against `image`, on a
+/// device that has cube arrays if `cube_arrays`.
 pub(super) fn check_view(
     image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
+    cube_arrays: bool,
 ) -> Result<(), ImageError> {
     let rules = [
+        (
+            cube_arrays || desc.view_type != vk::ImageViewType::CUBE_ARRAY,
+            "cube array views need the imageCubeArray feature",
+        ),
         (
             type_fits(image, desc.view_type),
             "the view's type doesn't fit the image's type, flags and samples",
