@@ -300,6 +300,57 @@ fn rejects_views_that_dont_fit_their_image() {
     test.finish();
 }
 
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn views_mutable_images_only_in_compatible_formats() {
+    use vk::{Format, ImageCreateFlags as F};
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable_core(|f| f.texture_compression_bc(true));
+    let name = "views_mutable_images_only_in_compatible_formats";
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let viewed_as = |desc: &ImageDesc<'_>, format| {
+        let image = Image::new(&allocator, desc).unwrap();
+        let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+        ImageView::new(&image, &ImageViewDesc { format, ..whole })
+    };
+    let mutable = ImageDesc {
+        flags: F::MUTABLE_FORMAT,
+        ..ImageDesc::new("mutable", RGBA8, SAMPLED)
+    };
+    let listed = ImageDesc {
+        view_formats: &[RGBA8, Format::R32_UINT],
+        ..mutable
+    };
+    drop(viewed_as(&mutable, Format::R32_UINT).unwrap());
+    drop(viewed_as(&listed, Format::R32_UINT).unwrap());
+    let refused = viewed_as(&mutable, Format::R32G32B32A32_SFLOAT);
+    let refusal = "the image can't be viewed in this format";
+    assert!(
+        matches!(refused, Err(VulkanError::Image(ImageError::Invalid(said))) if said == refusal),
+        "{refused:?}"
+    );
+    let blocks = ImageDesc {
+        format: Format::BC7_UNORM_BLOCK,
+        flags: F::MUTABLE_FORMAT | F::BLOCK_TEXEL_VIEW_COMPATIBLE,
+        ..mutable
+    };
+    drop(viewed_as(&blocks, Format::R32G32B32A32_UINT).unwrap());
+    let nv12 = Format::G8_B8R8_2PLANE_420_UNORM;
+    let planar = ImageDesc {
+        format: nv12,
+        view_formats: &[nv12, Format::R8_UNORM, Format::R8G8_UNORM],
+        ..mutable
+    };
+    drop(Image::new(&allocator, &planar).unwrap());
+    drop(allocator);
+    test.finish();
+}
+
 /// A view of `test`'s cube image of 12 layers as a cube array.
 fn cube_array(test: &TestDevice) -> Result<Arc<ImageView>, VulkanError> {
     let desc = ImageDesc {

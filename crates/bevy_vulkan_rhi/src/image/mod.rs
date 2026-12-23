@@ -8,6 +8,7 @@ mod drm_rules;
 #[cfg(test)]
 mod drm_rules_tests;
 pub mod format;
+mod format_class;
 mod host_copy;
 mod host_copy_rules;
 #[cfg(test)]
@@ -80,8 +81,9 @@ pub struct ImageDesc<'a> {
     pub usage: vk::ImageUsageFlags,
     /// Creation flags, such as `CUBE_COMPATIBLE` or `MUTABLE_FORMAT`.
     pub flags: vk::ImageCreateFlags,
-    /// Formats views may use, for `MUTABLE_FORMAT` images; empty for any,
-    /// except that images tiled by a DRM format modifier must list them.
+    /// Formats views may use, for `MUTABLE_FORMAT` images; empty for any
+    /// compatible with the image's or, for a view of one plane, the
+    /// plane's. Images tiled by a DRM format modifier must list them.
     pub view_formats: &'a [vk::Format],
     /// How long the image is expected to live.
     pub lifetime: Lifetime,

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Generates the extension, feature-struct and command tables in
+"""Generates the extension, feature-struct, format and command tables in
 crates/bevy_vulkan_rhi/src/capabilities/generated/ from the Vulkan registry
 that ash 0.38 was built from (Vulkan-Headers v1.3.281).
 
 Reads vk.xml (downloaded, or given with --vk-xml) and checks its SHA-256
 before parsing it. Writes one Rust file per vendor (split when long), the
-feature structs, the commands (compiled only for tests, which check the crate
-covers them) and mod.rs, each formatted with rustfmt. With --check it
-writes nothing and exits 1 when the checked-in files differ.
+feature structs, the formats, the commands (compiled only for tests, which
+check the crate covers them) and mod.rs, each formatted with rustfmt. With
+--check it writes nothing and exits 1 when the checked-in files differ.
 
 The tables name ash's own constants (ash::khr::swapchain::NAME and the
 like), so the compiler checks them against the ash version in use.
@@ -83,6 +83,14 @@ class CommandSet:
     commands: list[str]
 
 
+@dataclass
+class Format:
+    name: str
+    compatibility_class: str
+    block_size: int
+    planes: list[str]
+
+
 def fetch_vk_xml(path: Path | None) -> bytes:
     if path is not None:
         data = path.read_bytes()
@@ -117,6 +125,18 @@ def read_extensions(root: ET.Element) -> list[Extension]:
             )
         )
     return extensions
+
+
+def read_formats(root: ET.Element) -> list[Format]:
+    return [
+        Format(
+            name=element.get("name"),
+            compatibility_class=element.get("class"),
+            block_size=int(element.get("blockSize")),
+            planes=[plane.get("compatible") for plane in element.findall("plane")],
+        )
+        for element in root.findall("formats/format")
+    ]
 
 
 def type_aliases(root: ET.Element) -> dict[str, str]:
@@ -381,6 +401,26 @@ def feature_file(entries: list[str]) -> str:
     )
 
 
+def format_constant(name: str) -> str:
+    # The registry writes ASTC block sizes as 4x4, ash as 4X4.
+    return "vk::Format::" + name.removeprefix("VK_FORMAT_").upper()
+
+
+def format_entry(found: Format) -> str:
+    entry = (
+        f"FormatInfo::new({format_constant(found.name)}, "
+        f'"{found.compatibility_class}", {found.block_size})'
+    )
+    if found.planes:
+        planes = ", ".join(format_constant(plane) for plane in found.planes)
+        entry += f".planes(&[{planes}])"
+    return entry + ","
+
+
+def format_file(entries: list[str]) -> str:
+    return table_file("vk.xml <format> elements", "format_info", "FormatInfo", entries)
+
+
 def command_entry(found: CommandSet) -> str:
     commands = ", ".join(f'"{command}"' for command in found.commands)
     return f"CommandSet {{ provider: {found.provider}, commands: &[{commands}] }},"
@@ -398,10 +438,13 @@ def command_file(entries: list[str]) -> str:
 def mod_file(
     extension_modules: list[str],
     feature_modules: list[str],
+    format_modules: list[str],
     command_modules: list[str],
     core_members: list[str],
 ) -> str:
-    modules = sorted(extension_modules + feature_modules + command_modules)
+    modules = sorted(
+        extension_modules + feature_modules + format_modules + command_modules
+    )
     declarations = "".join(
         ("#[cfg(test)]\n" if module in command_modules else "") + f"mod {module};\n"
         for module in modules
@@ -409,20 +452,25 @@ def mod_file(
     commands = ", ".join(f"{module}::TABLE" for module in command_modules)
     extensions = ", ".join(f"{module}::TABLE" for module in extension_modules)
     features = ", ".join(f"{module}::TABLE" for module in feature_modules)
+    formats = ", ".join(f"{module}::TABLE" for module in format_modules)
     members = ", ".join(f'"{member}"' for member in core_members)
     return (
         header("vk.xml")
-        + "//! Extension and feature-struct tables generated from the Vulkan registry.\n\n"
+        + "//! Extension, feature-struct and format tables generated from the Vulkan\n"
+        + "//! registry.\n\n"
         + declarations
         + "\nuse core::mem::size_of;\n\n"
         + "use ash::vk;\n\n"
         + "#[cfg(test)]\nuse crate::capabilities::command_set::CommandSet;\n"
         + "use crate::capabilities::extension_info::ExtensionInfo;\n"
-        + "use crate::capabilities::feature_info::FeatureStructInfo;\n\n"
+        + "use crate::capabilities::feature_info::FeatureStructInfo;\n"
+        + "use crate::capabilities::format_info::FormatInfo;\n\n"
         + "/// Every Vulkan extension ash 0.38 knows, in parts by vendor.\n"
         + f"pub static EXTENSION_TABLES: &[&[ExtensionInfo]] = &[{extensions}];\n\n"
         + "/// Every struct ash 0.38 can chain into `VkPhysicalDeviceFeatures2`, in parts.\n"
         + f"pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[{features}];\n\n"
+        + "/// Every format ash 0.38 knows, in parts.\n"
+        + f"pub(crate) static FORMAT_TABLES: &[&[FormatInfo]] = &[{formats}];\n\n"
         + "/// Every core and extension command ash 0.38 knows, in parts.\n"
         + "#[cfg(test)]\n"
         + f"pub(crate) static COMMAND_TABLES: &[&[CommandSet]] = &[{commands}];\n\n"
@@ -478,6 +526,9 @@ def generate(root: ET.Element) -> dict[str, str]:
     structs = read_feature_structs(root)
     feature_files = split_table("features", [feature_entry(s) for s in structs], feature_file)
     files.update(feature_files)
+    formats = read_formats(root)
+    format_files = split_table("formats", [format_entry(f) for f in formats], format_file)
+    files.update(format_files)
     sets = read_command_sets(root)
     command_files = split_table("commands", [command_entry(s) for s in sets], command_file)
     files.update(command_files)
@@ -485,13 +536,14 @@ def generate(root: ET.Element) -> dict[str, str]:
         mod_file(
             extension_modules,
             sorted(feature_files),
+            sorted(format_files),
             sorted(command_files),
             core_feature_members(root),
         )
     )
     print(
         f"{len(extensions)} extensions, {len(structs)} feature structs, "
-        f"{len(sets)} command sets",
+        f"{len(formats)} formats, {len(sets)} command sets",
         file=sys.stderr,
     )
     return {f"{name}.rs": text for name, text in files.items()}

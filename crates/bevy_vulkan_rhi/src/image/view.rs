@@ -18,8 +18,11 @@ pub struct ImageViewDesc<'a> {
     /// 1D, 2D, 3D, cube, or an array of these.
     pub view_type: vk::ImageViewType,
     /// Format to view the texels as; the image's unless it is `MUTABLE_FORMAT`.
-    /// Then it must be one of the image's view formats if it lists any, and
-    /// otherwise compatible with the image's, which only validation checks.
+    /// Then it must be compatible with the image's, or with the plane's for a
+    /// view of one plane, and one of the image's view formats if it lists
+    /// any. A `BLOCK_TEXEL_VIEW_COMPATIBLE` image also takes an uncompressed
+    /// format with texels as large as the image's blocks, for a view of one
+    /// level and one layer.
     pub format: vk::Format,
     /// Swizzle applied when reading.
     pub components: vk::ComponentMapping,

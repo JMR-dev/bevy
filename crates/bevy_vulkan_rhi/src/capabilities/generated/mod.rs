@@ -2,7 +2,8 @@
 // Vulkan-Headers v1.3.281, vk.xml SHA-256 96e57e5d5713be1384eb6aa1fe41e1539512217507af182367810c8988cc719a.
 // Do not edit by hand; rerun the generator.
 
-//! Extension and feature-struct tables generated from the Vulkan registry.
+//! Extension, feature-struct and format tables generated from the Vulkan
+//! registry.
 
 mod amd;
 mod amdx;
@@ -25,6 +26,7 @@ mod features_1;
 mod features_2;
 mod features_3;
 mod features_4;
+mod formats;
 mod fuchsia;
 mod ggp;
 mod google;
@@ -52,6 +54,7 @@ use ash::vk;
 use crate::capabilities::command_set::CommandSet;
 use crate::capabilities::extension_info::ExtensionInfo;
 use crate::capabilities::feature_info::FeatureStructInfo;
+use crate::capabilities::format_info::FormatInfo;
 
 /// Every Vulkan extension ash 0.38 knows, in parts by vendor.
 pub static EXTENSION_TABLES: &[&[ExtensionInfo]] = &[
@@ -89,6 +92,9 @@ pub static FEATURE_STRUCT_TABLES: &[&[FeatureStructInfo]] = &[
     features_3::TABLE,
     features_4::TABLE,
 ];
+
+/// Every format ash 0.38 knows, in parts.
+pub(crate) static FORMAT_TABLES: &[&[FormatInfo]] = &[formats::TABLE];
 
 /// Every core and extension command ash 0.38 knows, in parts.
 #[cfg(test)]

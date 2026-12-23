@@ -212,3 +212,40 @@ fn sizes_are_even_where_chroma_is_downsampled() {
         (sized(packed, 5, 2), uneven),
     ]);
 }
+
+#[test]
+fn listed_view_formats_are_compatible_with_the_images() {
+    use vk::{Format, ImageCreateFlags as F};
+    let listing = |format, view_formats, flags| ImageDesc {
+        format,
+        view_formats,
+        flags: flags | F::MUTABLE_FORMAT,
+        ..image(4, 4)
+    };
+    let (none, blocks) = (F::empty(), F::BLOCK_TEXEL_VIEW_COMPATIBLE);
+    let (rgba8, bc7) = (Format::R8G8B8A8_UNORM, Format::BC7_UNORM_BLOCK);
+    let nv12 = Format::G8_B8R8_2PLANE_420_UNORM;
+    let (same_bits, texels) = ([rgba8, Format::R32_UINT], [bc7, Format::R32G32B32A32_UINT]);
+    let of_planes = [nv12, Format::R8_UNORM, Format::R8G8_UNORM];
+    for desc in [
+        listing(rgba8, &same_bits, none),
+        listing(bc7, &texels, blocks),
+        listing(nv12, &of_planes, none),
+    ] {
+        assert_eq!(check_shape(&desc), Ok(()), "{desc:?}");
+    }
+    let refusal = "an image's view formats are compatible with its own";
+    assert_refused(&[
+        (listing(rgba8, &[Format::R8_UNORM], none), refusal),
+        (listing(bc7, &texels, none), refusal),
+        (listing(bc7, &[Format::R32_UINT], blocks), refusal),
+        (listing(nv12, &same_bits[..1], none), refusal),
+        (
+            ImageDesc {
+                flags: none,
+                ..listing(rgba8, &[Format::R8_UNORM], none)
+            },
+            refusal,
+        ),
+    ]);
+}

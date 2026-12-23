@@ -308,3 +308,58 @@ fn view_usages_are_the_images() {
         (copied, plain, Some(USAGE)),
     ]);
 }
+
+#[test]
+fn mutable_images_are_viewed_in_compatible_formats() {
+    let mutable = |format| formatted(format, F::MUTABLE_FORMAT);
+    let wide = vk::Format::R32G32B32A32_SFLOAT;
+    let r8 = vk::Format::R8_UNORM;
+    check_all(&[
+        (
+            mutable(RGBA8),
+            viewed_as(vk::Format::R32_UINT, A::COLOR),
+            None,
+        ),
+        (mutable(r8), viewed_as(wide, A::COLOR), Some(FORMAT)),
+        (mutable(wide), viewed_as(r8, A::COLOR), Some(FORMAT)),
+        (
+            mutable(r8),
+            viewed_as(vk::Format::A8_UNORM_KHR, A::COLOR),
+            Some(FORMAT),
+        ),
+        (
+            mutable(vk::Format::BC7_UNORM_BLOCK),
+            viewed_as(vk::Format::R32G32B32A32_UINT, A::COLOR),
+            Some(FORMAT),
+        ),
+        (
+            mutable(NV12),
+            viewed_as(vk::Format::R8G8_UNORM, A::PLANE_1),
+            None,
+        ),
+        (mutable(NV12), viewed_as(r8, A::PLANE_1), Some(FORMAT)),
+    ]);
+}
+
+#[test]
+fn blocks_are_viewed_as_texels_of_their_size() {
+    let flags = F::MUTABLE_FORMAT | F::BLOCK_TEXEL_VIEW_COMPATIBLE;
+    let bc7 = formatted(vk::Format::BC7_UNORM_BLOCK, flags);
+    let texels = vk::Format::R32G32B32A32_UINT;
+    let ranged = |format, levels, layers| ImageViewDesc {
+        format,
+        ..view(V::TYPE_2D_ARRAY, levels, layers)
+    };
+    let one = (0, 1);
+    let single = "a view of compressed blocks as texels has one level and one layer";
+    let (srgb, other_block) = (vk::Format::BC7_SRGB_BLOCK, vk::Format::BC5_UNORM_BLOCK);
+    check_all(&[
+        (bc7, ranged(texels, one, one), None),
+        (bc7, ranged(texels, (2, REST), (11, REST)), None),
+        (bc7, ranged(texels, (0, 2), one), Some(single)),
+        (bc7, ranged(texels, one, (0, 2)), Some(single)),
+        (bc7, ranged(vk::Format::R32G32_UINT, one, one), Some(FORMAT)),
+        (bc7, ranged(srgb, (0, 3), (0, 12)), None),
+        (bc7, ranged(other_block, one, one), Some(FORMAT)),
+    ]);
+}

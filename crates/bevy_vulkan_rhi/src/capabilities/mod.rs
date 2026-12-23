@@ -6,6 +6,7 @@ pub mod extension_info;
 pub mod feature_info;
 pub(crate) mod feature_rules;
 pub mod feature_set;
+pub(crate) mod format_info;
 pub mod generated;
 #[expect(unsafe_code, reason = "enumerates layers' device extensions")]
 mod layer_extensions;

@@ -4,6 +4,7 @@
 use ash::vk;
 
 use super::format::{chroma_divisor, is_compressed};
+use super::format_class::{plane_formats, viewable_as};
 use super::{ImageDesc, ImageError};
 
 type F = vk::ImageCreateFlags;
@@ -87,8 +88,24 @@ fn check_flags(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
             !desc.view_formats.contains(&vk::Format::UNDEFINED),
             "an image's view formats are defined ones",
         ),
+        (
+            view_formats_fit(desc),
+            "an image's view formats are compatible with its own",
+        ),
     ];
     first_broken(&rules)
+}
+
+/// Whether each format `desc` lists can view the image or one plane.
+fn view_formats_fit(desc: &ImageDesc<'_>) -> bool {
+    let as_texels = desc.flags.contains(F::BLOCK_TEXEL_VIEW_COMPATIBLE);
+    let mut viewed = plane_formats(desc.format).to_vec();
+    viewed.push(desc.format);
+    desc.view_formats.iter().all(|&view| {
+        viewed
+            .iter()
+            .any(|&format| viewable_as(format, view, as_texels))
+    })
 }
 
 /// Checks `desc`'s size holds whole chroma texels.

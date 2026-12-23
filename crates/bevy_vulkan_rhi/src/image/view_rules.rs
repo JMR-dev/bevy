@@ -2,7 +2,8 @@
 
 use ash::vk;
 
-use super::format::{aspects, needs_conversion, plane_count, viewable};
+use super::format::{is_compressed, needs_conversion, viewable};
+use super::format_class::{plane_formats, viewable_as};
 use super::range_rules::{covered, has_aspect, planes};
 use super::shape_rules::first_broken;
 use super::{ImageError, ImageViewDesc};
@@ -81,6 +82,10 @@ pub(super) fn check_view(
             "the image can't be viewed in this format",
         ),
         (
+            block_texels_fit(image, desc),
+            "a view of compressed blocks as texels has one level and one layer",
+        ),
+        (
             usage_fits(image.usage, desc.usage.unwrap_or(image.usage)),
             "the view's usage isn't one the image has and views can use",
         ),
@@ -108,20 +113,30 @@ fn type_fits(image: &ImageFacts<'_>, view_type: vk::ImageViewType) -> bool {
     fits && (flat || image.samples == vk::SampleCountFlags::TYPE_1)
 }
 
-/// Whether the view's levels and layers are the image's, and as many as its
-/// type takes. The layers of a 2D view of a 3D image are one level's slices.
-fn range_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
-    use vk::ImageViewType as V;
+/// Whether the view's layers are slices of a 3D image.
+fn views_slices(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
+    image.image_type == vk::ImageType::TYPE_3D && desc.view_type != vk::ImageViewType::TYPE_3D
+}
+
+/// How many levels and layers the view covers, or `None` if any aren't the
+/// image's. The layers of a 2D view of a 3D image are one level's slices.
+fn covered_range(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> Option<(u32, u32)> {
     let range = desc.range;
-    let slices = image.image_type == vk::ImageType::TYPE_3D && desc.view_type != V::TYPE_3D;
-    let total_layers = if slices {
+    let total_layers = if views_slices(image, desc) {
         mip_extent(image.extent, range.base_mip_level).depth
     } else {
         image.array_layers
     };
-    let levels = covered(range.base_mip_level, range.level_count, image.mip_levels);
-    let layers = covered(range.base_array_layer, range.layer_count, total_layers);
-    let (Some(levels), Some(layers)) = (levels, layers) else {
+    let levels = covered(range.base_mip_level, range.level_count, image.mip_levels)?;
+    let layers = covered(range.base_array_layer, range.layer_count, total_layers)?;
+    Some((levels, layers))
+}
+
+/// Whether the view's levels and layers are the image's, and as many as its
+/// type takes.
+fn range_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
+    use vk::ImageViewType as V;
+    let Some((levels, layers)) = covered_range(image, desc) else {
         return false;
     };
     let layers_fit = match desc.view_type {
@@ -130,25 +145,32 @@ fn range_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
         V::CUBE_ARRAY => layers.is_multiple_of(6),
         _ => true,
     };
-    layers_fit && (!slices || levels == 1)
+    layers_fit && (!views_slices(image, desc) || levels == 1)
 }
 
-/// Whether the view may read the image as its format. That the two formats
-/// of a mutable image are compatible isn't checked, past telling color from
-/// depth and stencil.
+/// Whether the view may read the image, or its one plane, as its format.
 fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
-    let color = vk::ImageAspectFlags::COLOR;
-    let mutable = image.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
-    let one_plane = planes(image.format).contains(&desc.range.aspect_mask);
-    let reinterpretable = if one_plane {
-        plane_count(desc.format) == 1
-    } else {
-        plane_count(image.format) == 1 && aspects(image.format) == color
+    let has = |flag| image.flags.contains(flag);
+    let plane = planes(image.format)
+        .iter()
+        .position(|&plane| plane == desc.range.aspect_mask);
+    let viewed = match plane {
+        Some(plane) => plane_formats(image.format)[plane],
+        None => image.format,
     };
-    let same = desc.format == image.format && !one_plane;
+    let as_texels = has(vk::ImageCreateFlags::BLOCK_TEXEL_VIEW_COMPATIBLE);
+    let same = desc.format == image.format && plane.is_none();
     let listed = image.view_formats.is_empty() || image.view_formats.contains(&desc.format);
-    let other = mutable && reinterpretable && aspects(desc.format) == color;
+    let other =
+        has(vk::ImageCreateFlags::MUTABLE_FORMAT) && viewable_as(viewed, desc.format, as_texels);
     listed && (same || other)
+}
+
+/// Whether the view reads one level and one layer, if it reads a compressed
+/// image's blocks as texels.
+fn block_texels_fit(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
+    let as_texels = is_compressed(image.format) && !is_compressed(desc.format);
+    !as_texels || covered_range(image, desc) == Some((1, 1))
 }
 
 fn usage_fits(image: vk::ImageUsageFlags, view: vk::ImageUsageFlags) -> bool {
