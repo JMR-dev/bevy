@@ -17,7 +17,7 @@ use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
 use super::timeline::TimelineId;
 use super::transfer_rules::check_regions;
-use super::{CommandError, QueueTimeline, Submission};
+use super::{CommandError, Completion, Submission};
 use crate::buffer::Buffer;
 use crate::descriptor::buffer::DescriptorHeap;
 use crate::descriptor::DescriptorSet;
@@ -117,7 +117,7 @@ impl CommandList {
     /// [`Self::release_claims`] takes the others back.
     pub(super) fn claim_buffers(
         &mut self,
-        timeline: &Arc<QueueTimeline>,
+        completion: &Arc<Completion>,
         submission: Submission,
     ) -> Result<(), MemoryError> {
         for set in &self.sets {
@@ -125,7 +125,7 @@ impl CommandList {
         }
         self.buffers
             .iter()
-            .try_for_each(|buffer| buffer.claim_for_gpu(timeline, submission))
+            .try_for_each(|buffer| buffer.claim_for_gpu(completion, submission))
     }
 
     /// Takes back the claims for `submission`, which wasn't made.
@@ -137,9 +137,9 @@ impl CommandList {
 
     /// Marks the buffers claimed for `submission`, which was just made, as
     /// used by it.
-    pub(super) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+    pub(super) fn mark_in_flight(&self, completion: &Arc<Completion>, submission: Submission) {
         for buffer in &self.buffers {
-            buffer.mark_in_flight(timeline, submission);
+            buffer.mark_in_flight(completion, submission);
         }
     }
 }

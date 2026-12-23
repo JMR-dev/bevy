@@ -2,9 +2,12 @@
 
 use alloc::sync::Arc;
 use core::time::Duration;
+use std::thread;
+use std::time::Instant;
 
 use ash::vk;
 
+use super::gate::Gate;
 use super::{CommandList, CommandPool, QueueTimeline};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::error::VulkanError;
@@ -96,5 +99,45 @@ fn submitting_is_allowed_while_the_host_writes_unused_parts() {
     drop(mapping);
     assert!(timeline.wait(submission, WAIT).unwrap());
     drop((pool, timeline, source, target));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn mapping_is_refused_while_a_dropped_timeline_still_runs() {
+    let Some(test) = test_device("mapping_is_refused_while_a_dropped_timeline_still_runs") else {
+        return;
+    };
+    let source = buffer(&test, MemoryUsage::Upload);
+    let target = buffer(&test, MemoryUsage::Readback);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "dropped timeline").unwrap();
+    let list = copy(&mut pool, &source, &target);
+    drop(pool);
+    let gate = Gate::new(&test);
+    // SAFETY: the gate opens below, and outlives the submission.
+    unsafe { timeline.submit(vec![list], &[gate.wait_info()], &[]) }.unwrap();
+
+    let watched = Arc::downgrade(&timeline);
+    // Dropping the timeline waits for its work, which the gate holds.
+    let dropping = thread::spawn(move || drop(timeline));
+    let deadline = Instant::now() + WAIT;
+    while watched.strong_count() > 0 {
+        assert!(Instant::now() < deadline, "the timeline wasn't dropped");
+        thread::yield_now();
+    }
+    for held in [&source, &target] {
+        let refused = held.map().map(drop);
+        assert!(
+            matches!(refused, Err(VulkanError::Memory(MemoryError::InUseByGpu))),
+            "{refused:?}"
+        );
+    }
+
+    gate.open();
+    dropping.join().unwrap();
+    assert!(source.map().is_ok());
+    assert!(target.map().is_ok());
+    drop((gate, source, target));
     test.finish();
 }

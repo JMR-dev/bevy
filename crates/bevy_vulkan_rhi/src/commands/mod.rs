@@ -17,6 +17,7 @@ mod barrier_rules;
 mod barrier_rules_tests;
 #[cfg(test)]
 mod barrier_tests;
+mod completion;
 mod conditional;
 mod decompress_commands;
 #[cfg(test)]
@@ -141,6 +142,7 @@ mod viewport;
 mod viewport_tests;
 
 pub use self::accel_commands::CopyMode;
+pub(crate) use self::completion::Completion;
 pub use self::dynamic_1_3::StencilOps;
 pub use self::dynamic_bias_stipple::DepthBias2;
 pub(crate) use self::dynamic_bias_stipple::LineStippleFns;

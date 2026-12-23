@@ -2,14 +2,14 @@
 
 #![expect(unsafe_code, reason = "creates, binds and destroys Vulkan buffers")]
 
-use alloc::sync::{Arc, Weak};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use gpu_allocator::AllocationError;
 
-use crate::commands::{QueueTimeline, Submission};
+use crate::commands::{Completion, Submission};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
@@ -24,7 +24,9 @@ use crate::video::VideoProfile;
 /// One submission that uses a buffer.
 #[derive(Debug)]
 struct GpuUse {
-    timeline: Weak<QueueTimeline>,
+    /// What to ask whether it has finished. Not the timeline: a dropped
+    /// one is gone while it still waits for its submissions.
+    completion: Arc<Completion>,
     submission: Submission,
 }
 
@@ -177,11 +179,11 @@ impl Buffer {
         self.memory.bound()?.map(HostAccess::Whole)
     }
 
-    /// Records that `submission`, about to be made on `timeline`, uses the
-    /// buffer. Refused while the host has it mapped.
+    /// Records that `submission`, about to be made on the timeline of
+    /// `completion`, uses the buffer. Refused while the host has it mapped.
     pub(crate) fn claim_for_gpu(
         &self,
-        timeline: &Arc<QueueTimeline>,
+        completion: &Arc<Completion>,
         submission: Submission,
     ) -> Result<(), MemoryError> {
         let mut uses = self.lock_gpu_uses();
@@ -193,7 +195,7 @@ impl Buffer {
             return Err(MemoryError::AlreadyMapped);
         }
         uses.push(GpuUse {
-            timeline: Arc::downgrade(timeline),
+            completion: completion.clone(),
             submission,
         });
         Ok(())
@@ -205,13 +207,13 @@ impl Buffer {
             .retain(|used| used.submission != submission);
     }
 
-    /// Records that `submission`, just made on `timeline`, is the last there
-    /// to use the buffer.
-    pub(crate) fn mark_in_flight(&self, timeline: &Arc<QueueTimeline>, submission: Submission) {
+    /// Records that `submission`, just made on the timeline of
+    /// `completion`, is the last there to use the buffer.
+    pub(crate) fn mark_in_flight(&self, completion: &Arc<Completion>, submission: Submission) {
         let mut uses = self.lock_gpu_uses();
-        uses.retain(|used| !used.timeline.ptr_eq(&Arc::downgrade(timeline)));
+        uses.retain(|used| !Arc::ptr_eq(&used.completion, completion));
         uses.push(GpuUse {
-            timeline: Arc::downgrade(timeline),
+            completion: completion.clone(),
             submission,
         });
     }
@@ -252,16 +254,11 @@ impl Drop for Buffer {
 fn forget_finished(uses: &mut Vec<GpuUse>) -> Result<(), VulkanError> {
     let mut index = 0;
     while index < uses.len() {
-        // A timeline waits for its submissions when dropped, so a gone
-        // timeline has nothing running.
-        let running = match uses[index].timeline.upgrade() {
-            Some(timeline) => !timeline.is_complete(uses[index].submission)?,
-            None => false,
-        };
-        if running {
-            index += 1;
-        } else {
+        let used = &uses[index];
+        if used.completion.reached()? >= used.submission.value() {
             uses.swap_remove(index);
+        } else {
+            index += 1;
         }
     }
     Ok(())

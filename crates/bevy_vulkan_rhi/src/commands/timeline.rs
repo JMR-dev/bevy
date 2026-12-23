@@ -13,6 +13,7 @@ use std::time::Instant;
 use ash::vk;
 use tracing::{debug, error};
 
+use super::completion::Completion;
 use super::labels::LabelDepth;
 use super::recorder::CommandList;
 use super::secondary::ListKind;
@@ -60,7 +61,7 @@ impl Submission {
 pub struct QueueTimeline {
     id: TimelineId,
     role: QueueRole,
-    semaphore: vk::Semaphore,
+    completion: Arc<Completion>,
     state: Mutex<State>,
     /// Signaled when [`State::releasing`] falls.
     released: Condvar,
@@ -93,8 +94,8 @@ impl QueueTimeline {
         if !queue.claim() {
             return Err(CommandError::TimelineTaken.into());
         }
-        let semaphore = match create_timeline(device) {
-            Ok(semaphore) => semaphore,
+        let completion = match Completion::new(device) {
+            Ok(completion) => completion,
             Err(error) => {
                 queue.release();
                 return Err(error);
@@ -103,7 +104,7 @@ impl QueueTimeline {
         let timeline = Arc::new(Self {
             id: TimelineId::next(),
             role,
-            semaphore,
+            completion,
             labels: LabelDepth::default(),
             state: Mutex::new(State {
                 last_submitted: 0,
@@ -132,7 +133,7 @@ impl QueueTimeline {
     /// The timeline semaphore, for waits on other queues or the host. Only
     /// the timeline may signal it.
     pub fn semaphore(&self) -> vk::Semaphore {
-        self.semaphore
+        self.completion.semaphore()
     }
 
     /// Names this timeline in the lists and submissions made for it.
@@ -142,14 +143,7 @@ impl QueueTimeline {
 
     /// The highest value the GPU has signaled.
     pub fn completed(&self) -> Result<u64, VulkanError> {
-        // SAFETY: the semaphore is a live timeline semaphore of this device.
-        unsafe {
-            self.device
-                .raw()
-                .get_semaphore_counter_value(self.semaphore)
-        }
-        .during("vkGetSemaphoreCounterValue")
-        .map_err(|error| self.noted(error))
+        self.completion.reached().map_err(|error| self.noted(error))
     }
 
     /// Whether `submission`, from this timeline, has finished.
@@ -201,7 +195,7 @@ impl QueueTimeline {
         let mut signals: Vec<_> = signals.iter().map(unchained).collect();
         signals.push(
             vk::SemaphoreSubmitInfo::default()
-                .semaphore(self.semaphore)
+                .semaphore(self.semaphore())
                 .value(value)
                 .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
         );
@@ -232,7 +226,7 @@ impl QueueTimeline {
         })?;
         state.last_submitted = value;
         for list in &lists {
-            list.mark_in_flight(self, submission);
+            list.mark_in_flight(&self.completion, submission);
         }
         state.pending.push_back(Pending {
             value,
@@ -248,7 +242,10 @@ impl QueueTimeline {
         &self,
         signals: &[vk::SemaphoreSubmitInfo<'_>],
     ) -> Result<(), CommandError> {
-        if signals.iter().any(|info| info.semaphore == self.semaphore) {
+        if signals
+            .iter()
+            .any(|info| info.semaphore == self.semaphore())
+        {
             return Err(CommandError::Invalid(
                 "only a timeline itself signals its semaphore",
             ));
@@ -258,13 +255,13 @@ impl QueueTimeline {
 
     /// Claims every buffer `lists` use for `submission`, or none of them.
     fn claim_buffers(
-        self: &Arc<Self>,
+        &self,
         lists: &mut [CommandList],
         submission: Submission,
     ) -> Result<(), MemoryError> {
         let claimed = lists
             .iter_mut()
-            .try_for_each(|list| list.claim_buffers(self, submission));
+            .try_for_each(|list| list.claim_buffers(&self.completion, submission));
         if claimed.is_err() {
             release_claims(lists, submission);
         }
@@ -385,21 +382,9 @@ impl QueueTimeline {
     }
 
     fn wait_value(&self, value: u64, timeout: Duration) -> Result<bool, VulkanError> {
-        let semaphores = [self.semaphore];
-        let values = [value];
-        let info = vk::SemaphoreWaitInfo::default()
-            .semaphores(&semaphores)
-            .values(&values);
-        let nanos = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
-        // SAFETY: the semaphore is a live timeline semaphore of this device.
-        match unsafe { self.device.raw().wait_semaphores(&info, nanos) } {
-            Ok(()) => Ok(true),
-            Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(result) => Err(self.noted(VulkanError::Call {
-                call: "vkWaitSemaphores",
-                result,
-            })),
-        }
+        self.completion
+            .wait(value, timeout)
+            .map_err(|error| self.noted(error))
     }
 
     /// Passes `error` through the device, logging this queue's checkpoints
@@ -434,7 +419,7 @@ impl core::fmt::Debug for QueueTimeline {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("QueueTimeline")
             .field("role", &self.role)
-            .field("semaphore", &self.semaphore)
+            .field("completion", &self.completion)
             .finish_non_exhaustive()
     }
 }
@@ -469,17 +454,6 @@ impl Drop for QueueTimeline {
             }
         }
         self.lock_state().pending.clear();
-        // SAFETY: no submission still signals the semaphore.
-        unsafe { self.device.raw().destroy_semaphore(self.semaphore, None) };
         self.queue().release();
     }
-}
-
-fn create_timeline(device: &DeviceShared) -> Result<vk::Semaphore, VulkanError> {
-    let mut kind = vk::SemaphoreTypeCreateInfo::default()
-        .semaphore_type(vk::SemaphoreType::TIMELINE)
-        .initial_value(0);
-    let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
-    // SAFETY: the baseline features enable timeline semaphores.
-    unsafe { device.raw().create_semaphore(&info, None) }.during("vkCreateSemaphore (timeline)")
 }
