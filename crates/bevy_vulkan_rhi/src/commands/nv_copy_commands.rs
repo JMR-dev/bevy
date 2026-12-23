@@ -27,6 +27,10 @@ impl CommandRecorder<'_> {
     /// Each command names ranges of live memory, with addresses and size
     /// on 4 bytes, that stay alive until the list completes, and barriers
     /// order other work on them around the copies' transfer writes.
+    ///
+    /// GPU writes to `commands` must be ordered before the copies as
+    /// [`crate::barrier::Access::General`]: Vulkan 1.3.281 names no
+    /// narrower stage that reads the commands.
     pub unsafe fn copy_memory_indirect(
         &mut self,
         commands: &Arc<Buffer>,
@@ -51,7 +55,9 @@ impl CommandRecorder<'_> {
     ///
     /// Each command's source is live memory that stays alive until the
     /// list completes, its region matches its target, and the image is in
-    /// `layout`, ordered around the copies' transfer writes.
+    /// `layout`, ordered around the copies' transfer writes. GPU writes to
+    /// `commands` must be ordered before the copies as for
+    /// [`Self::copy_memory_indirect`].
     pub unsafe fn copy_memory_to_image_indirect(
         &mut self,
         commands: &Arc<Buffer>,
