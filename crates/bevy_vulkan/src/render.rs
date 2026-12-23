@@ -78,6 +78,11 @@ pub fn prepare_pipelines(
         if built_for == Some(format) && !state.pipeline_stale {
             continue;
         }
+        if built_for.is_some_and(|built_for| built_for != format) {
+            // It can't draw to the new images, so without a new one the
+            // window skips its frames.
+            state.pipeline = None;
+        }
         let built = build_pipeline(&state.device, &mut shader_cache, shader.0, format);
         state.pipeline_stale = still_stale(&built);
         match built {
@@ -214,8 +219,11 @@ fn render_window(state: &mut VulkanWindowState) -> Result<(), VulkanError> {
 mod tests {
     use super::*;
     use crate::entry_point::EntryPointError;
+    use bevy_ecs::system::RunSystemOnce;
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
+    use bevy_vulkan_rhi::surface::WindowSurface;
+    use bevy_vulkan_rhi::swapchain::Swapchain;
 
     const FORMAT: ash::vk::Format = ash::vk::Format::B8G8R8A8_SRGB;
     const VERTEX: &str = "@vertex fn vertex() -> @builtin(position) vec4<f32> {
@@ -239,6 +247,48 @@ mod tests {
         assert!(build_pipeline(&theirs, &mut cache, id, FORMAT).is_ok());
         let refused = build_pipeline(&ours, &mut cache, id, FORMAT);
         assert!(matches!(refused, Err(BuildError::Vulkan(_))));
+    }
+
+    /// Whether a window's pipeline, made for the format `built_for` picks
+    /// given the swapchain's, is still there after a rebuild that fails.
+    fn kept_after_a_failed_rebuild(built_for: impl Fn(ash::vk::Format) -> ash::vk::Format) -> bool {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let surface = Arc::new(WindowSurface::headless(&instance).expect("surface"));
+        let device = DeviceShared::new(&instance, &DeviceRequest::default(), Some(&surface))
+            .expect("device");
+        let swapchain = Swapchain::new(&device, &surface, (64, 64), None, None)
+            .expect("swapchain")
+            .expect("the surface has area");
+        let format = built_for(swapchain.format().format);
+        let id = AssetId::default();
+        let mut cache = VulkanShaderCache::new(&device);
+        let source = format!("{VERTEX} {FRAGMENT}");
+        cache.set_shader(id, Shader::from_wgsl(source, "triangle.wgsl"));
+        let pipeline = build_pipeline(&device, &mut cache, id, format);
+        let mut state = VulkanWindowState::new(device, surface).expect("window state");
+        state.pipeline = Some(pipeline.expect("pipeline"));
+        state.pipeline_stale = true;
+        state.swapchain = Some(swapchain);
+
+        let mut world = World::new();
+        cache.remove_shader(id);
+        world.insert_resource(cache);
+        world.insert_resource(TriangleShaderId(id));
+        let window = world.spawn(state).id();
+        world.run_system_once(prepare_pipelines).unwrap();
+        let state = world.get::<VulkanWindowState>(window).unwrap();
+        assert!(state.pipeline_stale);
+        state.pipeline.is_some()
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device that presents headless"]
+    fn a_failed_rebuild_keeps_only_a_pipeline_that_fits() {
+        assert!(kept_after_a_failed_rebuild(|format| format));
+        assert!(!kept_after_a_failed_rebuild(|format| match format {
+            FORMAT => ash::vk::Format::R8G8B8A8_SRGB,
+            _ => FORMAT,
+        }));
     }
 
     #[test]

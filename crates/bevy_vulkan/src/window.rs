@@ -78,6 +78,26 @@ pub struct VulkanWindowState {
     surface: Arc<WindowSurface>,
 }
 
+impl VulkanWindowState {
+    /// State for a window with no swapchain yet.
+    pub(crate) fn new(
+        device: Arc<DeviceShared>,
+        surface: Arc<WindowSurface>,
+    ) -> Result<Self, VulkanError> {
+        Ok(Self {
+            pipeline: None,
+            pipeline_stale: false,
+            frames: FrameSync::new(&device)?,
+            swapchain: None,
+            built_for_size: (0, 0),
+            rebuild_reason: Some("new window"),
+            timing: PresentTiming::new(&device)?,
+            surface,
+            device,
+        })
+    }
+}
+
 /// Creates the surface and frame sync for new windows, opening the device on first use.
 pub fn create_window_states(
     mut commands: Commands,
@@ -146,17 +166,7 @@ fn create_window_state(
             created
         }
     };
-    Ok(VulkanWindowState {
-        pipeline: None,
-        pipeline_stale: false,
-        frames: FrameSync::new(&device)?,
-        swapchain: None,
-        built_for_size: (0, 0),
-        rebuild_reason: Some("new window"),
-        timing: PresentTiming::new(&device)?,
-        surface,
-        device,
-    })
+    VulkanWindowState::new(device, surface)
 }
 
 /// Builds or rebuilds swapchains for windows that are new, resized or out of date.
