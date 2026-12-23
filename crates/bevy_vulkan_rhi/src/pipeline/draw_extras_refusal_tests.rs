@@ -5,7 +5,7 @@ use ash::vk;
 
 use super::draw_extras_tests::{draw_extras_device, words_buffer};
 use super::triangle_scene::{area, viewport, TriangleScene};
-use crate::commands::{CommandError, CommandPool, IndirectDraws, QueueTimeline};
+use crate::commands::{CommandError, CommandPool, IndirectDraws, QueueTimeline, SecondaryUsage};
 use crate::error::VulkanError;
 use crate::queue_selection::QueueRole;
 use crate::test_support::test_device;
@@ -151,6 +151,41 @@ fn refuses_draw_extras_the_device_lacks() {
             );
         }
         recorder.end_rendering();
+    }
+    recorder.finish().unwrap();
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn active_conditional_rendering_refuses_secondary_lists() {
+    let name = "active_conditional_rendering_refuses_secondary_lists";
+    let Some(test) = draw_extras_device(name) else {
+        return;
+    };
+    let usage = vk::BufferUsageFlags::CONDITIONAL_RENDERING_EXT;
+    let predicate = words_buffer(&test, "predicate", usage, &[1]);
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut secondaries = CommandPool::new(&timeline, "secondary").unwrap();
+    let mut secondary = || {
+        let recorder = secondaries.begin_secondary(&SecondaryUsage::Standalone);
+        recorder.unwrap().finish().unwrap()
+    };
+    let (refused_list, list) = (secondary(), secondary());
+    let mut pool = CommandPool::new(&timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the predicate was written before any submission, and the
+    // secondary lists are empty.
+    unsafe {
+        recorder
+            .begin_conditional_rendering(&predicate, 0, false)
+            .unwrap();
+        assert!(matches!(
+            refused(recorder.execute_commands(vec![refused_list])),
+            CommandError::StillActive("conditional rendering")
+        ));
+        recorder.end_conditional_rendering().unwrap();
+        recorder.execute_commands(vec![list]).unwrap();
     }
     recorder.finish().unwrap();
     test.finish();

@@ -118,8 +118,9 @@ impl CommandRecorder<'_> {
     /// alive until this list's submission finishes. Afterwards nothing this
     /// list bound or set before counts: bind pipelines, shader objects,
     /// descriptors and buffers and set push constants and dynamic state
-    /// again. Rendering stays in progress. Queries and transform feedback
-    /// must have ended: secondary lists don't inherit them.
+    /// again. Rendering stays in progress. Queries, conditional rendering and
+    /// transform feedback must have ended: secondary lists don't inherit
+    /// them.
     ///
     /// # Safety
     /// Lists for use inside rendering must have been recorded with the
@@ -131,6 +132,7 @@ impl CommandRecorder<'_> {
         self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
         self.queries.check_finished()?;
+        self.conditional.check_finished()?;
         self.feedback.check_finished()?;
         if lists.is_empty() {
             return Err(CommandError::Invalid("execute at least one list").into());
