@@ -153,6 +153,15 @@ impl ImageView {
         mip_extent(self.image.extent(), self.range.base_mip_level)
     }
 
+    /// How many mip levels the view covers.
+    pub(crate) fn level_count(&self) -> u32 {
+        if self.range.level_count != vk::REMAINING_MIP_LEVELS {
+            return self.range.level_count;
+        }
+        let levels = self.image.mip_levels();
+        levels.saturating_sub(self.range.base_mip_level)
+    }
+
     /// How many layers the view covers, or depth slices of a 3D image.
     pub(crate) fn layer_count(&self) -> u32 {
         if self.range.layer_count != vk::REMAINING_ARRAY_LAYERS {

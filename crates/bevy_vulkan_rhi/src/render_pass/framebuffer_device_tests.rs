@@ -1,0 +1,156 @@
+//! Device tests for the image views framebuffers take.
+
+use alloc::sync::Arc;
+
+use ash::vk;
+
+use super::{
+    AttachmentDesc, AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, RenderPassError,
+    SubpassDesc,
+};
+use crate::error::VulkanError;
+use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::memory::{AllocatorConfig, MemoryAllocator};
+use crate::test_fixture::assert_refused;
+use crate::test_support::{test_device, TestDevice};
+
+const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const SIZE: u32 = 16;
+const COLOR: vk::ImageUsageFlags = vk::ImageUsageFlags::COLOR_ATTACHMENT;
+
+/// A pass drawing into one color attachment of `FORMAT`, with one sample.
+fn one_color(test: &TestDevice) -> Arc<RenderPass> {
+    let layout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
+    let colors = [AttachmentReference::new(0, layout)];
+    let desc = RenderPassDesc {
+        name: "one color",
+        attachments: &[AttachmentDesc::new(FORMAT, layout)],
+        subpasses: &[SubpassDesc::colors(&colors)],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    RenderPass::new(&test.device, &desc).unwrap()
+}
+
+/// A square image the pass can draw into.
+fn drawable() -> ImageDesc<'static> {
+    ImageDesc {
+        extent: vk::Extent3D {
+            width: SIZE,
+            height: SIZE,
+            depth: 1,
+        },
+        ..ImageDesc::new("target", FORMAT, COLOR)
+    }
+}
+
+/// A view of a new image, as `adjust` leaves its description.
+fn view_of(
+    allocator: &Arc<MemoryAllocator>,
+    image: &ImageDesc<'_>,
+    view_type: vk::ImageViewType,
+    adjust: impl FnOnce(&mut ImageViewDesc<'static>),
+) -> Arc<ImageView> {
+    let image = Image::new(allocator, image).unwrap();
+    let mut desc = ImageViewDesc::whole(&image, view_type);
+    adjust(&mut desc);
+    ImageView::new(&image, &desc).unwrap()
+}
+
+/// A framebuffer of `view` alone.
+fn framebuffer(
+    render_pass: &Arc<RenderPass>,
+    view: &Arc<ImageView>,
+) -> Result<Arc<Framebuffer>, VulkanError> {
+    let extent = vk::Extent2D {
+        width: SIZE,
+        height: SIZE,
+    };
+    Framebuffer::new(render_pass, "one view", &[view], extent, 1)
+}
+
+/// Views the pass can't draw into, each with the reason.
+fn mismatched(allocator: &Arc<MemoryAllocator>) -> Vec<(Arc<ImageView>, &'static str)> {
+    let flat = vk::ImageViewType::TYPE_2D;
+    let other_format = ImageDesc {
+        format: vk::Format::B8G8R8A8_UNORM,
+        ..drawable()
+    };
+    let samples = ImageDesc {
+        samples: vk::SampleCountFlags::TYPE_4,
+        ..drawable()
+    };
+    let sampled = ImageDesc {
+        usage: vk::ImageUsageFlags::SAMPLED,
+        ..drawable()
+    };
+    let mips = ImageDesc {
+        mip_levels: 2,
+        ..drawable()
+    };
+    let volume = ImageDesc {
+        image_type: vk::ImageType::TYPE_3D,
+        ..drawable()
+    };
+    let swizzle = |desc: &mut ImageViewDesc<'static>| {
+        desc.components.r = vk::ComponentSwizzle::G;
+    };
+    vec![
+        (
+            view_of(allocator, &other_format, flat, |_| {}),
+            "an image view's format is its attachment's",
+        ),
+        (
+            view_of(allocator, &samples, flat, |_| {}),
+            "an image view has its attachment's sample count",
+        ),
+        (
+            view_of(allocator, &sampled, flat, |_| {}),
+            "an image view allows each use of its attachment",
+        ),
+        (
+            view_of(allocator, &mips, flat, |_| {}),
+            "a framebuffer's image view covers one mip level",
+        ),
+        (
+            view_of(allocator, &drawable(), flat, swizzle),
+            "a framebuffer's image view has no swizzle",
+        ),
+        (
+            view_of(allocator, &volume, vk::ImageViewType::TYPE_3D, |_| {}),
+            "a framebuffer's image view isn't 3D",
+        ),
+    ]
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn framebuffers_refuse_views_unlike_their_attachments() {
+    let Some(test) = test_device("framebuffers_refuse_views_unlike_their_attachments") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let render_pass = one_color(&test);
+    for (view, reason) in mismatched(&allocator) {
+        let made = framebuffer(&render_pass, &view);
+        assert_refused(made, RenderPassError::Invalid(reason));
+    }
+    let last_level = |desc: &mut ImageViewDesc<'static>| {
+        desc.range.base_mip_level = 1;
+        desc.range.level_count = vk::REMAINING_MIP_LEVELS;
+    };
+    let mips = ImageDesc {
+        extent: vk::Extent3D {
+            width: SIZE * 2,
+            height: SIZE * 2,
+            depth: 1,
+        },
+        mip_levels: 2,
+        ..drawable()
+    };
+    let level = view_of(&allocator, &mips, vk::ImageViewType::TYPE_2D, last_level);
+    assert_eq!(full_range(level.image()).level_count, 2);
+    drop(framebuffer(&render_pass, &level).unwrap());
+    drop((level, render_pass, allocator));
+    test.finish();
+}

@@ -11,6 +11,11 @@ mod attachment_rules_tests;
 mod desc;
 #[cfg(test)]
 mod device_tests;
+#[cfg(test)]
+mod framebuffer_device_tests;
+mod framebuffer_rules;
+#[cfg(test)]
+mod framebuffer_rules_tests;
 mod object;
 mod raw;
 mod rules;
@@ -20,6 +25,7 @@ mod rules_tests;
 pub use self::desc::{
     AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc,
 };
+pub use self::framebuffer_rules::FramebufferLimits;
 pub use self::object::{Framebuffer, RenderPass};
+pub use self::rules::RenderPassError;
 pub(crate) use self::rules::{check_subpass_target, SubpassProgress};
-pub use self::rules::{FramebufferLimits, RenderPassError};

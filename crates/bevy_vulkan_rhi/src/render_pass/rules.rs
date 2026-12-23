@@ -269,85 +269,10 @@ fn check_view_count(views: u32, max: u32) -> Result<(), RenderPassError> {
     Ok(())
 }
 
-/// The device limits framebuffers are checked against.
-#[derive(Clone, Copy, Debug)]
-pub struct FramebufferLimits {
-    /// `maxFramebufferWidth`.
-    pub max_width: u32,
-    /// `maxFramebufferHeight`.
-    pub max_height: u32,
-    /// `maxFramebufferLayers`.
-    pub max_layers: u32,
-}
-
-/// What a render pass needs of its framebuffers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PassTargets {
-    pub attachments: u32,
-    /// How many layers its view masks reach; 0 without multiview.
-    pub layers_viewed: u32,
-}
-
-/// The size of a framebuffer, or of one view in it.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TargetSize {
-    pub extent: vk::Extent2D,
-    pub layers: u32,
-}
-
 /// How many layers the subpasses' view masks reach.
 pub(crate) fn layers_viewed(subpasses: &[SubpassDesc<'_>]) -> u32 {
     let views = subpasses.iter().fold(0, |all, s| all | s.view_mask);
     u32::BITS - views.leading_zeros()
-}
-
-/// Checks a framebuffer of `size` is within `limits`, and gives the render
-/// pass one of `views` per attachment, each large enough.
-pub(crate) fn check_framebuffer(
-    pass: PassTargets,
-    views: &[TargetSize],
-    size: TargetSize,
-    limits: &FramebufferLimits,
-) -> Result<(), RenderPassError> {
-    let TargetSize { extent, layers } = size;
-    if count(views.len()) != pass.attachments {
-        return Err(RenderPassError::Invalid(
-            "a framebuffer needs one view per attachment",
-        ));
-    }
-    if extent.width == 0 || extent.height == 0 || layers == 0 {
-        return Err(RenderPassError::Invalid(
-            "a framebuffer needs a size and at least one layer",
-        ));
-    }
-    let sizes = [
-        (extent.width, limits.max_width, "maxFramebufferWidth"),
-        (extent.height, limits.max_height, "maxFramebufferHeight"),
-        (layers, limits.max_layers, "maxFramebufferLayers"),
-    ];
-    if let Some(&(value, max, what)) = sizes.iter().find(|(value, max, _)| value > max) {
-        return Err(RenderPassError::Limit { what, value, max });
-    }
-    let layers = layers.max(pass.layers_viewed);
-    views
-        .iter()
-        .try_for_each(|view| check_view_size(view, extent, layers))
-}
-
-fn check_view_size(
-    view: &TargetSize,
-    extent: vk::Extent2D,
-    layers: u32,
-) -> Result<(), RenderPassError> {
-    if view.extent.width < extent.width || view.extent.height < extent.height {
-        return Err(RenderPassError::Invalid(
-            "an image view is smaller than the framebuffer",
-        ));
-    }
-    if view.layers < layers {
-        return Err(RenderPassError::Invalid("an image view has too few layers"));
-    }
-    Ok(())
 }
 
 /// How many clear values beginning a pass with `attachments` takes: up to

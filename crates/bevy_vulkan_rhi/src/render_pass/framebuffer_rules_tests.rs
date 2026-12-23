@@ -1,0 +1,161 @@
+//! Unit tests for the size of framebuffers and the views they take.
+
+use alloc::vec;
+
+use ash::vk;
+use ash::vk::ImageUsageFlags as Usage;
+
+use super::framebuffer_rules::{
+    check_framebuffer, AttachmentTarget, FramebufferLimits, PassTargets, TargetSize, ViewFacts,
+};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
+
+const LIMITS: FramebufferLimits = FramebufferLimits {
+    max_width: 4096,
+    max_height: 4096,
+    max_layers: 256,
+};
+
+const COLOR: vk::Format = vk::Format::R8G8B8A8_UNORM;
+const DEPTH: vk::Format = vk::Format::D32_SFLOAT;
+
+fn size(width: u32, height: u32, layers: u32) -> TargetSize {
+    let extent = vk::Extent2D { width, height };
+    TargetSize { extent, layers }
+}
+
+/// A view a color attachment can use.
+fn view(size: TargetSize) -> ViewFacts {
+    ViewFacts {
+        size,
+        format: COLOR,
+        samples: vk::SampleCountFlags::TYPE_1,
+        usage: Usage::COLOR_ATTACHMENT | Usage::SAMPLED,
+        mip_levels: 1,
+        identity_swizzle: true,
+        view_type: vk::ImageViewType::TYPE_2D,
+        image_type: vk::ImageType::TYPE_2D,
+    }
+}
+
+/// Checks a framebuffer of one color attachment whose views reach
+/// `layers_viewed`.
+fn check_one(
+    views: &[ViewFacts],
+    framebuffer: TargetSize,
+    layers_viewed: u32,
+) -> Result<(), RenderPassError> {
+    let pass = PassTargets {
+        attachments: vec![AttachmentTarget {
+            format: COLOR,
+            samples: vk::SampleCountFlags::TYPE_1,
+            usage: Usage::COLOR_ATTACHMENT,
+        }],
+        layers_viewed,
+    };
+    check_framebuffer(&pass, views, framebuffer, &LIMITS)
+}
+
+#[test]
+fn framebuffers_give_one_view_per_attachment_within_the_limits() {
+    let view = view(size(8192, 8192, 512));
+    let invalid = |result| matches!(result, Err(RenderPassError::Invalid(_)));
+    assert_eq!(check_one(&[view], size(64, 64, 1), 0), Ok(()));
+    assert!(invalid(check_one(&[view, view], size(64, 64, 1), 0)));
+    assert!(invalid(check_one(&[view], size(0, 64, 1), 0)));
+    assert!(invalid(check_one(&[view], size(64, 64, 0), 0)));
+    assert_eq!(
+        check_one(&[view], size(4097, 64, 1), 0),
+        Err(RenderPassError::Limit {
+            what: "maxFramebufferWidth",
+            value: 4097,
+            max: 4096,
+        })
+    );
+    assert_eq!(
+        check_one(&[view], size(64, 64, 257), 0),
+        Err(RenderPassError::Limit {
+            what: "maxFramebufferLayers",
+            value: 257,
+            max: 256,
+        })
+    );
+}
+
+#[test]
+fn framebuffers_fit_inside_their_views() {
+    let view = view(size(64, 32, 2));
+    let too_small = RenderPassError::Invalid("an image view is smaller than the framebuffer");
+    let too_few = RenderPassError::Invalid("an image view has too few layers");
+    assert_eq!(check_one(&[view], view.size, 0), Ok(()));
+    assert_eq!(check_one(&[view], size(65, 32, 1), 0), Err(too_small));
+    assert_eq!(check_one(&[view], size(64, 33, 1), 0), Err(too_small));
+    assert_eq!(check_one(&[view], size(64, 32, 3), 0), Err(too_few));
+    assert_eq!(check_one(&[view], size(64, 32, 1), 2), Ok(()));
+    assert_eq!(check_one(&[view], size(64, 32, 1), 3), Err(too_few));
+}
+
+#[test]
+fn slices_of_a_3d_image_hold_color_only() {
+    let target = |format, usage| PassTargets {
+        attachments: vec![AttachmentTarget {
+            format,
+            samples: vk::SampleCountFlags::TYPE_1,
+            usage,
+        }],
+        layers_viewed: 0,
+    };
+    let slice = ViewFacts {
+        image_type: vk::ImageType::TYPE_3D,
+        ..view(size(64, 64, 1))
+    };
+    let depth = ViewFacts {
+        format: DEPTH,
+        usage: Usage::DEPTH_STENCIL_ATTACHMENT,
+        ..slice
+    };
+    let check = |view: ViewFacts, usage| {
+        check_framebuffer(&target(view.format, usage), &[view], view.size, &LIMITS)
+    };
+    assert_eq!(check(slice, Usage::COLOR_ATTACHMENT), Ok(()));
+    assert_eq!(
+        check(depth, Usage::DEPTH_STENCIL_ATTACHMENT),
+        Err(RenderPassError::Invalid(
+            "a framebuffer's depth or stencil isn't a slice of a 3D image"
+        ))
+    );
+}
+
+#[test]
+fn attachments_need_the_usage_of_every_subpass() {
+    let general = vk::ImageLayout::GENERAL;
+    let [color, resolve, depth] = [0, 1, 2].map(|index| AttachmentReference::new(index, general));
+    let (colors, resolves) = ([color], [resolve]);
+    let first = SubpassDesc {
+        resolves: &resolves,
+        depth_stencil: Some(depth),
+        ..SubpassDesc::colors(&colors)
+    };
+    let inputs = [resolve, AttachmentReference::UNUSED, depth];
+    let second = SubpassDesc {
+        inputs: &inputs,
+        ..SubpassDesc::default()
+    };
+    let formats = [COLOR, COLOR, DEPTH, COLOR];
+    let desc = RenderPassDesc {
+        name: "uses",
+        attachments: &formats.map(|format| AttachmentDesc::new(format, general)),
+        subpasses: &[first, second],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    let targets = PassTargets::of(&desc);
+    let usages: Vec<Usage> = targets.attachments.iter().map(|a| a.usage).collect();
+    let expected = [
+        Usage::COLOR_ATTACHMENT,
+        Usage::COLOR_ATTACHMENT | Usage::INPUT_ATTACHMENT,
+        Usage::DEPTH_STENCIL_ATTACHMENT | Usage::INPUT_ATTACHMENT,
+        Usage::empty(),
+    ];
+    assert_eq!(usages, expected);
+}
