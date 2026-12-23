@@ -134,6 +134,18 @@ pub(crate) fn check_subpass_target(
     Ok(())
 }
 
+/// Every attachment reference `subpass` makes.
+pub(super) fn references<'a>(
+    subpass: &'a SubpassDesc<'_>,
+) -> impl Iterator<Item = &'a vk::AttachmentReference2<'a>> {
+    subpass
+        .colors
+        .iter()
+        .chain(subpass.resolves)
+        .chain(subpass.inputs)
+        .chain(subpass.depth_stencil.as_ref())
+}
+
 fn check_subpass(
     subpass: &SubpassDesc<'_>,
     attachments: u32,
@@ -152,13 +164,7 @@ fn check_subpass(
             "resolves need one per color attachment",
         ));
     }
-    let references = subpass
-        .colors
-        .iter()
-        .chain(subpass.resolves)
-        .chain(subpass.inputs)
-        .chain(subpass.depth_stencil.as_ref());
-    for reference in references {
+    for reference in references(subpass) {
         check_reference(reference, attachments)?;
     }
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
