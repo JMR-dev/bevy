@@ -14,7 +14,23 @@ fn one_draw_renders_every_view() {
     request
         .features
         .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
-    let Some(test) = test_device_with("one_draw_renders_every_view", &request) else {
+    draw_every_view("one_draw_renders_every_view", &request);
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn multiview_works_from_its_own_feature_struct() {
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMultiviewFeatures| f.multiview(true));
+    draw_every_view("multiview_works_from_its_own_feature_struct", &request);
+}
+
+/// Draws once into two views on the device `request` describes, and checks
+/// both.
+fn draw_every_view(test_name: &'static str, request: &DeviceRequest) {
+    let Some(test) = test_device_with(test_name, request) else {
         return;
     };
     let scene = TriangleScene::with_views(&test, 2);

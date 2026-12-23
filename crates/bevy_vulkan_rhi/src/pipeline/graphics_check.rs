@@ -73,9 +73,7 @@ impl GraphicsLimits {
         let mesh_features = enabled.get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>();
         Self {
             features: enabled.core(),
-            multiview: enabled
-                .get::<vk::PhysicalDeviceVulkan11Features>()
-                .is_some_and(|f| f.multiview == vk::TRUE),
+            multiview: enabled.is_on("multiview"),
             multiview_limits: MultiviewLimits::of(device),
             list_restart: enabled.is_on("primitiveTopologyListRestart"),
             patch_list_restart: enabled.is_on("primitiveTopologyPatchListRestart"),
