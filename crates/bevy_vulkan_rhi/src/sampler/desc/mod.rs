@@ -204,6 +204,7 @@ pub fn check(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerEr
 fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerError> {
     let anisotropy = desc.max_anisotropy.unwrap_or(1.0);
     let floats = [desc.mip_lod_bias, desc.min_lod, desc.max_lod, anisotropy];
+    let cubic = [desc.mag_filter, desc.min_filter].contains(&vk::Filter::CUBIC_EXT);
     let rules = [
         (floats.iter().all(|value| !value.is_nan()), "a value is NaN"),
         (desc.min_lod <= desc.max_lod, "min_lod is above max_lod"),
@@ -214,6 +215,10 @@ fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Sample
         (
             (1.0..=limits.max_anisotropy).contains(&anisotropy),
             "max_anisotropy is outside 1..=maxSamplerAnisotropy",
+        ),
+        (
+            desc.max_anisotropy.is_none() || !cubic,
+            "cubic filters can't be anisotropic",
         ),
         (
             !matches!(
