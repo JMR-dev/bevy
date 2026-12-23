@@ -131,6 +131,12 @@ fn draws_with_eds3_raster_and_blend_state() {
         recorder.set_depth_clamp_enable(false).unwrap();
         recorder.set_polygon_mode(vk::PolygonMode::FILL).unwrap();
         recorder.set_rasterization_samples(one).unwrap();
+        for mask in [&[u32::MAX; 2][..], &[]] {
+            assert_eq!(
+                refusal(recorder.set_sample_mask(one, mask)),
+                "a sample mask has one word per 32 samples"
+            );
+        }
         recorder.set_sample_mask(one, &[u32::MAX]).unwrap();
         recorder.set_alpha_to_coverage_enable(false).unwrap();
         recorder.set_alpha_to_one_enable(false).unwrap();
@@ -141,6 +147,12 @@ fn draws_with_eds3_raster_and_blend_state() {
             .set_line_rasterization_mode(vk::LineRasterizationModeEXT::DEFAULT)
             .unwrap();
         recorder.set_line_stipple_enable(false).unwrap();
+        for factor in [0, 257] {
+            assert_eq!(
+                refusal(recorder.set_line_stipple(factor, u16::MAX)),
+                "line stipple factors run from 1 to 256"
+            );
+        }
         recorder.set_line_stipple(1, u16::MAX).unwrap();
         recorder.set_depth_bias2(&bias).unwrap();
         assert_eq!(
@@ -211,9 +223,10 @@ fn draws_with_eds3_coverage_state() {
         recorder
             .set_extra_primitive_overestimation_size(0.0)
             .unwrap();
-        assert!(recorder
-            .set_extra_primitive_overestimation_size(-1.0)
-            .is_err());
+        assert_eq!(
+            refusal(recorder.set_extra_primitive_overestimation_size(-1.0)),
+            "the size is outside 0..=maxExtraPrimitiveOverestimationSize"
+        );
         recorder.set_viewport_w_scaling_enable(false).unwrap();
         recorder.set_viewport_swizzle(0, &[identity]).unwrap();
         recorder.set_coverage_to_color_enable(false).unwrap();
@@ -291,18 +304,26 @@ fn refuses_eds3_state_the_device_lacks() {
         feature(recorder.set_depth_bias2(&bias)),
         Some("depthBiasControl")
     );
-    assert!(recorder.set_line_stipple(0, 1).is_err());
     assert!(matches!(
         recorder.set_line_stipple(1, 1),
         Err(VulkanError::Command(CommandError::NeedsExtension(_)))
     ));
-    assert!(recorder.set_color_blend_enable(0, &[]).is_err());
-    assert!(recorder
-        .set_sample_mask(vk::SampleCountFlags::TYPE_1, &[])
-        .is_err());
+    assert!(matches!(
+        recorder.set_color_blend_enable(0, &[]),
+        Err(VulkanError::Command(CommandError::OverLimit {
+            what: "maxColorAttachments",
+            value: 0,
+            ..
+        }))
+    ));
     submit_and_wait(&timeline, recorder.finish().unwrap());
     drop((pool, timeline, scene));
     test.finish();
+}
+
+/// Why `result` was refused.
+fn refusal(result: Result<(), VulkanError>) -> String {
+    result.unwrap_err().to_string()
 }
 
 /// The state a draw would find unset, without recording one.
