@@ -5,8 +5,8 @@ use core::mem::size_of;
 use ash::vk;
 
 use super::nv_copy_rules::{
-    check_copy_commands, check_copy_queue, check_image_targets, ImageBounds, COPY_MEMORY,
-    COPY_MEMORY_TO_IMAGE,
+    check_copy_commands, check_copy_queue, check_image_targets, check_target_queue, ImageBounds,
+    COPY_MEMORY, COPY_MEMORY_TO_IMAGE,
 };
 use super::CommandError;
 
@@ -53,6 +53,7 @@ const BOUNDS: ImageBounds = ImageBounds {
     array_layers: 3,
     aspects: vk::ImageAspectFlags::COLOR,
     samples: vk::SampleCountFlags::TYPE_1,
+    flags: vk::ImageCreateFlags::empty(),
 };
 
 fn layers(mip_level: u32, base_array_layer: u32, layer_count: u32) -> vk::ImageSubresourceLayers {
@@ -122,4 +123,44 @@ fn image_targets_are_single_sampled() {
             "indirect copies write single-sampled images"
         ))
     ));
+}
+
+#[test]
+fn image_targets_are_not_subsampled() {
+    let bounds = ImageBounds {
+        flags: vk::ImageCreateFlags::SUBSAMPLED_EXT,
+        ..BOUNDS
+    };
+    let checked = check_image_targets(&[layers(0, 0, 1)], vk::ImageLayout::GENERAL, &bounds);
+    assert!(
+        matches!(
+            checked,
+            Err(CommandError::Invalid(
+                "indirect copies don't write subsampled images"
+            ))
+        ),
+        "{checked:?}"
+    );
+}
+
+#[test]
+fn depth_and_stencil_targets_need_a_graphics_queue() {
+    use vk::ImageAspectFlags as Aspects;
+    use vk::QueueFlags as Queues;
+    let target = |aspect_mask| vk::ImageSubresourceLayers {
+        aspect_mask,
+        ..layers(0, 0, 1)
+    };
+    let color = target(Aspects::COLOR);
+    let compute = Queues::COMPUTE | Queues::TRANSFER;
+    assert!(check_target_queue(&[color], compute).is_ok());
+    for aspect in [Aspects::DEPTH, Aspects::STENCIL] {
+        let targets = [color, target(aspect)];
+        assert!(check_target_queue(&targets, compute | Queues::GRAPHICS).is_ok());
+        let checked = check_target_queue(&targets, compute);
+        assert!(
+            matches!(checked, Err(CommandError::WrongQueue(Queues::GRAPHICS))),
+            "{aspect:?}: {checked:?}"
+        );
+    }
 }

@@ -289,6 +289,11 @@ impl Image {
         self.usage
     }
 
+    /// The flags the image was created with.
+    pub(crate) fn flags(&self) -> vk::ImageCreateFlags {
+        self.flags
+    }
+
     /// What views and host copies of the image have to fit.
     fn facts(&self) -> ImageFacts<'_> {
         ImageFacts {

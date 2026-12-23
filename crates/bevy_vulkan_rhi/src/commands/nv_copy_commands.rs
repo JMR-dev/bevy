@@ -8,8 +8,8 @@ use ash::vk;
 use super::image_commands::require_image_usage;
 use super::indirect_rules::check_args;
 use super::nv_copy_rules::{
-    check_copy_commands, check_copy_queue, check_image_targets, ImageBounds, COPY_MEMORY,
-    COPY_MEMORY_TO_IMAGE,
+    check_copy_commands, check_copy_queue, check_image_targets, check_target_queue, ImageBounds,
+    COPY_MEMORY, COPY_MEMORY_TO_IMAGE,
 };
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
@@ -70,8 +70,10 @@ impl CommandRecorder<'_> {
             array_layers: image.array_layers(),
             aspects: aspects(image.format()),
             samples: image.samples(),
+            flags: image.flags(),
         };
         check_image_targets(targets, layout, &bounds)?;
+        check_target_queue(targets, self.queue_flags())?;
         // SAFETY: the extension, queue, commands, image and targets are
         // checked and retained; the caller vouches for the sources.
         unsafe {

@@ -7,15 +7,16 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::gate::assert_unmappable_while_pending;
-use super::CommandError;
+use super::{CommandError, CommandPool, QueueTimeline};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
 use crate::memory::{Lifetime, MemoryUsage};
+use crate::queue_selection::QueueRole;
 use crate::test_fixture::{address, read, Fixture};
-use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
+use crate::test_support::{skip, support_for, test_device, test_device_with, TestDevice};
 
 const COPY: u32 = 24;
 const COPY_TO_IMAGE: u32 = 56;
@@ -25,9 +26,17 @@ const TEXELS: usize = 16;
 /// A device with indirect copies and buffer addresses, or `None` when the
 /// GPU lacks them.
 fn copy_device(test_name: &'static str) -> Option<TestDevice> {
+    copy_device_with(test_name, &[])
+}
+
+/// The same, with a queue for each of `roles` besides graphics.
+fn copy_device_with(test_name: &'static str, roles: &[QueueRole]) -> Option<TestDevice> {
     let extension = ash::nv::copy_memory_indirect::NAME;
     support_for(test_name, &[extension], &["indirectCopy"])?;
-    let mut request = DeviceRequest::default();
+    let mut request = DeviceRequest {
+        queue_roles: roles.to_vec(),
+        ..DeviceRequest::default()
+    };
     request.extensions.push(extension);
     let features = &mut request.features;
     features.enable(|f: vk::PhysicalDeviceCopyMemoryIndirectFeaturesNV| f.indirect_copy(true));
@@ -341,6 +350,56 @@ fn refuses_indirect_copies_inside_rendering() {
         }
     });
     drop((image, commands, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn compute_queues_copy_into_no_depth_images() {
+    let name = "compute_queues_copy_into_no_depth_images";
+    let Some(test) = copy_device_with(name, &[QueueRole::AsyncCompute]) else {
+        return;
+    };
+    let fixture = Fixture {
+        timeline: QueueTimeline::new(&test.device, QueueRole::AsyncCompute).unwrap(),
+        ..Fixture::new(&test)
+    };
+    let family = fixture.timeline.queue().slot().family;
+    let graphics = vk::QueueFlags::GRAPHICS;
+    if test.device.queue_family_flags(family).contains(graphics) {
+        skip(name, &"compute has no queue family of its own");
+        drop(fixture);
+        test.finish();
+        return;
+    }
+    let usage = vk::ImageUsageFlags::TRANSFER_DST;
+    let desc = ImageDesc::new("depth", vk::Format::D16_UNORM, usage);
+    let depth = Image::new(&fixture.allocator, &desc).unwrap();
+    let usage = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let commands = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
+    let target = [vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::DEPTH,
+        layer_count: 1,
+        ..Default::default()
+    }];
+    let layout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+    let mut pool = CommandPool::new(&fixture.timeline, "compute").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the copy is refused before recording.
+    let refused = unsafe {
+        recorder.copy_memory_to_image_indirect(&commands, 0, COPY_TO_IMAGE, &depth, layout, &target)
+    };
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::WrongQueue(
+                vk::QueueFlags::GRAPHICS
+            )))
+        ),
+        "{refused:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, depth, commands, fixture));
     test.finish();
 }
 

@@ -4,6 +4,7 @@
 
 use ash::vk;
 
+use super::queue_rules::GRAPHICS;
 use super::CommandError;
 
 /// Bytes in a `VkCopyMemoryIndirectCommandNV`.
@@ -52,6 +53,7 @@ pub(crate) struct ImageBounds {
     pub array_layers: u32,
     pub aspects: vk::ImageAspectFlags,
     pub samples: vk::SampleCountFlags,
+    pub flags: vk::ImageCreateFlags,
 }
 
 /// Checks each copy's target lies inside the image, which is in a layout
@@ -61,30 +63,35 @@ pub(crate) fn check_image_targets(
     layout: vk::ImageLayout,
     bounds: &ImageBounds,
 ) -> Result<(), CommandError> {
-    if !matches!(
+    let writable = matches!(
         layout,
         vk::ImageLayout::TRANSFER_DST_OPTIMAL | vk::ImageLayout::GENERAL
-    ) {
-        return Err(CommandError::Invalid(
+    );
+    let checks = [
+        (
+            writable,
             "indirect copies write images in TRANSFER_DST_OPTIMAL or GENERAL",
-        ));
-    }
-    if bounds.samples != vk::SampleCountFlags::TYPE_1 {
-        return Err(CommandError::Invalid(
+        ),
+        (
+            bounds.samples == vk::SampleCountFlags::TYPE_1,
             "indirect copies write single-sampled images",
-        ));
-    }
-    if targets.is_empty() {
-        return Err(CommandError::Invalid(
+        ),
+        (
+            !bounds.flags.contains(vk::ImageCreateFlags::SUBSAMPLED_EXT),
+            "indirect copies don't write subsampled images",
+        ),
+        (
+            !targets.is_empty(),
             "an indirect image copy copies something",
-        ));
-    }
-    if targets.iter().all(|target| inside(target, bounds)) {
-        Ok(())
-    } else {
-        Err(CommandError::Invalid(
+        ),
+        (
+            targets.iter().all(|target| inside(target, bounds)),
             "each copy targets mips, layers and one aspect the image has",
-        ))
+        ),
+    ];
+    match checks.iter().find(|(ok, _)| !ok) {
+        Some((_, reason)) => Err(CommandError::Invalid(reason)),
+        None => Ok(()),
     }
 }
 
@@ -95,4 +102,20 @@ fn inside(target: &vk::ImageSubresourceLayers, bounds: &ImageBounds) -> bool {
         && layers_end <= u64::from(bounds.array_layers)
         && target.aspect_mask.as_raw().is_power_of_two()
         && bounds.aspects.contains(target.aspect_mask)
+}
+
+/// Checks a queue family with `family` flags may write the aspects
+/// `targets` name: depth and stencil need a graphics queue.
+pub(crate) fn check_target_queue(
+    targets: &[vk::ImageSubresourceLayers],
+    family: vk::QueueFlags,
+) -> Result<(), CommandError> {
+    let depth_stencil = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
+    let needs_graphics = targets
+        .iter()
+        .any(|target| target.aspect_mask.intersects(depth_stencil));
+    if needs_graphics && !family.contains(GRAPHICS) {
+        return Err(CommandError::WrongQueue(GRAPHICS));
+    }
+    Ok(())
 }
