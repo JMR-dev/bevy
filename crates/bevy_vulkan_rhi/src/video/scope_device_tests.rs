@@ -11,20 +11,16 @@ use super::device_tests::{
     video_device, RESET,
 };
 use super::{video_capabilities, VideoSession, VideoSessionDesc};
-use crate::buffer::Buffer;
-use crate::commands::{CommandError, CommandPool, CommandRecorder, SecondaryUsage};
+use crate::commands::transfer_tests::{transfer_buffer, transfer_image, try_transfers};
+use crate::commands::{CommandError, CommandPool, SecondaryUsage};
 use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
-use crate::image::{full_range, Image, ImageDesc};
-use crate::memory::MemoryUsage;
 use crate::pipeline::test_modules::test_module;
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
-use crate::test_fixture::Fixture;
 
 const SCALE: &[u8] = include_bytes!("../test_shaders/scale.comp.spv");
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
-const LAYOUT: vk::ImageLayout = vk::ImageLayout::GENERAL;
 
 fn command_error(result: Result<(), VulkanError>) -> CommandError {
     match result {
@@ -37,42 +33,8 @@ fn command_error(result: Result<(), VulkanError>) -> CommandError {
 fn in_a_scope(error: &CommandError) -> bool {
     matches!(
         error,
-        CommandError::Invalid("transfers and binds record outside video coding")
+        CommandError::Invalid("transfers, binds and executed lists record outside video coding")
     )
-}
-
-fn transfer_image(fixture: &Fixture) -> Arc<Image> {
-    let usage = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
-    let desc = ImageDesc::new("transfers", vk::Format::R8G8B8A8_UNORM, usage);
-    Image::new(&fixture.allocator, &desc).unwrap()
-}
-
-/// What each transfer between `buffer` and `image` returns.
-fn try_transfers(
-    recorder: &mut CommandRecorder<'_>,
-    buffer: &Arc<Buffer>,
-    image: &Arc<Image>,
-) -> [Result<(), VulkanError>; 10] {
-    let color = vk::ClearColorValue::default();
-    let depth = vk::ClearDepthStencilValue::default();
-    let ranges = [full_range(image)];
-    let nearest = vk::Filter::NEAREST;
-    // SAFETY: the callers' scope makes each of these refuse to record, and
-    // none names a region.
-    unsafe {
-        [
-            recorder.copy_buffer(buffer, buffer, &[]),
-            recorder.fill_buffer(buffer, 0, 4, 0),
-            recorder.update_buffer(buffer, 0, &[0; 4]),
-            recorder.copy_buffer_to_image(buffer, image, LAYOUT, &[]),
-            recorder.copy_image_to_buffer(image, LAYOUT, buffer, &[]),
-            recorder.clear_color_image(image, LAYOUT, color, &ranges),
-            recorder.clear_depth_stencil_image(image, LAYOUT, depth, &ranges),
-            recorder.copy_image(image, LAYOUT, image, LAYOUT, &[]),
-            recorder.blit_image(image, LAYOUT, image, LAYOUT, &[], nearest),
-            recorder.resolve_image(image, LAYOUT, image, LAYOUT, &[]),
-        ]
-    }
 }
 
 #[test]
@@ -86,21 +48,22 @@ fn coding_scopes_refuse_transfers() {
     let fixture = decode_fixture(&test);
     let session = VideoSession::new(&fixture.allocator, &fixture.timeline, &desc).unwrap();
     let parameters = empty_parameters(&session);
-    let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
-    let buffer = fixture.buffer(&[0; 16], usage, MemoryUsage::Upload);
-    let image = transfer_image(&fixture);
+    let buffer = transfer_buffer(&fixture);
+    let image = transfer_image(&fixture, vk::SampleCountFlags::TYPE_1);
     fixture.run(|recorder| {
-        // SAFETY: the session is reset before anything else.
-        unsafe {
+        // SAFETY: the session is reset before anything else, and the scope
+        // refuses transfers.
+        let (transfers, executed) = unsafe {
             recorder
                 .begin_video_coding(&session, Some(&parameters), &[], None)
                 .unwrap();
             recorder.control_video_coding(&RESET).unwrap();
-        }
-        for (index, result) in try_transfers(recorder, &buffer, &image)
-            .into_iter()
-            .enumerate()
-        {
+            (
+                try_transfers(recorder, &buffer, &image),
+                recorder.execute_commands(Vec::new()),
+            )
+        };
+        for (index, result) in transfers.into_iter().chain([executed]).enumerate() {
             let refused = command_error(result);
             assert!(in_a_scope(&refused), "transfer {index}: {refused:?}");
         }

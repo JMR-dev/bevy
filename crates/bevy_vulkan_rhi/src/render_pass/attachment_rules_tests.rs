@@ -7,8 +7,8 @@ use ash::vk::AttachmentLoadOp as Load;
 use ash::vk::Format;
 use ash::vk::ImageLayout as Layout;
 
-use super::attachment_rules::check_attachment;
-use super::RenderPassError;
+use super::attachment_rules::{check_attachment, check_attachment_features};
+use super::{RenderPassDesc, RenderPassError, SubpassDesc};
 
 const COLOR: Format = Format::R8G8B8A8_UNORM;
 const DEPTH: Format = Format::D32_SFLOAT;
@@ -138,5 +138,49 @@ fn depth_layouts_go_with_stencil_layouts_given_apart() {
             .final_layout(depth)
             .push_next(&mut stencil);
         assert_eq!(check_attachment(&attachment), expected, "{layout:?}");
+    }
+}
+
+/// Checks a reference to `attachment` in `layout` with every feature off.
+fn check_unfeatured_reference(attachment: u32, layout: Layout) -> Result<(), RenderPassError> {
+    let reference = vk::AttachmentReference2::default()
+        .attachment(attachment)
+        .layout(layout);
+    let subpass = SubpassDesc {
+        depth_stencil: Some(reference),
+        ..SubpassDesc::default()
+    };
+    let desc = RenderPassDesc {
+        name: "references",
+        attachments: &[undefined(BOTH, Load::CLEAR, Load::CLEAR)],
+        subpasses: &[subpass],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    check_attachment_features(&desc, |_| false)
+}
+
+#[test]
+fn unused_references_may_name_depth_layouts_without_the_feature() {
+    let unused = vk::ATTACHMENT_UNUSED;
+    let separate = Err(RenderPassError::FeatureNotEnabled(
+        "separateDepthStencilLayouts",
+    ));
+    let local_read = Err(RenderPassError::FeatureNotEnabled(
+        "dynamicRenderingLocalRead",
+    ));
+    let cases = [
+        (0, Layout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL, Ok(())),
+        (0, Layout::DEPTH_ATTACHMENT_OPTIMAL, separate),
+        (unused, Layout::DEPTH_ATTACHMENT_OPTIMAL, Ok(())),
+        (0, Layout::RENDERING_LOCAL_READ_KHR, local_read),
+        (unused, Layout::RENDERING_LOCAL_READ_KHR, local_read),
+    ];
+    for (attachment, layout, expected) in cases {
+        assert_eq!(
+            check_unfeatured_reference(attachment, layout),
+            expected,
+            "{attachment} in {layout:?}"
+        );
     }
 }

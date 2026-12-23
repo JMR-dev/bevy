@@ -6,14 +6,16 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::attachment_rules::check_attachment_features;
 use super::rules::{
     check_framebuffer, check_render_pass, clears_needed, count, layers_viewed, FramebufferLimits,
     PassTargets, RenderPassLimits, TargetSize,
 };
 use super::{RenderPassDesc, RenderPassError};
-use crate::device::DeviceShared;
+use crate::device::{vulkan_1_1_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
-use crate::image::ImageView;
+use crate::image::format::image_format_properties;
+use crate::image::{aspects, ImageView};
 
 /// A render pass: its subpasses, their attachments and dependencies.
 #[derive(Debug)]
@@ -32,6 +34,10 @@ impl RenderPass {
         desc: &RenderPassDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
         check_render_pass(desc, &render_pass_limits(device))?;
+        check_attachment_features(desc, |name| device.enabled_features().is_on(name))?;
+        for attachment in desc.attachments {
+            check_samples(device, attachment)?;
+        }
         let subpasses: Vec<vk::SubpassDescription2<'_>> = desc
             .subpasses
             .iter()
@@ -201,6 +207,49 @@ fn view_size(view: &ImageView) -> TargetSize {
     }
 }
 
+/// Checks `attachment` has one sample count, which images of its format
+/// can have. An `UNDEFINED` format, external, has none to ask about.
+fn check_samples(
+    device: &DeviceShared,
+    attachment: &vk::AttachmentDescription2<'_>,
+) -> Result<(), VulkanError> {
+    if attachment.format == vk::Format::UNDEFINED {
+        return Ok(());
+    }
+    let samples = attachment.samples;
+    let one_count = samples.as_raw().count_ones() == 1;
+    if one_count && attachment_samples(device, attachment.format)?.contains(samples) {
+        Ok(())
+    } else {
+        Err(RenderPassError::Invalid("an attachment has one sample count its format allows").into())
+    }
+}
+
+/// The sample counts an attachment of `format` can have, with linear or
+/// optimal tiling.
+fn attachment_samples(
+    device: &DeviceShared,
+    format: vk::Format,
+) -> Result<vk::SampleCountFlags, VulkanError> {
+    let usage = if aspects(format) == vk::ImageAspectFlags::COLOR {
+        vk::ImageUsageFlags::COLOR_ATTACHMENT
+    } else {
+        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+    };
+    let mut samples = vk::SampleCountFlags::empty();
+    for tiling in [vk::ImageTiling::OPTIMAL, vk::ImageTiling::LINEAR] {
+        let info = vk::PhysicalDeviceImageFormatInfo2::default()
+            .format(format)
+            .ty(vk::ImageType::TYPE_2D)
+            .tiling(tiling)
+            .usage(usage);
+        if let Some(limits) = image_format_properties(device, &info)? {
+            samples |= limits.sample_counts;
+        }
+    }
+    Ok(samples)
+}
+
 /// The device's render pass limits.
 fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
     RenderPassLimits {
@@ -209,5 +258,6 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
             .enabled_features()
             .get::<vk::PhysicalDeviceVulkan11Features>()
             .is_some_and(|features| features.multiview == vk::TRUE),
+        max_views: vulkan_1_1_properties(device).max_multiview_view_count,
     }
 }

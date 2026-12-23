@@ -76,7 +76,7 @@ fn statistics_queries_need_the_queues_they_count() {
 
 /// A device with a queue for `role`, and that queue's timeline, when its
 /// family has none of `missing`.
-fn separate_queue(
+pub(super) fn separate_queue(
     test_name: &'static str,
     role: QueueRole,
     missing: vk::QueueFlags,
@@ -98,7 +98,7 @@ fn separate_queue(
 }
 
 /// The queues a refused command says it needs.
-fn needed(refused: Result<(), VulkanError>) -> vk::QueueFlags {
+pub(super) fn needed(refused: Result<(), VulkanError>) -> vk::QueueFlags {
     match refused {
         Err(VulkanError::Command(CommandError::WrongQueue(needed))) => needed,
         other => panic!("not refused for its queue: {other:?}"),

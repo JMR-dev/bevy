@@ -33,14 +33,18 @@ pub enum QueryKind {
     /// Primitives mesh shaders emitted.
     MeshPrimitivesGenerated,
     /// What a video encode wrote, as `flags` names, in bit order, then
-    /// the encode's status.
+    /// the encode's status as the last word: a
+    /// `vk::QueryResultStatusKHR`, sign-extended to 64 bits. Read as an
+    /// `i64`, a negative status means the encode failed, so check it
+    /// before using the other values.
     VideoEncodeFeedback {
         /// The encode profile the queries are for.
         profile: VideoProfile,
         /// The values each query reports.
         flags: vk::VideoEncodeFeedbackFlagsKHR,
     },
-    /// Only whether a video coding operation succeeded: its status.
+    /// Only whether a video coding operation succeeded: its status, as
+    /// for [`Self::VideoEncodeFeedback`], is the only word.
     ResultStatusOnly {
         /// The profile the queries are for.
         profile: VideoProfile,
@@ -161,6 +165,20 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
         }
         QueryKind::ResultStatusOnly { .. } => require(features.video_queue, "VK_KHR_video_queue"),
         _ => require(features.acceleration_structure, "accelerationStructure"),
+    }
+}
+
+/// Checks one of the device's queue families supports result status
+/// queries. `families` says for each whether it does.
+pub(crate) fn check_status_families(
+    families: impl IntoIterator<Item = bool>,
+) -> Result<(), QueryError> {
+    if families.into_iter().any(|supported| supported) {
+        Ok(())
+    } else {
+        Err(QueryError::Invalid(
+            "no queue family supports result status queries",
+        ))
     }
 }
 

@@ -10,6 +10,8 @@ use ash::vk;
 pub use self::access::{Access, AccessInfo, Shader};
 
 mod access;
+#[cfg(test)]
+mod access_tests;
 
 /// Stage and access masks for one barrier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

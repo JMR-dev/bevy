@@ -29,11 +29,13 @@ pub enum RenderPassError {
 
 /// The features and limits render passes are checked against.
 #[derive(Clone, Copy, Debug)]
-pub struct RenderPassLimits {
+pub(crate) struct RenderPassLimits {
     /// `maxColorAttachments`.
     pub max_color_attachments: u32,
     /// Whether `multiview` is enabled.
     pub multiview: bool,
+    /// `maxMultiviewViewCount`.
+    pub max_views: u32,
 }
 
 /// Which subpass of a render pass a recording is in.
@@ -134,6 +136,18 @@ pub(crate) fn check_subpass_target(
     Ok(())
 }
 
+/// Every attachment reference `subpass` makes.
+pub(super) fn references<'a>(
+    subpass: &'a SubpassDesc<'_>,
+) -> impl Iterator<Item = &'a vk::AttachmentReference2<'a>> {
+    subpass
+        .colors
+        .iter()
+        .chain(subpass.resolves)
+        .chain(subpass.inputs)
+        .chain(subpass.depth_stencil.as_ref())
+}
+
 fn check_subpass(
     subpass: &SubpassDesc<'_>,
     attachments: u32,
@@ -152,13 +166,7 @@ fn check_subpass(
             "resolves need one per color attachment",
         ));
     }
-    let references = subpass
-        .colors
-        .iter()
-        .chain(subpass.resolves)
-        .chain(subpass.inputs)
-        .chain(subpass.depth_stencil.as_ref());
-    for reference in references {
+    for reference in references(subpass) {
         check_reference(reference, attachments)?;
     }
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
@@ -227,8 +235,20 @@ fn check_view_masks(
             "every subpass sets a view mask, or none does",
         )),
         _ if !limits.multiview => Err(RenderPassError::FeatureNotEnabled("multiview")),
-        _ => Ok(()),
+        _ => check_view_count(layers_viewed(desc.subpasses), limits.max_views),
     }
+}
+
+/// Checks view masks reaching `views` views stay within the device's `max`.
+fn check_view_count(views: u32, max: u32) -> Result<(), RenderPassError> {
+    if views > max {
+        return Err(RenderPassError::Limit {
+            what: "maxMultiviewViewCount",
+            value: views,
+            max,
+        });
+    }
+    Ok(())
 }
 
 /// The device limits framebuffers are checked against.

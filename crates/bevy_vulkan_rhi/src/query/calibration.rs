@@ -93,8 +93,9 @@ pub fn time_domains(device: &DeviceShared) -> Result<Vec<vk::TimeDomainKHR>, Vul
     domains.during("vkGetPhysicalDeviceCalibrateableTimeDomainsKHR")
 }
 
-/// Samples each of `domains` as close together as the device can: one
-/// value per domain, and the largest gap between samples in nanoseconds.
+/// Samples each of `domains`, all different, as close together as the
+/// device can: one value per domain, and the largest gap between samples
+/// in nanoseconds.
 pub fn calibrated_timestamps(
     device: &DeviceShared,
     domains: &[vk::TimeDomainKHR],
@@ -106,12 +107,16 @@ pub fn calibrated_timestamps(
     if !domains.iter().all(|domain| offered.contains(domain)) {
         return Err(QueryError::Invalid("the device can't sample one of the time domains").into());
     }
+    let repeats = |(index, domain)| domains[..index].contains(domain);
+    if domains.iter().enumerate().any(repeats) {
+        return Err(QueryError::Invalid("each time domain is sampled once per call").into());
+    }
     let infos: Vec<_> = domains
         .iter()
         .map(|domain| vk::CalibratedTimestampInfoKHR::default().time_domain(*domain))
         .collect();
     let sampled = match calibration(device)? {
-        // SAFETY: each domain is one the device offers.
+        // SAFETY: each domain is one the device offers, named once.
         CalibrationFns::Khr(_, functions) => unsafe { functions.get_calibrated_timestamps(&infos) },
         // SAFETY: as above.
         CalibrationFns::Ext(_, functions) => unsafe { functions.get_calibrated_timestamps(&infos) },

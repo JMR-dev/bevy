@@ -129,8 +129,6 @@ fn check_buffers_written_around_a_submission(name: &'static str, in_secondary: b
     .unwrap();
     write(&set, 1, &late);
     let pending = [&replaced, &submitted, &late].map(|buffer| maps(buffer));
-    // Opened before the checks, which would otherwise unwind into a wait for
-    // the submission.
     gate.open();
     assert!(fixture.timeline.wait(submission, WAIT).unwrap());
     assert_eq!(

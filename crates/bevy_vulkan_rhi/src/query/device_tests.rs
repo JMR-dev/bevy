@@ -127,12 +127,16 @@ fn counts_and_times_a_dispatch() {
         let end = vk::PipelineStageFlags2::COMPUTE_SHADER;
         recorder.write_timestamp(&timestamps, 1, end).unwrap();
 
-        assert!(recorder
-            .copy_query_results(&timestamps, (0, 2), (&copied, 4), true)
-            .is_err());
-        assert!(recorder
-            .copy_query_results(&timestamps, (0, 2), (&copied, 8), true)
-            .is_err());
+        let off_alignment = recorder.copy_query_results(&timestamps, (0, 1), (&copied, 4), true);
+        assert_eq!(
+            off_alignment.unwrap_err().to_string(),
+            "64-bit results are copied to 8-byte aligned offsets"
+        );
+        let past_the_end = recorder.copy_query_results(&timestamps, (0, 2), (&copied, 8), true);
+        assert_eq!(
+            past_the_end.unwrap_err().to_string(),
+            "the results run past the buffer's end"
+        );
         recorder
             .copy_query_results(&timestamps, (0, 2), (&copied, 0), true)
             .unwrap();
@@ -266,6 +270,16 @@ fn samples_device_and_host_clocks_together() {
     assert!(calibrated_timestamps(&test.device, &[]).is_err());
     let unsupported = vk::TimeDomainKHR::QUERY_PERFORMANCE_COUNTER;
     assert!(calibrated_timestamps(&test.device, &[unsupported]).is_err());
+    let repeated = calibrated_timestamps(&test.device, &[pair[0], pair[1], pair[0]]);
+    assert!(
+        matches!(
+            repeated,
+            Err(VulkanError::Query(QueryError::Invalid(
+                "each time domain is sampled once per call"
+            )))
+        ),
+        "{repeated:?}"
+    );
 
     let (first, deviation) = calibrated_timestamps(&test.device, &pair).unwrap();
     std::thread::sleep(Duration::from_millis(2));

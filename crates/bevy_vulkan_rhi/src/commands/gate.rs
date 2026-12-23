@@ -5,18 +5,17 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use ash::vk;
+use tracing::error;
 
 use super::{CommandList, CommandPool, CommandRecorder, QueueTimeline};
 use crate::buffer::Buffer;
 use crate::device::DeviceShared;
-use crate::error::VulkanError;
+use crate::error::{VkResultExt, VulkanError};
 use crate::memory::MemoryError;
 use crate::test_support::TestDevice;
 
 /// Submits `list` behind a closed gate, returns what `probe` finds while
 /// the list is certainly pending, then opens the gate and waits for it.
-/// `probe` returns its findings to check afterward: a panic in it would
-/// leave the submission waiting.
 pub(crate) fn while_pending<R>(
     test: &TestDevice,
     timeline: &Arc<QueueTimeline>,
@@ -61,6 +60,8 @@ pub(crate) fn assert_unmappable_while_pending(
     }
 }
 
+/// A gate for submissions to wait at. It opens when it's dropped, so a
+/// test that fails before opening it leaves nothing waiting forever.
 pub(crate) struct Gate {
     device: Arc<DeviceShared>,
     semaphore: vk::Semaphore,
@@ -87,17 +88,42 @@ impl Gate {
     }
 
     pub(crate) fn open(&self) {
+        self.signal().unwrap();
+    }
+
+    fn signal(&self) -> Result<(), VulkanError> {
         let info = vk::SemaphoreSignalInfo::default()
             .semaphore(self.semaphore)
             .value(1);
         // SAFETY: the semaphore is a timeline at 0, and 1 is greater.
-        unsafe { self.device.raw().signal_semaphore(&info) }.unwrap();
+        unsafe { self.device.raw().signal_semaphore(&info) }.during("vkSignalSemaphore")
+    }
+
+    /// Opens the gate if it's still closed, and waits for the work behind
+    /// it, which uses the semaphore.
+    fn open_if_closed(&self) -> Result<(), VulkanError> {
+        // SAFETY: the semaphore is a live timeline semaphore of this device.
+        let value = unsafe {
+            self.device
+                .raw()
+                .get_semaphore_counter_value(self.semaphore)
+        }
+        .during("vkGetSemaphoreCounterValue")?;
+        if value > 0 {
+            return Ok(());
+        }
+        self.signal()?;
+        self.device.wait_idle()
     }
 }
 
 impl Drop for Gate {
     fn drop(&mut self) {
-        // SAFETY: tests open the gate and wait for the work behind it first.
+        if let Err(error) = self.open_if_closed() {
+            error!("opening a dropped gate: {error}");
+        }
+        // SAFETY: a test that opened the gate waited for the work behind
+        // it, and otherwise the device is idle.
         unsafe { self.device.raw().destroy_semaphore(self.semaphore, None) };
     }
 }

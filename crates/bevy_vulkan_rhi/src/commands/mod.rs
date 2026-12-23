@@ -57,6 +57,8 @@ mod feedback_rules;
 mod feedback_rules_tests;
 #[cfg(test)]
 pub(crate) mod gate;
+#[cfg(test)]
+mod gate_tests;
 mod generated_commands;
 mod image_commands;
 mod image_transfer;
@@ -122,6 +124,11 @@ mod stage_rules_tests;
 #[cfg(test)]
 mod tests;
 mod timeline;
+#[cfg(test)]
+mod timeline_ownership_tests;
+mod transfer_rules;
+#[cfg(test)]
+pub(crate) mod transfer_tests;
 mod transform_feedback;
 mod video_coding;
 mod video_decode;

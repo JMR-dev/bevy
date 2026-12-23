@@ -294,3 +294,25 @@ fn makes_payloads_exportable_only_as_types_that_go_together() {
     assert_together_or_refused(test_name, ExternalFence::new(&test.device, both, false));
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn a_fence_tells_whether_it_is_signaled() {
+    let Some(test) = sync_device("a_fence_tells_whether_it_is_signaled") else {
+        return;
+    };
+    let none = vk::ExternalFenceHandleTypeFlags::empty();
+    let signaled = ExternalFence::new(&test.device, none, true).unwrap();
+    assert!(signaled.is_signaled().unwrap());
+    let fence = ExternalFence::new(&test.device, none, false).unwrap();
+    assert!(!fence.is_signaled().unwrap());
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    signal_from_queue(&test, &timeline, fence.raw());
+    let ten_seconds = 10_000_000_000;
+    let raw = test.device.raw();
+    // SAFETY: the fence belongs to this device.
+    unsafe { raw.wait_for_fences(&[fence.raw()], true, ten_seconds) }.unwrap();
+    assert!(fence.is_signaled().unwrap());
+    drop((signaled, fence, timeline));
+    test.finish();
+}

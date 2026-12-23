@@ -6,6 +6,7 @@ use ash::vk;
 
 use super::queue_rules::TRANSFERS;
 use super::recorder::{require_usage, CommandRecorder};
+use super::transfer_rules::{check_buffer_regions, check_regions};
 use super::CommandError;
 use crate::barrier::{Access, Contents};
 use crate::buffer::Buffer;
@@ -32,12 +33,14 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Copies `regions` of `src` into `dst`, which is in `layout`.
+    /// Copies `regions` of `src` into `dst`, which is in `layout`. Depth and
+    /// stencil copy only on queues with graphics.
     ///
     /// # Safety
     /// `layout` must be `dst`'s current layout, `TRANSFER_DST_OPTIMAL` or
-    /// `GENERAL`; the regions must lie within both resources; barriers must
-    /// order the copy against other accesses.
+    /// `GENERAL`; the regions must lie within both resources and on the
+    /// queue family's image transfer granularity; barriers must order the
+    /// copy against other accesses.
     pub unsafe fn copy_buffer_to_image(
         &mut self,
         src: &Arc<Buffer>,
@@ -45,10 +48,11 @@ impl CommandRecorder<'_> {
         layout: vk::ImageLayout,
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        check_regions(regions)?;
+        check_buffer_regions(self.queue_flags(), regions)?;
         // SAFETY: usages were checked; the caller vouches for the rest.
         unsafe {
             self.device().cmd_copy_buffer_to_image(
@@ -64,12 +68,14 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Copies `regions` of `src`, which is in `layout`, into `dst`.
+    /// Copies `regions` of `src`, which is in `layout`, into `dst`. Depth
+    /// and stencil copy only on queues with graphics.
     ///
     /// # Safety
     /// `layout` must be `src`'s current layout, `TRANSFER_SRC_OPTIMAL` or
-    /// `GENERAL`; the regions must lie within both resources; barriers must
-    /// order the copy against other accesses.
+    /// `GENERAL`; the regions must lie within both resources and on the
+    /// queue family's image transfer granularity; barriers must order the
+    /// copy against other accesses.
     pub unsafe fn copy_image_to_buffer(
         &mut self,
         src: &Arc<Image>,
@@ -77,10 +83,11 @@ impl CommandRecorder<'_> {
         dst: &Arc<Buffer>,
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
-        self.outside_video_coding()?;
-        self.require_queue(TRANSFERS)?;
+        self.require_transfer(TRANSFERS)?;
         require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        check_regions(regions)?;
+        check_buffer_regions(self.queue_flags(), regions)?;
         // SAFETY: usages were checked; the caller vouches for the rest.
         unsafe {
             self.device().cmd_copy_image_to_buffer(

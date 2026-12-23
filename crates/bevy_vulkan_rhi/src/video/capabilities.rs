@@ -267,6 +267,15 @@ pub(crate) struct FamilyVideo {
 /// What queues of `family` offer video coding; nothing for a family the
 /// device doesn't have.
 pub(crate) fn family_video(device: &DeviceShared, family: u32) -> FamilyVideo {
+    let index = usize::try_from(family).unwrap_or(usize::MAX);
+    family_videos(device)
+        .get(index)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// What each of the device's queue families offers video coding, by index.
+pub(crate) fn family_videos(device: &DeviceShared) -> Vec<FamilyVideo> {
     let instance = &device.instance.instance;
     let physical = device.physical_device();
     // SAFETY: the physical device belongs to this instance.
@@ -286,12 +295,12 @@ pub(crate) fn family_video(device: &DeviceShared, family: u32) -> FamilyVideo {
     // supports the video queue extension that defines them.
     unsafe { instance.get_physical_device_queue_family_properties2(physical, &mut families) };
     drop(families);
-    let index = usize::try_from(family).unwrap_or(usize::MAX);
-    match (video.get(index), status.get(index)) {
-        (Some(video), Some(status)) => FamilyVideo {
+    video
+        .iter()
+        .zip(&status)
+        .map(|(video, status)| FamilyVideo {
             operations: video.video_codec_operations,
             result_status: status.query_result_status_support == vk::TRUE,
-        },
-        _ => FamilyVideo::default(),
-    }
+        })
+        .collect()
 }

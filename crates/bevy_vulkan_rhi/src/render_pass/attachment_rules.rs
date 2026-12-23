@@ -1,11 +1,16 @@
-//! Checks for the layouts a render pass's attachments start and end in.
+//! Checks for the layouts a render pass's attachments start and end in,
+//! and for the features attachments need.
 
 use ash::vk;
 use ash::vk::ImageAspectFlags as Aspects;
 use ash::vk::ImageLayout as Layout;
 
-use super::RenderPassError;
+use super::rules::references;
+use super::{RenderPassDesc, RenderPassError};
 use crate::image::aspects;
+
+/// The feature layouts of depth or stencil alone need.
+const SEPARATE_LAYOUTS: &str = "separateDepthStencilLayouts";
 
 /// The most structs an attachment's `pNext` chain is searched for. Vulkan
 /// defines fewer that extend one, each allowed once.
@@ -43,6 +48,54 @@ pub(super) fn check_attachment(
             "an attachment's layouts must suit its format",
         ))
     }
+}
+
+/// Checks the features `desc`'s attachments and their references need are
+/// on, as `is_on` says by name.
+pub(super) fn check_attachment_features(
+    desc: &RenderPassDesc<'_>,
+    is_on: impl Fn(&str) -> bool,
+) -> Result<(), RenderPassError> {
+    let undefined = |a: &vk::AttachmentDescription2<'_>| a.format == vk::Format::UNDEFINED;
+    if desc.attachments.iter().any(undefined) && !is_on("externalFormatResolve") {
+        return Err(RenderPassError::Invalid(
+            "an attachment's format is UNDEFINED without externalFormatResolve",
+        ));
+    }
+    let own = desc
+        .attachments
+        .iter()
+        .flat_map(|attachment| [attachment.initial_layout, attachment.final_layout])
+        .filter_map(layout_feature);
+    let referenced = desc
+        .subpasses
+        .iter()
+        .flat_map(references)
+        .filter_map(reference_feature);
+    match own.chain(referenced).find(|feature| !is_on(feature)) {
+        Some(feature) => Err(RenderPassError::FeatureNotEnabled(feature)),
+        None => Ok(()),
+    }
+}
+
+/// The feature an image needs on to be in `layout`, if any.
+fn layout_feature(layout: Layout) -> Option<&'static str> {
+    match layout {
+        Layout::DEPTH_ATTACHMENT_OPTIMAL
+        | Layout::DEPTH_READ_ONLY_OPTIMAL
+        | Layout::STENCIL_ATTACHMENT_OPTIMAL
+        | Layout::STENCIL_READ_ONLY_OPTIMAL => Some(SEPARATE_LAYOUTS),
+        Layout::ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT => Some("attachmentFeedbackLoopLayout"),
+        Layout::RENDERING_LOCAL_READ_KHR => Some("dynamicRenderingLocalRead"),
+        _ => None,
+    }
+}
+
+/// The feature `reference`'s layout needs on. Unused references may name
+/// layouts of depth or stencil alone without theirs.
+fn reference_feature(reference: &vk::AttachmentReference2<'_>) -> Option<&'static str> {
+    let unused = reference.attachment == vk::ATTACHMENT_UNUSED;
+    layout_feature(reference.layout).filter(|&feature| !unused || feature != SEPARATE_LAYOUTS)
 }
 
 /// Checks the layouts some of an attachment's aspects start and end in.

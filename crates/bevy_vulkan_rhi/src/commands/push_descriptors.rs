@@ -27,6 +27,9 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_bind_point(bind_point)?;
         let fns = self.push_fns()?;
+        if writes.is_empty() {
+            return Err(DescriptorError::Invalid("push at least one descriptor write").into());
+        }
         let set_layout = push_set_layout(layout, set)?;
         let mut prepared = prepare_writes(set_layout.desc(), 0, writes, layout.buffer_limits())?;
         let mut chained = Vec::new();
