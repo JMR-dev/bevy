@@ -103,7 +103,20 @@ impl PipelineCache {
     /// A cache seeded from `path` if the file is there, at most `max_size`
     /// bytes, whole, and made by this device and driver. Otherwise the
     /// cache starts empty and the reason is logged and returned.
-    pub fn load(
+    ///
+    /// # Safety
+    ///
+    /// Only parties trusted to run code in this process may be able to
+    /// write to `path`. The file's hash finds damage, not forgery: anyone
+    /// can compute it, and drivers may trust the contents.
+    ///
+    /// ```compile_fail,E0133
+    /// # use bevy_vulkan_rhi::{device::DeviceShared, pipeline::PipelineCache};
+    /// # fn load(device: &std::sync::Arc<DeviceShared>, path: &std::path::Path) {
+    /// PipelineCache::load(device, "cache", path, 1 << 20);
+    /// # }
+    /// ```
+    pub unsafe fn load(
         device: &Arc<DeviceShared>,
         name: &str,
         path: &Path,
@@ -126,7 +139,8 @@ impl PipelineCache {
         match envelope::unwrap(&identity(device), &file, max_size) {
             Ok(payload) => {
                 // SAFETY: the envelope says this device and driver made the
-                // payload, and its hash that it's whole and unchanged.
+                // payload and that it's undamaged; the caller vouches that
+                // nobody forged it.
                 let cache = unsafe { Self::with_data(device, name, payload) }?;
                 Ok((cache, LoadOutcome::Loaded))
             }

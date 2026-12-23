@@ -1,6 +1,7 @@
 //! The envelope around pipeline cache files: an identity the device must
 //! match and a hash over everything, checked before the driver sees a byte.
-//! Pure, so it can be unit tested.
+//! The hash has no key, so it finds damage but not forgery. Pure, so it can
+//! be unit tested.
 //!
 //! Layout, little-endian: magic (8), vendor ID (4), device ID (4), driver
 //! version (4), pipeline cache UUID (16), payload length (8), BLAKE3 hash of
@@ -70,7 +71,7 @@ fn hash(fields: &[u8], payload: &[u8]) -> [u8; HASH_LEN] {
 }
 
 /// Wraps `payload`, a driver's cache data, for `identity`.
-pub fn wrap(identity: &CacheIdentity, payload: &[u8]) -> Vec<u8> {
+pub(super) fn wrap(identity: &CacheIdentity, payload: &[u8]) -> Vec<u8> {
     let mut file = fields(identity, payload.len() as u64);
     let digest = hash(&file, payload);
     file.extend_from_slice(&digest);

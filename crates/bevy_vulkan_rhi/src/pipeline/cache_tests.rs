@@ -92,8 +92,10 @@ fn saves_and_loads_caches_through_the_envelope() {
     };
     let dir = scratch("cache-roundtrip");
     let path = dir.join("pipelines.bin");
+    // SAFETY: only this test writes to its scratch directory.
+    let load = |name, cap| unsafe { PipelineCache::load(&test.device, name, &path, cap) }.unwrap();
 
-    let (cache, outcome) = PipelineCache::load(&test.device, "first run", &path, CAP).unwrap();
+    let (cache, outcome) = load("first run", CAP);
     assert_eq!(outcome, LoadOutcome::Missing);
     cache.save(&path).unwrap();
     #[cfg(unix)]
@@ -109,21 +111,21 @@ fn saves_and_loads_caches_through_the_envelope() {
         "no temporary file is left behind"
     );
 
-    let (_, outcome) = PipelineCache::load(&test.device, "second run", &path, CAP).unwrap();
+    let (_, outcome) = load("second run", CAP);
     assert_eq!(outcome, LoadOutcome::Loaded);
 
     let mut bytes = fs::read(&path).unwrap();
     let last = bytes.len() - 1;
     bytes[last] ^= 0x01;
     fs::write(&path, &bytes).unwrap();
-    let (tampered, outcome) = PipelineCache::load(&test.device, "tampered", &path, CAP).unwrap();
+    let (tampered, outcome) = load("tampered", CAP);
     assert_eq!(outcome, LoadOutcome::Discarded(EnvelopeError::HashMismatch));
     assert!(
         !tampered.data().unwrap().is_empty(),
         "a discarded file leaves a usable empty cache"
     );
 
-    let (_, outcome) = PipelineCache::load(&test.device, "capped", &path, 16).unwrap();
+    let (_, outcome) = load("capped", 16);
     assert_eq!(outcome, LoadOutcome::Discarded(EnvelopeError::TooLarge));
 
     drop((cache, tampered));

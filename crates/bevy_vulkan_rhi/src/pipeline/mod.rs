@@ -6,6 +6,7 @@
 )]
 mod cache;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "vouches for the cache files the tests write")]
 mod cache_tests;
 #[expect(unsafe_code, reason = "creates compute pipelines")]
 mod compute;
