@@ -3,6 +3,7 @@
 
 use ash::vk;
 use ash::vk::native::StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_MAIN as MAIN;
+use ash::vk::native::StdVideoH265ProfileIdc_STD_VIDEO_H265_PROFILE_IDC_MAIN as H265_MAIN;
 
 use super::device_tests::{decode_fixture, decode_format, decode_profile, video_device};
 use super::{video_formats, VideoCodec, VideoProfile};
@@ -84,6 +85,37 @@ fn video_usages_need_a_profile() {
         Image::new(&fixture.allocator, &desc),
         "images with video usages have a profile for each operation",
     );
+    drop(fixture);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn image_profiles_need_their_codecs_extension() {
+    let Some(test) = video_device("image_profiles_need_their_codecs_extension") else {
+        return;
+    };
+    let fixture = decode_fixture(&test);
+    let h265 = [VideoProfile::new(VideoCodec::DecodeH265 {
+        profile_idc: H265_MAIN,
+    })];
+    let desc = ImageDesc {
+        video_profiles: &h265,
+        ..ImageDesc::new("dpb", decode_format(&test, DPB), DPB)
+    };
+    let made = Image::new(&fixture.allocator, &desc).map(drop);
+    let measured = Image::requirements(&fixture.allocator, &desc).map(drop);
+    for result in [made, measured] {
+        assert!(
+            matches!(
+                result,
+                Err(VulkanError::Command(CommandError::NeedsExtension(
+                    "VK_KHR_video_decode_h265"
+                )))
+            ),
+            "{result:?}"
+        );
+    }
     drop(fixture);
     test.finish();
 }

@@ -9,7 +9,7 @@ use super::{DedicatedRequirements, MemoryAllocator};
 use crate::buffer::{self, Buffer, BufferDesc};
 use crate::error::VulkanError;
 use crate::image::{check_support, with_create_info, Image, ImageDesc, Tiling};
-use crate::video::rules::check_video_image;
+use crate::video::capabilities::check_image_profiles;
 
 /// The memory a buffer or image needs.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +40,9 @@ impl ResourceRequirements {
 
 impl Buffer {
     /// The memory a buffer made from `desc` would need, without making it.
+    ///
+    /// `desc` must not name video usages. They need a video profile, as
+    /// [`Buffer::for_video`] takes, and this has no way to give one.
     pub fn requirements(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
@@ -65,7 +68,12 @@ impl Image {
         desc: &ImageDesc<'_>,
     ) -> Result<ResourceRequirements, VulkanError> {
         check_support(allocator, desc)?;
-        check_video_image(desc.usage, desc.flags, desc.video_profiles)?;
+        check_image_profiles(
+            allocator.device(),
+            desc.usage,
+            desc.flags,
+            desc.video_profiles,
+        )?;
         let none = vk::ExternalMemoryHandleTypeFlags::empty();
         Ok(with_create_info(desc, Tiling::Optimal, none, |info| {
             let query = vk::DeviceImageMemoryRequirements::default().create_info(info);
