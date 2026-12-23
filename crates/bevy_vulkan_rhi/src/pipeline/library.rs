@@ -13,9 +13,10 @@ use super::graphics::create_graphics;
 use super::library_parts::{check_library_parts, check_link_parts};
 use super::link_rules::{check_link_flags, check_link_states, LinkState};
 use super::object::{check_flags, take_one, PipelineTraits};
+use super::state_rules::any_dynamic_topology;
 use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
 use crate::descriptor::PipelineLayout;
-use crate::device::{extension_properties, DeviceShared};
+use crate::device::DeviceShared;
 use crate::error::VulkanError;
 
 /// Some parts of a graphics pipeline, to link with the others. It can't
@@ -168,15 +169,6 @@ fn linked_dynamic_states(libraries: &[&Arc<PipelineLibrary>]) -> Vec<vk::Dynamic
         }
     }
     states
-}
-
-/// Whether a dynamic topology can be of any class (`dynamicPrimitiveTopologyUnrestricted`).
-fn any_dynamic_topology(device: &DeviceShared) -> bool {
-    extension_properties::<vk::PhysicalDeviceExtendedDynamicState3PropertiesEXT>(
-        device,
-        ash::ext::extended_dynamic_state3::NAME,
-    )
-    .is_some_and(|p| p.dynamic_primitive_topology_unrestricted == vk::TRUE)
 }
 
 fn require_library_support(device: &DeviceShared) -> Result<(), PipelineError> {

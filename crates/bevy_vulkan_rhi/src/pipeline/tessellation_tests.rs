@@ -90,6 +90,29 @@ fn patch_lists_and_tessellation_stages_go_together() {
 }
 
 #[test]
+fn recording_can_pick_a_topology_of_any_class() {
+    let stages = tessellated();
+    let mut triangles = patch_state(&stages);
+    triangles.primitive.topology = vk::PrimitiveTopology::TRIANGLE_LIST;
+    let plain = [stages[0], stages[3]];
+    let mut patches = patch_state(&plain);
+    patches.tessellation = None;
+    let mut any_class = enabled();
+    any_class.dynamic.any_topology = true;
+    let cases = [
+        (triangles, "tessellation draws patch lists"),
+        (patches, "patch lists need tessellation stages"),
+    ];
+    for (mut state, reason) in cases {
+        let refused = Err(PipelineError::Invalid(reason));
+        assert_eq!(check_state(&state, &any_class), refused, "not dynamic");
+        state.dynamic_states = &[vk::DynamicState::PRIMITIVE_TOPOLOGY];
+        assert_eq!(check_state(&state, &enabled()), refused, "same class only");
+        assert_eq!(check_state(&state, &any_class), Ok(()), "{reason}");
+    }
+}
+
+#[test]
 fn patches_hold_one_to_the_largest_patch_size() {
     let stages = tessellated();
     let mut state = patch_state(&stages);

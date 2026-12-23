@@ -5,6 +5,7 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::library_parts::stage_parts;
+use super::tessellation::fixed_topology;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
 use crate::shading_rate::FragmentShadingRate;
 
@@ -37,9 +38,6 @@ impl LinkState {
     /// a dynamic topology can be of another class than the pipeline's.
     pub fn new(desc: &GraphicsPipelineDesc<'_>, parts: Parts, any_topology: bool) -> Self {
         let state = &desc.state;
-        let recorded = state
-            .dynamic_states
-            .contains(&vk::DynamicState::PRIMITIVE_TOPOLOGY);
         let stages = state
             .stages
             .iter()
@@ -54,7 +52,7 @@ impl LinkState {
             },
             shading_rate: state.shading_rate.unwrap_or(FragmentShadingRate::new(1, 1)),
             multisample: state.multisample,
-            topology: (!(recorded && any_topology)).then_some(state.primitive.topology),
+            topology: fixed_topology(state, any_topology),
             stages,
         }
     }

@@ -229,18 +229,25 @@ const RULES: [(S, Need); 71] = [
     ),
 ];
 
-/// The features and extensions the rules name that a device has on.
+/// The features and extensions the rules name that a device has on, and
+/// how far its dynamic states reach.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DynamicFeatures {
     features: Vec<&'static str>,
     extensions: Vec<&'static CStr>,
+    /// Whether a dynamic topology can be of another class than the
+    /// pipeline's.
+    pub any_topology: bool,
 }
 
 impl DynamicFeatures {
     /// Those of the rules' needs that `enabled` features and `extensions`
-    /// meet.
-    pub fn of(enabled: &FeatureSet, extensions: &[&CStr]) -> Self {
-        let mut on = Self::default();
+    /// meet, with a dynamic topology of any class if `any_topology`.
+    pub fn of(enabled: &FeatureSet, extensions: &[&CStr], any_topology: bool) -> Self {
+        let mut on = Self {
+            any_topology,
+            ..Self::default()
+        };
         for (_, need) in RULES {
             match need {
                 Need::Core => {}

@@ -26,9 +26,9 @@ pub(super) fn check_tessellation(
         ));
     }
     // The topology is part of the vertex input, which a library may lack.
-    let patches = parts
-        .contains(Parts::VERTEX_INPUT_INTERFACE)
-        .then_some(state.primitive.topology == vk::PrimitiveTopology::PATCH_LIST);
+    let patches = fixed_topology(state, limits.dynamic.any_topology)
+        .filter(|_| parts.contains(Parts::VERTEX_INPUT_INTERFACE))
+        .map(|topology| topology == vk::PrimitiveTopology::PATCH_LIST);
     match (control, state.tessellation) {
         (false, None) if patches == Some(true) => Err(PipelineError::Invalid(
             "patch lists need tessellation stages",
@@ -42,6 +42,19 @@ pub(super) fn check_tessellation(
         )),
         (true, Some(tessellation)) => check_patches(&tessellation, patches, limits),
     }
+}
+
+/// The topology `state` assembles, of which recording can at most change
+/// the list or strip; `None` when it is dynamic and `any_topology` lets it
+/// be of any class.
+pub(super) fn fixed_topology(
+    state: &GraphicsState<'_>,
+    any_topology: bool,
+) -> Option<vk::PrimitiveTopology> {
+    let dynamic = state
+        .dynamic_states
+        .contains(&vk::DynamicState::PRIMITIVE_TOPOLOGY);
+    (!(dynamic && any_topology)).then_some(state.primitive.topology)
 }
 
 /// Checks a tessellating pipeline's feature, topology and patch size.
