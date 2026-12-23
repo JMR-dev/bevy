@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
+#[cfg(unix)]
+use super::cache::read_capped;
 use super::cache::{create_beside, write_atomically};
 use super::{EnvelopeError, LoadOutcome, PipelineCache};
 use crate::test_support::test_device;
@@ -63,6 +65,23 @@ fn threads_save_to_one_path() {
     assert!(failures.is_empty(), "{}: {failures:?}", failures.len());
     assert_eq!(saved, [saved[0]; 4096], "the file is one thread's, whole");
     assert_eq!(files, 1, "no temporary file is left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn reading_a_named_pipe_is_refused_without_waiting() {
+    let dir = scratch("cache-pipe");
+    let path = dir.join("pipelines.bin");
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    let (sender, read) = mpsc::channel();
+    let pipe = path.clone();
+    // Not scoped: a scope would wait forever for a thread that is stuck.
+    std::thread::spawn(move || sender.send(read_capped(&pipe, CAP).map_err(|e| e.kind())));
+    let result = read.recv_timeout(Duration::from_secs(5));
+    fs::remove_dir_all(&dir).unwrap();
+    let result = result.expect("reading waits for a writer");
+    assert_eq!(result, Err(io::ErrorKind::InvalidInput));
 }
 
 #[test]

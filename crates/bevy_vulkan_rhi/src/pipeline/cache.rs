@@ -246,8 +246,13 @@ fn identity(device: &DeviceShared) -> CacheIdentity {
     }
 }
 
-/// Reads `path`, refusing files over `max_size` before and while reading.
-fn read_capped(path: &Path, max_size: usize) -> io::Result<Vec<u8>> {
+/// Reads `path`, refusing anything but a regular file, and files over
+/// `max_size` before and while reading.
+pub(super) fn read_capped(path: &Path, max_size: usize) -> io::Result<Vec<u8>> {
+    // Checked before opening: opening a named pipe waits for a writer.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let file = File::open(path)?;
     let too_large = || io::Error::from(io::ErrorKind::FileTooLarge);
     let length = usize::try_from(file.metadata()?.len()).map_err(|_| too_large())?;
