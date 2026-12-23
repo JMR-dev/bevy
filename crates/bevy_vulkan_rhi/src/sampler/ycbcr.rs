@@ -50,12 +50,39 @@ impl<'a> YcbcrConversionDesc<'a> {
     }
 }
 
+/// What a conversion was made from. Two with equal definitions are
+/// interchangeable to Vulkan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct YcbcrDefinition {
+    format: vk::Format,
+    model: vk::SamplerYcbcrModelConversion,
+    range: vk::SamplerYcbcrRange,
+    components: [vk::ComponentSwizzle; 4],
+    chroma_offsets: [vk::ChromaLocation; 2],
+    chroma_filter: vk::Filter,
+    force_explicit_reconstruction: bool,
+}
+
+impl YcbcrDefinition {
+    fn new(desc: &YcbcrConversionDesc<'_>) -> Self {
+        let vk::ComponentMapping { r, g, b, a } = desc.components;
+        Self {
+            format: desc.format,
+            model: desc.model,
+            range: desc.range,
+            components: [r, g, b, a],
+            chroma_offsets: [desc.x_chroma_offset, desc.y_chroma_offset],
+            chroma_filter: desc.chroma_filter,
+            force_explicit_reconstruction: desc.force_explicit_reconstruction,
+        }
+    }
+}
+
 /// A sampler YCbCr conversion. Samplers and views made with it retain it.
 #[derive(Debug)]
 pub struct YcbcrConversion {
     raw: vk::SamplerYcbcrConversion,
-    format: vk::Format,
-    chroma_filter: vk::Filter,
+    definition: YcbcrDefinition,
     device: Arc<DeviceShared>,
 }
 
@@ -82,8 +109,7 @@ impl YcbcrConversion {
             .during("vkCreateSamplerYcbcrConversion")?;
         let conversion = Arc::new(Self {
             raw,
-            format: desc.format,
-            chroma_filter: desc.chroma_filter,
+            definition: YcbcrDefinition::new(desc),
             device: device.clone(),
         });
         // SAFETY: the conversion belongs to this device.
@@ -101,14 +127,19 @@ impl YcbcrConversion {
         &self.device
     }
 
+    /// What it was made from.
+    pub(crate) fn definition(&self) -> YcbcrDefinition {
+        self.definition
+    }
+
     /// The multi-planar format it converts.
     pub fn format(&self) -> vk::Format {
-        self.format
+        self.definition.format
     }
 
     /// The chroma reconstruction filter.
     pub fn chroma_filter(&self) -> vk::Filter {
-        self.chroma_filter
+        self.definition.chroma_filter
     }
 }
 

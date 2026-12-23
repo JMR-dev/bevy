@@ -16,6 +16,9 @@ use crate::buffer_view::BufferView;
 use crate::image::ImageView;
 use crate::sampler::Sampler;
 
+/// Why a `SAMPLER` binding with immutable samplers takes no others.
+pub(super) const IMMUTABLE_SAMPLERS: &str = "a binding's immutable samplers can't be replaced";
+
 /// A buffer range written as a uniform or storage buffer descriptor.
 #[derive(Clone, Copy, Debug)]
 pub struct BufferBinding<'a> {
@@ -243,7 +246,7 @@ impl<'a> PreparedWrites<'a> {
                 first_element,
                 samplers,
                 ..
-            } => Ok(self.gather_samplers(target, first_element, samplers)),
+            } => self.gather_samplers(target, first_element, samplers),
             DescriptorWrite::TexelBuffers {
                 first_element,
                 views,
@@ -331,7 +334,7 @@ impl<'a> PreparedWrites<'a> {
     ) -> Result<Source, DescriptorError> {
         let start = self.images.len();
         for (element, binding) in (first..).zip(images) {
-            check_image(target.kind, binding.view, binding.sampler.is_some(), target)?;
+            check_image(target, element, binding)?;
             let sampler = binding.sampler.map_or(vk::Sampler::null(), |s| s.raw());
             self.images.push(vk::DescriptorImageInfo {
                 sampler,
@@ -353,7 +356,10 @@ impl<'a> PreparedWrites<'a> {
         target: &super::BindingDesc,
         first: u32,
         samplers: &[&Arc<Sampler>],
-    ) -> Source {
+    ) -> Result<Source, DescriptorError> {
+        if !target.immutable_samplers().is_empty() {
+            return Err(DescriptorError::Invalid(IMMUTABLE_SAMPLERS));
+        }
         let start = self.images.len();
         for (element, sampler) in (first..).zip(samplers) {
             self.images.push(vk::DescriptorImageInfo {
@@ -363,7 +369,7 @@ impl<'a> PreparedWrites<'a> {
             let held = self.hold(target.binding, element, vec![(*sampler).clone()]);
             self.held.push(held);
         }
-        Source::Images(start..self.images.len())
+        Ok(Source::Images(start..self.images.len()))
     }
 
     fn gather_texels(

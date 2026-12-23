@@ -248,7 +248,7 @@ fn ycbcr_samplers_are_combined_with_their_images() {
 }
 
 /// A pooled layout of one binding whose samplers are `samplers`.
-fn immutable(kind: vk::DescriptorType, samplers: &[Arc<Sampler>]) -> SetLayoutDesc {
+pub(super) fn immutable(kind: vk::DescriptorType, samplers: &[Arc<Sampler>]) -> SetLayoutDesc {
     let count = u32::try_from(samplers.len()).unwrap();
     SetLayoutDesc {
         bindings: vec![BindingDesc::new(0, kind, count, COMPUTE).with_immutable_samplers(samplers)],
@@ -258,7 +258,7 @@ fn immutable(kind: vk::DescriptorType, samplers: &[Arc<Sampler>]) -> SetLayoutDe
 
 /// A nearest-filtered NV12 conversion, or `None` when the device can't
 /// sample NV12.
-fn nv12_conversion(device: &Arc<DeviceShared>) -> Option<Arc<YcbcrConversion>> {
+pub(super) fn nv12_conversion(device: &Arc<DeviceShared>) -> Option<Arc<YcbcrConversion>> {
     let format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
     let features = format_features(device, format).optimal;
     let locations = [

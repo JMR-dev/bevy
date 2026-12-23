@@ -11,15 +11,12 @@ use ash::vk;
 use super::dynamic_offsets::DynamicSlot;
 use super::pool::Pool;
 use super::template::{DescriptorUpdateTemplate, TemplateTarget};
-use super::write::{prepare, DescriptorWrite, Held};
+use super::write::{prepare, DescriptorWrite, Held, IMMUTABLE_SAMPLERS};
 use super::write_check::{check_entries, check_target, BufferLimits, WriteKind};
 use super::DescriptorError;
 use super::SetLayout;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
-
-/// Why a `SAMPLER` binding with immutable samplers takes no others.
-const IMMUTABLE_SAMPLERS: &str = "a binding's immutable samplers can't be replaced";
 
 /// What each written element holds, by binding and element.
 type Records = BTreeMap<(u32, u32), Held>;

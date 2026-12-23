@@ -78,6 +78,11 @@ impl BindingDesc {
         &self.immutable_samplers
     }
 
+    /// The immutable sampler of array element `element`, if any.
+    pub(crate) fn immutable_sampler(&self, element: u32) -> Option<&Arc<Sampler>> {
+        self.retained_samplers.get(element as usize)
+    }
+
     /// Refuses immutable samplers from a device other than `device`.
     pub(crate) fn require_samplers_on(&self, device: &DeviceShared) -> Result<(), DescriptorError> {
         self.retained_samplers.iter().try_for_each(|sampler| {

@@ -5,9 +5,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{BindingDesc, DescriptorError, SetLayoutDesc};
+use super::image_rules::{check_readable, ViewFacts};
+use super::{BindingDesc, DescriptorError, ImageBinding, SetLayoutDesc};
 use crate::buffer::Buffer;
-use crate::image::ImageView;
+use crate::sampler::YcbcrConversion;
 
 /// Which kind of resource a write carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,13 +185,14 @@ pub fn check_buffer(
     Ok(())
 }
 
-/// Checks one image view written to a binding of `kind`.
+/// Checks one image written to `element` of `binding`.
 pub fn check_image(
-    kind: vk::DescriptorType,
-    view: &Arc<ImageView>,
-    has_sampler: bool,
     binding: &BindingDesc,
+    element: u32,
+    image: &ImageBinding<'_>,
 ) -> Result<(), DescriptorError> {
+    let (kind, view) = (binding.kind, image.view);
+    let has_sampler = image.sampler.is_some();
     let (usage, name) = match kind {
         vk::DescriptorType::STORAGE_IMAGE => (vk::ImageUsageFlags::STORAGE, "STORAGE"),
         vk::DescriptorType::INPUT_ATTACHMENT => {
@@ -213,12 +215,20 @@ pub fn check_image(
             "a sampler is given only to combined bindings without immutable samplers",
         ));
     }
-    if view.ycbcr().is_some() && !immutable {
+    let sampled_through = binding
+        .immutable_sampler(element)
+        .and_then(|sampler| sampler.ycbcr());
+    let definition = |conversion: &Arc<YcbcrConversion>| conversion.definition();
+    if view.ycbcr().map(definition) != sampled_through.map(definition) {
         return Err(DescriptorError::Invalid(
-            "YCbCr views are sampled through immutable samplers",
+            "a view needs the same YCbCr conversion as its immutable sampler",
         ));
     }
-    Ok(())
+    let facts = ViewFacts {
+        aspects: view.range().aspect_mask,
+        identity_swizzle: view.has_identity_swizzle(),
+    };
+    check_readable(kind, facts, image.layout)
 }
 
 /// The bytes of template data `entries` read, or `None` if an entry is

@@ -52,6 +52,7 @@ pub struct ImageView {
     raw: vk::ImageView,
     view_type: vk::ImageViewType,
     format: vk::Format,
+    identity_swizzle: bool,
     range: vk::ImageSubresourceRange,
     usage: vk::ImageUsageFlags,
     image: Arc<Image>,
@@ -89,6 +90,7 @@ impl ImageView {
             raw,
             view_type: desc.view_type,
             format: desc.format,
+            identity_swizzle: is_identity(desc.components),
             range: desc.range,
             usage: desc.usage.unwrap_or(image.usage()),
             image: image.clone(),
@@ -134,6 +136,11 @@ impl ImageView {
         self.range
     }
 
+    /// Whether the view reads every component as itself.
+    pub(crate) fn has_identity_swizzle(&self) -> bool {
+        self.identity_swizzle
+    }
+
     /// The size of the first mip level the view covers.
     pub(crate) fn extent(&self) -> vk::Extent3D {
         mip_extent(self.image.extent(), self.range.base_mip_level)
@@ -151,6 +158,15 @@ impl ImageView {
         };
         layers.saturating_sub(self.range.base_array_layer)
     }
+}
+
+/// Whether `components` reads every component as itself.
+fn is_identity(components: vk::ComponentMapping) -> bool {
+    use vk::ComponentSwizzle as S;
+    let vk::ComponentMapping { r, g, b, a } = components;
+    [(r, S::R), (g, S::G), (b, S::B), (a, S::A)]
+        .iter()
+        .all(|&(read, own)| read == S::IDENTITY || read == own)
 }
 
 impl Drop for ImageView {

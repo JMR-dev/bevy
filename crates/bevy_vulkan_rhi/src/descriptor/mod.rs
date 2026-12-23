@@ -6,6 +6,12 @@ mod dynamic_offsets;
 mod dynamic_offsets_tests;
 #[expect(unsafe_code, reason = "queries descriptor limits")]
 mod features;
+mod image_rules;
+#[cfg(test)]
+mod image_rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "writes descriptor sets")]
+mod image_write_tests;
 #[expect(unsafe_code, reason = "creates and destroys set layouts")]
 mod layout;
 mod layout_desc;
