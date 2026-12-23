@@ -278,6 +278,50 @@ fn binds_blocks_of_a_resident_image() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect() {
+    let test_name = "binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect";
+    let Some(test) = sparse_device(test_name, |f| f.sparse_residency_image2_d(true)) else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let (image, block) = resident_image(&allocator, 1);
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    let whole = SparseUse::default();
+    let buffer = Buffer::new_sparse(&test.device, "sparse", (1, usage), whole).unwrap();
+    let no_aspect = [BlockBind {
+        subresource: vk::ImageSubresource::default(),
+        offset: vk::Offset3D::default(),
+        extent: block,
+        memory: None,
+    }];
+    let binds = SparseBinds {
+        images: &[(&image, &no_aspect)],
+        ..SparseBinds::default()
+    };
+    let refused = bind(&timeline, &binds);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Sparse(SparseError::Invalid(
+                "a block bind names no aspect"
+            )))
+        ),
+        "{refused:?}"
+    );
+    let binds = SparseBinds {
+        buffers: &[(&buffer, &[])],
+        opaque: &[(&image, &[])],
+        images: &[(&image, &[])],
+    };
+    let bound = bind(&timeline, &binds).unwrap();
+    assert!(timeline.wait(bound, WAIT).unwrap());
+    drop((image, buffer, timeline, allocator));
+    test.finish();
+}
+
 /// The device has only `sparseBinding`, which the flags need more than.
 #[test]
 #[ignore = "needs a Vulkan device"]
