@@ -32,6 +32,7 @@ fn limits() -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: 8,
         multiview: false,
+        max_views: 6,
     }
 }
 
@@ -183,6 +184,31 @@ fn view_masks_are_all_set_or_all_clear_and_need_multiview() {
     let mut correlated = desc(&attachments, &unviewed);
     correlated.correlated_view_masks = &[0b11];
     assert!(invalid(check_render_pass(&correlated, &multiview)));
+}
+
+#[test]
+fn view_masks_stay_within_the_view_count() {
+    let multiview = RenderPassLimits {
+        multiview: true,
+        ..limits()
+    };
+    let check = |masks: [u32; 2]| {
+        let subpasses = masks.map(|view_mask| SubpassDesc {
+            view_mask,
+            ..SubpassDesc::default()
+        });
+        check_render_pass(&desc(&[], &subpasses), &multiview)
+    };
+    assert_eq!(check([1, 1 << 5]), Ok(()));
+    let over = |value| {
+        Err(RenderPassError::Limit {
+            what: "maxMultiviewViewCount",
+            value,
+            max: 6,
+        })
+    };
+    assert_eq!(check([1, 1 << 6]), over(7));
+    assert_eq!(check([1 << 31, 1]), over(32));
 }
 
 #[test]

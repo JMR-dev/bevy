@@ -9,6 +9,8 @@ use super::{Framebuffer, RenderPass, RenderPassDesc, RenderPassError, SubpassDes
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
+use crate::device::read_properties;
+use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
@@ -17,7 +19,7 @@ use crate::pipeline::triangle_scene::{
 };
 use crate::pipeline::{GraphicsPipelineDesc, Pipeline, PipelineError, Subpass};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device, test_device_pair, TestDevice};
+use crate::test_support::{skip, test_device, test_device_pair, test_device_with, TestDevice};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const LAYER_BYTES: u64 = (SIZE * SIZE * 4) as u64;
@@ -297,5 +299,50 @@ fn each_subpass_draws_into_its_own_attachment() {
     }
     drop((pool, timeline, framebuffer, pipelines, render_pass, images));
     drop((first_view, second_view, readback, allocator, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_subpass_renders_no_more_views_than_the_device_can() {
+    let name = "a_subpass_renders_no_more_views_than_the_device_can";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let max = read_properties::<vk::PhysicalDeviceVulkan11Properties>(&test.device)
+        .max_multiview_view_count;
+    if max >= u32::BITS {
+        skip(name, &"the device renders every view a mask can name");
+        return test.finish();
+    }
+    let make = |view_mask| {
+        let subpass = SubpassDesc {
+            view_mask,
+            ..SubpassDesc::default()
+        };
+        let desc = RenderPassDesc {
+            name: "views",
+            attachments: &[],
+            subpasses: &[subpass],
+            dependencies: &[],
+            correlated_view_masks: &[],
+        };
+        RenderPass::new(&test.device, &desc)
+    };
+    make(1 << (max - 1)).unwrap();
+    let refused = make(1 << max);
+    let over = RenderPassError::Limit {
+        what: "maxMultiviewViewCount",
+        value: max + 1,
+        max,
+    };
+    assert!(
+        matches!(&refused, Err(VulkanError::RenderPass(error)) if *error == over),
+        "{refused:?}"
+    );
     test.finish();
 }

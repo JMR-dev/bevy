@@ -12,7 +12,7 @@ use super::rules::{
     PassTargets, RenderPassLimits, TargetSize,
 };
 use super::{RenderPassDesc, RenderPassError};
-use crate::device::DeviceShared;
+use crate::device::{read_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
 use crate::image::{aspects, ImageView};
@@ -258,5 +258,7 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
             .enabled_features()
             .get::<vk::PhysicalDeviceVulkan11Features>()
             .is_some_and(|features| features.multiview == vk::TRUE),
+        max_views: read_properties::<vk::PhysicalDeviceVulkan11Properties>(device)
+            .max_multiview_view_count,
     }
 }

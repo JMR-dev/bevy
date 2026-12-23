@@ -24,7 +24,7 @@ use tracing::error;
 pub use self::extension_fns::ExtensionFns;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
-pub(crate) use self::properties::extension_properties;
+pub(crate) use self::properties::{extension_properties, read_properties};
 pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
 use crate::capabilities::feature_set::FeatureSet;

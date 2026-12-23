@@ -34,6 +34,8 @@ pub(crate) struct RenderPassLimits {
     pub max_color_attachments: u32,
     /// Whether `multiview` is enabled.
     pub multiview: bool,
+    /// `maxMultiviewViewCount`.
+    pub max_views: u32,
 }
 
 /// Which subpass of a render pass a recording is in.
@@ -233,8 +235,20 @@ fn check_view_masks(
             "every subpass sets a view mask, or none does",
         )),
         _ if !limits.multiview => Err(RenderPassError::FeatureNotEnabled("multiview")),
-        _ => Ok(()),
+        _ => check_view_count(layers_viewed(desc.subpasses), limits.max_views),
     }
+}
+
+/// Checks view masks reaching `views` views stay within the device's `max`.
+fn check_view_count(views: u32, max: u32) -> Result<(), RenderPassError> {
+    if views > max {
+        return Err(RenderPassError::Limit {
+            what: "maxMultiviewViewCount",
+            value: views,
+            max,
+        });
+    }
+    Ok(())
 }
 
 /// The device limits framebuffers are checked against.
