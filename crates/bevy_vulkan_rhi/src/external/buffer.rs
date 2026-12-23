@@ -11,8 +11,8 @@ use ash::vk;
 use super::fd::each_bit;
 use super::memory_fd::{export_memory_fd, hand_over_on_success};
 use super::rules::{
-    check_host_import, check_import_size, check_one, check_support, Direction, ExternalError,
-    ExternalSupport,
+    check_export, check_host_import, check_import_size, check_one, check_support, Direction,
+    ExternalError, ExternalSupport,
 };
 use super::support::{dma_buf_size, fd_type_bits, needs_extension_for};
 use crate::buffer::{Buffer, BufferDesc};
@@ -39,7 +39,8 @@ pub struct ExportedMemory {
 }
 
 impl Buffer {
-    /// A buffer whose memory can be exported as the `handle_types`.
+    /// A buffer whose memory can be exported as each of the `handle_types`,
+    /// which the device must support together.
     pub fn new_exportable(
         allocator: &Arc<MemoryAllocator>,
         desc: &BufferDesc<'_>,
@@ -49,7 +50,7 @@ impl Buffer {
         for handle in each_bit(handle_types.as_raw()) {
             needs_extension_for(device, handle)?;
             let support = buffer_support(device, desc.usage, handle);
-            check_support(&support, handle, Direction::Export)?;
+            check_export(&support, handle, handle_types.as_raw())?;
         }
         Self::create(allocator, desc, handle_types, &[], |request| {
             allocator.allocate_external(request, RawExternal::Export(handle_types))

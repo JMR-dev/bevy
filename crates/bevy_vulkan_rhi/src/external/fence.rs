@@ -6,8 +6,8 @@ use ash::vk;
 
 use super::fd::{each_bit, ExternalFd};
 use super::rules::{
-    check_exportable, check_one, check_payload_import, check_support, Direction, ExternalError,
-    ExternalSupport, Payload,
+    check_export, check_exportable, check_one, check_payload_import, check_support, Direction,
+    ExternalError, ExternalSupport, Payload,
 };
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -22,15 +22,16 @@ pub struct ExternalFence {
 }
 
 impl ExternalFence {
-    /// A fence that can export the handle types in `exportable` (none for
-    /// one that only imports), starting `signaled` or not.
+    /// A fence that can export the handle types in `exportable`, which the
+    /// device must support together (none for one that only imports),
+    /// starting `signaled` or not.
     pub fn new(
         device: &Arc<DeviceShared>,
         exportable: vk::ExternalFenceHandleTypeFlags,
         signaled: bool,
     ) -> Result<Self, VulkanError> {
         for handle in each_bit(exportable.as_raw()) {
-            check_support(&support(device, handle), handle, Direction::Export)?;
+            check_export(&support(device, handle), handle, exportable.as_raw())?;
         }
         let flags = if signaled {
             vk::FenceCreateFlags::SIGNALED
@@ -42,7 +43,7 @@ impl ExternalFence {
         if !exportable.is_empty() {
             info = info.push_next(&mut export);
         }
-        // SAFETY: each exported handle type was checked above.
+        // SAFETY: the exported handle types were checked above.
         let fence = unsafe { device.raw().create_fence(&info, None) }.during("vkCreateFence")?;
         Ok(Self {
             device: device.clone(),
