@@ -314,7 +314,7 @@ fn refuses_to_link_across_a_render_pass() {
         return;
     };
     let scene = TriangleScene::new(&test);
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let link_in = |passes: &[P]| {
         let mut quarters = Vec::new();
         for part in ONE_EACH {

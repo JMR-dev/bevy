@@ -7,8 +7,8 @@ use ash::vk;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::descriptor::{
-    prepare_writes, push_set_layout, DescriptorError, DescriptorUpdateTemplate, DescriptorWrite,
-    PipelineLayout, TemplateTarget,
+    check_write_devices, prepare_writes, push_set_layout, DescriptorError,
+    DescriptorUpdateTemplate, DescriptorWrite, PipelineLayout, TemplateTarget,
 };
 use crate::error::VulkanError;
 
@@ -30,6 +30,9 @@ impl CommandRecorder<'_> {
         if writes.is_empty() {
             return Err(DescriptorError::Invalid("push at least one descriptor write").into());
         }
+        let device = self.device_shared();
+        layout.require_on(device)?;
+        check_write_devices(device, writes)?;
         let set_layout = push_set_layout(layout, set)?;
         let mut prepared = prepare_writes(set_layout.desc(), 0, writes, layout.buffer_limits())?;
         let mut chained = Vec::new();
@@ -72,6 +75,7 @@ impl CommandRecorder<'_> {
         else {
             return Err(DescriptorError::Invalid("set templates update sets, not pushes").into());
         };
+        layout.require_on(self.device_shared())?;
         self.require_bind_point(*bind_point)?;
         template.check_data(data)?;
         // SAFETY: `data` covers every byte the checked entries read; the

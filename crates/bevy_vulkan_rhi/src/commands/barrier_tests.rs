@@ -95,7 +95,7 @@ fn render_passes_refuse_barriers() {
     let scene = TriangleScene::new(&test);
     let usage = vk::BufferUsageFlags::VERTEX_BUFFER;
     let buffer = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let mut pool = CommandPool::new(&fixture.timeline, "barriers").unwrap();
     let mut recorder = pool.begin().unwrap();
     // SAFETY: there are no attachments to order.

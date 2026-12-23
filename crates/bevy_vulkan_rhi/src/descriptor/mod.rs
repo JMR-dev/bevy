@@ -20,6 +20,12 @@ mod layout_limits;
 mod layout_limits_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+#[expect(
+    unsafe_code,
+    reason = "writes sets and records pushes that are refused"
+)]
+mod other_device_tests;
 #[expect(unsafe_code, reason = "creates and destroys pipeline layouts")]
 mod pipeline_layout;
 #[cfg(test)]
@@ -59,6 +65,7 @@ mod write;
 mod write_check;
 #[cfg(test)]
 mod write_check_tests;
+mod write_devices;
 
 pub(crate) use self::dynamic_offsets::check_dynamic_offsets;
 pub use self::dynamic_offsets::DynamicSlot;
@@ -78,6 +85,7 @@ pub use self::template::{DescriptorUpdateTemplate, TemplateTarget};
 pub(crate) use self::write::prepare as prepare_writes;
 pub use self::write::{BufferBinding, DescriptorWrite, ImageBinding};
 pub use self::write_check::BufferLimits;
+pub(crate) use self::write_devices::check_write_devices;
 
 /// Why a descriptor layout, pool or set operation failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

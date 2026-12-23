@@ -2,7 +2,6 @@
 
 use ash::vk;
 
-use super::recorder::require_usage;
 use super::video_coding::raw_setup_slot;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
@@ -33,6 +32,11 @@ impl CommandRecorder<'_> {
             .clone()
             .ok_or(CommandError::NotActive("video coding"))?;
         check_decode(&session, decode)?;
+        self.require_usage(
+            decode.src,
+            vk::BufferUsageFlags::VIDEO_DECODE_SRC_KHR,
+            "VIDEO_DECODE_SRC_KHR",
+        )?;
         self.queries.note_coding()?;
         let VideoDecodeCodec::H264 {
             picture,
@@ -86,11 +90,6 @@ fn check_decode(session: &VideoSession, decode: &VideoDecode<'_>) -> Result<(), 
         return Err(CommandError::Invalid("decodes use an H.264 decode session").into());
     }
     check_slice_offsets(slice_offsets, decode.src_range)?;
-    require_usage(
-        decode.src,
-        vk::BufferUsageFlags::VIDEO_DECODE_SRC_KHR,
-        "VIDEO_DECODE_SRC_KHR",
-    )?;
     session.check_bitstream(decode.src, decode.src_offset, decode.src_range)?;
     session.check_coded_extent(decode.dst.coded_extent)?;
     session.check_picture(PictureRole::Coded, &decode.dst)?;

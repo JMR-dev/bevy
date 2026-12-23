@@ -30,6 +30,8 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_structure(source)?;
+        self.require_own_buffer(destination.buffer)?;
         if source.built().is_none() {
             return Err(AccelError::Invalid("only a built structure serializes").into());
         }
@@ -68,6 +70,10 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_buffer(source.buffer)?;
+        for structure in bottom_levels.iter().chain([&destination]) {
+            self.require_own_structure(structure)?;
+        }
         check_bottom_levels(destination.level(), bottom_levels)?;
         let address = serial_address("the serialized structure", source)?;
         let info = vk::CopyMemoryToAccelerationStructureInfoKHR::default()

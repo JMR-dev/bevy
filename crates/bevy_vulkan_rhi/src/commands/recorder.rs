@@ -230,8 +230,8 @@ impl<'pool> CommandRecorder<'pool> {
         regions: &[vk::BufferCopy],
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
-        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        self.require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(regions)?;
         for region in regions {
             if region.size == 0 {
@@ -261,7 +261,7 @@ impl<'pool> CommandRecorder<'pool> {
         data: u32,
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if size == 0 {
             return Err(CommandError::Invalid("a fill writes at least 4 bytes").into());
         }
@@ -294,7 +294,7 @@ impl<'pool> CommandRecorder<'pool> {
         data: &[u8],
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         if data.is_empty() {
             return Err(CommandError::Invalid("an update writes at least 4 bytes").into());
         }
@@ -376,12 +376,6 @@ impl<'pool> CommandRecorder<'pool> {
         self.pool.timeline
     }
 
-    /// Refuses a buffer from a device other than the list's.
-    pub(super) fn require_own_buffer(&self, buffer: &Buffer) -> Result<(), CommandError> {
-        let refusal = CommandError::Invalid("the buffer is from another device");
-        self.device_shared().require_same(buffer.device(), refusal)
-    }
-
     pub(super) fn track_buffer(&mut self, buffer: &Arc<Buffer>) {
         self.buffers.push(buffer.clone());
     }
@@ -396,18 +390,6 @@ impl<'pool> CommandRecorder<'pool> {
 
     pub(super) fn source_stage(&self, stage: vk::PipelineStageFlags2) -> vk::PipelineStageFlags2 {
         barrier_source_stage(self.pool.device.workarounds(), stage)
-    }
-}
-
-pub(super) fn require_usage(
-    buffer: &Buffer,
-    usage: vk::BufferUsageFlags,
-    name: &'static str,
-) -> Result<(), VulkanError> {
-    if buffer.usage().contains(usage) {
-        Ok(())
-    } else {
-        Err(CommandError::MissingUsage(name).into())
     }
 }
 

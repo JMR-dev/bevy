@@ -37,6 +37,7 @@ impl CommandRecorder<'_> {
             .shading_rate_image_fns()?
             .cmd_bind_shading_rate_image_nv;
         if let Some(view) = view {
+            self.require_own_image(view.image())?;
             check_rate_view(view)?;
             self.retain(view.clone());
         }

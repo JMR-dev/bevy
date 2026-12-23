@@ -204,6 +204,10 @@ impl OpticalFlowSession {
         self.raw
     }
 
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// Hints, costs, global flow, regions and both directions.
     pub fn flags(&self) -> vk::OpticalFlowSessionCreateFlagsNV {
         self.flags

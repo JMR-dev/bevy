@@ -8,7 +8,6 @@ use ash::vk::IndirectCommandsLayoutUsageFlagsNV as Usage;
 
 use super::indirect_rules::check_args;
 use super::mesh_rules::{check_vertex_draw_stages, mesh_draw_stages};
-use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
@@ -137,6 +136,15 @@ impl CommandRecorder<'_> {
             ash::nv::device_generated_commands::NAME,
         )
         .unwrap_or_default();
+        let refusal = "the generated commands' layout is from another device";
+        self.require_own(commands.layout.device(), refusal)?;
+        for (buffer, _) in named_buffers(commands) {
+            self.require_usage(
+                buffer,
+                vk::BufferUsageFlags::INDIRECT_BUFFER,
+                "INDIRECT_BUFFER",
+            )?;
+        }
         check_pipeline(commands)?;
         check_drawn_stages(commands)?;
         check_streams(commands, &properties)?;
@@ -149,16 +157,22 @@ impl CommandRecorder<'_> {
         if let Some(pipeline) = commands.pipeline {
             self.retain(pipeline.clone());
         }
-        let buffers = commands
-            .streams
-            .iter()
-            .chain(core::iter::once(&commands.preprocess))
-            .chain(commands.sequence_count.iter())
-            .chain(commands.sequence_indices.iter());
-        for (buffer, _) in buffers {
+        for (buffer, _) in named_buffers(commands) {
             self.track_buffer(buffer);
         }
     }
+}
+
+/// Every buffer `commands` reads or writes, each with its offset.
+fn named_buffers<'a>(
+    commands: &'a GeneratedCommands<'_>,
+) -> impl Iterator<Item = &'a (&'a Arc<Buffer>, u64)> {
+    commands
+        .streams
+        .iter()
+        .chain(core::iter::once(&commands.preprocess))
+        .chain(commands.sequence_count.iter())
+        .chain(commands.sequence_indices.iter())
 }
 
 /// Whether `pipeline` is a graphics pipeline made with shader groups.
@@ -251,7 +265,6 @@ fn check_streams(
     }
     let alignment = properties.min_indirect_commands_buffer_offset_alignment;
     for (&(buffer, offset), &stride) in commands.streams.iter().zip(layout.strides()) {
-        require_indirect(buffer)?;
         aligned(
             offset,
             alignment,
@@ -272,7 +285,6 @@ fn check_preprocess(
     properties: &Properties<'_>,
 ) -> Result<(), VulkanError> {
     let (buffer, offset) = commands.preprocess;
-    require_indirect(buffer)?;
     let alignment = properties.min_indirect_commands_buffer_offset_alignment;
     aligned(
         offset,
@@ -299,7 +311,6 @@ fn check_sequence_buffers(
     properties: &Properties<'_>,
 ) -> Result<(), VulkanError> {
     if let Some((buffer, offset)) = commands.sequence_count {
-        require_indirect(buffer)?;
         let alignment = properties.min_sequences_count_buffer_offset_alignment;
         aligned(
             offset,
@@ -316,7 +327,6 @@ fn check_sequence_buffers(
         .into());
     }
     if let Some((buffer, offset)) = commands.sequence_indices {
-        require_indirect(buffer)?;
         let alignment = properties.min_sequences_index_buffer_offset_alignment;
         aligned(
             offset,
@@ -326,14 +336,6 @@ fn check_sequence_buffers(
         check_args(offset, 4 * u64::from(commands.sequences), buffer.size())?;
     }
     Ok(())
-}
-
-fn require_indirect(buffer: &Buffer) -> Result<(), VulkanError> {
-    require_usage(
-        buffer,
-        vk::BufferUsageFlags::INDIRECT_BUFFER,
-        "INDIRECT_BUFFER",
-    )
 }
 
 fn aligned(offset: u64, alignment: u32, what: &'static str) -> Result<(), CommandError> {

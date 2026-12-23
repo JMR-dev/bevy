@@ -5,7 +5,6 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::image_commands::require_image_usage;
 use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
 use super::transfer_rules::{check_image_regions, check_regions};
@@ -28,7 +27,7 @@ impl CommandRecorder<'_> {
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
         self.require_transfer(SHADERS)?;
-        require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(ranges)?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -51,7 +50,7 @@ impl CommandRecorder<'_> {
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), VulkanError> {
         self.require_transfer(GRAPHICS)?;
-        require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(ranges)?;
         // SAFETY: usage checked; the caller vouches for layout and ordering.
         unsafe {
@@ -102,7 +101,7 @@ impl CommandRecorder<'_> {
         regions: &[vk::ImageCopy2<'_>],
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_transfer_pair(src, dst)?;
+        self.require_transfer_pair(src, dst)?;
         if src.samples() != dst.samples() {
             return Err(
                 CommandError::SampleCount("copies need the same count in both images").into(),
@@ -138,7 +137,7 @@ impl CommandRecorder<'_> {
         filter: vk::Filter,
     ) -> Result<(), VulkanError> {
         self.require_transfer(GRAPHICS)?;
-        require_transfer_pair(src, dst)?;
+        self.require_transfer_pair(src, dst)?;
         let one = vk::SampleCountFlags::TYPE_1;
         if src.samples() != one || dst.samples() != one {
             return Err(CommandError::SampleCount("blits take single-sampled images").into());
@@ -184,7 +183,7 @@ impl CommandRecorder<'_> {
         if dst.samples() != vk::SampleCountFlags::TYPE_1 {
             return Err(CommandError::SampleCount("resolve targets must be single-sampled").into());
         }
-        require_transfer_pair(src, dst)?;
+        self.require_transfer_pair(src, dst)?;
         check_regions(regions)?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
@@ -216,13 +215,13 @@ impl CommandRecorder<'_> {
         }
     }
 
+    fn require_transfer_pair(&self, src: &Image, dst: &Image) -> Result<(), CommandError> {
+        self.require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        self.require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")
+    }
+
     fn retain_pair(&mut self, src: &Arc<Image>, dst: &Arc<Image>) {
         self.retain(src.clone());
         self.retain(dst.clone());
     }
-}
-
-fn require_transfer_pair(src: &Image, dst: &Image) -> Result<(), VulkanError> {
-    require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
-    require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")
 }

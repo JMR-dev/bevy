@@ -6,7 +6,6 @@ use ash::vk;
 
 use super::indirect_rules::check_args;
 use super::queue_rules::COMPUTE;
-use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -36,6 +35,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ray traces").into());
         }
+        self.require_own_buffer(table.buffer())?;
         let device = self.device_shared();
         let fns = functions(device)?;
         let physical = device.limits();
@@ -81,6 +81,7 @@ impl CommandRecorder<'_> {
         table: &Arc<ShaderBindingTable>,
         (buffer, offset): (&Arc<Buffer>, u64),
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(table.buffer())?;
         let address = self.check_indirect_trace(
             "rayTracingPipelineTraceRaysIndirect",
             (buffer, offset),
@@ -114,6 +115,7 @@ impl CommandRecorder<'_> {
         table: &Arc<ShaderBindingTable>,
         (buffer, offset): (&Arc<Buffer>, u64),
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(table.buffer())?;
         let address = self.check_indirect_trace(
             "rayTracingPipelineTraceRaysIndirect2",
             (buffer, offset),
@@ -148,7 +150,7 @@ impl CommandRecorder<'_> {
         }
         functions(self.device_shared())?;
         self.require_feature(feature)?;
-        require_usage(
+        self.require_usage(
             buffer,
             vk::BufferUsageFlags::INDIRECT_BUFFER,
             "INDIRECT_BUFFER",

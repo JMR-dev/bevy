@@ -112,6 +112,10 @@ impl IndirectCommandsLayout {
         self.raw
     }
 
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.device
+    }
+
     /// Graphics or compute.
     pub fn bind_point(&self) -> vk::PipelineBindPoint {
         self.bind_point

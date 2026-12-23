@@ -8,7 +8,6 @@ use ash::vk;
 use super::decompress_rules::{check_indirect_regions, check_regions, REGION};
 use super::indirect_rules::check_args;
 use super::queue_rules::SHADERS;
-use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
@@ -54,7 +53,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         let fns = self.decompression_fns()?;
         for used in [commands, count] {
-            require_usage(
+            self.require_usage(
                 used,
                 vk::BufferUsageFlags::INDIRECT_BUFFER,
                 "INDIRECT_BUFFER",

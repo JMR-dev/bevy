@@ -115,6 +115,10 @@ impl CuFunction {
     pub(crate) fn raw(&self) -> vk::CuFunctionNVX {
         self.raw
     }
+
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.module.device
+    }
 }
 
 impl Drop for CuFunction {

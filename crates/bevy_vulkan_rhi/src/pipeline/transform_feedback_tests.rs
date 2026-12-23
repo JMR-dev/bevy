@@ -449,7 +449,7 @@ fn transform_feedback_refuses_multiview() {
         return;
     };
     let scene = TriangleScene::with_views(&test, 2);
-    let framebuffer = empty_framebuffer_of_views(&test, 0b11);
+    let framebuffer = empty_framebuffer_of_views(&test.device, 0b11);
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "two views").unwrap();
     let mut recorder = pool.begin().unwrap();

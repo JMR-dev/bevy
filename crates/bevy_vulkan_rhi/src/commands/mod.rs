@@ -101,6 +101,10 @@ mod nv_copy_rules;
 mod nv_copy_rules_tests;
 mod nv_shading_rate_commands;
 mod optical_flow_commands;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
+mod other_device_tests;
+mod own_objects;
 mod ownership;
 #[cfg(test)]
 mod ownership_tests;

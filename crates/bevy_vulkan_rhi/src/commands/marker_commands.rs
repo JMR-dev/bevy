@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::queue_rules::TRANSFERS;
-use super::recorder::{require_usage, CommandRecorder};
+use super::recorder::CommandRecorder;
 use crate::buffer::Buffer;
 use crate::diagnostics::DiagnosticsError;
 use crate::error::VulkanError;
@@ -38,7 +38,7 @@ impl CommandRecorder<'_> {
         // The newer flags keep every older stage's bit.
         let stage_bit = u64::from(stage.as_raw());
         self.require_pipeline_stages(vk::PipelineStageFlags2::from_raw(stage_bit))?;
-        require_usage(buffer, vk::BufferUsageFlags::TRANSFER_DST, "buffer markers")?;
+        self.require_usage(buffer, vk::BufferUsageFlags::TRANSFER_DST, "buffer markers")?;
         let fits = offset
             .checked_add(4)
             .is_some_and(|end| end <= buffer.size());

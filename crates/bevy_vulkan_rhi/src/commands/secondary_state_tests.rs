@@ -179,7 +179,7 @@ fn a_secondary_list_begins_no_render_pass() {
         return;
     };
     let fixture = Fixture::new(&test);
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
     let mut recorder = pool.begin_secondary(&SecondaryUsage::Standalone).unwrap();
     // SAFETY: there are no attachments to order.

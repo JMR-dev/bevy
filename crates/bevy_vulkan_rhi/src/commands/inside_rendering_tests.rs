@@ -15,6 +15,7 @@ use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::{BufferSlice, BuildDesc, BuildMode, Level};
 use crate::barrier::{Access, Contents};
 use crate::cuda::{CuFunction, CuModule, CudaFunction, CudaModule, KernelLaunch};
+use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::generated_commands::{
@@ -27,6 +28,7 @@ use crate::pipeline::test_modules::test_module;
 use crate::pipeline::triangle_scene::{area, submit_and_wait};
 use crate::pipeline::{ComputePipelineDesc, Pipeline, ShaderStage};
 use crate::query::{QueryKind, QueryPool};
+use crate::queue_selection::QueueRole;
 use crate::ray_tracing::test_pipeline::{
     bindings, desc, modules, ray_tracing_request, stages, table,
 };
@@ -106,7 +108,7 @@ fn rendering_refuses_dispatches_copies_transfers_and_passes() {
     let usage = vk::BufferUsageFlags::TRANSFER_SRC;
     let buffer = fixture.buffer(&[0; 16], usage, MemoryUsage::Upload);
     let pool = QueryPool::new(&test.device, "occlusion", QueryKind::Occlusion, 1).unwrap();
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let family = fixture.timeline.queue().slot().family;
     let (away, back) = (moves(family, family + 1), moves(family + 1, family));
     // SAFETY: every command is refused before it records.
@@ -222,7 +224,7 @@ const NVIDIA_EXTENSIONS: [&core::ffi::CStr; 6] = [
 ];
 
 /// A device with NVIDIA's own commands, or `None` without them.
-fn nvidia_device(name: &'static str) -> Option<TestDevice> {
+pub(super) fn nvidia_device(name: &'static str) -> Option<TestDevice> {
     let needed = [
         "deviceGeneratedCommands",
         "deviceGeneratedCompute",
@@ -232,8 +234,14 @@ fn nvidia_device(name: &'static str) -> Option<TestDevice> {
         "opticalFlow",
     ];
     support_for(name, &NVIDIA_EXTENSIONS, &needed)?;
+    test_device_with(name, &nvidia_request())
+}
+
+/// A request for NVIDIA's own commands.
+pub(super) fn nvidia_request() -> DeviceRequest {
     let mut request = DeviceRequest::default();
     request.extensions.extend(NVIDIA_EXTENSIONS);
+    request.queue_roles.push(QueueRole::OpticalFlow);
     let features = &mut request.features;
     features.enable(|f: vk::PhysicalDeviceDeviceGeneratedCommandsFeaturesNV| {
         f.device_generated_commands(true)
@@ -251,11 +259,11 @@ fn nvidia_device(name: &'static str) -> Option<TestDevice> {
     });
     features.enable(|f: vk::PhysicalDeviceOpticalFlowFeaturesNV| f.optical_flow(true));
     features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.buffer_device_address(true));
-    test_device_with(name, &request)
+    request
 }
 
 /// A layout of one generated dispatch.
-fn dispatch_layout(test: &TestDevice) -> Arc<IndirectCommandsLayout> {
+pub(super) fn dispatch_layout(device: &Arc<DeviceShared>) -> Arc<IndirectCommandsLayout> {
     let tokens = [Token {
         kind: TokenKind::Dispatch,
         stream: 0,
@@ -268,17 +276,17 @@ fn dispatch_layout(test: &TestDevice) -> Arc<IndirectCommandsLayout> {
         tokens: &tokens,
         strides: &[12],
     };
-    IndirectCommandsLayout::new(&test.device, &desc).unwrap()
+    IndirectCommandsLayout::new(device, &desc).unwrap()
 }
 
 /// An optical flow session over the smallest frames the device takes.
-fn flow_session(test: &TestDevice) -> Arc<OpticalFlowSession> {
-    let support = OpticalFlowSupport::of_device(&test.device).unwrap();
+pub(super) fn flow_session(device: &Arc<DeviceShared>) -> Arc<OpticalFlowSession> {
+    let support = OpticalFlowSupport::of_device(device).unwrap();
     let [width, height] = support.min_size;
     let grid = Grid::from_raw(1 << support.output_grids.as_raw().trailing_zeros());
     let format = vk::Format::R8_UNORM;
     let desc = OpticalFlowSessionDesc::new("flow", width, height, format, grid);
-    OpticalFlowSession::new(&test.device, &desc).unwrap()
+    OpticalFlowSession::new(device, &desc).unwrap()
 }
 
 #[test]
@@ -293,9 +301,9 @@ fn rendering_refuses_nvidias_own_commands() {
     let desc = ComputePipelineDesc::new("scale", &layout, ShaderStage::new(COMPUTE, &module));
     let pipeline = Pipeline::compute(&desc).unwrap();
     let buffer = fixture.buffer(&[0; 64], vk::BufferUsageFlags::empty(), MemoryUsage::Upload);
-    let generated = dispatch_layout(&test);
+    let generated = dispatch_layout(&test.device);
     let commands = GeneratedCommands::new(&generated, None, &[], 1, &buffer);
-    let session = flow_session(&test);
+    let session = flow_session(&test.device);
     let mut ptx = include_bytes!("../test_shaders/fill.ptx").to_vec();
     ptx.push(0);
     // SAFETY: the PTX is this crate's own test kernel.

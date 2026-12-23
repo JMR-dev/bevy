@@ -39,6 +39,7 @@ impl CommandRecorder<'_> {
             return Err(CommandError::InsideRendering("optical flow executions").into());
         }
         self.require_queue(OPTICAL_FLOW)?;
+        self.require_own(session.device(), "the session is from another device")?;
         check_execute(regions, session.flags(), session.max_regions())?;
         let mut info = vk::OpticalFlowExecuteInfoNV::default();
         if let Some(regions) = non_empty(regions) {

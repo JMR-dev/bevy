@@ -81,6 +81,7 @@ impl CommandRecorder<'_> {
         buffer: &Arc<Buffer>,
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(buffer)?;
         self.check_family(transfer, Half::Release)?;
         if transfer.same_family() {
             return self.buffer_barrier(buffer, transfer.before, transfer.after);
@@ -98,6 +99,7 @@ impl CommandRecorder<'_> {
         buffer: &Arc<Buffer>,
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
+        self.require_own_buffer(buffer)?;
         self.check_family(transfer, Half::Acquire)?;
         if transfer.same_family() {
             self.track_buffer(buffer);
@@ -118,6 +120,7 @@ impl CommandRecorder<'_> {
         range: vk::ImageSubresourceRange,
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
+        self.require_own_image(image)?;
         self.check_family(transfer, Half::Release)?;
         if transfer.same_family() {
             // SAFETY: the caller vouches for the layout.
@@ -144,6 +147,7 @@ impl CommandRecorder<'_> {
         range: vk::ImageSubresourceRange,
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
+        self.require_own_image(image)?;
         self.check_family(transfer, Half::Acquire)?;
         if transfer.same_family() {
             self.retain(image.clone());

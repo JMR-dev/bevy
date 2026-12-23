@@ -87,7 +87,7 @@ fn a_render_pass_takes_no_local_read_mappings() {
         return;
     };
     let fixture = Fixture::new(&test);
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let mut pool = CommandPool::new(&fixture.timeline, "mappings").unwrap();
     let mut recorder = pool.begin().unwrap();
     // SAFETY: there are no attachments to order.

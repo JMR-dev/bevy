@@ -110,6 +110,7 @@ impl CommandRecorder<'_> {
         if self.kind != ListKind::Primary {
             return Err(CommandError::Invalid("video coding records in primary lists").into());
         }
+        self.require_own(session.device(), "the session is from another device")?;
         self.queries.check_finished()?;
         if self.family() != session.family() {
             return Err(CommandError::Invalid(

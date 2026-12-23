@@ -13,6 +13,7 @@ use super::pool::Pool;
 use super::template::{DescriptorUpdateTemplate, TemplateTarget};
 use super::write::{prepare, DescriptorWrite, Held, IMMUTABLE_SAMPLERS};
 use super::write_check::{check_entries, check_target, BufferLimits, WriteKind};
+use super::write_devices::check_write_devices;
 use super::DescriptorError;
 use super::SetLayout;
 use crate::buffer::Buffer;
@@ -80,6 +81,7 @@ impl DescriptorSet {
     /// bindings have `UPDATE_AFTER_BIND`. Images must be in `layout` when
     /// shaders read them.
     pub unsafe fn write(&self, writes: &[DescriptorWrite<'_>]) -> Result<(), VulkanError> {
+        check_write_devices(self.layout.device(), writes)?;
         let mut prepared = prepare(
             self.layout.desc(),
             self.variable_count,
@@ -122,6 +124,7 @@ impl DescriptorSet {
             )
             .into());
         };
+        layout.require_on(self.layout.device())?;
         if !same_layout(layout, &self.layout) {
             return Err(
                 DescriptorError::Invalid("the template was made for another layout").into(),
@@ -196,6 +199,9 @@ impl DescriptorSet {
     /// Checks both ranges of `copy` lie in bindings of one type that may be
     /// copied between, and don't overlap.
     fn check_copy(&self, source: &DescriptorSet, copy: &SetCopy) -> Result<(), DescriptorError> {
+        let refusal = DescriptorError::Invalid("the source set is from another device");
+        let device = self.layout.device();
+        device.require_same(source.layout.device(), refusal)?;
         let src_desc = source.layout.desc();
         let kind = src_desc
             .bindings

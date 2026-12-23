@@ -37,6 +37,10 @@ impl CommandRecorder<'_> {
         self.check_build_scope()?;
         let device = self.device_shared();
         let fns = functions(device)?;
+        self.require_own_micromap(build.destination)?;
+        for slice in [build.data, build.triangle_array, build.scratch] {
+            self.require_own_buffer(slice.buffer)?;
+        }
         check_build(device, build)?;
         let counts = usage_counts(build.triangles);
         let input = |slice: BufferSlice<'_>| -> Result<_, VulkanError> {
@@ -83,6 +87,8 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_micromap(source)?;
+        self.require_own_micromap(destination)?;
         let flags = check_copy(source, destination, mode)?;
         let raw_mode = match mode {
             CopyMode::Clone => vk::CopyMicromapModeEXT::CLONE,
@@ -115,6 +121,10 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        for micromap in micromaps {
+            self.require_own_micromap(micromap)?;
+        }
+        self.require_own_pool(pool)?;
         check_properties(micromaps, pool, first)?;
         let handles: Vec<_> = micromaps.iter().map(|micromap| micromap.raw()).collect();
         let count = u32::try_from(handles.len()).unwrap_or(u32::MAX);

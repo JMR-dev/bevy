@@ -9,7 +9,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::queue_rules::{BARRIERS, OPTICAL_FLOW, QUERIES, SHADERS};
-use super::recorder::{require_usage, CommandRecorder};
+use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -34,6 +34,7 @@ impl CommandRecorder<'_> {
         if self.video.is_active() {
             return Err(CommandError::Invalid("queries reset outside video coding").into());
         }
+        self.require_own_pool(pool)?;
         check_range(first, count, pool.size())?;
         if self.queries.any_in(pool.raw(), first, count) {
             return Err(QueryError::Invalid("a query being reset is still active").into());
@@ -66,6 +67,7 @@ impl CommandRecorder<'_> {
         let flags = scope_flags(pool, precise)?;
         self.check_video_query(pool.kind())?;
         self.require_query_queue(pool.kind())?;
+        self.require_own_pool(pool)?;
         check_range(query, 1, pool.size())?;
         let id = QueryId {
             pool: pool.raw(),
@@ -127,6 +129,7 @@ impl CommandRecorder<'_> {
             return Err(QueryError::Invalid("a timestamp names exactly one stage").into());
         }
         self.require_pipeline_stages(stage)?;
+        self.require_own_pool(pool)?;
         check_range(query, 1, pool.size())?;
         // SAFETY: the family has timestamps, the query is in the pool and
         // the caller vouches for its state across lists.
@@ -167,8 +170,9 @@ impl CommandRecorder<'_> {
         if pool.kind().reports_status() {
             return Err(QueryError::Invalid("statuses are read on the host, not copied").into());
         }
+        self.require_own_pool(pool)?;
         check_range(first, count, pool.size())?;
-        require_usage(
+        self.require_usage(
             buffer,
             vk::BufferUsageFlags::TRANSFER_DST,
             "query result copies",

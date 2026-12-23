@@ -49,6 +49,7 @@ impl CommandRecorder<'_> {
         self.check_build_scope()?;
         let device = self.device_shared();
         let fns = functions(device)?;
+        self.require_own_build(build)?;
         let (built, source) = check_build(device, build)?;
         let scratch = build.scratch.address()?;
         let raw = raw_geometries(build.geometries)?;
@@ -101,6 +102,8 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_structure(source)?;
+        self.require_own_structure(destination)?;
         check_copy(source, destination, mode)?;
         let raw_mode = match mode {
             CopyMode::Clone => vk::CopyAccelerationStructureModeKHR::CLONE,
@@ -133,6 +136,10 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        for structure in structures {
+            self.require_own_structure(structure)?;
+        }
+        self.require_own_pool(pool)?;
         check_properties(structures, pool, first)?;
         let handles: Vec<_> = structures.iter().map(|structure| structure.raw()).collect();
         // SAFETY: the structures are built and the queries fit the pool;
@@ -151,6 +158,24 @@ impl CommandRecorder<'_> {
         }
         self.retain(pool.clone());
         Ok(())
+    }
+
+    /// Refuses a build that names any other device's object.
+    fn require_own_build(&self, build: &BuildDesc<'_>) -> Result<(), CommandError> {
+        self.require_own_structure(build.destination)?;
+        if let BuildMode::Update { source } = build.mode {
+            self.require_own_structure(source)?;
+        }
+        for bottom in build.bottom_levels {
+            self.require_own_structure(bottom)?;
+        }
+        for input in build.geometries.iter().flat_map(Geometry::inputs) {
+            self.require_own_buffer(input.buffer)?;
+        }
+        for micromap in attached_micromaps(build.geometries) {
+            self.require_own_micromap(micromap)?;
+        }
+        self.require_own_buffer(build.scratch.buffer)
     }
 
     /// Checks acceleration structure and micromap commands may record here.

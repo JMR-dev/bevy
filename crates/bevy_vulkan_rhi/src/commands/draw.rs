@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::queue_rules::GRAPHICS;
-use super::recorder::{check_range, require_usage, CommandRecorder};
+use super::recorder::{check_range, CommandRecorder};
 use super::CommandError;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -107,8 +107,7 @@ impl CommandRecorder<'_> {
             .into());
         }
         for &(buffer, offset) in buffers {
-            self.require_own_buffer(buffer)?;
-            require_usage(buffer, vk::BufferUsageFlags::VERTEX_BUFFER, "VERTEX_BUFFER")?;
+            self.require_usage(buffer, vk::BufferUsageFlags::VERTEX_BUFFER, "VERTEX_BUFFER")?;
             check_range(buffer, offset, 1)?;
         }
         Ok(())

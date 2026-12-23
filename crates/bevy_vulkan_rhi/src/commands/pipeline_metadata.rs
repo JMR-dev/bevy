@@ -26,6 +26,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("pipeline metadata updates").into());
         }
+        pipeline.require_on(self.device_shared())?;
         let Some(metadata) = pipeline.indirect_metadata() else {
             return Err(
                 CommandError::Invalid("only pipelines made with metadata update it").into(),

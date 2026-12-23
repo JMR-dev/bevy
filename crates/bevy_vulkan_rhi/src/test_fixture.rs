@@ -71,13 +71,16 @@ impl Fixture {
 }
 
 /// A framebuffer of a render pass with one subpass and no attachments.
-pub(crate) fn empty_framebuffer(test: &TestDevice) -> Arc<Framebuffer> {
-    empty_framebuffer_of_views(test, 0)
+pub(crate) fn empty_framebuffer(device: &Arc<DeviceShared>) -> Arc<Framebuffer> {
+    empty_framebuffer_of_views(device, 0)
 }
 
 /// As [`empty_framebuffer`], its subpass rendering the views in
 /// `view_mask`.
-pub(crate) fn empty_framebuffer_of_views(test: &TestDevice, view_mask: u32) -> Arc<Framebuffer> {
+pub(crate) fn empty_framebuffer_of_views(
+    device: &Arc<DeviceShared>,
+    view_mask: u32,
+) -> Arc<Framebuffer> {
     let subpass = SubpassDesc {
         view_mask,
         ..SubpassDesc::default()
@@ -89,7 +92,7 @@ pub(crate) fn empty_framebuffer_of_views(test: &TestDevice, view_mask: u32) -> A
         dependencies: &[],
         correlated_view_masks: &[],
     };
-    let render_pass = RenderPass::new(&test.device, &desc).unwrap();
+    let render_pass = RenderPass::new(device, &desc).unwrap();
     let extent = vk::Extent2D {
         width: SIZE,
         height: SIZE,

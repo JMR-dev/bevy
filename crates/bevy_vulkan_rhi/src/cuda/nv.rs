@@ -109,6 +109,10 @@ impl CudaFunction {
     pub(crate) fn raw(&self) -> vk::CudaFunctionNV {
         self.raw
     }
+
+    pub(crate) fn device(&self) -> &Arc<DeviceShared> {
+        &self.module.device
+    }
 }
 
 impl Drop for CudaFunction {

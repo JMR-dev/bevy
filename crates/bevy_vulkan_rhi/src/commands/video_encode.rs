@@ -6,7 +6,6 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::recorder::require_usage;
 use super::video_coding::raw_setup_slot;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
@@ -93,6 +92,11 @@ impl CommandRecorder<'_> {
             .ok_or(CommandError::NotActive("video coding"))?;
         let mode = self.video_encode.mode();
         check_encode(encode_session(&session)?, encode, mode)?;
+        self.require_usage(
+            encode.dst,
+            vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR,
+            "VIDEO_ENCODE_DST_KHR",
+        )?;
         self.video_encode.check_quality_level()?;
         self.queries.note_coding()?;
         let VideoEncodeCodec::H264 {
@@ -157,11 +161,6 @@ fn check_encode(
     }
     let limits = &session.capabilities().encode.h264;
     check_h264_slices(slices, encode.src.coded_extent, mode, limits)?;
-    require_usage(
-        encode.dst,
-        vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR,
-        "VIDEO_ENCODE_DST_KHR",
-    )?;
     session.check_bitstream(encode.dst, encode.dst_offset, encode.dst_range)?;
     session.check_coded_extent(encode.src.coded_extent)?;
     session.check_picture(PictureRole::Coded, &encode.src)?;

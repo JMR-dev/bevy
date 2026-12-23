@@ -144,6 +144,7 @@ impl CommandRecorder<'_> {
         dependency: &EventDependency,
     ) -> Result<(), VulkanError> {
         self.require_queue(QUERIES)?;
+        self.require_own(&event.device, "the event is from another device")?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("event sets").into());
         }
@@ -169,7 +170,8 @@ impl CommandRecorder<'_> {
     /// then `dependency` starts from host accesses only. Inside rendering it
     /// can't start from any. The list's queue family must support graphics,
     /// compute or video coding, and run the stages `dependency`'s accesses
-    /// happen in, whose features must be on.
+    /// happen in, whose features must be on. The event must be from the
+    /// list's device.
     pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];
@@ -185,8 +187,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// No wait on the event may be executing. Must be recorded outside
-    /// rendering, with a `stage` other than the host's. The queue family and
-    /// `stage` are as for [`Self::wait_event`].
+    /// rendering, with a `stage` other than the host's. The queue family,
+    /// `stage` and the event's device are as for [`Self::wait_event`].
     pub unsafe fn reset_event(&mut self, event: &Arc<Event>, stage: vk::PipelineStageFlags2) {
         // SAFETY: the caller vouches no wait is executing.
         unsafe { self.device().cmd_reset_event2(self.raw(), event.raw, stage) };

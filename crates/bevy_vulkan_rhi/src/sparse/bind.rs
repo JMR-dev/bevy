@@ -57,6 +57,7 @@ impl QueueTimeline {
             return Err(SparseError::Invalid("the queue can't bind sparse memory").into());
         }
         self.check_signals(signals)?;
+        check_devices(self.device(), binds)?;
         let built = build(binds)?;
         let Built {
             buffers,
@@ -148,6 +149,31 @@ fn can_bind_sparse(device: &DeviceShared, family: u32) -> bool {
     device
         .queue_family_flags(family)
         .contains(vk::QueueFlags::SPARSE_BINDING)
+}
+
+/// Refuses resources and memory from a device other than the queue's.
+fn check_devices(device: &DeviceShared, binds: &SparseBinds<'_>) -> Result<(), SparseError> {
+    let require =
+        |object: &DeviceShared, refusal| device.require_same(object, SparseError::Invalid(refusal));
+    for (buffer, _) in binds.buffers {
+        require(buffer.device(), "the buffer is from another device")?;
+    }
+    let opaque = binds.opaque.iter().map(|(image, _)| image);
+    let images = binds.images.iter().map(|(image, _)| image);
+    for image in opaque.chain(images) {
+        require(image.device(), "the image is from another device")?;
+    }
+    let buffer_ranges = binds.buffers.iter().flat_map(|(_, ranges)| *ranges);
+    let image_ranges = binds.opaque.iter().flat_map(|(_, ranges)| *ranges);
+    let blocks = binds.images.iter().flat_map(|(_, blocks)| *blocks);
+    let memory = buffer_ranges
+        .chain(image_ranges)
+        .map(|range| range.memory)
+        .chain(blocks.map(|block| block.memory));
+    for pages in memory.flatten() {
+        require(pages.block.device(), "the memory is from another device")?;
+    }
+    Ok(())
 }
 
 /// Checks every bind and turns it into Vulkan's form; each resource keeps

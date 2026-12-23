@@ -185,6 +185,9 @@ impl VideoSession {
         role: PictureRole,
         picture: &VideoPicture<'_>,
     ) -> Result<(), CommandError> {
+        let refusal = CommandError::Invalid("the picture is from another device");
+        let pictured = picture.view.image();
+        self.device.require_same(pictured.device(), refusal)?;
         let format = match role {
             PictureRole::Coded => self.picture_format,
             PictureRole::Reference => self.reference_picture_format,

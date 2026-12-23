@@ -9,7 +9,6 @@ use super::indirect_rules::{
     DRAW_INDEXED,
 };
 use super::queue_rules::COMPUTE;
-use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -152,7 +151,7 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("dispatches").into());
         }
-        require_usage(
+        self.require_usage(
             buffer,
             vk::BufferUsageFlags::INDIRECT_BUFFER,
             "INDIRECT_BUFFER",
@@ -186,7 +185,7 @@ impl CommandRecorder<'_> {
         draws: IndirectDraws,
         command_size: u32,
     ) -> Result<(), VulkanError> {
-        require_usage(
+        self.require_usage(
             buffer,
             vk::BufferUsageFlags::INDIRECT_BUFFER,
             "INDIRECT_BUFFER",
@@ -222,7 +221,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_feature("drawIndirectCount")?;
         for used in [buffer, count_buffer] {
-            require_usage(
+            self.require_usage(
                 used,
                 vk::BufferUsageFlags::INDIRECT_BUFFER,
                 "INDIRECT_BUFFER",

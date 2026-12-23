@@ -32,6 +32,7 @@ impl CommandRecorder<'_> {
         let device = self.device_shared();
         let fns = cuda_fns(device)?;
         self.check_kernel_launch(launch)?;
+        self.require_own(function.device(), "the function is from another device")?;
         let params = param_pointers(launch);
         let info = vk::CudaLaunchInfoNV::default()
             .function(function.raw())
@@ -64,6 +65,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         let launch_kernel = binary_import_fns(self.device_shared())?.cmd_cu_launch_kernel_nvx;
         self.check_kernel_launch(launch)?;
+        self.require_own(function.device(), "the function is from another device")?;
         let params = param_pointers(launch);
         let info = vk::CuLaunchInfoNVX::default()
             .function(function.raw())

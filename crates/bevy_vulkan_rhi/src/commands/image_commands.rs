@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::queue_rules::TRANSFERS;
-use super::recorder::{require_usage, CommandRecorder};
+use super::recorder::CommandRecorder;
 use super::transfer_rules::{check_buffer_regions, check_regions};
 use super::CommandError;
 use crate::barrier::{Access, Contents};
@@ -27,6 +27,7 @@ impl CommandRecorder<'_> {
         after: &[Access],
         contents: Contents,
     ) -> Result<(), VulkanError> {
+        self.require_own_image(image)?;
         // SAFETY: the image is retained below; the caller vouches for its layout.
         unsafe { self.image_barrier(image.raw(), range, before, after, contents) }?;
         self.retain(image.clone());
@@ -49,8 +50,8 @@ impl CommandRecorder<'_> {
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
-        require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_usage(src, vk::BufferUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        self.require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         require_one_sample(dst)?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
@@ -85,9 +86,9 @@ impl CommandRecorder<'_> {
         regions: &[vk::BufferImageCopy],
     ) -> Result<(), VulkanError> {
         self.require_transfer(TRANSFERS)?;
-        require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
+        self.require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         require_one_sample(src)?;
-        require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
         // SAFETY: usages were checked; the caller vouches for the rest.
@@ -114,17 +115,5 @@ fn require_one_sample(image: &Image) -> Result<(), CommandError> {
         Err(CommandError::SampleCount(
             "buffers copy to and from single-sampled images",
         ))
-    }
-}
-
-pub(super) fn require_image_usage(
-    image: &Image,
-    usage: vk::ImageUsageFlags,
-    name: &'static str,
-) -> Result<(), VulkanError> {
-    if image.usage().contains(usage) {
-        Ok(())
-    } else {
-        Err(CommandError::MissingUsage(name).into())
     }
 }

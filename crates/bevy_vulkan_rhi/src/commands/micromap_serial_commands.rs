@@ -29,6 +29,8 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_micromap(source)?;
+        self.require_own_buffer(destination.buffer)?;
         if source.built().is_none() {
             return Err(MicromapError::Invalid("only a built micromap serializes").into());
         }
@@ -62,6 +64,8 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_build_scope()?;
         let fns = functions(self.device_shared())?;
+        self.require_own_buffer(source.buffer)?;
+        self.require_own_micromap(destination)?;
         let info = vk::CopyMemoryToMicromapInfoEXT::default()
             .src(vk::DeviceOrHostAddressConstKHR {
                 device_address: serial_address(source)?,

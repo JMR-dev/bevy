@@ -13,7 +13,7 @@ use super::heap::DescriptorHeap;
 use crate::buffer::Buffer;
 use crate::descriptor::write::{prepare, DescriptorWrite, Held};
 use crate::descriptor::write_check::BufferLimits;
-use crate::descriptor::{BindingDesc, DescriptorError, SetLayout};
+use crate::descriptor::{check_write_devices, BindingDesc, DescriptorError, SetLayout};
 use crate::error::VulkanError;
 
 /// A set's slot in a descriptor heap. Each written element keeps its
@@ -79,6 +79,7 @@ impl DescriptorBufferSet {
     /// layouts when shaders read them.
     pub unsafe fn write(&self, writes: &[DescriptorWrite<'_>]) -> Result<(), VulkanError> {
         let device = self.layout.device();
+        check_write_devices(device, writes)?;
         let limits = BufferLimits::new(device.limits());
         let desc = self.layout.desc();
         let prepared = prepare(desc, self.layout.max_variable_count(), writes, &limits)?;

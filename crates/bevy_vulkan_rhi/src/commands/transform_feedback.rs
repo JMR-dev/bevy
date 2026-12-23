@@ -14,7 +14,6 @@ use super::feedback_rules::{
 };
 use super::indirect_rules::check_args;
 use super::queue_rules::GRAPHICS;
-use super::recorder::require_usage;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
@@ -58,8 +57,7 @@ impl CommandRecorder<'_> {
             .collect();
         check_feedback_buffers(first, &ranges, &limits)?;
         for bound in buffers {
-            self.require_own_buffer(bound.buffer)?;
-            require_usage(
+            self.require_usage(
                 bound.buffer,
                 vk::BufferUsageFlags::TRANSFORM_FEEDBACK_BUFFER_EXT,
                 "TRANSFORM_FEEDBACK_BUFFER_EXT",
@@ -115,7 +113,7 @@ impl CommandRecorder<'_> {
         }
         let (fns, limits) = self.feedback()?;
         let begin = fns.cmd_begin_transform_feedback_ext;
-        check_counters(first_counter, counters, &limits)?;
+        self.check_counters(first_counter, counters, &limits)?;
         self.check_feedback_state(first_counter, counters.len())?;
         self.feedback.begin(self.rendering_scope())?;
         let (raw, offsets) = raw_counters(counters);
@@ -149,7 +147,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         let (fns, limits) = self.feedback()?;
         let end = fns.cmd_end_transform_feedback_ext;
-        check_counters(first_counter, counters, &limits)?;
+        self.check_counters(first_counter, counters, &limits)?;
         self.feedback.end(self.rendering_scope())?;
         let (raw, offsets) = raw_counters(counters);
         // SAFETY: capture is active and began in this rendering instance;
@@ -185,7 +183,7 @@ impl CommandRecorder<'_> {
         self.require_rendering()?;
         let (fns, limits) = self.feedback()?;
         check_byte_count_draw(vertex_stride, counter_offset, &limits)?;
-        require_usage(
+        self.require_usage(
             counter,
             vk::BufferUsageFlags::INDIRECT_BUFFER,
             "INDIRECT_BUFFER",
@@ -282,6 +280,7 @@ impl CommandRecorder<'_> {
         if pool.kind() != QueryKind::TransformFeedbackStream {
             return Err(QueryError::Invalid("stream queries count transform feedback").into());
         }
+        self.require_own_pool(pool)?;
         check_range(query, 1, pool.size())?;
         check_stream(stream, &limits)?;
         Ok(fns)
@@ -341,30 +340,31 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
+    /// Checks counters from slot `first` fit the slots, and each given one
+    /// takes counter use and holds its `u32`.
+    fn check_counters(
+        &self,
+        first: u32,
+        counters: &[Option<FeedbackCounter<'_>>],
+        limits: &FeedbackLimits,
+    ) -> Result<(), VulkanError> {
+        check_slots(first, counters.len(), limits)?;
+        for (buffer, offset) in counters.iter().flatten() {
+            self.require_usage(
+                buffer,
+                vk::BufferUsageFlags::TRANSFORM_FEEDBACK_COUNTER_BUFFER_EXT,
+                "TRANSFORM_FEEDBACK_COUNTER_BUFFER_EXT",
+            )?;
+            check_args(*offset, 4, buffer.size())?;
+        }
+        Ok(())
+    }
+
     fn track_counters(&mut self, counters: &[Option<FeedbackCounter<'_>>]) {
         for (buffer, _) in counters.iter().flatten() {
             self.track_buffer(buffer);
         }
     }
-}
-
-/// Checks counters from slot `first` fit the slots, and each given one
-/// takes counter use and holds its `u32`.
-fn check_counters(
-    first: u32,
-    counters: &[Option<FeedbackCounter<'_>>],
-    limits: &FeedbackLimits,
-) -> Result<(), VulkanError> {
-    check_slots(first, counters.len(), limits)?;
-    for (buffer, offset) in counters.iter().flatten() {
-        require_usage(
-            buffer,
-            vk::BufferUsageFlags::TRANSFORM_FEEDBACK_COUNTER_BUFFER_EXT,
-            "TRANSFORM_FEEDBACK_COUNTER_BUFFER_EXT",
-        )?;
-        check_args(*offset, 4, buffer.size())?;
-    }
-    Ok(())
 }
 
 /// The counters' raw buffers, null where none is given, and offsets.

@@ -5,7 +5,6 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::image_commands::require_image_usage;
 use super::indirect_rules::check_args;
 use super::nv_copy_rules::{
     check_copy_commands, check_copy_queue, check_image_targets, check_target_queue, ImageBounds,
@@ -70,7 +69,7 @@ impl CommandRecorder<'_> {
         let fns = self.indirect_copy_fns()?;
         let count = u32::try_from(targets.len()).unwrap_or(u32::MAX);
         let address = self.check_commands(commands, offset, count, stride, COPY_MEMORY_TO_IMAGE)?;
-        require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
+        self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         let bounds = ImageBounds {
             mip_levels: image.mip_levels(),
             array_layers: image.array_layers(),
@@ -123,6 +122,7 @@ impl CommandRecorder<'_> {
         stride: u32,
         size: u32,
     ) -> Result<vk::DeviceAddress, VulkanError> {
+        self.require_own_buffer(commands)?;
         let address = commands.device_address()? + offset;
         check_copy_commands(address, stride, size)?;
         let span = u64::from(count.saturating_sub(1)) * u64::from(stride) + u64::from(size);

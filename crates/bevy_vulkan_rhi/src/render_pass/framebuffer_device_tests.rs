@@ -164,7 +164,7 @@ fn render_areas_stay_inside_their_framebuffer() {
     let Some(test) = test_device("render_areas_stay_inside_their_framebuffer") else {
         return;
     };
-    let framebuffer = empty_framebuffer(&test);
+    let framebuffer = empty_framebuffer(&test.device);
     let vk::Extent2D { width, height } = framebuffer.extent();
     let area = |x, y, width, height| vk::Rect2D {
         offset: vk::Offset2D { x, y },

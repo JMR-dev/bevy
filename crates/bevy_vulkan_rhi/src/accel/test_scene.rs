@@ -19,6 +19,7 @@ use crate::descriptor::{
     BindingDesc, DescriptorAllocator, DescriptorSet, DescriptorWrite, PipelineLayout, SetBacking,
     SetLayoutCache, SetLayoutDesc,
 };
+use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
@@ -72,8 +73,12 @@ pub(crate) struct Scene {
 
 impl Scene {
     pub(crate) fn new(test: &TestDevice) -> Self {
-        let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
-        let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+        Self::on(&test.device)
+    }
+
+    pub(crate) fn on(device: &Arc<DeviceShared>) -> Self {
+        let allocator = MemoryAllocator::new(device, AllocatorConfig::default()).unwrap();
+        let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
         let buffer = |name, size, usage, memory| {
             let desc = BufferDesc {
                 name,
