@@ -23,6 +23,13 @@ fn clamped() -> SamplerDesc {
     }
 }
 
+fn mirrored() -> SamplerDesc {
+    SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::MIRROR_CLAMP_TO_EDGE; 3],
+        ..SamplerDesc::linear()
+    }
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn caches_samplers_by_description() {
@@ -53,6 +60,24 @@ fn caches_samplers_by_description() {
     assert_eq!(
         cache.get(&minmax).err().map(|error| error.to_string()),
         Some(SamplerError::FeatureNotEnabled("samplerFilterMinmax").to_string())
+    );
+    let mirrored = cache.get(&mirrored());
+    assert!(
+        matches!(
+            mirrored,
+            Err(VulkanError::Sampler(SamplerError::FeatureNotEnabled(
+                "samplerMirrorClampToEdge"
+            )))
+        ),
+        "{mirrored:?}"
+    );
+    let custom = cache.get(&SamplerDesc {
+        border: BorderColor::Standard(vk::BorderColor::FLOAT_CUSTOM_EXT),
+        ..SamplerDesc::linear()
+    });
+    assert!(
+        matches!(custom, Err(VulkanError::Sampler(SamplerError::Invalid(_)))),
+        "{custom:?}"
     );
     let conversion = YcbcrConversion::new(
         &test.device,
@@ -103,7 +128,10 @@ fn makes_samplers_that_need_features() {
     request.features.enable_core(|f| f.sampler_anisotropy(true));
     request
         .features
-        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.sampler_filter_minmax(true));
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| {
+            f.sampler_filter_minmax(true)
+                .sampler_mirror_clamp_to_edge(true)
+        });
     request
         .features
         .enable(|f: vk::PhysicalDeviceCustomBorderColorFeaturesEXT| {
@@ -132,6 +160,7 @@ fn makes_samplers_that_need_features() {
             compare: Some(vk::CompareOp::LESS_OR_EQUAL),
             ..clamped()
         },
+        mirrored(),
         border(BorderColor::CustomFloat {
             color: [0.25, 0.5, 0.75, 1.0],
             format: vk::Format::R8G8B8A8_UNORM,

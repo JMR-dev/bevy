@@ -12,6 +12,7 @@ fn limits() -> SamplerLimits {
         filter_minmax: true,
         custom_border_colors: true,
         border_color_without_format: true,
+        mirror_clamp_to_edge: true,
     }
 }
 
@@ -143,6 +144,77 @@ fn reduction_and_custom_borders_need_their_features() {
     assert_eq!(
         check(&custom, &no_custom),
         Err(SamplerError::FeatureNotEnabled("customBorderColors"))
+    );
+}
+
+#[test]
+fn custom_borders_come_with_their_color() {
+    for color in [
+        vk::BorderColor::FLOAT_CUSTOM_EXT,
+        vk::BorderColor::INT_CUSTOM_EXT,
+    ] {
+        let desc = SamplerDesc {
+            border: BorderColor::Standard(color),
+            ..SamplerDesc::linear()
+        };
+        assert_eq!(
+            check(&desc, &limits()),
+            Err(SamplerError::Invalid(
+                "a custom border color needs CustomFloat or CustomInt"
+            ))
+        );
+    }
+}
+
+#[test]
+fn comparison_only_averages() {
+    let comparing = |reduction| SamplerDesc {
+        compare: Some(vk::CompareOp::LESS),
+        reduction,
+        ..SamplerDesc::linear()
+    };
+    let average = vk::SamplerReductionMode::WEIGHTED_AVERAGE;
+    assert_eq!(check(&comparing(None), &limits()), Ok(()));
+    assert_eq!(check(&comparing(Some(average)), &limits()), Ok(()));
+    for mode in [vk::SamplerReductionMode::MIN, vk::SamplerReductionMode::MAX] {
+        assert_eq!(
+            check(&comparing(Some(mode)), &limits()),
+            Err(SamplerError::Invalid(
+                "comparing samplers can't use min or max filtering"
+            ))
+        );
+    }
+}
+
+#[test]
+fn mirrored_clamping_needs_its_feature() {
+    for axis in 0..3 {
+        let mut desc = SamplerDesc::linear();
+        desc.address_modes[axis] = vk::SamplerAddressMode::MIRROR_CLAMP_TO_EDGE;
+        assert_eq!(check(&desc, &limits()), Ok(()));
+        let without = SamplerLimits {
+            mirror_clamp_to_edge: false,
+            ..limits()
+        };
+        assert_eq!(
+            check(&desc, &without),
+            Err(SamplerError::FeatureNotEnabled("samplerMirrorClampToEdge"))
+        );
+    }
+}
+
+#[test]
+fn ycbcr_samplers_only_average() {
+    let min = SamplerDesc {
+        address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
+        reduction: Some(vk::SamplerReductionMode::MIN),
+        ..SamplerDesc::linear()
+    };
+    assert_eq!(
+        check_ycbcr(&min, vk::Filter::LINEAR),
+        Err(SamplerError::Invalid(
+            "YCbCr samplers can't use min or max filtering"
+        ))
     );
 }
 
