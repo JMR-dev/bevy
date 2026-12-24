@@ -34,7 +34,8 @@ pub struct InputAttachmentIndices<'a> {
     pub colors: &'a [u32],
     /// The depth attachment's index; `None` for one without an index.
     pub depth: Option<u32>,
-    /// The stencil attachment's index; `None` for one without an index.
+    /// The stencil attachment's index, which may be the depth attachment's;
+    /// `None` for one without an index.
     pub stencil: Option<u32>,
 }
 
@@ -109,14 +110,7 @@ impl CommandRecorder<'_> {
             .device_shared()
             .limits()
             .max_per_stage_descriptor_input_attachments;
-        let all: Vec<u32> = indices
-            .colors
-            .iter()
-            .copied()
-            .chain(indices.depth)
-            .chain(indices.stencil)
-            .collect();
-        check_indices(&all, max, "maxPerStageDescriptorInputAttachments")?;
+        check_input_indices(indices, max)?;
         let mut info = vk::RenderingInputAttachmentIndexInfoKHR::default();
         if let Some(colors) = non_empty(indices.colors) {
             info = info.color_attachment_input_indices(colors);
@@ -189,6 +183,19 @@ pub(super) fn check_sample_locations(
         return Err(CommandError::Invalid(
             "there is a location for each sample of each grid pixel",
         ));
+    }
+    Ok(())
+}
+
+/// Checks each input attachment index is unused or below `max`, and that no
+/// color attachment shares one. Depth and stencil may share theirs.
+pub(super) fn check_input_indices(
+    indices: &InputAttachmentIndices<'_>,
+    max: u32,
+) -> Result<(), CommandError> {
+    for one in [indices.depth, indices.stencil] {
+        let with_colors: Vec<u32> = indices.colors.iter().copied().chain(one).collect();
+        check_indices(&with_colors, max, "maxPerStageDescriptorInputAttachments")?;
     }
     Ok(())
 }

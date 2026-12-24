@@ -70,6 +70,14 @@ fn local_read_mappings_name_each_color_attachment() {
         );
     }
     recorder.set_rendering_attachment_locations(&[0]).unwrap();
+    let shared = InputAttachmentIndices {
+        colors: &[0],
+        depth: Some(1),
+        stencil: Some(1),
+    };
+    recorder
+        .set_rendering_input_attachment_indices(&shared)
+        .unwrap();
     // SAFETY: rendering began above.
     unsafe { recorder.end_rendering() };
     drop(recorder.finish().unwrap());
