@@ -15,6 +15,7 @@ use super::{
     GraphicsPipelineDesc, GraphicsState, LinkDesc, Pipeline, PipelineError, PipelineLibrary,
     ShaderStage, Subpass, Tessellation, ALL_PARTS,
 };
+use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache, SetLayoutDesc};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
@@ -332,7 +333,7 @@ fn refuses_to_link_across_descriptor_buffers() {
     };
     // The scene's layout has no sets, so only the flags say anything of
     // descriptor buffers.
-    let scene = TriangleScene::new(&test);
+    let mut scene = TriangleScene::new(&test);
     let buffers = F::DESCRIPTOR_BUFFER_EXT;
     let reason = "a pipeline and its libraries all use descriptor buffers or none do";
     for (library_flags, flags) in [(F::empty(), buffers), (buffers, F::empty())] {
@@ -347,6 +348,26 @@ fn refuses_to_link_across_descriptor_buffers() {
         assert!(refused_for(&refused, reason), "{refused:?}");
         link(&scene, &quarters, library_flags).unwrap();
     }
+    // With such sets, the layout says it, and no flag has to.
+    let layouts = SetLayoutCache::new(&test.device);
+    let binding = BindingDesc::new(
+        0,
+        vk::DescriptorType::STORAGE_BUFFER,
+        1,
+        vk::ShaderStageFlags::FRAGMENT,
+    );
+    let set_layout = layouts
+        .get(&SetLayoutDesc {
+            bindings: vec![binding],
+            backing: SetBacking::Buffer,
+        })
+        .unwrap();
+    scene.layout = PipelineLayout::new(&test.device, "buffers", &[set_layout], &[]).unwrap();
+    let quarters = scene
+        .with_desc(&test, |_| {}, |desc| libraries(desc, &ONE_EACH, F::empty()))
+        .unwrap();
+    link(&scene, &quarters, F::empty()).unwrap();
+    drop((quarters, layouts));
     drop(scene);
     test.finish();
 }

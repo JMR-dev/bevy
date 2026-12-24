@@ -14,6 +14,8 @@ mod extras_device_tests;
 mod groups;
 #[cfg(test)]
 mod groups_tests;
+#[cfg(test)]
+mod identifier_library_tests;
 mod indirect;
 #[cfg(test)]
 mod indirect_tests;
