@@ -146,6 +146,19 @@ impl Image {
         Ok(properties.drm_format_modifier)
     }
 
+    /// What the image's format supports with the image's own tiling.
+    pub(crate) fn format_features(&self) -> Result<vk::FormatFeatureFlags2, VulkanError> {
+        let device = self.device();
+        match self.tiling {
+            DRM_TILING => {
+                let modifier = self.drm_format_modifier()?;
+                Ok(offered(device, self.format, modifier)?.features)
+            }
+            vk::ImageTiling::LINEAR => Ok(format_features(device, self.format).linear),
+            _ => Ok(format_features(device, self.format).optimal),
+        }
+    }
+
     /// Where each memory plane of the image starts and how its rows are
     /// pitched, as an importer of its memory must repeat.
     pub fn plane_layouts(&self) -> Result<Vec<vk::SubresourceLayout>, VulkanError> {

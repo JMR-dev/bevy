@@ -207,6 +207,9 @@ mod stage_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records and submits lists")]
 mod tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records transfers that are never submitted")]
+mod tiling_feature_tests;
 #[expect(unsafe_code, reason = "submits command lists to a queue")]
 mod timeline;
 #[cfg(test)]
@@ -268,7 +271,7 @@ pub enum CommandError {
     #[error("the resource was not created with {0}")]
     MissingUsage(&'static str),
     /// An image's format lacks a feature a command needs.
-    #[error("{format:?} lacks {feature} with optimal tiling")]
+    #[error("{format:?} lacks {feature} with the image's tiling")]
     MissingFormatFeature {
         /// The image's format.
         format: vk::Format,
