@@ -3,11 +3,12 @@
 use ash::vk;
 
 use super::host_copy::HostImageRegion;
-use super::{full_range, Image, ImageDesc, ImageError};
+use super::{drm_format_modifiers, full_range, Image, ImageDesc, ImageError};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::format::{first_supported, format_features};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
+use crate::test_fixture::assert_refused;
 use crate::test_support::{skip, test_device, test_device_offering};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -51,10 +52,7 @@ fn desc(name: &str, usage: vk::ImageUsageFlags) -> ImageDesc<'_> {
     }
 }
 
-#[test]
-#[ignore = "requires a Vulkan 1.3 device"]
-fn copies_between_host_memory_and_images() {
-    const TEST: &str = "copies_between_host_memory_and_images";
+fn host_copy_request() -> DeviceRequest {
     let mut request = DeviceRequest {
         extensions: vec![ash::ext::host_image_copy::NAME],
         ..DeviceRequest::default()
@@ -62,7 +60,14 @@ fn copies_between_host_memory_and_images() {
     request
         .features
         .enable(|f: vk::PhysicalDeviceHostImageCopyFeaturesEXT| f.host_image_copy(true));
-    let Some(test) = test_device_offering(TEST, &request) else {
+    request
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn copies_between_host_memory_and_images() {
+    const TEST: &str = "copies_between_host_memory_and_images";
+    let Some(test) = test_device_offering(TEST, &host_copy_request()) else {
         return;
     };
     let needed = vk::FormatFeatureFlags2::HOST_IMAGE_TRANSFER_EXT;
@@ -151,6 +156,45 @@ fn copies_between_host_memory_and_images() {
         )))
     ));
     drop((plain, first, second, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn host_copies_refuse_images_tiled_differently() {
+    let name = "host_copies_refuse_images_tiled_differently";
+    let mut request = host_copy_request();
+    request
+        .extensions
+        .push(ash::ext::image_drm_format_modifier::NAME);
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    let needed = vk::FormatFeatureFlags2::HOST_IMAGE_TRANSFER_EXT;
+    let optimal = format_features(&test.device, RGBA8).optimal;
+    let listed = drm_format_modifiers(&test.device, RGBA8).unwrap();
+    let chosen = listed
+        .iter()
+        .find(|listed| listed.plane_count == 1 && listed.features.contains(needed))
+        .filter(|_| optimal.contains(needed));
+    let Some(chosen) = chosen else {
+        skip(name, &"no modifier of RGBA8 supports host image transfer");
+        return test.finish();
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let desc = desc("tiled", vk::ImageUsageFlags::HOST_TRANSFER_EXT);
+    let unshared = vk::ExternalMemoryHandleTypeFlags::empty();
+    let modified =
+        Image::new_with_modifiers(&allocator, &desc, &[chosen.modifier], unshared).unwrap();
+    let optimal = Image::new(&allocator, &desc).unwrap();
+    let region = HostImageRegion::whole_level(&optimal, 0, COLOR).unwrap();
+    let general = vk::ImageLayout::GENERAL;
+    let regions = [region.as_image_copy()];
+    // SAFETY: the call refuses the images before touching either.
+    let copied = unsafe { Image::copy_on_host(&optimal, general, &modified, general, &regions) };
+    let refusal = ImageError::Invalid("host copies need images created alike");
+    assert_refused(copied, refusal);
+    drop((optimal, modified, allocator));
     test.finish();
 }
 
