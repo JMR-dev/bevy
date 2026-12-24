@@ -3,10 +3,11 @@
 use alloc::vec;
 
 use ash::vk;
-use ash::vk::ImageUsageFlags as Usage;
+use ash::vk::{Handle, ImageUsageFlags as Usage};
 
 use super::framebuffer_rules::{
     check_framebuffer, AttachmentTarget, FramebufferLimits, PassTargets, TargetSize, ViewFacts,
+    ViewPlace,
 };
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
 
@@ -27,6 +28,12 @@ fn size(width: u32, height: u32, layers: u32) -> TargetSize {
 /// A view a color attachment can use.
 fn view(size: TargetSize) -> ViewFacts {
     ViewFacts {
+        place: ViewPlace {
+            image: vk::Image::from_raw(1),
+            planes: vk::ImageAspectFlags::empty(),
+            mip_level: 0,
+            first_layer: 0,
+        },
         size,
         format: COLOR,
         samples: vk::SampleCountFlags::TYPE_1,
@@ -38,6 +45,17 @@ fn view(size: TargetSize) -> ViewFacts {
     }
 }
 
+/// What a subpass drawing into one color attachment needs of its view.
+fn color_target(may_alias: bool) -> AttachmentTarget {
+    AttachmentTarget {
+        format: COLOR,
+        samples: vk::SampleCountFlags::TYPE_1,
+        usage: Usage::COLOR_ATTACHMENT,
+        kept: true,
+        may_alias,
+    }
+}
+
 /// Checks a framebuffer of one color attachment whose views reach
 /// `layers_viewed`.
 fn check_one(
@@ -46,11 +64,7 @@ fn check_one(
     layers_viewed: u32,
 ) -> Result<(), RenderPassError> {
     let pass = PassTargets {
-        attachments: vec![AttachmentTarget {
-            format: COLOR,
-            samples: vk::SampleCountFlags::TYPE_1,
-            usage: Usage::COLOR_ATTACHMENT,
-        }],
+        attachments: vec![color_target(false)],
         layers_viewed,
     };
     check_framebuffer(&pass, views, framebuffer, &LIMITS)
@@ -109,8 +123,8 @@ fn slices_of_a_3d_image_hold_color_only() {
     let target = |format, usage| PassTargets {
         attachments: vec![AttachmentTarget {
             format,
-            samples: vk::SampleCountFlags::TYPE_1,
             usage,
+            ..color_target(false)
         }],
         layers_viewed: 0,
     };
@@ -136,6 +150,53 @@ fn slices_of_a_3d_image_hold_color_only() {
 }
 
 #[test]
+fn views_that_share_texels_are_of_attachments_that_may_alias() {
+    use vk::ImageAspectFlags as Aspects;
+    let base = view(size(64, 64, 2));
+    let at = |change: fn(&mut ViewPlace)| {
+        let mut moved = base;
+        change(&mut moved.place);
+        moved
+    };
+    let check = |views: [ViewFacts; 2], marks: [bool; 2], kept| {
+        let attachments = marks.map(|may_alias| AttachmentTarget {
+            kept,
+            ..color_target(may_alias)
+        });
+        let pass = PassTargets {
+            attachments: attachments.to_vec(),
+            layers_viewed: 0,
+        };
+        check_framebuffer(&pass, &views, size(64, 64, 1), &LIMITS)
+    };
+    let refused = Err(RenderPassError::Invalid(
+        "attachments whose views share texels are all marked may_alias",
+    ));
+    let last_layer = at(|place| place.first_layer = 1);
+    for other in [base, last_layer] {
+        for marks in [[false, false], [true, false], [false, true]] {
+            assert_eq!(check([base, other], marks, true), refused);
+            assert_eq!(check([other, base], marks, true), refused);
+        }
+        assert_eq!(check([base, other], [true, true], true), Ok(()));
+        assert_eq!(check([base, other], [false, false], false), Ok(()));
+    }
+    let apart = [
+        at(|place| place.image = vk::Image::from_raw(2)),
+        at(|place| place.mip_level = 1),
+        at(|place| place.first_layer = 2),
+    ];
+    for other in apart {
+        assert_eq!(check([base, other], [false, false], true), Ok(()));
+    }
+    let planes = [
+        at(|place| place.planes = Aspects::PLANE_0),
+        at(|place| place.planes = Aspects::PLANE_1),
+    ];
+    assert_eq!(check(planes, [false, false], true), Ok(()));
+}
+
+#[test]
 fn attachments_need_the_usage_of_every_subpass() {
     let general = vk::ImageLayout::GENERAL;
     let [color, resolve, depth] = [0, 1, 2].map(|index| AttachmentReference::new(index, general));
@@ -148,9 +209,10 @@ fn attachments_need_the_usage_of_every_subpass() {
     let inputs = [resolve, AttachmentReference::UNUSED, depth];
     let second = SubpassDesc {
         inputs: &inputs,
+        preserve: &[3],
         ..SubpassDesc::default()
     };
-    let formats = [COLOR, COLOR, DEPTH, COLOR];
+    let formats = [COLOR, COLOR, DEPTH, COLOR, COLOR];
     let desc = RenderPassDesc {
         name: "uses",
         attachments: &formats.map(|format| AttachmentDesc::new(format, general)),
@@ -165,6 +227,9 @@ fn attachments_need_the_usage_of_every_subpass() {
         Usage::COLOR_ATTACHMENT | Usage::INPUT_ATTACHMENT,
         Usage::DEPTH_STENCIL_ATTACHMENT | Usage::INPUT_ATTACHMENT,
         Usage::empty(),
+        Usage::empty(),
     ];
     assert_eq!(usages, expected);
+    let kept: Vec<bool> = targets.attachments.iter().map(|a| a.kept).collect();
+    assert_eq!(kept, [true, true, true, true, false]);
 }

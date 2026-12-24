@@ -172,6 +172,12 @@ pub(super) fn references<'a>(
         .chain(subpass.depth_stencil.as_ref())
 }
 
+/// Whether `subpass` uses or preserves the attachment at `index`.
+pub(super) fn keeps(subpass: &SubpassDesc<'_>, index: u32) -> bool {
+    references(subpass).any(|reference| reference.attachment == index)
+        || subpass.preserve.contains(&index)
+}
+
 fn check_subpass(
     subpass: &SubpassDesc<'_>,
     attachments: &[AttachmentDesc],
