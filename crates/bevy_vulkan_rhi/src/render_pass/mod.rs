@@ -10,13 +10,17 @@ mod attachment_rules;
 mod attachment_rules_tests;
 mod desc;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits render passes")]
 mod device_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "begins render passes on framebuffers")]
 mod framebuffer_device_tests;
 mod framebuffer_rules;
 #[cfg(test)]
 mod framebuffer_rules_tests;
+#[expect(unsafe_code, reason = "creates and destroys passes and framebuffers")]
 mod object;
+#[expect(unsafe_code, reason = "creates render passes from chained structs")]
 mod raw;
 mod rules;
 #[cfg(test)]

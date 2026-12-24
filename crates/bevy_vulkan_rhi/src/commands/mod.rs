@@ -1,24 +1,32 @@
 //! Recording command buffers, submitting them on a queue's timeline, and
 //! keeping their resources alive until the GPU is done with them.
 
-#![expect(
+#[expect(
     unsafe_code,
-    reason = "records, submits and waits through Vulkan calls"
+    reason = "records acceleration structure builds and copies"
 )]
-
 mod accel_commands;
+#[expect(unsafe_code, reason = "records acceleration structure serialization")]
 mod accel_serial_commands;
 mod active_scope;
 #[cfg(test)]
 mod active_scope_tests;
+#[expect(unsafe_code, reason = "records barriers")]
 mod barrier_commands;
 mod barrier_rules;
 #[cfg(test)]
 mod barrier_rules_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records barriers where some are refused")]
 mod barrier_tests;
+#[expect(
+    unsafe_code,
+    reason = "creates, reads and waits on a timeline semaphore"
+)]
 mod completion;
+#[expect(unsafe_code, reason = "records conditional rendering")]
 mod conditional;
+#[expect(unsafe_code, reason = "records memory decompression")]
 mod decompress_commands;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records decompressions")]
@@ -26,49 +34,82 @@ mod decompress_device_tests;
 mod decompress_rules;
 #[cfg(test)]
 mod decompress_rules_tests;
+#[expect(unsafe_code, reason = "binds descriptor heaps and set offsets")]
 mod descriptor_buffer_commands;
+#[expect(
+    unsafe_code,
+    reason = "records push constants and descriptor set binds"
+)]
 mod descriptor_commands;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "writes sets and submits lists that use them")]
 mod descriptor_commands_tests;
+#[expect(unsafe_code, reason = "records device masks and dispatch bases")]
 mod device_group_commands;
+#[expect(unsafe_code, reason = "binds vertex buffers and records draws")]
 mod draw;
+#[expect(unsafe_code, reason = "records draws whose arguments the GPU reads")]
 mod draw_indirect;
+#[expect(unsafe_code, reason = "records several draws in one call")]
 mod draw_multi;
+#[expect(unsafe_code, reason = "sets Vulkan 1.3's dynamic state")]
 mod dynamic_1_3;
+#[expect(unsafe_code, reason = "sets line stipple and depth bias")]
 mod dynamic_bias_stipple;
+#[expect(unsafe_code, reason = "sets Vulkan 1.0's dynamic state")]
 mod dynamic_core;
+#[expect(unsafe_code, reason = "sets rasterization and multisample state")]
 mod dynamic_eds3;
+#[expect(unsafe_code, reason = "sets blend state per attachment")]
 mod dynamic_eds3_blend;
+#[expect(unsafe_code, reason = "sets conservative rasterization and coverage")]
 mod dynamic_eds3_coverage;
 #[cfg(test)]
 mod dynamic_eds3_tests;
+#[expect(unsafe_code, reason = "sets dynamic state from extensions")]
 mod dynamic_ext;
+#[expect(unsafe_code, reason = "sets sample and attachment locations")]
 mod dynamic_locations;
 mod dynamic_tracker;
 #[cfg(test)]
 mod dynamic_tracker_tests;
+#[expect(unsafe_code, reason = "sets vendors' dynamic state")]
 mod dynamic_vendor;
 #[cfg(test)]
 mod dynamic_vendor_tests;
+#[expect(unsafe_code, reason = "creates events and records their commands")]
 mod event;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records work split by events")]
 mod event_tests;
 mod feedback_rules;
 #[cfg(test)]
 mod feedback_rules_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits work held back by a semaphore")]
 pub(crate) mod gate;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits work behind the gate")]
 mod gate_tests;
+#[expect(unsafe_code, reason = "records NVIDIA's generated commands")]
 mod generated_commands;
+#[expect(unsafe_code, reason = "records barriers and copies on images")]
 mod image_commands;
+#[expect(
+    unsafe_code,
+    reason = "records image clears, copies, blits and resolves"
+)]
 mod image_transfer;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records transfers that are refused")]
 mod image_transfer_refusal_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits image transfers")]
 mod image_transfer_tests;
+#[expect(unsafe_code, reason = "binds index buffers")]
 mod index;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits lists that bind index buffers")]
 mod index_tests;
 mod indirect_rules;
 #[cfg(test)]
@@ -79,23 +120,34 @@ mod inheritance_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records commands that are refused")]
 pub(crate) mod inside_rendering_tests;
+#[expect(unsafe_code, reason = "records CUDA kernel launches")]
 mod kernel_commands;
+#[expect(unsafe_code, reason = "labels command lists and queues")]
 mod labels;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits labeled lists")]
 mod labels_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records commands inside rendering")]
 mod local_read_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits work on buffers the host maps")]
 mod mapping_tests;
+#[expect(unsafe_code, reason = "records buffer markers and checkpoints")]
 mod marker_commands;
+#[expect(unsafe_code, reason = "records mesh draws")]
 mod mesh_draw;
 mod mesh_rules;
 #[cfg(test)]
 mod mesh_rules_tests;
+#[expect(unsafe_code, reason = "records micromap builds and copies")]
 mod micromap_commands;
+#[expect(unsafe_code, reason = "records micromap serialization")]
 mod micromap_serial_commands;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records queries in multiview rendering")]
 mod multiview_query_tests;
+#[expect(unsafe_code, reason = "records indirect memory copies")]
 mod nv_copy_commands;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records indirect copies and image barriers")]
@@ -103,47 +155,74 @@ mod nv_copy_device_tests;
 mod nv_copy_rules;
 #[cfg(test)]
 mod nv_copy_rules_tests;
+#[expect(unsafe_code, reason = "records NVIDIA's shading rate commands")]
 mod nv_shading_rate_commands;
+#[expect(unsafe_code, reason = "records optical flow runs")]
 mod optical_flow_commands;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records commands that are refused")]
 mod other_device_tests;
 mod own_objects;
+#[expect(unsafe_code, reason = "records queue ownership transfers")]
 mod ownership;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "moves resources between queue families")]
 mod ownership_tests;
+#[expect(unsafe_code, reason = "binds pipelines and records dispatches")]
 mod pipeline_commands;
+#[expect(unsafe_code, reason = "records saving a pipeline's metadata")]
 mod pipeline_metadata;
+#[expect(unsafe_code, reason = "creates, resets and destroys command pools")]
 mod pool;
+#[expect(unsafe_code, reason = "records push descriptors")]
 mod push_descriptors;
+#[expect(unsafe_code, reason = "records query resets, scopes and copies")]
 mod query_commands;
 mod queue_rules;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that queues refuse")]
 mod queue_rules_tests;
+#[expect(unsafe_code, reason = "records ray traces")]
 mod ray_tracing_commands;
+#[expect(unsafe_code, reason = "records copies and dynamic rendering")]
 mod recorder;
+#[expect(unsafe_code, reason = "records render passes")]
 mod render_pass_commands;
+#[expect(unsafe_code, reason = "records and executes secondary lists")]
 mod secondary;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and executes secondary lists")]
 mod secondary_state_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and executes secondary lists")]
 mod secondary_tests;
+#[expect(unsafe_code, reason = "binds shader objects")]
 mod shader_object_commands;
+#[expect(unsafe_code, reason = "sets the fragment shading rate")]
 mod shading_rate_commands;
 mod stage_rules;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records commands whose stages are refused")]
 mod stage_rules_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits lists")]
 mod tests;
+#[expect(unsafe_code, reason = "submits command lists to a queue")]
 mod timeline;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits lists to the wrong queue")]
 mod timeline_ownership_tests;
 mod transfer_rules;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records transfers that are refused")]
 pub(crate) mod transfer_tests;
+#[expect(unsafe_code, reason = "records transform feedback")]
 mod transform_feedback;
+#[expect(unsafe_code, reason = "records video coding scopes")]
 mod video_coding;
+#[expect(unsafe_code, reason = "records video decoding")]
 mod video_decode;
+#[expect(unsafe_code, reason = "records video encoding")]
 mod video_encode;
 mod viewport;
 #[cfg(test)]

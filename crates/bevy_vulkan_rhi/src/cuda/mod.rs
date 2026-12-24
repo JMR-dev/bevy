@@ -8,7 +8,9 @@ mod device_tests;
 mod launch_rules;
 #[cfg(test)]
 mod launch_rules_tests;
+#[expect(unsafe_code, reason = "builds and destroys CUDA modules and functions")]
 mod nv;
+#[expect(unsafe_code, reason = "builds and destroys CUDA modules and functions")]
 mod nvx;
 
 pub(crate) use self::launch_rules::{check_launch, LaunchLimits};

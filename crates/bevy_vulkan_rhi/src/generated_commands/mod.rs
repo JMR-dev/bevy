@@ -12,6 +12,7 @@ mod device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records grouped draws in device tests")]
 mod group_device_tests;
+#[expect(unsafe_code, reason = "builds layouts and queries their memory")]
 mod layout;
 #[cfg(test)]
 mod layout_device_tests;

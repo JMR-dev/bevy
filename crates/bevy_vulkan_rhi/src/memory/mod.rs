@@ -1,18 +1,21 @@
 //! Device memory: suballocation through gpu-allocator, and a raw path for
 //! allocations it can't make.
 
-#![expect(
+#[expect(
     unsafe_code,
-    reason = "allocates and binds device memory through Vulkan calls"
+    reason = "reads what gpu-allocator knows of its allocations"
 )]
-
 mod block;
+#[expect(unsafe_code, reason = "queries heap sizes and budgets")]
 mod budget;
 #[cfg(test)]
 mod device_tests;
+#[expect(unsafe_code, reason = "copies to and from mapped memory")]
 mod mapping;
 mod placement;
+#[expect(unsafe_code, reason = "allocates, maps and frees device memory")]
 mod raw;
+#[expect(unsafe_code, reason = "queries resources' memory requirements")]
 mod requirements;
 mod retry;
 
@@ -181,6 +184,7 @@ pub struct MemoryAllocator {
 
 impl MemoryAllocator {
     /// Creates the general and transient allocators for `device`.
+    #[expect(unsafe_code, reason = "queries the physical device's memory")]
     pub fn new(
         device: &Arc<DeviceShared>,
         config: AllocatorConfig,

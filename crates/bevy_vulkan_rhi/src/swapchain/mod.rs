@@ -1,12 +1,19 @@
 //! Swapchain creation, image acquisition and presentation.
 
+#[expect(
+    unsafe_code,
+    reason = "creates a swapchain and its views and semaphores"
+)]
 mod create;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "acquires, clears and presents images")]
 mod device_tests;
+#[expect(unsafe_code, reason = "acquires, presents and releases images")]
 mod present;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
+#[expect(unsafe_code, reason = "waits for presents and sets latency markers")]
 mod timing;
 mod timing_rules;
 #[cfg(test)]
@@ -199,6 +206,7 @@ impl Swapchain {
     }
 
     /// Waits for every present to let go of its semaphore, bounded.
+    #[expect(unsafe_code, reason = "waits for the present fences")]
     fn wait_for_presents(&self) -> Result<(), VulkanError> {
         if self.present_fences.is_empty() {
             return Ok(());
@@ -214,6 +222,7 @@ impl Swapchain {
     }
 }
 
+#[expect(unsafe_code, reason = "destroys the swapchain and what it owns")]
 impl Drop for Swapchain {
     fn drop(&mut self) {
         if let Err(error) = self.device.wait_idle() {

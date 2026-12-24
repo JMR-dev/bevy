@@ -1,13 +1,10 @@
 //! A bounded staging ring for uploads, and recording copies out of it.
 
-#![expect(
-    unsafe_code,
-    reason = "records copies, whose ordering the caller vouches for"
-)]
-
+#[expect(unsafe_code, reason = "records copies out of the staging ring")]
 mod commands;
 mod ring;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits uploads")]
 mod tests;
 
 use alloc::sync::Arc;

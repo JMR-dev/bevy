@@ -203,6 +203,7 @@ fn input_addresses_align_to_what_they_hold() {
 }
 
 #[test]
+#[expect(unsafe_code, reason = "reads a union the test wrote")]
 fn instances_pack_their_fields() {
     let identity = [
         [1.0, 0.0, 0.0, 0.0],

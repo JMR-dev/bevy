@@ -1,18 +1,16 @@
 //! Samplers, cached by description, and YCbCr conversions.
 
-#![expect(
-    unsafe_code,
-    reason = "creates and destroys samplers and YCbCr conversions"
-)]
-
+#[expect(unsafe_code, reason = "creates and destroys samplers")]
 mod cache;
 mod desc;
+#[expect(unsafe_code, reason = "queries the device's sampler limits")]
 mod limits;
 mod swizzle_rules;
 #[cfg(test)]
 mod swizzle_rules_tests;
 #[cfg(test)]
 mod tests;
+#[expect(unsafe_code, reason = "creates and destroys YCbCr conversions")]
 mod ycbcr;
 mod ycbcr_rules;
 #[cfg(test)]

@@ -40,6 +40,7 @@ pub struct MatrixShape {
 
 /// The shapes `VK_KHR_cooperative_matrix` offers, or `None` unless it is
 /// enabled.
+#[expect(unsafe_code, reason = "queries the offered shapes")]
 pub fn cooperative_matrix_shapes(
     device: &DeviceShared,
 ) -> Result<Option<Vec<MatrixShape>>, VulkanError> {
@@ -77,6 +78,7 @@ pub fn cooperative_matrix_shapes(
 
 /// The shapes `VK_NV_cooperative_matrix` offers, or `None` unless it is
 /// enabled. ash offers this query only raw.
+#[expect(unsafe_code, reason = "queries the offered shapes")]
 pub fn nv_cooperative_matrix_shapes(
     device: &DeviceShared,
 ) -> Result<Option<Vec<MatrixShape>>, VulkanError> {

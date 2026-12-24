@@ -270,6 +270,7 @@ mod linux {
 
     /// Looks up every output: each maps to a known display or to none, or,
     /// with no GPU behind the server (Xwayland), the call reports an error.
+    #[expect(unsafe_code, reason = "passes an open X connection")]
     fn check_randr_lookups(displays: &Displays, screen: &RandrScreen) {
         assert!(!screen.outputs.is_empty());
         let listed = displays.displays().unwrap();

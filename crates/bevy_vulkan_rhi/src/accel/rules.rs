@@ -394,6 +394,7 @@ pub fn instance(
 }
 
 /// The bytes of `instance` as an instances geometry holds them.
+#[expect(unsafe_code, reason = "reads a union of two 64-bit values")]
 pub fn instance_bytes(instance: &vk::AccelerationStructureInstanceKHR) -> [u8; 64] {
     let mut bytes = [0_u8; 64];
     for (index, value) in instance.transform.matrix.iter().enumerate() {

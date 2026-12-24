@@ -1,4 +1,3 @@
-#![expect(unsafe_code, reason = "Vulkan FFI through ash")]
 #![doc(
     html_logo_url = "https://bevy.org/assets/icon.png",
     html_favicon_url = "https://bevy.org/assets/icon.png"
@@ -13,6 +12,7 @@
 extern crate alloc;
 
 pub mod adapter;
+#[expect(unsafe_code, reason = "records and submits the triangle's frame")]
 pub mod commands;
 mod device_loss;
 pub mod entry_point;
@@ -21,13 +21,22 @@ pub mod interface_check;
 #[cfg(test)]
 mod interface_check_tests;
 pub mod open_device;
+#[expect(unsafe_code, reason = "creates and destroys the triangle's pipeline")]
 mod pipeline;
+#[expect(
+    unsafe_code,
+    reason = "vouches for the shaders pipelines are built from"
+)]
 pub mod pipeline_builder;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "dispatches a pipeline and reads its output")]
 mod pipeline_builder_tests;
+#[expect(unsafe_code, reason = "presents with IDs and paces frames")]
 pub mod present_timing;
+#[expect(unsafe_code, reason = "acquires, records and presents a frame")]
 pub mod render;
 pub mod resources;
+#[expect(unsafe_code, reason = "vouches for the SPIR-V naga wrote")]
 pub mod shader;
 #[cfg(test)]
 mod shader_feature_tests;
@@ -36,6 +45,7 @@ pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;
 pub mod timing;
+#[expect(unsafe_code, reason = "creates a surface from a window's raw handles")]
 pub mod window;
 
 pub use bevy_vulkan_rhi as rhi;

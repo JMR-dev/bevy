@@ -3,26 +3,36 @@
 
 mod attached;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "updates compacted structures")]
 mod compacted_update_tests;
 mod desc;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "builds, copies and traces structures")]
 mod device_tests;
 mod form;
+#[expect(unsafe_code, reason = "asks how large a build's memory must be")]
 mod geometry;
+#[expect(
+    unsafe_code,
+    reason = "creates, names and destroys acceleration structures"
+)]
 mod object;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
 mod refusal_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
 mod serial;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records serialization and traces the copy")]
 mod serial_device_tests;
 #[cfg(test)]
 mod serial_tests;
 #[cfg(test)]
 mod size_device_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "builds and traces the test scene")]
 pub(crate) mod test_scene;
 
 pub(crate) use self::attached::attached_micromaps;

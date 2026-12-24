@@ -1,20 +1,23 @@
 //! Images, their views, and format queries.
 
-#![expect(unsafe_code, reason = "creates, binds and destroys Vulkan images")]
-
 mod create_info;
+#[expect(unsafe_code, reason = "queries DRM format modifiers and plane layouts")]
 mod drm;
 mod drm_rules;
 #[cfg(test)]
 mod drm_rules_tests;
+#[expect(unsafe_code, reason = "queries what the device's formats support")]
 pub mod format;
 mod format_class;
+#[expect(unsafe_code, reason = "copies between host memory and images")]
 mod host_copy;
 mod host_copy_rules;
 #[cfg(test)]
 mod host_copy_rules_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "copies between host memory and images")]
 mod host_copy_tests;
+#[expect(unsafe_code, reason = "queries image view handles and addresses")]
 mod nvx_handle;
 #[cfg(test)]
 mod nvx_handle_tests;
@@ -23,6 +26,7 @@ mod shape_rules;
 #[cfg(test)]
 mod shape_rules_tests;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits work on images")]
 mod tests;
 mod transfer_rules;
 #[cfg(test)]
@@ -30,6 +34,7 @@ mod transfer_rules_tests;
 mod usage_rules;
 #[cfg(test)]
 mod usage_rules_tests;
+#[expect(unsafe_code, reason = "creates, names and destroys image views")]
 mod view;
 mod view_rules;
 #[cfg(test)]
@@ -197,6 +202,7 @@ impl Image {
     /// Creates an image with `tiling`, whose memory may use the `external`
     /// handle types, allocates its memory with `allocate` and binds the two.
     /// The caller checked the description against the device.
+    #[expect(unsafe_code, reason = "destroys an image that got no memory")]
     pub(crate) fn create(
         allocator: &Arc<MemoryAllocator>,
         desc: &ImageDesc<'_>,
@@ -243,6 +249,7 @@ impl Image {
 
     /// Makes an image from `desc` with `tiling` and no memory bound yet,
     /// whose memory may use the `external` handle types.
+    #[expect(unsafe_code, reason = "creates an image")]
     pub(crate) fn create_raw(
         device: &DeviceShared,
         desc: &ImageDesc<'_>,
@@ -343,6 +350,7 @@ impl Image {
     }
 }
 
+#[expect(unsafe_code, reason = "destroys the image")]
 impl Drop for Image {
     fn drop(&mut self) {
         // SAFETY: the last `Arc` is gone, so no view or list uses the image;
@@ -433,6 +441,7 @@ fn check_limits(
     }
 }
 
+#[expect(unsafe_code, reason = "queries, binds and names the image")]
 fn bind_memory(
     allocator: &Arc<MemoryAllocator>,
     image: vk::Image,

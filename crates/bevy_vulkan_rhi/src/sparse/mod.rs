@@ -2,14 +2,21 @@
 //! page or block at a time on a queue that can bind sparse memory.
 
 mod backing;
+#[expect(unsafe_code, reason = "binds memory to sparse resources")]
 mod bind;
 mod bind_desc;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "binds and uses sparse resources")]
 mod device_tests;
+#[expect(unsafe_code, reason = "creates sparse buffers and images")]
 mod resource;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
+#[expect(
+    unsafe_code,
+    reason = "queries what the device offers sparse resources"
+)]
 mod support;
 
 pub(crate) use self::backing::Backing;

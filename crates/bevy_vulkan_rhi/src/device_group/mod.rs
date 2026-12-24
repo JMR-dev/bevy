@@ -4,7 +4,9 @@
 //! groups of several are deferred until a machine has one.
 
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records and submits a dispatch base")]
 mod device_tests;
+#[expect(unsafe_code, reason = "queries device groups and how they present")]
 mod query;
 mod rules;
 #[cfg(test)]

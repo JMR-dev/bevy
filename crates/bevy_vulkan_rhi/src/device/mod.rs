@@ -1,15 +1,21 @@
 //! The logical device: its queues, enabled extensions and features.
 
 mod extension_fns;
+#[expect(unsafe_code, reason = "lists the driver's device extensions")]
 mod extension_versions;
 mod maintain;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "submits work to release")]
 mod maintain_tests;
+#[expect(unsafe_code, reason = "queries sample locations and mixed samples")]
 mod multisample;
+#[expect(unsafe_code, reason = "queries physical devices and opens one")]
 mod open;
+#[expect(unsafe_code, reason = "queries the physical device's properties")]
 mod properties;
 mod queue;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "passes other devices' objects to be refused")]
 mod same_device_tests;
 mod workarounds;
 
@@ -139,6 +145,7 @@ impl DeviceShared {
 
     /// What queues of `family` can do; empty for a family the device
     /// doesn't have.
+    #[expect(unsafe_code, reason = "queries the queue families")]
     pub fn queue_family_flags(&self, family: u32) -> vk::QueueFlags {
         // SAFETY: the physical device belongs to this instance.
         let families = unsafe {
@@ -212,6 +219,7 @@ impl DeviceShared {
 
     /// Waits until the GPU is idle, holding every queue's lock as
     /// `vkDeviceWaitIdle` requires.
+    #[expect(unsafe_code, reason = "waits for the device")]
     pub fn wait_idle(&self) -> Result<(), VulkanError> {
         let locks: Vec<QueueGuard<'_>> = self.queues.iter().map(Queue::lock).collect();
         // SAFETY: every queue of the device is locked, as the call requires.
@@ -237,6 +245,7 @@ impl DeviceShared {
     /// # Safety
     /// `object` must be a live handle created from this device, its queues, or its
     /// physical device.
+    #[expect(unsafe_code, reason = "names a handle the caller vouches for")]
     pub unsafe fn set_object_name<H: vk::Handle>(
         &self,
         object: H,
@@ -258,6 +267,7 @@ impl DeviceShared {
 
     /// Fails when the graphics queue can't present to `surface`, as can happen for
     /// a second window on another display, or when it is from another instance.
+    #[expect(unsafe_code, reason = "queries surface support")]
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
         surface.check_instance(&self.instance)?;
         // SAFETY: the surface and this device's physical device share one instance.
@@ -282,6 +292,7 @@ impl DeviceShared {
     }
 }
 
+#[expect(unsafe_code, reason = "destroys the device")]
 impl Drop for DeviceShared {
     fn drop(&mut self) {
         if let Err(error) = self.wait_idle() {
@@ -414,6 +425,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
+    #[expect(unsafe_code, reason = "names a queue")]
     fn names_a_queue_without_validation_errors() {
         let Some(test) = test_device("names_a_queue_without_validation_errors") else {
             return;
@@ -430,6 +442,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
+    #[expect(unsafe_code, reason = "makes an invalid buffer")]
     fn reports_an_expected_validation_error() {
         const TEST: &str = "reports_an_expected_validation_error";
         let Some(mut test) = test_device(TEST) else {
