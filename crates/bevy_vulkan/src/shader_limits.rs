@@ -18,6 +18,7 @@
 //! | Constant using a later one   | 740    | 330       |
 //! | SPIR-V block, read           | 2,000  | 360       |
 //! | SPIR-V type, made atomic     | 1,250  | 420       |
+//! | SPIR-V access, made atomic   | 1,300  | 190       |
 //! | Block, validated and written | 47,100 | 1,540     |
 
 use alloc::format;
@@ -27,12 +28,12 @@ use alloc::vec::Vec;
 /// The stack translation runs on, over twice what the limits here allow a
 /// shader to use. Only what is used takes up memory.
 ///
-/// The worst case is a SPIR-V file of [`MAX_SOURCE_BYTES`] that nests 2
-/// blocks in every 36 bytes: reading it takes 115 MiB in a debug build. One
-/// that nests an array type in every 12 bytes, and uses it atomically, takes
-/// 103 MiB. WGSL takes less: [`MAX_ELSES`] take 52 MiB and [`MAX_CHAIN`]
-/// operators 8 MiB.
-pub(crate) const STACK_BYTES: usize = 256 << 20;
+/// The worst case is a SPIR-V file of [`MAX_SOURCE_BYTES`] that is one long
+/// access chain, used atomically. Each step takes 4 bytes, the least anything
+/// in SPIR-V can, and reading them all takes 325 MiB in a debug build. Nested
+/// blocks and types take more bytes a level, and under 130 MiB. WGSL takes
+/// less: [`MAX_ELSES`] take 52 MiB and [`MAX_CHAIN`] operators 8 MiB.
+pub(crate) const STACK_BYTES: usize = 768 << 20;
 
 /// The longest shader, in bytes. Bevy's largest file is under 50 KB, so this
 /// has room for 20 such files composed into one.
