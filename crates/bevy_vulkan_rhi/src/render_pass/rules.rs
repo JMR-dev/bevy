@@ -266,6 +266,11 @@ fn check_view_masks(
     desc: &RenderPassDesc<'_>,
     limits: &RenderPassLimits,
 ) -> Result<(), RenderPassError> {
+    if share_views(desc.correlated_view_masks) {
+        return Err(RenderPassError::Invalid(
+            "correlated view masks don't share views",
+        ));
+    }
     let viewed = desc.subpasses.iter().filter(|s| s.view_mask != 0).count();
     match viewed {
         0 if !desc.correlated_view_masks.is_empty() => Err(RenderPassError::Invalid(
@@ -282,6 +287,16 @@ fn check_view_masks(
             limits.max_views,
         ),
     }
+}
+
+/// Whether a view is in more than one of `masks`.
+fn share_views(masks: &[u32]) -> bool {
+    let mut seen = 0;
+    masks.iter().any(|mask| {
+        let shared = seen & mask != 0;
+        seen |= mask;
+        shared
+    })
 }
 
 /// Checks `value` is within the device's limit named `what`.
