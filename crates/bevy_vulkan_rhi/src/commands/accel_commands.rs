@@ -53,6 +53,9 @@ impl CommandRecorder<'_> {
     /// - An update's indices must be the ones its source was last built
     ///   with, and it must keep active primitives active and inactive
     ///   ones inactive.
+    /// - An update must attach a micromap to each geometry that had one in
+    ///   the original build, and to no other. It must be the same micromap
+    ///   unless that build's flags allow a micromap update.
     /// - Barriers must order writes of the inputs before the build, and
     ///   the build before any use of the structure or the scratch memory.
     pub unsafe fn build_acceleration_structure(
