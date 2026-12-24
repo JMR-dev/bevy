@@ -3,12 +3,12 @@
 use core::any::Any;
 use std::thread;
 
-use bevy_shader::{ShaderCacheError, ValidateShader};
+use bevy_shader::{nesting::blank_comments, ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
-use crate::shader_limits::{blank_comments, check_chains, check_size, STACK_BYTES};
+use crate::shader_limits::{check_chains, check_size, Stack, STACKS};
 use crate::shader_nesting::check_nesting;
 use crate::short_numbers::{check_short_numbers, has_short_immediates};
 use crate::type_sizes::has_members_past_their_struct;
@@ -42,7 +42,10 @@ pub struct Translated {
 ///
 /// A shader is refused if it is over 1 MiB, or nested so deeply that naga or a
 /// driver could overflow its stack. So is one that makes naga panic, except in
-/// builds that abort on panic.
+/// builds that abort on panic. If the system can't provide the usual stack of
+/// 768 MiB, a shader over 256 KiB gives
+/// [`ShaderCacheError::CompilerUnavailable`], and so does every shader if there
+/// is no room for one of 192 MiB either.
 ///
 /// # Memory use
 ///
@@ -56,19 +59,34 @@ pub fn wgsl_to_spirv(
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
-    check_size(source.len()).map_err(module_error)?;
-    on_own_stack(STACK_BYTES, || rewrite_wgsl(source, validate, support))
+    wgsl_to_spirv_on(STACKS, source, validate, support)
 }
 
-/// [`wgsl_to_spirv`], on a stack of [`STACK_BYTES`].
-fn rewrite_wgsl(
+/// [`wgsl_to_spirv`], on one of `stacks`.
+pub(crate) fn wgsl_to_spirv_on(
+    stacks: &[Stack],
     source: &str,
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
+    check_size(source.len(), 1).map_err(module_error)?;
     let code = blank_comments(source);
-    check_chains(&code).map_err(module_error)?;
-    let module = naga::front::wgsl::parse_str(&code)
+    check_chains(&code, 1).map_err(module_error)?;
+    on_own_stack(stacks, |divisor| {
+        check_size(source.len(), divisor).map_err(needs_larger_stack)?;
+        check_chains(&code, divisor).map_err(needs_larger_stack)?;
+        rewrite_wgsl(source, &code, validate, support)
+    })
+}
+
+/// [`wgsl_to_spirv`], on the current stack. `code` is `source` without comments.
+fn rewrite_wgsl(
+    source: &str,
+    code: &str,
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    let module = naga::front::wgsl::parse_str(code)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
     check_nesting(&module).map_err(module_error)?;
     let info = validator(support)
@@ -101,33 +119,57 @@ pub fn translate_spirv(
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
-    check_size(bytes.len()).map_err(module_error)?;
-    on_own_stack(STACK_BYTES, || rewrite_spirv(bytes, validate, support))
+    translate_spirv_on(STACKS, bytes, validate, support)
 }
 
-/// Runs a translation on a thread with `stack_bytes` of stack, turning a panic
-/// into an error.
-fn on_own_stack(
-    stack_bytes: usize,
-    translate: impl FnOnce() -> Result<Translated, ShaderCacheError> + Send,
+/// [`translate_spirv`], on one of `stacks`.
+pub(crate) fn translate_spirv_on(
+    stacks: &[Stack],
+    bytes: &[u8],
+    validate: &ValidateShader,
+    support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
-    thread::scope(|scope| {
-        let translation = thread::Builder::new()
-            .name("shader translation".to_string())
-            .stack_size(stack_bytes)
-            .spawn_scoped(scope, translate)
-            .map_err(|error| {
-                module_error(format!(
-                    "can't start a thread to translate the shader: {error}"
-                ))
-            })?;
-        translation.join().unwrap_or_else(|panic| {
-            let message = panic_message(panic.as_ref());
-            Err(module_error(format!(
-                "naga panicked on the shader: {message}"
-            )))
-        })
+    check_size(bytes.len(), 1).map_err(module_error)?;
+    on_own_stack(stacks, |divisor| {
+        check_size(bytes.len(), divisor).map_err(needs_larger_stack)?;
+        rewrite_spirv(bytes, validate, support)
     })
+}
+
+/// Runs a translation on a thread with the first of `stacks` that one can start
+/// with, and gives it that stack's divisor. Turns a panic into an error.
+fn on_own_stack(
+    stacks: &[Stack],
+    translate: impl Fn(usize) -> Result<Translated, ShaderCacheError> + Sync,
+) -> Result<Translated, ShaderCacheError> {
+    let mut reason = "there is no stack to try".to_string();
+    for stack in stacks {
+        let result = thread::scope(|scope| {
+            let translation = thread::Builder::new()
+                .name("shader translation".to_string())
+                .stack_size(stack.bytes)
+                .spawn_scoped(scope, || translate(stack.divisor))?;
+            Ok::<_, std::io::Error>(translation.join().unwrap_or_else(|panic| {
+                let message = panic_message(panic.as_ref());
+                Err(module_error(format!(
+                    "naga panicked on the shader: {message}"
+                )))
+            }))
+        });
+        match result {
+            Ok(translated) => return translated,
+            Err(error) => reason = error.to_string(),
+        }
+    }
+    Err(ShaderCacheError::CompilerUnavailable(reason))
+}
+
+/// The error for a shader that only the largest stack has room for, when there
+/// was only a smaller one.
+fn needs_larger_stack(reason: String) -> ShaderCacheError {
+    ShaderCacheError::CompilerUnavailable(format!(
+        "it needs a larger stack than there is room for: {reason}"
+    ))
 }
 
 /// What a panic said, if it said it in words.
@@ -139,7 +181,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
         .unwrap_or("no message")
 }
 
-/// [`translate_spirv`], on a stack of [`STACK_BYTES`].
+/// [`translate_spirv`], on the current stack.
 fn rewrite_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
@@ -508,12 +550,30 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_cannot_start_is_an_error() {
+    fn a_thread_that_cannot_start_is_not_blamed_on_the_shader() {
+        let translate = |stacks: &[Stack], source: &str| {
+            wgsl_to_spirv_on(stacks, source, &ValidateShader::Enabled, &baseline())
+        };
         // More address space than any 64-bit system gives a process.
-        let result = on_own_stack(isize::MAX as usize / 2, || {
-            wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, &baseline())
-        });
-        assert_create_module_error_mentions(result, "can't start a thread");
+        let too_large = Stack {
+            bytes: isize::MAX as usize / 2,
+            divisor: 1,
+        };
+        assert!(matches!(
+            translate(&[too_large], TRIANGLE),
+            Err(ShaderCacheError::CompilerUnavailable(_))
+        ));
+
+        // A smaller stack does, if the shader doesn't need more.
+        let stacks = [too_large, STACKS[1]];
+        translate(&stacks, TRIANGLE).unwrap();
+        let padding = " ".repeat(crate::shader_limits::MAX_SOURCE_BYTES / 2);
+        let long = format!("{TRIANGLE}{padding}");
+        translate(STACKS, &long).unwrap();
+        assert!(matches!(
+            translate(&stacks, &long),
+            Err(ShaderCacheError::CompilerUnavailable(_))
+        ));
     }
 
     #[test]

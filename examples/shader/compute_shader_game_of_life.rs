@@ -230,8 +230,10 @@ fn update(
                 CachedPipelineState::Ok(_) => {
                     *state = GameOfLifeState::Init;
                 }
-                // If the shader hasn't loaded yet, just wait.
-                CachedPipelineState::Err(ShaderCacheError::ShaderNotLoaded(_)) => {}
+                // If the shader hasn't loaded yet, or can't be compiled right now, just wait.
+                CachedPipelineState::Err(
+                    ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::CompilerUnavailable(_),
+                ) => {}
                 CachedPipelineState::Err(err) => {
                     panic!("Initializing assets/{SHADER_ASSET_PATH}:\n{err}")
                 }
