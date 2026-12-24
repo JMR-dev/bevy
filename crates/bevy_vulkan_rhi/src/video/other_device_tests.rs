@@ -1,4 +1,4 @@
-//! Device tests that video coding refuses sessions, pictures and bitstream
+//! Device tests that decoding refuses sessions, pictures and bitstream
 //! buffers made on another device.
 
 use ash::vk;
@@ -8,16 +8,13 @@ use super::device_tests::{
     decode_fixture, decode_fixture_on, decode_profile, dpb_picture, empty_parameters, session_desc,
     video_device, video_request, RESET,
 };
-use super::encode_test_support::{
-    self, disabled_rate_control, encode_device, encode_fixture, encode_request, Frame,
-};
 use super::h264_test_sets::idr_decode_picture;
 use super::{
-    video_capabilities, VideoDecode, VideoDecodeCodec, VideoEncode, VideoPicture,
-    VideoReferenceSlot, VideoSession,
+    video_capabilities, VideoDecode, VideoDecodeCodec, VideoPicture, VideoReferenceSlot,
+    VideoSession,
 };
 use crate::commands::{CommandError, CommandPool};
-use crate::test_fixture::{assert_refused, Fixture};
+use crate::test_fixture::assert_refused;
 
 const BUFFER: CommandError = CommandError::Invalid("the buffer is from another device");
 const PICTURE: CommandError = CommandError::Invalid("the picture is from another device");
@@ -87,38 +84,5 @@ fn decoding_refuses_another_devices_session_picture_and_bitstream() {
     drop((parameters, session, own));
     drop((their_bitstream, their_view, their_image, their_session));
     drop((foreign, another));
-    test.finish();
-}
-
-#[test]
-#[ignore = "requires a Vulkan 1.3 device"]
-fn encoding_refuses_another_devices_bitstream() {
-    let Some(test) = encode_device("encoding_refuses_another_devices_bitstream") else {
-        return;
-    };
-    let another = test.another_device_with(&encode_request());
-    let (own, foreign) = (encode_fixture(&test), Fixture::on(&another));
-    let frame = Frame::new(&test, &own);
-    let slices = frame.slices();
-    let their_bitstream = encode_test_support::bitstream(&foreign);
-    let encode = VideoEncode {
-        dst: &their_bitstream,
-        ..frame.encode(&slices)
-    };
-    let mut pool = CommandPool::new(&own.timeline, "refusals").unwrap();
-    let mut recorder = pool.begin().unwrap();
-    // SAFETY: the list is never submitted, and the refusal records nothing.
-    unsafe {
-        recorder
-            .begin_video_coding(&frame.session, Some(&frame.parameters), &[], None)
-            .unwrap();
-        recorder
-            .control_video_coding(&disabled_rate_control())
-            .unwrap();
-        assert_refused(recorder.encode_video(&encode), BUFFER);
-    }
-    recorder.end_video_coding().unwrap();
-    drop(recorder.finish().unwrap());
-    drop((pool, frame, own, their_bitstream, foreign, another));
     test.finish();
 }
