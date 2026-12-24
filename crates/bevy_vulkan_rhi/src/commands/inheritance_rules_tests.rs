@@ -12,6 +12,7 @@ const DEPTH: Format = Format::D32_SFLOAT;
 const STENCIL: Format = Format::S8_UINT;
 const BOTH: Format = Format::D24_UNORM_S8_UINT;
 const NONE: Format = Format::UNDEFINED;
+const MAX_COLORS: u32 = 2;
 /// A depth format this made-up device can't render to.
 const UNRENDERABLE: Format = Format::D16_UNORM;
 
@@ -43,13 +44,13 @@ fn attachments_take_formats_made_for_them() {
         inherited(&[], NONE, NONE),
     ];
     for case in cases {
-        check_inherited(&case, features).unwrap();
+        check_inherited(&case, MAX_COLORS, features).unwrap();
     }
 }
 
 /// Asserts `case` is refused with `CommandError::Invalid(reason)`.
 fn assert_invalid(case: &Inherited<'_>, reason: &str) {
-    let refused = check_inherited(case, features);
+    let refused = check_inherited(case, MAX_COLORS, features);
     assert!(
         matches!(refused, Err(CommandError::Invalid(why)) if why == reason),
         "{case:?}: {refused:?}"
@@ -77,12 +78,30 @@ fn attachments_refuse_other_formats() {
 }
 
 #[test]
+fn colors_stay_within_the_devices_attachments() {
+    for formats in [[COLOR; 3], [NONE; 3]] {
+        let refused = check_inherited(&inherited(&formats, NONE, NONE), MAX_COLORS, features);
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::OverLimit {
+                    what: "maxColorAttachments",
+                    value: 3,
+                    max: MAX_COLORS,
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
 fn rendering_has_one_sample_count() {
     let with = |samples| Inherited {
         samples,
         ..inherited(&[COLOR], NONE, NONE)
     };
-    assert!(check_inherited(&with(Samples::TYPE_64), features).is_ok());
+    assert!(check_inherited(&with(Samples::TYPE_64), MAX_COLORS, features).is_ok());
     for samples in [
         Samples::empty(),
         Samples::TYPE_1 | Samples::TYPE_4,

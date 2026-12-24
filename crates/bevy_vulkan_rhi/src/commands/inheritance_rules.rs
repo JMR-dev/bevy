@@ -15,13 +15,22 @@ pub(super) struct Inherited<'a> {
     pub(super) samples: vk::SampleCountFlags,
 }
 
-/// Checks `inherited` names one sample count and formats that make the
-/// attachments it says, given `features`, what each format supports with
-/// any tiling.
+/// Checks `inherited` names one sample count, at most `max_colors` color
+/// formats, and formats that make the attachments it says, given `features`,
+/// what each format supports with any tiling.
 pub(super) fn check_inherited(
     inherited: &Inherited<'_>,
+    max_colors: u32,
     features: impl Fn(vk::Format) -> vk::FormatFeatureFlags2,
 ) -> Result<(), CommandError> {
+    let colors = u32::try_from(inherited.colors.len()).unwrap_or(u32::MAX);
+    if colors > max_colors {
+        return Err(CommandError::OverLimit {
+            what: "maxColorAttachments",
+            value: colors,
+            max: max_colors,
+        });
+    }
     let color_attachment = vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
     let depth_stencil = vk::FormatFeatureFlags2::DEPTH_STENCIL_ATTACHMENT;
     let renders = |format, feature| is_unset(format) || features(format).contains(feature);

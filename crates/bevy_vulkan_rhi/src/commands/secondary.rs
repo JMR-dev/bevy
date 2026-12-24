@@ -67,8 +67,9 @@ impl ListKind {
 
 impl CommandPool {
     /// Starts recording a one-time-submit secondary list for `usage`, whose
-    /// formats must be ones the device renders to. Lists for use inside
-    /// rendering need a queue with graphics.
+    /// formats must be ones the device renders to, with at most
+    /// `maxColorAttachments` for color. Lists for use inside rendering need a
+    /// queue with graphics.
     pub fn begin_secondary(
         &mut self,
         usage: &SecondaryUsage<'_>,
@@ -91,7 +92,10 @@ impl CommandPool {
                     stencil: stencil_format,
                     samples,
                 };
-                check_inherited(&inherited, |format| self.potential_features(format))?;
+                let max_colors = self.device().limits().max_color_attachments;
+                check_inherited(&inherited, max_colors, |format| {
+                    self.potential_features(format)
+                })?;
                 rendering = rendering
                     .color_attachment_formats(color_formats)
                     .depth_attachment_format(depth_format)
