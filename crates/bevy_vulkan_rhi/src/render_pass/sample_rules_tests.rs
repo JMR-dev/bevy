@@ -4,9 +4,11 @@ use ash::vk;
 use ash::vk::SampleCountFlags as Samples;
 
 use super::sample_rules::{
-    check_pipeline_samples, check_subpass_samples, PipelineSamples, SampleMixing, SubpassSamples,
+    check_listed_mix, check_pipeline_samples, check_subpass_samples, PipelineSamples, SampleMixing,
+    SubpassSamples,
 };
 use super::{AttachmentDesc, AttachmentReference, RenderPassError, SubpassDesc};
+use crate::device::MixedSamples;
 
 const ONE: Samples = Samples::TYPE_1;
 const TWO: Samples = Samples::TYPE_2;
@@ -195,5 +197,45 @@ fn an_extensions_mixing_holds_whatever_else_is_on() {
     for (enabled, expected) in cases {
         let picked = M::of(|name| enabled.contains(&name));
         assert_eq!(picked, expected, "{enabled:?}");
+    }
+}
+
+#[test]
+fn different_sample_counts_are_ones_the_device_lists() {
+    use vk::CoverageReductionModeNV as Mode;
+    let mix = |mode, depth_stencil_samples| MixedSamples {
+        coverage_reduction_mode: mode,
+        rasterization_samples: FOUR,
+        depth_stencil_samples,
+        color_samples: ONE,
+    };
+    // As NVIDIA's driver does, it lists only counts that differ.
+    let listed = [
+        mix(Mode::MERGE, Samples::empty()),
+        mix(Mode::TRUNCATE, FOUR),
+    ];
+    let unlisted = Err(RenderPassError::Invalid(
+        "the device doesn't list this mix of sample counts",
+    ));
+    let (merge, any) = (Some(Mode::MERGE), None);
+    for (count, color, depth_stencil, mode, expected) in [
+        (FOUR, Some(ONE), None, merge, Ok(())),
+        (FOUR, Some(ONE), Some(FOUR), merge, unlisted),
+        (FOUR, Some(ONE), Some(FOUR), any, Ok(())),
+        (FOUR, Some(TWO), None, any, unlisted),
+        (TWO, Some(ONE), None, any, unlisted),
+        (ONE, Some(ONE), Some(FOUR), any, unlisted),
+        // Counts that don't differ aren't a mix.
+        (FOUR, Some(FOUR), Some(FOUR), merge, Ok(())),
+        (ONE, Some(ONE), None, merge, Ok(())),
+        (TWO, None, Some(TWO), merge, Ok(())),
+        (TWO, None, None, merge, Ok(())),
+    ] {
+        let subpass = SubpassSamples {
+            color,
+            depth_stencil,
+        };
+        let checked = check_listed_mix(count, subpass, mode, &listed);
+        assert_eq!(checked, expected, "{count:?} for {subpass:?}, {mode:?}");
     }
 }

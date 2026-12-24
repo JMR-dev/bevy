@@ -13,7 +13,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::TriangleScene;
-use crate::pipeline::{GraphicsPipelineDesc, Pipeline, Subpass};
+use crate::pipeline::{GraphicsPipelineDesc, GraphicsState, Pipeline, Subpass};
 use crate::test_fixture::assert_refused;
 use crate::test_support::{test_device, test_device_offering, TestDevice};
 
@@ -111,6 +111,44 @@ fn mixed_samples_need_no_more_colors_than_depths() {
     assert_refused(
         pipeline(&test, &mixed, one),
         RenderPassError::Invalid("a pipeline that tests depth or stencil has their sample count"),
+    );
+    drop(mixed);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn pipelines_mix_only_sample_counts_the_device_lists() {
+    let name = "pipelines_mix_only_sample_counts_the_device_lists";
+    let mut request = DeviceRequest {
+        extensions: vec![
+            ash::nv::framebuffer_mixed_samples::NAME,
+            ash::nv::coverage_reduction_mode::NAME,
+        ],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceCoverageReductionModeFeaturesNV| {
+            f.coverage_reduction_mode(true)
+        });
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    let (one, four) = (Samples::TYPE_1, Samples::TYPE_4);
+    let mixed = color_and_depth(&test, one, four).unwrap();
+    drop(pipeline(&test, &mixed, four).unwrap());
+    let draw_once = |state: &mut GraphicsState<'_>| state.multisample.samples = one;
+    let subpass = Some(Subpass {
+        render_pass: &mixed,
+        index: 0,
+    });
+    let fewer = TriangleScene::new(&test).with_desc(&test, draw_once, |desc| {
+        test_pipelines::graphics(&GraphicsPipelineDesc { subpass, ..*desc })
+    });
+    assert_refused(
+        fewer,
+        RenderPassError::Invalid("the device doesn't list this mix of sample counts"),
     );
     drop(mixed);
     test.finish();

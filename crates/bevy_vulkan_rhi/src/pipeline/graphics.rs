@@ -26,11 +26,12 @@ use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
     Pipeline, PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
-use crate::device::{extension_properties, DeviceShared};
+use crate::device::{extension_properties, mixed_samples, DeviceShared};
 use crate::error::VulkanError;
 use crate::image::all_features;
 use crate::render_pass::{
-    check_pipeline_samples, check_subpass_target, PipelineSamples, SampleMixing,
+    check_listed_mix, check_pipeline_samples, check_subpass_target, PipelineSamples, SampleMixing,
+    SubpassSamples,
 };
 
 /// Arrays the create infos point into.
@@ -339,6 +340,26 @@ fn check_subpass(
     let unattached = device.limits().framebuffer_no_attachments_sample_counts;
     let mixing = SampleMixing::of(|name| device.has_enabled(name));
     check_pipeline_samples(samples, targets.samples, mixing, unattached)?;
+    check_coverage_reduction(device, state, targets.samples)
+}
+
+/// Checks the device can reduce the coverage of `state`'s samples to those of the
+/// `subpass`, if it lists what it can with `coverageReductionMode`.
+fn check_coverage_reduction(
+    device: &DeviceShared,
+    state: &GraphicsState<'_>,
+    subpass: SubpassSamples,
+) -> Result<(), VulkanError> {
+    if !device.enabled_features().is_on("coverageReductionMode") {
+        return Ok(());
+    }
+    let dynamic = state
+        .dynamic_states
+        .contains(&vk::DynamicState::COVERAGE_REDUCTION_MODE_NV);
+    // Pipelines here don't choose a static mode, and this is NVIDIA's default.
+    let mode = (!dynamic).then_some(vk::CoverageReductionModeNV::MERGE);
+    let listed = mixed_samples(device)?.unwrap_or_default();
+    check_listed_mix(state.multisample.samples, subpass, mode, &listed)?;
     Ok(())
 }
 
