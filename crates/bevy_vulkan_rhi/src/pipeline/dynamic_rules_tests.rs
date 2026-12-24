@@ -82,6 +82,19 @@ fn vertex_input_replaces_dynamic_binding_strides() {
 }
 
 #[test]
+fn a_dynamic_conservative_mode_comes_with_its_overestimation_size() {
+    let mode = S::CONSERVATIVE_RASTERIZATION_MODE_EXT;
+    let size = S::EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT;
+    let reason = "a dynamic conservative mode needs a dynamic overestimation size";
+    assert_eq!(
+        check_dynamic_states(&[mode], &all()),
+        Err(PipelineError::Invalid(reason))
+    );
+    assert_eq!(check_dynamic_states(&[size], &all()), Ok(()));
+    assert_eq!(check_dynamic_states(&[mode, size], &all()), Ok(()));
+}
+
+#[test]
 fn line_stipple_needs_a_line_rasterization_extension() {
     let none = DynamicFeatures::default();
     assert_eq!(
