@@ -123,10 +123,10 @@ impl CommandRecorder<'_> {
         size: u32,
     ) -> Result<vk::DeviceAddress, VulkanError> {
         self.require_own_buffer(commands)?;
-        let address = commands.device_address()? + offset;
-        check_copy_commands(address, stride, size)?;
         let span = u64::from(count.saturating_sub(1)) * u64::from(stride) + u64::from(size);
         check_args(offset, span, commands.size())?;
+        let address = commands.device_address()? + offset;
+        check_copy_commands(address, stride, size)?;
         let device = self.device_shared();
         let supported = extension_properties::<vk::PhysicalDeviceCopyMemoryIndirectPropertiesNV>(
             device,
