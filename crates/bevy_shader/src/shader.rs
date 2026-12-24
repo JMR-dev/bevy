@@ -1,4 +1,5 @@
 use super::ShaderDefVal;
+use crate::wesl_limits::{check_nesting, on_own_stack, Total, STACK_BYTES};
 use alloc::borrow::Cow;
 use bevy_asset::{io::Reader, Asset, AssetLoader, AssetPath, Handle, LoadContext};
 use bevy_ecs::error::ErrorChain;
@@ -175,7 +176,39 @@ impl Shader {
     }
 
     /// Creates a new Wesl shader.
+    ///
+    /// The [`ShaderCache`](crate::ShaderCache) refuses to compile a shader that
+    /// could overflow the compiler's stack. That is one that chains over 1024
+    /// operators in a statement, nests over 127 blocks, has a name or blank
+    /// space with over 4096 characters beyond ASCII, or has over 16,384
+    /// declarations with its imports, where each level of template lists in a
+    /// declaration counts as three more. On the web, where the compiler has only
+    /// the caller's stack, a shader within these limits can still overflow it.
+    ///
+    /// It also refuses a shader that could take the compiler very long. That is
+    /// one with over 12 `loop` blocks inside each other, or with so many `<`
+    /// inside each other that the compiler would read over 128 KiB again to find
+    /// template lists, imports included. Each `<` that is still open doubles
+    /// that, and comments in between count.
+    ///
+    /// Reading the imports takes a thread. If none can start, this logs an error
+    /// and the shader has no `imports`. The [`ShaderLoader`] fails instead.
     pub fn from_wesl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
+        let mut shader = Self::with_unread_imports(source, path);
+        if let Err(error) = shader.read_imports(STACK_BYTES) {
+            tracing::error!(
+                "Can't start a thread to read the imports of `{}`: {error}",
+                shader.path
+            );
+        }
+        shader
+    }
+
+    /// Creates a WESL shader that needs [`Self::read_imports`].
+    pub(crate) fn with_unread_imports(
+        source: impl Into<Cow<'static, str>>,
+        path: impl Into<String>,
+    ) -> Shader {
         let source = source.into();
         let path = path.into();
 
@@ -203,19 +236,28 @@ impl Shader {
             }
         };
 
-        let imports = crate::shader_cache::wesl_module_path(&import_path)
-            .map(|module_path| scan_wesl_imports(&source, &module_path))
-            .unwrap_or_default();
-
         Shader {
             path,
-            imports,
+            imports: Vec::new(),
             import_path,
             source: Source::Wesl(source),
             shader_defs: Default::default(),
             file_dependencies: Default::default(),
             validate_shader: ValidateShader::Disabled,
         }
+    }
+
+    /// Finds what a WESL shader imports, on a thread with `stack_bytes` of
+    /// stack. Fails if the thread can't start.
+    pub(crate) fn read_imports(&mut self, stack_bytes: usize) -> std::io::Result<()> {
+        let source = self.source.as_str();
+        // Compiling the shader reports why it was refused.
+        if check_nesting(source, Total::default()).is_ok()
+            && let Some(module_path) = crate::shader_cache::wesl_module_path(&self.import_path)
+        {
+            self.imports = on_own_stack(stack_bytes, || scan_wesl_imports(source, &module_path))?;
+        }
+        Ok(())
     }
 }
 
@@ -256,6 +298,9 @@ pub enum ShaderLoaderError {
     #[error("Could not parse shader: {0}")]
     #[from(alloc::string::FromUtf8Error)]
     Parse(alloc::string::FromUtf8Error),
+    #[error("Can't start a thread to read the shader's imports: {0}")]
+    #[from(skip)]
+    CompilerUnavailable(std::io::Error),
 }
 
 /// Settings for loading shaders.
@@ -299,7 +344,10 @@ impl AssetLoader for ShaderLoader {
             "spv" => Shader::from_spirv(bytes, load_context.path().path().to_string_lossy()),
             "wgsl" => Shader::from_wgsl(String::from_utf8(bytes)?, path),
             "wesl" => {
-                let mut shader = Shader::from_wesl(String::from_utf8(bytes)?, path);
+                let mut shader = Shader::with_unread_imports(String::from_utf8(bytes)?, path);
+                shader
+                    .read_imports(STACK_BYTES)
+                    .map_err(ShaderLoaderError::CompilerUnavailable)?;
                 shader.shader_defs = settings.shader_defs.clone();
                 shader
             }
