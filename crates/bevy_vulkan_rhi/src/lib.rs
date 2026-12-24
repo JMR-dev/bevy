@@ -10,6 +10,13 @@
 //!
 //! Each file or item that needs `unsafe` code allows it for itself alone, not
 //! for its child modules, so the compiler refuses it everywhere else.
+//!
+//! # Known limits
+//!
+//! Functions here take `ash`'s enums and flags, which can hold numbers Vulkan
+//! doesn't define, made with `from_raw`. Many functions refuse such values, but
+//! not all of them do, and what a driver does with one is undefined. Pass only
+//! values Vulkan defines, even to safe functions.
 
 extern crate alloc;
 
