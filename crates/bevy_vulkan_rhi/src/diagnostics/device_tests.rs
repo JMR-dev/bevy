@@ -169,28 +169,37 @@ fn markers_record_how_far_the_gpu_got() {
     test.finish();
 }
 
+/// Checks that `device`'s fault report and checkpoints are both refused, for
+/// a reason `expected` accepts.
+fn assert_no_loss_reports(
+    device: &Arc<crate::device::DeviceShared>,
+    expected: fn(&DiagnosticsError) -> bool,
+) {
+    let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
+    for result in [
+        fault_report(device).map(drop),
+        queue_checkpoints(&timeline).map(drop),
+    ] {
+        match result {
+            Err(VulkanError::Diagnostics(error)) => assert!(expected(&error), "{error}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn not_lost(error: &DiagnosticsError) -> bool {
+    matches!(error, DiagnosticsError::Invalid("the device isn't lost"))
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
-fn loss_reports_wait_for_a_loss() {
-    let name = "loss_reports_wait_for_a_loss";
-    let refused = |device: &Arc<crate::device::DeviceShared>,
-                   check: fn(&DiagnosticsError) -> bool| {
-        let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
-        for result in [
-            fault_report(device).map(drop),
-            queue_checkpoints(&timeline).map(drop),
-        ] {
-            match result {
-                Err(VulkanError::Diagnostics(error)) => assert!(check(&error), "{error}"),
-                other => panic!("{other:?}"),
-            }
-        }
-    };
+fn loss_reports_wait_for_a_loss_the_driver_reports() {
+    let name = "loss_reports_wait_for_a_loss_the_driver_reports";
     let Some(test) = test_device(name) else {
         return;
     };
     assert!(!test.device.is_lost());
-    refused(&test.device, |error| {
+    assert_no_loss_reports(&test.device, |error| {
         matches!(error, DiagnosticsError::NeedsExtension(_))
     });
     test.finish();
@@ -208,9 +217,15 @@ fn loss_reports_wait_for_a_loss() {
     let Some(test) = test_device_offering(name, &request) else {
         return;
     };
-    refused(&test.device, |error| {
-        matches!(error, DiagnosticsError::Invalid("the device isn't lost"))
+    assert_no_loss_reports(&test.device, not_lost);
+
+    // Anyone can make this error up, so it says nothing of the driver.
+    test.device.note_error(VulkanError::Call {
+        call: "vkQueueSubmit2",
+        result: vk::Result::ERROR_DEVICE_LOST,
     });
+    assert!(test.device.is_lost());
+    assert_no_loss_reports(&test.device, not_lost);
     test.finish();
 }
 

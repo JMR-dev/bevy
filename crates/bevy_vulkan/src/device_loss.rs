@@ -6,7 +6,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
 use bevy_ecs::prelude::*;
-use bevy_log::error;
+use bevy_log::{debug, error};
 use bevy_vulkan_rhi::device::DeviceShared;
 
 use crate::resources::VulkanDevice;
@@ -31,6 +31,11 @@ pub(crate) fn report_device_loss(
                 "A Vulkan device was lost, so its windows have stopped rendering; \
                  restart the app to resume"
             );
+            // The device logs the driver's fault report only once a call of
+            // its own has found the loss, and this one does.
+            if let Err(error) = device.wait_idle() {
+                debug!("The lost device confirms it: {error}");
+            }
         }
     }
 }

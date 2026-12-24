@@ -62,8 +62,10 @@ pub struct DeviceShared {
     max_buffer_size: u64,
     /// Every queue timeline made for this device, for [`Self::maintain`].
     timelines: maintain::TimelineRegistry,
-    /// Set once a call reports `VK_ERROR_DEVICE_LOST`.
+    /// Set once a call reports `VK_ERROR_DEVICE_LOST`, or a caller says so.
     lost: AtomicBool,
+    /// Set once one of this crate's own calls reports it.
+    loss_confirmed: AtomicBool,
     /// Device name, for logs.
     pub name: String,
 }
@@ -89,34 +91,51 @@ impl DeviceShared {
         self.lost.load(Ordering::Acquire)
     }
 
-    /// Passes `error` through, marking the device lost if it says so. The
-    /// first loss logs the device's fault report, when it has one.
+    /// Whether one of this crate's own calls has reported
+    /// `VK_ERROR_DEVICE_LOST`, so that the driver may be asked about it.
+    pub(crate) fn is_loss_confirmed(&self) -> bool {
+        self.loss_confirmed.load(Ordering::Acquire)
+    }
+
+    /// Passes `error` through, marking the device lost if it says so.
     ///
     /// This crate's own calls already do this. Pass the errors of calls
     /// made through [`Self::raw`] here, so that [`Self::is_lost`] sees them.
+    /// The driver's fault report and checkpoints stay out of reach until one
+    /// of this crate's calls, such as [`Self::wait_idle`], reports the loss
+    /// too, since Vulkan allows asking for them only on a lost device.
     pub fn note_error(&self, error: VulkanError) -> VulkanError {
-        let first_loss =
-            crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel);
+        if crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel) {
+            error!("{}: device lost: {error}", self.name);
+        }
+        error
+    }
+
+    /// [`Self::note_error`] for the error of a call this crate made. The
+    /// first loss logs the device's fault report, when it has one.
+    pub(crate) fn note_own_error(&self, error: VulkanError) -> VulkanError {
+        let error = self.note_error(error);
+        let first_loss = crate::diagnostics::is_device_lost(&error)
+            && !self.loss_confirmed.swap(true, Ordering::AcqRel);
         if first_loss {
             match crate::diagnostics::fault_report(self) {
-                Ok(report) => error!("{}: device lost: {error}: {report:?}", self.name),
-                Err(reason) => error!(
-                    "{}: device lost: {error}; no fault report: {reason}",
-                    self.name
-                ),
+                Ok(report) => error!("{}: fault report: {report:?}", self.name),
+                Err(reason) => error!("{}: no fault report: {reason}", self.name),
             }
         }
         error
     }
 
     /// Like [`VkResultExt::during`], also passing the error through
-    /// [`Self::note_error`].
+    /// [`Self::note_own_error`].
     pub(crate) fn noted<T>(
         &self,
         result: Result<T, vk::Result>,
         call: &'static str,
     ) -> Result<T, VulkanError> {
-        result.during(call).map_err(|error| self.note_error(error))
+        result
+            .during(call)
+            .map_err(|error| self.note_own_error(error))
     }
 
     /// What the physical device offers: API version, extensions and features.

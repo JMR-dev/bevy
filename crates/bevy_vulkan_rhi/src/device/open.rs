@@ -226,6 +226,7 @@ fn open(
         max_buffer_size: max_buffer_size(instance, physical_device),
         timelines: TimelineRegistry::default(),
         lost: AtomicBool::new(false),
+        loss_confirmed: AtomicBool::new(false),
         name,
     }))
 }
