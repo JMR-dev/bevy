@@ -47,8 +47,9 @@ impl CommandRecorder<'_> {
     ///   triangle on. The usage counts must be those of the micromap
     ///   triangles the geometry uses.
     /// - The structure and its copies go on reading the micromaps it
-    ///   attaches. Once one is written again, each must be rebuilt, or
-    ///   updated if its flags allow such a change, before any other use.
+    ///   attaches. Once such a micromap is written again, the structure and
+    ///   each copy must be rebuilt, or updated if their flags allow such a
+    ///   change, before any other use.
     /// - An update's indices must be the ones its source was last built
     ///   with, and it must keep active primitives active and inactive
     ///   ones inactive.
