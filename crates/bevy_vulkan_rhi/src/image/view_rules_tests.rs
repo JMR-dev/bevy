@@ -4,7 +4,7 @@ use ash::vk;
 use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, ImageViewType as V};
 
 use super::range_rules::{covered, has_aspect};
-use super::view_rules::{check_conversion, check_view, ConvertedView, ImageFacts};
+use super::view_rules::{check_conversion, check_view, viewed_extent, ConvertedView, ImageFacts};
 use super::{ImageError, ImageViewDesc};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -362,4 +362,46 @@ fn blocks_are_viewed_as_texels_of_their_size() {
         (bc7, ranged(srgb, (0, 3), (0, 12)), None),
         (bc7, ranged(other_block, one, one), Some(FORMAT)),
     ]);
+}
+
+#[test]
+fn views_are_as_large_as_the_texels_they_read() {
+    let sized = |format, width, height| ImageFacts {
+        extent: vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        ..formatted(format, F::empty())
+    };
+    let bc7 = sized(vk::Format::BC7_UNORM_BLOCK, 60, 20);
+    let texels = vk::Format::R32G32B32A32_UINT;
+    let nv12 = sized(NV12, 16, 16);
+    let half_width = sized(vk::Format::G8_B8_R8_3PLANE_422_UNORM, 16, 16);
+    let (r8, r8g8) = (vk::Format::R8_UNORM, vk::Format::R8G8_UNORM);
+    let cases = [
+        (array(), RGBA8, A::COLOR, 0, (16, 16)),
+        (array(), RGBA8, A::COLOR, 2, (4, 4)),
+        (bc7, bc7.format, A::COLOR, 0, (60, 20)),
+        (bc7, texels, A::COLOR, 0, (15, 5)),
+        // Level 1 is 30x10, and blocks it only partly fills count.
+        (bc7, texels, A::COLOR, 1, (8, 3)),
+        (nv12, NV12, A::COLOR, 0, (16, 16)),
+        (nv12, r8, A::PLANE_0, 0, (16, 16)),
+        (nv12, r8g8, A::PLANE_1, 0, (8, 8)),
+        (half_width, r8, A::PLANE_2, 0, (8, 16)),
+    ];
+    for (image, format, aspect, level, (width, height)) in cases {
+        let mut range = viewed_as(format, aspect).range;
+        range.base_mip_level = level;
+        assert_eq!(
+            viewed_extent(&image, format, &range),
+            vk::Extent3D {
+                width,
+                height,
+                depth: 1
+            },
+            "{image:?} as {format:?}, level {level}"
+        );
+    }
 }

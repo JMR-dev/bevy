@@ -2,11 +2,12 @@
 
 use ash::vk;
 
-use super::format::{is_compressed, needs_conversion, viewable};
+use super::format::{chroma_divisor, is_compressed, needs_conversion, viewable};
 use super::format_class::{plane_formats, viewable_as};
 use super::range_rules::{covered, has_aspect, planes};
 use super::shape_rules::first_broken;
 use super::{ImageError, ImageViewDesc};
+use crate::capabilities::format_info::format_info;
 use crate::sparse::mip_extent;
 
 /// What views, clears and host copies of an image have to fit.
@@ -171,6 +172,41 @@ fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
 fn block_texels_fit(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
     let as_texels = is_compressed(image.format) && !is_compressed(desc.format);
     !as_texels || covered_range(image, desc) == Some((1, 1))
+}
+
+/// The size of the first level in `range`, in the texels a view of `image`
+/// as `format` reads: a compressed image's blocks when `format` isn't
+/// compressed, and a chroma plane's own texels.
+pub(super) fn viewed_extent(
+    image: &ImageFacts<'_>,
+    format: vk::Format,
+    range: &vk::ImageSubresourceRange,
+) -> vk::Extent3D {
+    let [width, height, depth] = image_texels_per_view_texel(image.format, format, range);
+    let level = mip_extent(image.extent, range.base_mip_level);
+    vk::Extent3D {
+        width: level.width.div_ceil(width),
+        height: level.height.div_ceil(height),
+        depth: level.depth.div_ceil(depth),
+    }
+}
+
+/// How many texels of an image of `image` format, across, down and deep,
+/// one texel of a view as `view` format covers.
+fn image_texels_per_view_texel(
+    image: vk::Format,
+    view: vk::Format,
+    range: &vk::ImageSubresourceRange,
+) -> [u32; 3] {
+    let chroma = vk::ImageAspectFlags::PLANE_1 | vk::ImageAspectFlags::PLANE_2;
+    if range.aspect_mask.intersects(chroma) {
+        let (width, height) = chroma_divisor(image);
+        return [width, height, 1];
+    }
+    let as_texels = is_compressed(image) && !is_compressed(view);
+    format_info(image)
+        .filter(|_| as_texels)
+        .map_or([1; 3], |info| info.block_extent.map(u32::from))
 }
 
 fn usage_fits(image: vk::ImageUsageFlags, view: vk::ImageUsageFlags) -> bool {

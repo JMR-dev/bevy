@@ -4,11 +4,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::view_rules::{check_conversion, check_view, ConvertedView};
+use super::view_rules::{check_conversion, check_view, viewed_extent, ConvertedView};
 use super::{full_range, Image, ImageError};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
-use crate::sparse::mip_extent;
 
 /// How to create an [`ImageView`].
 #[derive(Clone, Copy, Debug)]
@@ -151,9 +150,10 @@ impl ImageView {
         self.identity_swizzle
     }
 
-    /// The size of the first mip level the view covers.
+    /// The size of the first mip level the view covers, in the texels the view
+    /// reads.
     pub(crate) fn extent(&self) -> vk::Extent3D {
-        mip_extent(self.image.extent(), self.range.base_mip_level)
+        viewed_extent(&self.image.facts(), self.format, &self.range)
     }
 
     /// How many mip levels the view covers.
