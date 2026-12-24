@@ -9,6 +9,7 @@ use ash::vk;
 pub use self::backing::check_pipeline_backings;
 use self::backing::{check_buffer_backed, check_embedded};
 use self::samplers::check_immutable_samplers;
+use super::write_check::WriteKind;
 use super::DescriptorError;
 use crate::device::DeviceShared;
 use crate::sampler::Sampler;
@@ -271,6 +272,8 @@ impl SetLayoutDesc {
 }
 
 /// Checks `desc` against Vulkan's layout rules and the enabled `features`.
+/// [`super::SetLayoutCache`] also refuses acceleration structure bindings
+/// when `accelerationStructure` is off.
 pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), DescriptorError> {
     let sorted = desc.sorted();
     if let Some(pair) = sorted
@@ -301,10 +304,28 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
     }
 }
 
+/// Refuses acceleration structure bindings unless the `accelerationStructure`
+/// feature is `enabled`.
+pub(super) fn check_acceleration_structures(
+    desc: &SetLayoutDesc,
+    enabled: bool,
+) -> Result<(), DescriptorError> {
+    let structures = vk::DescriptorType::ACCELERATION_STRUCTURE_KHR;
+    if !enabled && desc.bindings.iter().any(|b| b.kind == structures) {
+        return Err(DescriptorError::FeatureNotEnabled("accelerationStructure"));
+    }
+    Ok(())
+}
+
 fn check_binding(
     binding: &BindingDesc,
     features: &DescriptorFeatures,
 ) -> Result<(), DescriptorError> {
+    if WriteKind::of(binding.kind).is_none() {
+        return Err(DescriptorError::Invalid(
+            "layouts of this descriptor type aren't wrapped yet",
+        ));
+    }
     check_flags(binding, features)?;
     check_immutable_samplers(binding)?;
     let beyond_fragment = !vk::ShaderStageFlags::FRAGMENT.contains(binding.stages);

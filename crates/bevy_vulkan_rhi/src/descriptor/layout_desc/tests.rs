@@ -59,6 +59,30 @@ fn binding_numbers_are_unique() {
 }
 
 #[test]
+fn layouts_hold_only_the_types_writes_do() {
+    use vk::DescriptorType as T;
+    let refused = Err(DescriptorError::Invalid(
+        "layouts of this descriptor type aren't wrapped yet",
+    ));
+    let cases = [
+        (T::ACCELERATION_STRUCTURE_KHR, Ok(())),
+        (T::STORAGE_TEXEL_BUFFER, Ok(())),
+        (T::MUTABLE_EXT, refused.clone()),
+        (T::SAMPLE_WEIGHT_IMAGE_QCOM, refused.clone()),
+        (T::from_raw(77), refused),
+    ];
+    for (kind, expected) in cases {
+        for backing in [SetBacking::Pool, SetBacking::Push] {
+            let desc = SetLayoutDesc {
+                bindings: vec![binding(0, kind, 1)],
+                backing,
+            };
+            assert_eq!(check(&desc, &bindless_features()), expected, "{desc:?}");
+        }
+    }
+}
+
+#[test]
 fn binding_flags_need_their_features() {
     let partial = BindingDesc {
         flags: vk::DescriptorBindingFlags::PARTIALLY_BOUND,

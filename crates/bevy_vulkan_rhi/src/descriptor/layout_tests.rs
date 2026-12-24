@@ -13,6 +13,7 @@ use crate::image::format::format_features;
 use crate::sampler::{
     BorderColor, Sampler, SamplerCache, SamplerDesc, YcbcrConversion, YcbcrConversionDesc,
 };
+use crate::test_fixture::assert_refused;
 use crate::test_support::{skip, test_device, test_device_offering};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -144,6 +145,24 @@ fn creates_bindless_inline_and_push_layouts() {
     assert!(layouts.get(&pushed).unwrap().desc().backing == SetBacking::Push);
     assert_eq!(layouts.len(), 3);
     drop((bindless, layouts));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn acceleration_structure_bindings_need_their_feature() {
+    let Some(test) = test_device("acceleration_structure_bindings_need_their_feature") else {
+        return;
+    };
+    let kind = vk::DescriptorType::ACCELERATION_STRUCTURE_KHR;
+    let layouts = SetLayoutCache::new(&test.device);
+    let refused = layouts.get(&SetLayoutDesc {
+        bindings: vec![BindingDesc::new(0, kind, 1, COMPUTE)],
+        backing: SetBacking::Pool,
+    });
+    let missing = DescriptorError::FeatureNotEnabled("accelerationStructure");
+    assert_refused(refused, missing);
+    drop(layouts);
     test.finish();
 }
 
