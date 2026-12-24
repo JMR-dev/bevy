@@ -56,10 +56,21 @@ fn feedback_buffers_fit_the_slots_and_their_buffers() {
 fn counters_fit_the_buffer_slots() {
     assert!(check_slots(0, 4, &LIMITS).is_ok());
     assert!(check_slots(3, 1, &LIMITS).is_ok());
-    assert!(matches!(
-        check_slots(3, 2, &LIMITS),
-        Err(CommandError::OverLimit { .. })
-    ));
+    assert!(check_slots(3, 0, &LIMITS).is_ok());
+    // The first slot has to exist even when no counters follow it.
+    for (first, count) in [(3, 2), (4, 0), (u32::MAX, 0)] {
+        let refused = check_slots(first, count, &LIMITS);
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::OverLimit {
+                    what: "maxTransformFeedbackBuffers",
+                    ..
+                })
+            ),
+            "{count} from {first}: {refused:?}"
+        );
+    }
 }
 
 #[test]
