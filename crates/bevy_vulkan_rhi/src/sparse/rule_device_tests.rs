@@ -4,12 +4,35 @@
 use ash::vk;
 
 use super::device_tests::{bind, resident_image, sparse_device};
-use super::{RangeBind, SparseBinds, SparseError};
+use super::{RangeBind, SparseBinds, SparseError, SparseUse};
+use crate::buffer::Buffer;
 use crate::commands::QueueTimeline;
+use crate::image::{Image, ImageDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::queue_selection::QueueRole;
 use crate::test_fixture::assert_refused;
 use crate::test_support::skip;
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn makes_aliased_resources_that_are_bound_whole() {
+    let test_name = "makes_aliased_resources_that_are_bound_whole";
+    let Some(test) = sparse_device(test_name, |f| f.sparse_residency_aliased(true)) else {
+        return;
+    };
+    let aliased = SparseUse {
+        residency: false,
+        aliased: true,
+    };
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    drop(Buffer::new_sparse(&test.device, "aliased", (1, usage), aliased).unwrap());
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let desc = ImageDesc::new("aliased", format, vk::ImageUsageFlags::TRANSFER_DST);
+    drop(Image::new_sparse(&allocator, &desc, aliased).unwrap());
+    drop(allocator);
+    test.finish();
+}
 
 #[test]
 #[ignore = "needs a Vulkan device"]

@@ -79,11 +79,6 @@ pub fn check_features(
     features: &SparseFeatures,
 ) -> Result<(), SparseError> {
     require(features.binding, "sparseBinding")?;
-    if use_.aliased && !use_.residency {
-        return Err(SparseError::Invalid(
-            "aliased sparse memory needs residency",
-        ));
-    }
     if use_.aliased {
         require(features.residency_aliased, "sparseResidencyAliased")?;
     }

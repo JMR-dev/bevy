@@ -114,29 +114,25 @@ fn multisampled_residency_needs_its_sample_count() {
 }
 
 #[test]
-fn aliasing_needs_residency_and_its_feature() {
-    let aliased_only = SparseUse {
-        residency: false,
-        aliased: true,
-    };
-    assert_eq!(
-        check_features(SparseKind::Buffer, aliased_only, &all_features()),
-        Err(SparseError::Invalid(
-            "aliased sparse memory needs residency"
-        ))
-    );
-    let aliased = SparseUse {
-        residency: true,
-        aliased: true,
-    };
+fn aliasing_needs_its_feature_with_or_without_residency() {
     let features = SparseFeatures {
         residency_aliased: false,
         ..all_features()
     };
-    assert_eq!(
-        check_features(SparseKind::Buffer, aliased, &features),
-        Err(SparseError::FeatureNotEnabled("sparseResidencyAliased"))
-    );
+    for residency in [false, true] {
+        let aliased = SparseUse {
+            residency,
+            aliased: true,
+        };
+        assert_eq!(
+            check_features(SparseKind::Buffer, aliased, &all_features()),
+            Ok(())
+        );
+        assert_eq!(
+            check_features(SparseKind::Buffer, aliased, &features),
+            Err(SparseError::FeatureNotEnabled("sparseResidencyAliased"))
+        );
+    }
 }
 
 #[test]
