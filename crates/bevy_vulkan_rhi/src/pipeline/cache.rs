@@ -344,10 +344,11 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let suffixes = core::iter::repeat_with(random_suffix).take(NAME_ATTEMPTS);
     // Failing here leaves nothing of ours to clean up.
     let (temporary, mut file) = create_beside(path, suffixes)?;
-    let finished = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| replace(&temporary, path));
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // When this was closed after the rename, Windows sometimes kept it open
+    // for over 20 seconds, and refused other saves to `path` meanwhile.
+    drop(file);
+    let finished = written.and_then(|()| replace(&temporary, path));
     if let Err(error) = finished {
         if let Err(cleanup) = fs::remove_file(&temporary) {
             tracing::warn!("couldn't remove {}: {cleanup}", temporary.display());
