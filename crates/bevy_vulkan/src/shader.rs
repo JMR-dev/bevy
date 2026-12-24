@@ -71,6 +71,9 @@ impl CompiledShader {
 }
 
 /// Bevy's shader cache, producing Vulkan modules.
+///
+/// Don't give it shaders from anyone you don't trust: [`wgsl_to_spirv`] says
+/// why.
 #[derive(Resource)]
 pub struct VulkanShaderCache {
     /// The cache itself.

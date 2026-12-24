@@ -42,6 +42,14 @@ pub struct Translated {
 /// A shader is refused if it is over 1 MiB, or nested so deeply that naga or a
 /// driver could overflow its stack. So is one that makes naga panic, except in
 /// builds that abort on panic.
+///
+/// # Memory use
+///
+/// Nothing limits the memory naga uses, so don't translate WGSL from anyone you
+/// don't trust. naga writes out each element of an array it evaluates, and
+/// WGSL can name a huge array in a few characters: one line with
+/// `array<bool, 2000000000>()` in a constant takes gigabytes, and can end the
+/// process, or others on the machine.
 pub fn wgsl_to_spirv(
     source: &str,
     validate: &ValidateShader,

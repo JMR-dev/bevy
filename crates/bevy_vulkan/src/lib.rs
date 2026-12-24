@@ -8,6 +8,9 @@
 //! This crate is a spike: it renders a clear and a triangle into each window,
 //! beside (not instead of) the wgpu-based `bevy_render`. Do not add both
 //! `RenderPlugin` and [`VulkanPlugin`] to the same app.
+//!
+//! Don't load shaders from anyone you don't trust: a WGSL file of a few lines
+//! can use up all memory. See [`shader_translation::wgsl_to_spirv`].
 
 extern crate alloc;
 
