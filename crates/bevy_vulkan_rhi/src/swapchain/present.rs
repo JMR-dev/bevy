@@ -6,6 +6,7 @@ use ash::vk;
 use super::{
     Acquire, AcquiredImage, PresentOptions, Swapchain, SwapchainError, ACQUIRE_TIMEOUT_NS,
 };
+use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::non_empty::non_empty;
 
@@ -73,8 +74,9 @@ impl Swapchain {
     /// should be rebuilt.
     ///
     /// With `swapchainMaintenance1`, it first waits, for a bounded time, for
-    /// the image's last present to finish. If that times out, the image is
-    /// still acquired and can be presented again.
+    /// the image's last present to finish. If that times out, or the image's
+    /// fence can't be reset, the image is still acquired and can be
+    /// presented again.
     ///
     /// # Safety
     ///
@@ -97,8 +99,10 @@ impl Swapchain {
             self.present_ids.check_next(id)?;
         }
         self.wait_for_last_present(image.index)?;
-        self.acquired.present(image.index)?;
-        let fence = self.reset_present_fence(image.index)?;
+        let fence = self.present_fences.get(image.index as usize).copied();
+        let fence = self
+            .acquired
+            .present(image.index, || reset_present_fence(&self.device, fence))?;
         let wait = [self.render_finished[image.index as usize]];
         let swapchains = [self.handle];
         let indices = [image.index];
@@ -206,18 +210,21 @@ impl Swapchain {
         };
         self.device.noted(result, "vkWaitForFences (present fence)")
     }
+}
 
-    /// The fence the present of image `index` signals, reset, or null
-    /// without present fences. Call [`Self::wait_for_last_present`] first.
-    fn reset_present_fence(&self, index: u32) -> Result<vk::Fence, VulkanError> {
-        let Some(&fence) = self.present_fences.get(index as usize) else {
-            return Ok(vk::Fence::null());
-        };
-        // SAFETY: `present_with` just waited for the fence, so no present
-        // still signals it.
-        unsafe { self.device.device.reset_fences(&[fence]) }.during("vkResetFences")?;
-        Ok(fence)
-    }
+/// `fence`, which an image's next present signals, reset, or null without
+/// present fences. Call [`Swapchain::wait_for_last_present`] first.
+fn reset_present_fence(
+    device: &DeviceShared,
+    fence: Option<vk::Fence>,
+) -> Result<vk::Fence, VulkanError> {
+    let Some(fence) = fence else {
+        return Ok(vk::Fence::null());
+    };
+    // SAFETY: `present_with` just waited for the fence, so no present still
+    // signals it.
+    unsafe { device.device.reset_fences(&[fence]) }.during("vkResetFences")?;
+    Ok(fence)
 }
 
 /// The changed region of a present, from `changed`; `None` or no

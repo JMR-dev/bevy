@@ -257,18 +257,41 @@ fn objects_go_once_their_work_is_over_or_the_device_lost() {
     assert!(is_over(&timed_out, true));
 }
 
+/// Presents image `index` with nothing else to do first.
+fn present(images: &mut AcquiredImages, index: u32) -> Result<(), SwapchainError> {
+    images.present(index, || Ok(()))
+}
+
+#[test]
+fn an_image_stays_acquired_when_its_present_cannot_start() {
+    let mut images = AcquiredImages::new(2);
+    let mut prepared = false;
+    let refused = images.present(1, || {
+        prepared = true;
+        Ok::<_, SwapchainError>(())
+    });
+    assert!(matches!(refused, Err(SwapchainError::NotAcquired(1))));
+    assert!(!prepared, "nothing is prepared for an image not acquired");
+
+    images.acquire(1).unwrap();
+    let failure = SwapchainError::Invalid("no memory");
+    let failed: Result<(), _> = images.present(1, || Err(failure));
+    assert!(matches!(failed, Err(SwapchainError::Invalid("no memory"))));
+    present(&mut images, 1).unwrap();
+}
+
 #[test]
 fn images_are_presented_or_released_only_while_acquired() {
     let mut images = AcquiredImages::new(3);
     assert!(matches!(
-        images.present(1),
+        present(&mut images, 1),
         Err(SwapchainError::NotAcquired(1))
     ));
     images.acquire(1).unwrap();
     images.acquire(2).unwrap();
     assert!(matches!(images.acquire(1), Err(SwapchainError::Invalid(_))));
     assert!(matches!(images.acquire(3), Err(SwapchainError::Invalid(_))));
-    images.present(1).unwrap();
+    present(&mut images, 1).unwrap();
     assert!(matches!(
         images.release(&[1, 2]),
         Err(SwapchainError::NotAcquired(1))

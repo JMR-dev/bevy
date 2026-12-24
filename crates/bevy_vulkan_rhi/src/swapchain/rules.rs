@@ -265,11 +265,18 @@ impl AcquiredImages {
         Ok(())
     }
 
-    /// Checks image `index` may be presented, and records it given back.
-    pub fn present(&mut self, index: u32) -> Result<(), SwapchainError> {
+    /// Checks image `index` may be presented, runs `prepare`, the last step
+    /// before the present that can fail, and records the image given back.
+    /// It stays acquired if `prepare` fails.
+    pub fn present<T, E: From<SwapchainError>>(
+        &mut self,
+        index: u32,
+        prepare: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         self.check_acquired(index)?;
+        let prepared = prepare()?;
         self.acquired[index as usize] = false;
-        Ok(())
+        Ok(prepared)
     }
 
     /// Checks every image in `indices` may be released, then records them
