@@ -196,3 +196,30 @@ fn sizes_need_geometry_flags_vulkan_defines() {
     drop(scene);
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn sizes_need_slices_that_start_in_their_buffer() {
+    let Some(test) = ray_device("sizes_need_slices_that_start_in_their_buffer") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    for offset in [scene.vertices.size() + 4, u64::MAX - 3] {
+        let vertices = BufferSlice {
+            buffer: &scene.vertices,
+            offset,
+        };
+        let geometry = Geometry::Triangles(Triangles {
+            vertices,
+            ..scene_triangles(&scene)
+        });
+        assert_refused(
+            &test,
+            (Level::Bottom, BUILD),
+            geometry,
+            AccelError::Invalid("a buffer slice starts by its buffer's end"),
+        );
+    }
+    drop(scene);
+    test.finish();
+}

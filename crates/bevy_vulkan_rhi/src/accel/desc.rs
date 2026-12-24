@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::{AccelerationStructure, Shape};
+use super::{AccelError, AccelerationStructure, Shape};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 use crate::micromap::AttachedMicromap;
@@ -25,8 +25,11 @@ impl<'a> BufferSlice<'a> {
         Self { buffer, offset: 0 }
     }
 
-    /// The device address the slice starts at.
+    /// The device address the slice starts at, which isn't past the buffer.
     pub(crate) fn address(&self) -> Result<vk::DeviceAddress, VulkanError> {
+        if self.offset > self.buffer.size() {
+            return Err(AccelError::Invalid("a buffer slice starts by its buffer's end").into());
+        }
         Ok(self.buffer.device_address()? + self.offset)
     }
 
