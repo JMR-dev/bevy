@@ -130,10 +130,21 @@ pub fn check_desc(
         return Err(SwapchainError::Unsupported("composite alpha"));
     }
     check_switchable(desc.switchable_modes, mode, offer.compatible_modes)?;
-    if desc.scaling.as_raw().count_ones() > 1 || !offer.scaling.contains(desc.scaling) {
-        return Err(SwapchainError::Unsupported("present scaling"));
+    check_scaling(desc.scaling, [offer.scaling])
+}
+
+/// Checks that `scaling` is one behavior at most, and part of what each of
+/// several present modes `offered`.
+pub fn check_scaling(
+    scaling: vk::PresentScalingFlagsEXT,
+    offered: impl IntoIterator<Item = vk::PresentScalingFlagsEXT>,
+) -> Result<(), SwapchainError> {
+    let one_at_most = scaling.as_raw().count_ones() <= 1;
+    if one_at_most && offered.into_iter().all(|offer| offer.contains(scaling)) {
+        Ok(())
+    } else {
+        Err(SwapchainError::Unsupported("present scaling"))
     }
-    Ok(())
 }
 
 /// Checks that every feature `usage` needs `is_on`: a surface may offer

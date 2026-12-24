@@ -4,7 +4,7 @@
 use ash::vk;
 
 use super::rules::{
-    check_desc, check_image_limits, check_present_modes, check_usage_features,
+    check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
     choose_image_count_for, is_over, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
@@ -162,6 +162,33 @@ fn switchable_modes_include_the_chosen_one() {
         ..SwapchainDesc::default()
     };
     assert!(check_desc(&both, SRGB, vk::PresentModeKHR::FIFO, &offer()).is_ok());
+}
+
+#[test]
+fn every_switchable_mode_offers_the_scaling() {
+    let stretch = vk::PresentScalingFlagsEXT::STRETCH;
+    let one_to_one = vk::PresentScalingFlagsEXT::ONE_TO_ONE;
+    let none = vk::PresentScalingFlagsEXT::empty();
+    for (scaling, offered) in [
+        (none, [none, none]),
+        (stretch, [stretch, stretch | one_to_one]),
+    ] {
+        assert!(check_scaling(scaling, offered).is_ok(), "{scaling:?}");
+    }
+    let both = stretch | one_to_one;
+    for (scaling, offered) in [
+        (stretch, [both, one_to_one]),
+        (stretch, [one_to_one, both]),
+        (both, [both, both]),
+    ] {
+        assert!(
+            matches!(
+                check_scaling(scaling, offered),
+                Err(SwapchainError::Unsupported("present scaling"))
+            ),
+            "{scaling:?} of {offered:?}"
+        );
+    }
 }
 
 #[test]
