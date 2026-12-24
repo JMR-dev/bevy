@@ -214,6 +214,13 @@ fn updates_copies_and_binds_sets_by_stage() {
             mismatched,
             Err(VulkanError::Descriptor(DescriptorError::Invalid(_)))
         ));
+        let mut shifted = vec![0; data.len() + 8];
+        let start = shifted.as_ptr().align_offset(8) + 1;
+        shifted[start..start + data.len()].copy_from_slice(&data);
+        assert_refused(
+            source.update_with_template(&template, &shifted[start..]),
+            "template data isn't aligned for the descriptors in it",
+        );
         source.update_with_template(&template, &data).unwrap();
         let before = Arc::strong_count(&buffer);
         target.copy_from(&source, &copy).unwrap();

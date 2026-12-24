@@ -271,6 +271,22 @@ pub fn template_data_size(entries: &[vk::DescriptorUpdateTemplateEntry]) -> Opti
     Some(size)
 }
 
+/// Whether every descriptor `entries` read from data at `address` is aligned
+/// for its type. Inline blocks are bytes, which can start anywhere.
+pub fn template_data_is_aligned(
+    entries: &[vk::DescriptorUpdateTemplateEntry],
+    address: usize,
+) -> bool {
+    // Descriptors are read as handles, or as structs of them and sizes.
+    let alignment = align_of::<vk::DescriptorBufferInfo>();
+    entries.iter().all(|entry| {
+        let inline = entry.descriptor_type == vk::DescriptorType::INLINE_UNIFORM_BLOCK;
+        let start = address.wrapping_add(entry.offset);
+        let stride_fits = entry.descriptor_count <= 1 || entry.stride.is_multiple_of(alignment);
+        inline || (start.is_multiple_of(alignment) && stride_fits)
+    })
+}
+
 /// Checks each template entry lands inside a binding of its type, in a set
 /// of `desc` whose variable-count binding holds `variable_count`.
 pub fn check_entries(
