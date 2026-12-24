@@ -148,14 +148,22 @@ impl Image {
 
     /// What the image's format supports with the image's own tiling.
     pub(crate) fn format_features(&self) -> Result<vk::FormatFeatureFlags2, VulkanError> {
+        self.features_viewed_as(self.format)
+    }
+
+    /// What `format` supports with the image's own tiling.
+    pub(crate) fn features_viewed_as(
+        &self,
+        format: vk::Format,
+    ) -> Result<vk::FormatFeatureFlags2, VulkanError> {
         let device = self.device();
         match self.tiling {
             DRM_TILING => {
                 let modifier = self.drm_format_modifier()?;
-                Ok(offered(device, self.format, modifier)?.features)
+                Ok(offered(device, format, modifier)?.features)
             }
-            vk::ImageTiling::LINEAR => Ok(format_features(device, self.format).linear),
-            _ => Ok(format_features(device, self.format).optimal),
+            vk::ImageTiling::LINEAR => Ok(format_features(device, format).linear),
+            _ => Ok(format_features(device, format).optimal),
         }
     }
 

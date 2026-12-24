@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::drm_rules::features_for_usage;
 use super::format::{chroma_divisor, is_compressed, needs_conversion, viewable};
 use super::format_class::{plane_formats, viewable_as};
 use super::range_rules::{covered, has_aspect, planes};
@@ -102,6 +103,22 @@ pub(super) fn check_view(
         ),
     ];
     first_broken(&rules)
+}
+
+/// Checks a view can be used as `usage` says, in a format that has `features`
+/// with the image's tiling.
+pub(super) fn check_view_features(
+    usage: vk::ImageUsageFlags,
+    mut features: vk::FormatFeatureFlags2,
+) -> Result<(), ImageError> {
+    let copies = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
+    if features.contains(vk::FormatFeatureFlags2::LINEAR_COLOR_ATTACHMENT_NV) {
+        features |= vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
+    }
+    first_broken(&[(
+        features.contains(features_for_usage(usage & !copies)),
+        "the device can't use the view's format as the view's usage says",
+    )])
 }
 
 /// Checks a view of a shading rate image is flat, and covers one layer

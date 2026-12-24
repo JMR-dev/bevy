@@ -2,7 +2,8 @@
 
 use ash::vk::{self, ImageUsageFlags as U};
 
-use super::{Image, ImageDesc, ImageError};
+use super::format::format_features;
+use super::{Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::device_request::DeviceRequest;
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::test_fixture::assert_refused;
@@ -100,5 +101,46 @@ fn transient_images_are_attachments_and_nothing_else() {
     let input = transient | U::COLOR_ATTACHMENT | U::INPUT_ATTACHMENT;
     drop(Image::new(&allocator, &ImageDesc::new("image", RGBA8, input)).unwrap());
     drop(allocator);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn views_in_another_format_need_its_features() {
+    const SRGB: vk::Format = vk::Format::R8G8B8A8_SRGB;
+    let Some(test) = test_device("views_in_another_format_need_its_features") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let desc = ImageDesc {
+        flags: vk::ImageCreateFlags::MUTABLE_FORMAT,
+        ..ImageDesc::new("image", RGBA8, U::SAMPLED | U::STORAGE)
+    };
+    let image = Image::new(&allocator, &desc).unwrap();
+    let whole = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+    let view = |format, usage| {
+        ImageView::new(
+            &image,
+            &ImageViewDesc {
+                format,
+                usage,
+                ..whole
+            },
+        )
+    };
+    drop(view(RGBA8, None).unwrap());
+    drop(view(SRGB, Some(U::SAMPLED)).unwrap());
+    let stored = view(SRGB, None);
+    let storage = vk::FormatFeatureFlags2::STORAGE_IMAGE;
+    if format_features(&test.device, SRGB)
+        .optimal
+        .contains(storage)
+    {
+        drop(stored.unwrap());
+    } else {
+        let reason = "the device can't use the view's format as the view's usage says";
+        assert_refused(stored, ImageError::Invalid(reason));
+    }
+    drop((image, allocator));
     test.finish();
 }

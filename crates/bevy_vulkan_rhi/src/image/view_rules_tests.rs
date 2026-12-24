@@ -5,7 +5,8 @@ use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, Imag
 
 use super::range_rules::{covered, has_aspect};
 use super::view_rules::{
-    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView, ImageFacts,
+    check_conversion, check_rate_view, check_view, check_view_features, viewed_extent,
+    ConvertedView, ImageFacts,
 };
 use super::{ImageError, ImageViewDesc};
 
@@ -487,4 +488,34 @@ fn views_are_as_large_as_the_texels_they_read() {
             "{image:?} as {format:?}, level {level}"
         );
     }
+}
+
+#[test]
+fn views_have_formats_their_usage_works_with() {
+    use ash::vk::{FormatFeatureFlags2 as Features, ImageUsageFlags as U};
+    let refusal = Err(ImageError::Invalid(
+        "the device can't use the view's format as the view's usage says",
+    ));
+    let all = Features::SAMPLED_IMAGE
+        | Features::STORAGE_IMAGE
+        | Features::COLOR_ATTACHMENT
+        | Features::DEPTH_STENCIL_ATTACHMENT;
+    for (usage, feature) in [
+        (U::SAMPLED, Features::SAMPLED_IMAGE),
+        (U::STORAGE, Features::STORAGE_IMAGE),
+        (U::COLOR_ATTACHMENT, Features::COLOR_ATTACHMENT),
+        (
+            U::DEPTH_STENCIL_ATTACHMENT,
+            Features::DEPTH_STENCIL_ATTACHMENT,
+        ),
+    ] {
+        assert_eq!(check_view_features(usage, feature), Ok(()), "{usage:?}");
+        let others = all & !feature;
+        assert_eq!(check_view_features(usage, others), refusal, "{usage:?}");
+    }
+    let linear = Features::LINEAR_COLOR_ATTACHMENT_NV;
+    assert_eq!(check_view_features(U::COLOR_ATTACHMENT, linear), Ok(()));
+    // Views aren't copied.
+    let copied = U::TRANSFER_SRC | U::TRANSFER_DST | U::INPUT_ATTACHMENT;
+    assert_eq!(check_view_features(copied, Features::empty()), Ok(()));
 }

@@ -5,7 +5,8 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::view_rules::{
-    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView,
+    check_conversion, check_rate_view, check_view, check_view_features, viewed_extent,
+    ConvertedView,
 };
 use super::{full_range, Image, ImageError};
 use crate::device::{extension_properties, DeviceShared};
@@ -71,6 +72,7 @@ impl ImageView {
         let cube_arrays = device.enabled_features().is_on("imageCubeArray");
         check_view(&image.facts(), desc, cube_arrays)?;
         check_rate_view(&image.facts(), desc, layered_rates(device))?;
+        check_features(image, desc)?;
         let converted = ConvertedView {
             format: desc.format,
             usage: desc.usage.unwrap_or(image.usage()),
@@ -185,6 +187,18 @@ impl ImageView {
         };
         layers.saturating_sub(self.range.base_array_layer)
     }
+}
+
+/// Checks the format of `desc` can do what the view is for. If it is the image's
+/// own, making the image has shown that, unless the image's usage goes beyond it.
+fn check_features(image: &Image, desc: &ImageViewDesc<'_>) -> Result<(), VulkanError> {
+    let extended = image.flags().contains(vk::ImageCreateFlags::EXTENDED_USAGE);
+    if desc.format == image.format() && !extended {
+        return Ok(());
+    }
+    let features = image.features_viewed_as(desc.format)?;
+    check_view_features(desc.usage.unwrap_or(image.usage()), features)?;
+    Ok(())
 }
 
 /// Whether `device`'s shading rate attachments can have several layers.
