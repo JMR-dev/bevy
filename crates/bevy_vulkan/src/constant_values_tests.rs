@@ -127,6 +127,22 @@ fn an_override_does_not_hide_a_constant() {
 }
 
 #[test]
+fn functions_can_have_sizes_of_the_same_name() {
+    let functions = |uses: &str, sizes: [u32; 2]| {
+        sizes.map(|size| {
+            format!("fn f{size}() {{ const N = {size}; let x = array<f32, {uses}>(); }}")
+        })
+    };
+    assert!(is_accepted(&functions("N", [4, 8]).concat()));
+    assert!(!is_accepted(&functions("N", [4, 5_000_000]).concat()));
+    assert!(!is_accepted(&functions("N", [5_000_000, 4]).concat()));
+    // The smaller one makes this large, so the largest isn't enough to tell.
+    assert!(!is_accepted(
+        &functions("5000001 - N", [1, 5_000_000]).concat()
+    ));
+}
+
+#[test]
 fn ordinary_zeros_are_accepted() {
     for source in [
         "var<private> a = array<vec4<f32>, 4096>();",

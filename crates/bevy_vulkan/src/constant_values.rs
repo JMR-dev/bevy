@@ -106,6 +106,10 @@ struct Named {
     largest_element: u64,
     /// What the constant is, if it is a whole number.
     number: Option<i64>,
+    /// The largest number that a constant with this name is, if all are known. Only
+    /// good for a size that is nothing else, since other constants can grow when
+    /// this one shrinks.
+    largest_number: Option<i64>,
     /// How many elements the type has.
     elements: u64,
     /// Whether it is nothing but an override.
@@ -253,6 +257,8 @@ impl<'a> Code<'a> {
                 Kind::Override => {}
             }
         }
+        let known: Option<Vec<i64>> = numbers.iter().copied().collect();
+        named.largest_number = known.and_then(|known| known.into_iter().max());
         numbers.dedup();
         if let [number] = numbers[..] {
             named.number = number;
@@ -361,8 +367,11 @@ impl<'a> Code<'a> {
         if code.clone().any(is_override) {
             return 1;
         }
-        self.number(code)
-            .map_or(u64::MAX, |size| u64::try_from(size).unwrap_or(1))
+        let size = match self.named(code.start) {
+            Some(named) if code.len() == 1 => named.largest_number,
+            _ => self.number(code),
+        };
+        size.map_or(u64::MAX, |size| u64::try_from(size).unwrap_or(1))
     }
 
     /// The whole number that `code` is, if it can be told.
