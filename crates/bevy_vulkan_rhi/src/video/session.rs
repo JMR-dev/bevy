@@ -343,6 +343,10 @@ fn bind_memory(
             unsafe { get(device, session, count, entries) }
         },
     )?;
+    if requirements.is_empty() {
+        // Vulkan refuses to bind an empty list.
+        return Ok(Vec::new());
+    }
     let types = memory_type_flags(allocator.device());
     let mut blocks = Vec::with_capacity(requirements.len());
     for requirement in &requirements {
