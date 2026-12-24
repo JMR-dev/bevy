@@ -9,6 +9,7 @@ use super::{IndirectCommandsLayout, IndirectCommandsLayoutDesc, Token, TokenKind
 use crate::commands::CommandError;
 use crate::descriptor::{DescriptorError, PipelineLayout};
 use crate::error::VulkanError;
+use crate::test_fixture::assert_refused;
 use crate::test_support::TestDevice;
 
 /// Why a graphics layout of `kind` in front of a draw is refused.
@@ -139,5 +140,55 @@ fn push_tokens_stay_in_their_layouts_ranges() {
         "{made:?}"
     );
     drop(layout);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_values_and_tokens_the_device_doesnt_know() {
+    let Some(test) = generated_device("refuses_values_and_tokens_the_device_doesnt_know") else {
+        return;
+    };
+    let state = TokenKind::StateFlags(vk::IndirectStateFlagsNV::from_raw(1 << 6));
+    let error = refusal(&test, state);
+    assert!(
+        matches!(
+            error,
+            CommandError::Invalid("state flags are ones known here")
+        ),
+        "{error:?}"
+    );
+    let bytes = TokenKind::IndexBuffer {
+        index_types: &[vk::IndexType::UINT8_KHR],
+        values: &[57],
+    };
+    let error = refusal(&test, bytes);
+    assert!(
+        matches!(error, CommandError::FeatureNotEnabled("indexTypeUint8")),
+        "{error:?}"
+    );
+    let layout = |usage, kind| {
+        let tokens = [Token {
+            kind,
+            stream: 0,
+            offset: 0,
+        }];
+        let desc = IndirectCommandsLayoutDesc {
+            name: "refused",
+            bind_point: vk::PipelineBindPoint::GRAPHICS,
+            usage,
+            tokens: &tokens,
+            strides: &[16],
+        };
+        IndirectCommandsLayout::new(&test.device, &desc)
+    };
+    assert_refused(
+        layout(Usage::from_raw(1 << 7), TokenKind::Draw),
+        CommandError::Invalid("layout usages are ones known here"),
+    );
+    assert_refused(
+        layout(Usage::empty(), TokenKind::DrawMeshTasks),
+        CommandError::NeedsExtension("VK_EXT_mesh_shader"),
+    );
     test.finish();
 }

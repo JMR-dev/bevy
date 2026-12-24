@@ -4,7 +4,10 @@ use ash::vk;
 use ash::vk::IndirectCommandsTokenTypeNV as Kind;
 use ash::vk::PipelineBindPoint as Bind;
 
-use super::rules::{check_layout, input_size, GeneratedLimits, TokenShape};
+use super::rules::{
+    check_index_types, check_layout, check_state_flags, check_usage, input_size, GeneratedLimits,
+    TokenShape,
+};
 use crate::commands::CommandError;
 
 /// NVIDIA's limits, but for the 16-byte stride cap and 4-byte alignment.
@@ -302,4 +305,69 @@ fn empty_layouts_and_strides_are_refused_by_name() {
     assert_eq!(why(&draw, &[]), "a layout has tokens and streams");
     // No token reads the second stream.
     assert_eq!(why(&draw, &[16, 0]), "stream strides aren't 0");
+}
+
+#[test]
+fn layout_usages_are_defined_ones() {
+    use vk::IndirectCommandsLayoutUsageFlagsNV as Usage;
+    let all = Usage::EXPLICIT_PREPROCESS | Usage::INDEXED_SEQUENCES | Usage::UNORDERED_SEQUENCES;
+    assert!(check_usage(Usage::empty()).is_ok());
+    assert!(check_usage(all).is_ok());
+    let undefined = check_usage(all | Usage::from_raw(1 << 7));
+    assert!(
+        matches!(
+            undefined,
+            Err(CommandError::Invalid("layout usages are ones known here"))
+        ),
+        "{undefined:?}"
+    );
+}
+
+#[test]
+fn state_flags_tokens_set_the_front_face() {
+    use vk::IndirectStateFlagsNV as Flags;
+    assert!(check_state_flags(Flags::FLAG_FRONTFACE).is_ok());
+    let nothing = check_state_flags(Flags::empty());
+    assert!(
+        matches!(
+            nothing,
+            Err(CommandError::Invalid("a state flags token sets some state"))
+        ),
+        "{nothing:?}"
+    );
+    let undefined = check_state_flags(Flags::FLAG_FRONTFACE | Flags::from_raw(1 << 6));
+    assert!(
+        matches!(
+            undefined,
+            Err(CommandError::Invalid("state flags are ones known here"))
+        ),
+        "{undefined:?}"
+    );
+}
+
+#[test]
+fn mapped_index_types_hold_indices() {
+    use vk::IndexType as Type;
+    let both = [Type::UINT16, Type::UINT32];
+    assert!(check_index_types(&[], false).is_ok());
+    assert!(check_index_types(&both, false).is_ok());
+    assert!(check_index_types(&[Type::UINT8_KHR], true).is_ok());
+    let bytes = check_index_types(&[Type::UINT16, Type::UINT8_KHR], false);
+    assert!(
+        matches!(
+            bytes,
+            Err(CommandError::FeatureNotEnabled("indexTypeUint8"))
+        ),
+        "{bytes:?}"
+    );
+    for wrong in [Type::NONE_KHR, Type::from_raw(7)] {
+        let refused = check_index_types(&[Type::UINT32, wrong], true);
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::Invalid("mapped index types hold indices"))
+            ),
+            "{wrong:?} gave {refused:?}"
+        );
+    }
 }

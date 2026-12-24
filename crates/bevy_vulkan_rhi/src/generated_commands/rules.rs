@@ -205,3 +205,37 @@ fn check_token(
     }
     Ok(())
 }
+
+/// Checks a layout's `usage` has only defined bits.
+pub(crate) fn check_usage(
+    usage: vk::IndirectCommandsLayoutUsageFlagsNV,
+) -> Result<(), CommandError> {
+    use vk::IndirectCommandsLayoutUsageFlagsNV as F;
+    let known = F::EXPLICIT_PREPROCESS | F::INDEXED_SEQUENCES | F::UNORDERED_SEQUENCES;
+    if !known.contains(usage) {
+        return Err(CommandError::Invalid("layout usages are ones known here"));
+    }
+    Ok(())
+}
+
+/// Checks a state flags token sets some state, and only defined ones.
+pub(crate) fn check_state_flags(flags: vk::IndirectStateFlagsNV) -> Result<(), CommandError> {
+    if flags.is_empty() {
+        return Err(CommandError::Invalid("a state flags token sets some state"));
+    }
+    if !vk::IndirectStateFlagsNV::FLAG_FRONTFACE.contains(flags) {
+        return Err(CommandError::Invalid("state flags are ones known here"));
+    }
+    Ok(())
+}
+
+/// Checks the index types an index buffer token maps values to; `bytes` is
+/// whether `indexTypeUint8` is on.
+pub(crate) fn check_index_types(types: &[vk::IndexType], bytes: bool) -> Result<(), CommandError> {
+    types.iter().try_for_each(|&ty| match ty {
+        vk::IndexType::UINT16 | vk::IndexType::UINT32 => Ok(()),
+        vk::IndexType::UINT8_KHR if bytes => Ok(()),
+        vk::IndexType::UINT8_KHR => Err(CommandError::FeatureNotEnabled("indexTypeUint8")),
+        _ => Err(CommandError::Invalid("mapped index types hold indices")),
+    })
+}

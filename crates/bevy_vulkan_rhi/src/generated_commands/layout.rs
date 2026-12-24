@@ -6,7 +6,10 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::IndirectCommandsTokenTypeNV as Kind;
 
-use super::rules::{check_layout, input_size, GeneratedLimits, TokenShape};
+use super::rules::{
+    check_index_types, check_layout, check_state_flags, check_usage, input_size, GeneratedLimits,
+    TokenShape,
+};
 use super::{IndirectCommandsLayoutDesc, Token, TokenKind};
 use crate::commands::CommandError;
 use crate::descriptor::{check_push, PipelineLayout};
@@ -260,6 +263,7 @@ fn check_desc(
     device: &DeviceShared,
     desc: &IndirectCommandsLayoutDesc<'_>,
 ) -> Result<(), VulkanError> {
+    check_usage(desc.usage)?;
     if desc.bind_point == vk::PipelineBindPoint::COMPUTE {
         feature(device, "deviceGeneratedCompute")?;
     }
@@ -273,37 +277,59 @@ fn check_desc(
         desc.strides,
         &GeneratedLimits::of_device(device),
     )?;
-    let max_bindings = device.limits().max_vertex_input_bindings;
-    for token in desc.tokens {
-        match token.kind {
-            TokenKind::PushConstant {
-                layout,
-                stages,
-                offset,
-                size,
-            } => {
-                layout.require_on(device)?;
-                check_push(layout.push_constant_ranges(), stages, offset, size)?;
-            }
-            TokenKind::StateFlags(flags) if flags.is_empty() => {
-                return Err(CommandError::Invalid("a state flags token sets some state").into());
-            }
-            TokenKind::IndexBuffer {
-                index_types,
-                values,
-            } if index_types.len() != values.len() => {
+    desc.tokens
+        .iter()
+        .try_for_each(|token| check_contents(device, &token.kind))
+}
+
+/// Checks what a token of `kind` holds, and that the device enables what
+/// it needs.
+fn check_contents(device: &DeviceShared, kind: &TokenKind<'_>) -> Result<(), VulkanError> {
+    match *kind {
+        TokenKind::PushConstant {
+            layout,
+            stages,
+            offset,
+            size,
+        } => {
+            layout.require_on(device)?;
+            check_push(layout.push_constant_ranges(), stages, offset, size)?;
+        }
+        TokenKind::StateFlags(flags) => check_state_flags(flags)?,
+        TokenKind::IndexBuffer {
+            index_types,
+            values,
+        } => {
+            if index_types.len() != values.len() {
                 return Err(CommandError::Invalid("each mapped index type has one value").into());
             }
-            TokenKind::VertexBuffer { binding, .. } if binding >= max_bindings => {
-                return Err(CommandError::OverLimit {
-                    what: "maxVertexInputBindings",
-                    value: binding,
-                    max: max_bindings.saturating_sub(1),
-                }
-                .into());
-            }
-            _ => {}
+            let bytes = device.enabled_features().is_on("indexTypeUint8");
+            check_index_types(index_types, bytes)?;
         }
+        TokenKind::VertexBuffer { binding, .. } => check_binding(device, binding)?,
+        // The token's value comes with this extension.
+        TokenKind::DrawMeshTasks if device.extension_fns.mesh_shader.is_none() => {
+            return Err(CommandError::NeedsExtension("VK_EXT_mesh_shader").into());
+        }
+        TokenKind::ShaderGroup
+        | TokenKind::DrawIndexed
+        | TokenKind::Draw
+        | TokenKind::DrawTasks
+        | TokenKind::DrawMeshTasks
+        | TokenKind::Pipeline
+        | TokenKind::Dispatch => {}
+    }
+    Ok(())
+}
+
+fn check_binding(device: &DeviceShared, binding: u32) -> Result<(), CommandError> {
+    let bindings = device.limits().max_vertex_input_bindings;
+    if binding >= bindings {
+        return Err(CommandError::OverLimit {
+            what: "maxVertexInputBindings",
+            value: binding,
+            max: bindings.saturating_sub(1),
+        });
     }
     Ok(())
 }
