@@ -93,6 +93,7 @@ fn zeros_of_large_arrays_are_refused() {
         "array<vec3<f32>, 1 << 30>".to_string(),
         "array<bool, 2 * (1000 + 2000) * 1000>".to_string(),
         "array<bool, -(-3000000)>".to_string(),
+        "array<bool, (1 << 30 >> 8)>".to_string(),
         "array<bool, u32(LARGE) / 2>".to_string(),
         "array<array<bool, 2000>, 2000>".to_string(),
         "array<Alias, 2000>".to_string(),
@@ -147,6 +148,8 @@ fn ordinary_zeros_are_accepted() {
     for source in [
         "var<private> a = array<vec4<f32>, 4096>();",
         "const N = 16u; const M = N * 4 - 1; var<private> a = array<f32, M>();",
+        "const HALF = 64u >> 1u; fn f() { var a = array<f32, HALF>(); }",
+        "fn f() { var a = array<f32, (1 << 30 >> 20) + 1>(); }",
         "override N = 16; var<workgroup> a: array<f32, N * 100000000>;",
         "struct S { a: array<f32, 8>, b: vec2<f32> } fn f() { let s = S(); let t = S().a; }",
         "struct Big { a: array<u32, 100000000> } @group(0) @binding(0) var<storage> b: Big;",

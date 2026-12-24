@@ -387,12 +387,16 @@ impl<'a> Code<'a> {
     fn sum(&self, at: &mut usize, end: usize, lowest: u32, depth: u32) -> Option<i64> {
         let mut left = self.operand(at, end, depth)?;
         while *at < end {
-            let operator = self.token(*at);
+            // Tokens have single `>`, since template lists end with them.
+            let operator = match self.token(*at) {
+                ">" if self.token(*at + 1) == ">" => ">>",
+                token => token,
+            };
             let binding = match operator {
                 "|" => 0,
                 "^" => 1,
                 "&" => 2,
-                "<<" => 3,
+                "<<" | ">>" => 3,
                 "+" | "-" => 4,
                 "*" | "/" | "%" => 5,
                 _ => return None,
@@ -400,7 +404,7 @@ impl<'a> Code<'a> {
             if binding < lowest {
                 break;
             }
-            *at += 1;
+            *at += if operator == ">>" { 2 } else { 1 };
             let right = self.sum(at, end, binding + 1, depth)?;
             left = calculate(left, operator, right)?;
         }
@@ -435,6 +439,7 @@ fn calculate(left: i64, operator: &str, right: i64) -> Option<i64> {
         "^" => Some(left ^ right),
         "&" => Some(left & right),
         "<<" => left.checked_mul(1_i64.checked_shl(u32::try_from(right).ok()?)?),
+        ">>" => left.checked_shr(u32::try_from(right).ok()?),
         "+" => left.checked_add(right),
         "-" => left.checked_sub(right),
         "*" => left.checked_mul(right),
