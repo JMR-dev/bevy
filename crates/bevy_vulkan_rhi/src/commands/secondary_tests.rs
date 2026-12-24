@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use ash::vk;
 
+use super::gate::while_pending;
 use super::{CommandError, CommandPool, QueueTimeline, SecondaryUsage};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
@@ -93,6 +94,44 @@ fn executes_standalone_secondary_lists() {
 /// A finished primary list, to show that only secondaries can be executed.
 fn pool_list(pool: &mut CommandPool) -> super::CommandList {
     pool.begin().unwrap().finish().unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_primary_keeps_the_lists_it_executes_until_it_finishes() {
+    let Some(test) = test_device("a_primary_keeps_the_lists_it_executes_until_it_finishes") else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut secondary_pool = CommandPool::new(&timeline, "secondary").unwrap();
+    let mut secondary = secondary_pool
+        .begin_secondary(&SecondaryUsage::Standalone)
+        .unwrap();
+    let kept = Arc::new(0_u8);
+    let watched = Arc::downgrade(&kept);
+    secondary.retain(kept);
+    let secondary = secondary.finish().unwrap();
+
+    let mut pool = CommandPool::new(&timeline, "primary").unwrap();
+    let mut primary = pool.begin().unwrap();
+    // SAFETY: a standalone list with no commands, executed outside rendering.
+    unsafe { primary.execute_commands(vec![secondary]) }.unwrap();
+    // Checked before submitting, so a list that was dropped never runs.
+    assert_eq!(watched.strong_count(), 1, "while recording");
+    let list = primary.finish().unwrap();
+    assert_eq!(watched.strong_count(), 1, "once recorded");
+    let (kept_count, reset) = while_pending(&test, &timeline, list, || {
+        (watched.strong_count(), secondary_pool.reset())
+    });
+    assert_eq!(kept_count, 1, "while pending");
+    assert!(
+        matches!(reset, Err(VulkanError::Command(CommandError::PoolBusy))),
+        "{reset:?}"
+    );
+    assert_eq!(watched.strong_count(), 0, "once finished");
+    secondary_pool.reset().unwrap();
+    drop((pool, secondary_pool, timeline));
+    test.finish();
 }
 
 #[test]
