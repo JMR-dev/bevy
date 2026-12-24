@@ -1,6 +1,10 @@
 //! Pipeline caches, saved to and loaded from a path the caller chooses.
 //! Files are wrapped in an envelope checked before the driver reads them,
-//! and written atomically, readable only by their owner.
+//! and written atomically.
+//!
+//! On Unix, only a file's owner can read or write it. On Windows, a file
+//! takes the permissions of its folder, so callers should pick one that
+//! other users can't write to.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -107,8 +111,10 @@ impl PipelineCache {
     /// # Safety
     ///
     /// Only parties trusted to run code in this process may be able to
-    /// write to `path`. The file's hash finds damage, not forgery: anyone
-    /// can compute it, and drivers may trust the contents.
+    /// write to `path`. [`Self::save`] sees to that only on Unix; on
+    /// Windows it is up to the folder the file is in. The file's hash finds
+    /// damage, not forgery: anyone can compute it, and drivers may trust
+    /// the contents.
     ///
     /// ```compile_fail,E0133
     /// # use bevy_vulkan_rhi::{device::DeviceShared, pipeline::PipelineCache};
@@ -175,8 +181,13 @@ impl PipelineCache {
         unsafe { self.device.raw().get_pipeline_cache_data(*raw) }.during("vkGetPipelineCacheData")
     }
 
-    /// Writes the cache to `path` in its envelope: to a new file beside it
-    /// readable only by its owner, synced, then renamed over `path`.
+    /// Writes the cache to `path` in its envelope: to a new file beside it,
+    /// synced, then renamed over `path`.
+    ///
+    /// On Unix, only the file's owner can read or write it, and the folder
+    /// is synced after the rename. On Windows, neither happens: the file
+    /// takes its folder's permissions, so pick a folder private to the
+    /// user, and a crash soon after may bring back the file it replaced.
     pub fn save(&self, path: &Path) -> Result<(), VulkanError> {
         let file = envelope::wrap(&self.identity, &self.data()?);
         write_atomically(path, &file).map_err(|source| PipelineCacheError::Save {
@@ -284,8 +295,9 @@ pub(super) fn read_capped(path: &Path, max_size: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Creates a file beside `path`, readable only by its owner, at the first
-/// of the temporary names `suffixes` make that isn't taken. Creating it
+/// Creates a file beside `path` at the first of the temporary names
+/// `suffixes` make that isn't taken. On Unix, only its owner can read or
+/// write it; on Windows, it takes its folder's permissions. Creating it
 /// exclusively means an existing file or link is never followed or
 /// overwritten.
 pub(super) fn create_beside(
@@ -336,7 +348,8 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_parent(path)
 }
 
-/// Syncs the directory holding `path`, so the rename survives a crash.
+/// Syncs the directory holding `path`, so the rename survives a crash. Does
+/// nothing on Windows.
 fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if let Some(parent) = path
