@@ -203,6 +203,9 @@ impl Drop for PresentTiming {
         if sleeps_are_over(&self.device, waited) {
             // SAFETY: the driver no longer touches the semaphore.
             unsafe { self.device.raw().destroy_semaphore(semaphore, None) };
+        } else {
+            // Vulkan wants the device destroyed after its semaphores.
+            core::mem::forget(self.device.clone());
         }
     }
 }
@@ -283,5 +286,27 @@ mod tests {
         assert!(device.is_lost());
         // Any caller can report a loss, so that alone proves nothing.
         assert!(!sleeps_are_over(&device, Err(vk::Result::TIMEOUT)));
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn a_leaked_semaphore_keeps_its_device() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
+        let semaphore = timeline_semaphore(&device).expect("semaphore");
+        let mut timing = PresentTiming::with_semaphore(device.clone(), Some(semaphore));
+        drop(timing);
+        assert_eq!(
+            Arc::strong_count(&device),
+            1,
+            "nothing leaks after no sleep"
+        );
+
+        let semaphore = timeline_semaphore(&device).expect("semaphore");
+        timing = PresentTiming::with_semaphore(device.clone(), Some(semaphore));
+        // Nothing ever signals this value.
+        timing.sleep_value = 1;
+        drop(timing);
+        assert_eq!(Arc::strong_count(&device), 2);
     }
 }
