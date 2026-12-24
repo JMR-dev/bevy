@@ -394,3 +394,52 @@ fn refuses_shader_objects_the_device_lacks() {
     assert!(ShaderBinary::compatibility(&test.device).is_none());
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn draws_that_discard_need_no_state_for_fragments() {
+    let Some(test) = shader_object_device("draws_that_discard_need_no_state_for_fragments") else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, _] = descs(&scene, &vertex_words, &fragment_words);
+    let vertex = make(&vertex).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "discards").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh, and every state that a draw without
+    // rasterization reads is set before it.
+    unsafe {
+        scene.begin(&mut recorder);
+        recorder
+            .bind_shaders(&[(Stage::VERTEX, Some(&vertex)), (Stage::FRAGMENT, None)])
+            .unwrap();
+        recorder.set_viewports_with_count(&[viewport()]).unwrap();
+        recorder.set_scissors_with_count(&[area()]).unwrap();
+        recorder
+            .set_primitive_topology(vk::PrimitiveTopology::TRIANGLE_LIST)
+            .unwrap();
+        recorder.set_primitive_restart_enable(false).unwrap();
+        recorder
+            .set_vertex_input(&VertexInput {
+                bindings: &BINDINGS,
+                attributes: &ATTRIBUTES,
+            })
+            .unwrap();
+        recorder
+            .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
+            .unwrap();
+        recorder.set_rasterizer_discard_enable(false).unwrap();
+        assert!(matches!(
+            recorder.draw(3, 1, 0, 0),
+            Err(VulkanError::Command(CommandError::DynamicStateUnset(_)))
+        ));
+        recorder.set_rasterizer_discard_enable(true).unwrap();
+        recorder.draw(3, 1, 0, 0).unwrap();
+        scene.end_and_copy(&mut recorder);
+    }
+    submit_and_wait(&timeline, recorder.finish().unwrap());
+    assert_ne!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);
+    test.finish();
+}

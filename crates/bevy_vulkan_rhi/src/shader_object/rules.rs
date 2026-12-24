@@ -327,10 +327,10 @@ pub(crate) fn check_bound_stages(bound: Stage, required: Stage) -> Result<(), &'
 }
 
 /// The dynamic state a draw with `shown` (non-null) stages reads, given
-/// which features and extensions are on. It is the same with rasterizer
-/// discard on, when Vulkan needs less. State Vulkan needs only for some
-/// values of other state, such as the depth compare op with depth tests
-/// on, is left to the caller.
+/// which features and extensions are on. With rasterizer discard on, the
+/// recorder asks for less. State Vulkan needs only for some values of
+/// other state, such as the depth compare op with depth tests on, is left
+/// to the caller.
 pub(crate) fn draw_states(shown: Stage, is_on: impl Fn(&str) -> bool) -> Vec<S> {
     let mut states = RASTERIZATION_STATES.to_vec();
     let added = STAGE_STATES

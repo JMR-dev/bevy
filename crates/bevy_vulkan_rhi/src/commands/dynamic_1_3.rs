@@ -132,7 +132,7 @@ impl CommandRecorder<'_> {
             self.device()
                 .cmd_set_rasterizer_discard_enable(self.raw(), enable);
         }
-        self.dynamic.set(S::RASTERIZER_DISCARD_ENABLE);
+        self.dynamic.set_rasterizer_discard(enable);
         Ok(())
     }
 

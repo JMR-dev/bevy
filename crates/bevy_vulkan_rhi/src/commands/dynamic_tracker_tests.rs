@@ -163,3 +163,36 @@ fn dynamic_topologies_are_of_the_pipelines_class() {
     fixed.limit_topology(Some(Topology::TRIANGLE_LIST));
     fixed.check_draw().unwrap();
 }
+
+#[test]
+fn a_draw_that_discards_needs_no_state_for_fragments() {
+    let needed = [
+        S::RASTERIZER_DISCARD_ENABLE,
+        S::CULL_MODE,
+        S::PRIMITIVE_TOPOLOGY,
+    ];
+    let mut tracker = DynamicTracker::default();
+    tracker.bind_shaders(&needed);
+    tracker.set_rasterizer_discard(true);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateUnset(S::PRIMITIVE_TOPOLOGY))
+    ));
+    tracker.set_topology(Topology::TRIANGLE_LIST);
+    tracker.check_draw().unwrap();
+    tracker.set_rasterizer_discard(false);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateUnset(S::CULL_MODE))
+    ));
+
+    // The same holds for a pipeline, if the state is dynamic in it.
+    tracker.bind(&needed);
+    tracker.set_rasterizer_discard(true);
+    tracker.check_draw().unwrap();
+    tracker.bind(&[S::CULL_MODE]);
+    assert!(matches!(
+        tracker.check_draw(),
+        Err(CommandError::DynamicStateUnset(S::CULL_MODE))
+    ));
+}
