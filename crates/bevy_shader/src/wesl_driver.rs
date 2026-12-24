@@ -50,11 +50,13 @@ fn mark_whole_characters(detail: &mut Detail) {
     let (Some(source), Some(span)) = (&detail.source, &mut detail.span) else {
         return;
     };
-    // At the end of the source, errors mark one byte more than there is.
-    if span.end < source.len() {
-        span.start = source.floor_char_boundary(span.start);
-        span.end = source.ceil_char_boundary(span.end);
-    }
+    span.start = source.floor_char_boundary(span.start);
+    span.end = if span.end > source.len() {
+        // Errors at the end of the source mark one byte more than there is.
+        source.len() + 1
+    } else {
+        source.ceil_char_boundary(span.end)
+    };
 }
 
 struct Driver<'a> {
@@ -224,5 +226,25 @@ impl Names {
             self.declarations.insert(name, ident.clone());
         }
         Ok(ident)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_can_be_printed_wherever_they_are() {
+        let source = "é+\u{2028}x—";
+        for start in 0..source.len() + 4 {
+            for end in start..source.len() + 4 {
+                let mut diagnostic = Diagnostic::from(Error::Custom("a mistake".to_string()))
+                    .with_source(source.to_string())
+                    .with_span(wesl::syntax::Span::new(start..end));
+                mark_whole_characters(&mut diagnostic.detail);
+                let message = diagnostic.render_plain().to_string();
+                assert!(message.contains("a mistake"), "{start}..{end}: {message}");
+            }
+        }
     }
 }
