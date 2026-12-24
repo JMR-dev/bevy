@@ -278,7 +278,7 @@ impl TriangleScene {
                 )
                 .unwrap();
             recorder.retain(self.view.clone());
-            recorder.begin_rendering(&info);
+            recorder.begin_rendering(&info).unwrap();
         }
     }
 

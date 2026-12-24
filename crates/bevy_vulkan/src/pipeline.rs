@@ -4,7 +4,6 @@ use alloc::ffi::CString;
 use alloc::sync::Arc;
 
 use ash::vk;
-use bevy_log::error;
 use naga::ShaderStage;
 
 use bevy_vulkan_rhi::device::DeviceShared;
@@ -101,11 +100,13 @@ impl Drop for TrianglePipeline {
     fn drop(&mut self) {
         // A replaced or torn-down pipeline may be referenced by frames still in
         // flight, so its owner cannot promise they finished by itself.
-        if let Err(error) = self.device.wait_idle() {
-            error!("before pipeline destruction: {error}");
+        if !self.device.is_done_with("the triangle's pipeline") {
+            // Vulkan wants the device destroyed after these.
+            core::mem::forget(self.device.clone());
+            return;
         }
-        // SAFETY: waiting for idle guarantees no submitted command buffer still uses
-        // the pipeline.
+        // SAFETY: the device is idle or lost, so no submitted command buffer still
+        // uses the pipeline.
         unsafe {
             self.device.raw().destroy_pipeline(self.pipeline, None);
             self.device.raw().destroy_pipeline_layout(self.layout, None);

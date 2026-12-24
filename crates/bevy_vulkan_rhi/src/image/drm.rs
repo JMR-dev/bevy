@@ -6,7 +6,9 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
+use super::drm_rules::{
+    check_tiled_by_modifier, features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier,
+};
 use super::format::{format_features, image_format_properties_with};
 use super::{check_limits, check_usage, check_whole, Image, ImageDesc, ImageError, Tiling};
 use crate::device::DeviceShared;
@@ -72,6 +74,8 @@ pub(crate) fn modifier_support(
 ) -> Result<Option<ExternalSupport>, VulkanError> {
     check_whole(device, desc)?;
     check_usage(device, desc)?;
+    let nvidia_rates = device.enabled_features().is_on("shadingRateImage");
+    check_tiled_by_modifier(desc, nvidia_rates)?;
     let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
     if mutable && desc.view_formats.is_empty() {
         return Err(ImageError::Invalid(
@@ -148,14 +152,22 @@ impl Image {
 
     /// What the image's format supports with the image's own tiling.
     pub(crate) fn format_features(&self) -> Result<vk::FormatFeatureFlags2, VulkanError> {
+        self.features_viewed_as(self.format)
+    }
+
+    /// What `format` supports with the image's own tiling.
+    pub(crate) fn features_viewed_as(
+        &self,
+        format: vk::Format,
+    ) -> Result<vk::FormatFeatureFlags2, VulkanError> {
         let device = self.device();
         match self.tiling {
             DRM_TILING => {
                 let modifier = self.drm_format_modifier()?;
-                Ok(offered(device, self.format, modifier)?.features)
+                Ok(offered(device, format, modifier)?.features)
             }
-            vk::ImageTiling::LINEAR => Ok(format_features(device, self.format).linear),
-            _ => Ok(format_features(device, self.format).optimal),
+            vk::ImageTiling::LINEAR => Ok(format_features(device, format).linear),
+            _ => Ok(format_features(device, format).optimal),
         }
     }
 

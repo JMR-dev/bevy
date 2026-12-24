@@ -1,10 +1,11 @@
 //! Checks for the sample counts of a subpass's attachments, and of the
 //! pipelines that draw into them. No Vulkan calls.
 
-use ash::vk::SampleCountFlags as Samples;
+use ash::vk::{CoverageReductionModeNV, SampleCountFlags as Samples};
 
 use super::rules::referenced;
 use super::{AttachmentDesc, AttachmentReference, RenderPassError, SubpassDesc};
+use crate::device::MixedSamples;
 
 /// How far the device lets the sample counts of a subpass's colors, depth
 /// and pipelines differ from each other.
@@ -165,6 +166,32 @@ pub(crate) fn check_pipeline_samples(
         SampleMixing::Nvidia => check_nvidia_samples(pipeline, subpass),
         _ => Ok(()),
     }
+}
+
+/// Checks a pipeline of `count` samples can draw into a subpass with
+/// `subpass`'s, reducing coverage by `mode`, or any if that is dynamic, on a
+/// device that lists what it can mix. Counts that are all the same aren't
+/// listed, since that is no mix.
+pub(crate) fn check_listed_mix(
+    count: Samples,
+    subpass: SubpassSamples,
+    mode: Option<CoverageReductionModeNV>,
+    listed: &[MixedSamples],
+) -> Result<(), RenderPassError> {
+    let is_count = |samples: Option<Samples>| samples.is_none_or(|samples| samples == count);
+    let is_mixed = !(is_count(subpass.color) && is_count(subpass.depth_stencil));
+    let is_listed = listed.iter().any(|mix| {
+        mode.is_none_or(|mode| mix.coverage_reduction_mode == mode)
+            && mix.rasterization_samples == count
+            && mix.color_samples == subpass.color.unwrap_or_default()
+            && mix.depth_stencil_samples == subpass.depth_stencil.unwrap_or_default()
+    });
+    if is_mixed && !is_listed {
+        return Err(RenderPassError::Invalid(
+            "the device doesn't list this mix of sample counts",
+        ));
+    }
+    Ok(())
 }
 
 fn check_nvidia_samples(

@@ -170,11 +170,13 @@ impl FrameSync {
 
 impl Drop for FrameSync {
     fn drop(&mut self) {
-        if let Err(error) = self.device.wait_idle() {
-            error!("before frame sync destruction: {error}");
+        if !self.device.is_done_with("the frames in flight") {
+            // Vulkan wants the device destroyed after these.
+            core::mem::forget(self.device.clone());
+            return;
         }
         let device = &self.device.device;
-        // SAFETY: waiting for idle guarantees no submitted work uses these objects.
+        // SAFETY: the device is idle or lost, so no submitted work uses these objects.
         unsafe {
             for slot in &self.slots {
                 device.destroy_command_pool(slot.command_pool, None);

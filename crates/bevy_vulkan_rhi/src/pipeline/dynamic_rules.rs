@@ -229,12 +229,34 @@ const RULES: [(S, Need); 71] = [
     ),
 ];
 
+/// The dynamic states that version 2 of an extension added, with what a device
+/// without it lacks.
+const SECOND_VERSIONS: [(S, &CStr, &str); 3] = [
+    (
+        S::DISCARD_RECTANGLE_ENABLE_EXT,
+        ash::ext::discard_rectangles::NAME,
+        "version 2 of VK_EXT_discard_rectangles",
+    ),
+    (
+        S::DISCARD_RECTANGLE_MODE_EXT,
+        ash::ext::discard_rectangles::NAME,
+        "version 2 of VK_EXT_discard_rectangles",
+    ),
+    (
+        S::EXCLUSIVE_SCISSOR_ENABLE_NV,
+        ash::nv::scissor_exclusive::NAME,
+        "version 2 of VK_NV_scissor_exclusive",
+    ),
+];
+
 /// The features and extensions the rules name that a device has on, and
 /// how far its dynamic states reach.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DynamicFeatures {
     features: Vec<&'static str>,
     extensions: Vec<&'static CStr>,
+    /// The states of [`SECOND_VERSIONS`] whose extension is new enough.
+    second_versions: Vec<S>,
     /// Whether a dynamic topology can be of another class than the
     /// pipeline's.
     pub any_topology: bool,
@@ -264,10 +286,19 @@ impl DynamicFeatures {
         on
     }
 
+    /// The same, on a driver whose extensions have the versions `version` says.
+    pub fn with_versions(mut self, version: impl Fn(&CStr) -> u32) -> Self {
+        let new_enough = SECOND_VERSIONS
+            .iter()
+            .filter(|(_, extension, _)| version(extension) >= 2);
+        self.second_versions = new_enough.map(|(state, ..)| *state).collect();
+        self
+    }
+
     /// Every need met, for tests of the rules themselves.
     #[cfg(test)]
     pub fn all() -> Self {
-        let mut on = Self::default();
+        let mut on = Self::default().with_versions(|_| 2);
         for (_, need) in RULES {
             match need {
                 Need::Core => {}
@@ -295,8 +326,8 @@ impl DynamicFeatures {
 }
 
 /// Checks a pipeline may declare `states`: each is one the recorder can
-/// set, its feature or extension is on, and pairs Vulkan forbids are
-/// absent.
+/// set, its feature or extension is on and new enough, and pairs Vulkan forbids
+/// are absent.
 pub fn check_dynamic_states(
     states: &[vk::DynamicState],
     features: &DynamicFeatures,
@@ -310,6 +341,12 @@ pub fn check_dynamic_states(
                     "the recorder can't set that dynamic state yet",
                 ))?;
         features.meets(*need)?;
+        let added_later = SECOND_VERSIONS.iter().find(|(added, ..)| added == state);
+        if let Some((_, _, needed)) = added_later
+            && !features.second_versions.contains(state)
+        {
+            return Err(PipelineError::NeedsExtension(needed));
+        }
     }
     check_pairs(states)
 }

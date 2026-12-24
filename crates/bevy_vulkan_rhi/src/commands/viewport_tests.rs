@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::viewport::{check_scissors, check_viewports, ViewportLimits};
+use super::viewport::{check_depth_bounds, check_scissors, check_viewports, ViewportLimits};
 use super::CommandError;
 
 fn limits(multi_viewport: bool) -> ViewportLimits {
@@ -11,6 +11,7 @@ fn limits(multi_viewport: bool) -> ViewportLimits {
         max_dimensions: [4096, 4096],
         bounds: [-8192.0, 8191.0],
         multi_viewport,
+        unrestricted_depth: false,
     }
 }
 
@@ -99,4 +100,28 @@ fn scissors_stay_non_negative_and_in_range() {
         check_scissors(0, &[rect(0, 0, 1, 1); 2], &limits(false)),
         Err(CommandError::FeatureNotEnabled("multiViewport"))
     ));
+}
+
+#[test]
+fn depth_leaves_0_to_1_only_if_unrestricted() {
+    let unrestricted = ViewportLimits {
+        unrestricted_depth: true,
+        ..limits(true)
+    };
+    let deep = |min_depth, max_depth| vk::Viewport {
+        min_depth,
+        max_depth,
+        ..viewport(0.0, 0.0, 64.0, 64.0)
+    };
+    assert!(check_viewports(0, &[deep(-2.0, 7.5)], &unrestricted).is_ok());
+    assert!(check_viewports(0, &[deep(-2.0, 7.5)], &limits(true)).is_err());
+    assert!(check_viewports(0, &[deep(f32::NAN, 1.0)], &unrestricted).is_err());
+
+    assert!(check_depth_bounds(0.0, 1.0, false).is_ok());
+    assert!(check_depth_bounds(-1.0, 1.0, false).is_err());
+    assert!(check_depth_bounds(-1.0, 7.5, true).is_ok());
+    for (min, max) in [(0.75, 0.25), (f32::NAN, 1.0), (0.0, f32::NAN)] {
+        assert!(check_depth_bounds(min, max, false).is_err());
+        assert!(check_depth_bounds(min, max, true).is_err());
+    }
 }

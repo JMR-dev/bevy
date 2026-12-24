@@ -17,8 +17,14 @@
 extern crate alloc;
 
 pub mod adapter;
+pub mod binding_check;
+#[cfg(test)]
+mod binding_check_tests;
 #[expect(unsafe_code, reason = "records and submits the triangle's frame")]
 pub mod commands;
+mod constant_values;
+#[cfg(test)]
+mod constant_values_tests;
 mod device_loss;
 pub mod entry_point;
 pub mod extract;
@@ -54,6 +60,9 @@ pub mod shader_translation;
 mod short_numbers;
 #[cfg(test)]
 mod smoke_test;
+mod spirv_lists;
+#[cfg(test)]
+mod spirv_lists_tests;
 mod surface_loss;
 #[cfg(test)]
 mod test_support;

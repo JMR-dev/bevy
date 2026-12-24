@@ -12,6 +12,7 @@ use super::framebuffer_rules::{
     check_framebuffer, FramebufferLimits, PassTargets, TargetSize, ViewFacts, ViewPlace,
 };
 use super::rules::{check_render_pass, clears_needed, count, RenderPassLimits, SubpassTargets};
+use super::shape::PassShape;
 use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError, SampleMixing};
 use crate::device::{vulkan_1_1_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
@@ -24,6 +25,7 @@ pub struct RenderPass {
     raw: vk::RenderPass,
     targets: PassTargets,
     subpasses: Vec<SubpassTargets>,
+    shape: PassShape,
     clears: u32,
     device: Arc<DeviceShared>,
 }
@@ -52,6 +54,7 @@ impl RenderPass {
                 .iter()
                 .map(|subpass| SubpassTargets::of(subpass, desc.attachments))
                 .collect(),
+            shape: PassShape::of(desc),
             clears: clears_needed(desc.attachments),
             device: device.clone(),
         });
@@ -68,6 +71,13 @@ impl RenderPass {
     /// The device it was made on.
     pub(crate) fn device(&self) -> &Arc<DeviceShared> {
         &self.device
+    }
+
+    /// Whether pipelines and framebuffers made for one of the two passes work in
+    /// the other. That takes the same subpasses, with attachments of the same
+    /// formats and sample counts.
+    pub fn is_compatible_with(&self, other: &Self) -> bool {
+        self.shape == other.shape
     }
 
     /// How many subpasses the pass has.
@@ -256,6 +266,7 @@ fn attachment_samples(
 fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: device.limits().max_color_attachments,
+        max_input_attachments: device.limits().max_per_stage_descriptor_input_attachments,
         multiview: device.enabled_features().is_on("multiview"),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
         mixing: SampleMixing::of(|name| device.has_enabled(name)),

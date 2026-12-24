@@ -159,18 +159,27 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Waits for `event`, then makes the dependency's writes visible.
+    /// Waits for `event`, then makes the dependency's writes visible. Inside
+    /// rendering, `dependency` can't start from host accesses.
     ///
     /// # Safety
     /// The event must be set earlier on this queue with the same
     /// `dependency`, or from the host before this list is submitted, and
-    /// then `dependency` starts from host accesses only. Inside rendering it
-    /// can't start from any. The list's queue family must support graphics,
-    /// compute or video coding, and run the stages `dependency`'s accesses
-    /// happen in. The features those stages and accesses need must be on,
-    /// such as `rayQuery` for a compute shader that traces rays. The event
-    /// must be from the list's device.
-    pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
+    /// then `dependency` starts from host accesses only.
+    pub unsafe fn wait_event(
+        &mut self,
+        event: &Arc<Event>,
+        dependency: &EventDependency,
+    ) -> Result<(), VulkanError> {
+        self.require_queue(QUERIES)?;
+        self.require_own(&event.device, "the event is from another device")?;
+        if let Some(masks) = &dependency.masks {
+            self.require_masks(masks)?;
+            let from_host = masks.src_stage.contains(vk::PipelineStageFlags2::HOST);
+            if self.rendering.is_some() && from_host {
+                return Err(CommandError::InsideRendering("event waits for the host").into());
+            }
+        }
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];
         // SAFETY: as for `set_event`.
@@ -179,18 +188,36 @@ impl CommandRecorder<'_> {
                 .cmd_wait_events2(self.raw(), &[event.raw], &info);
         }
         self.retain(event.clone());
+        Ok(())
     }
 
-    /// Unsets `event` once `stage` is done.
+    /// Unsets `event` once `stage` is done, outside rendering. The stage is
+    /// one the list's queue runs, so not the host's.
     ///
     /// # Safety
-    /// No wait on the event may be executing. Must be recorded outside
-    /// rendering, with a `stage` other than the host's. The queue family,
-    /// `stage` and the event's device are as for [`Self::wait_event`].
-    pub unsafe fn reset_event(&mut self, event: &Arc<Event>, stage: vk::PipelineStageFlags2) {
-        // SAFETY: the caller vouches no wait is executing.
+    /// No wait on the event may be executing.
+    pub unsafe fn reset_event(
+        &mut self,
+        event: &Arc<Event>,
+        stage: vk::PipelineStageFlags2,
+    ) -> Result<(), VulkanError> {
+        self.require_queue(QUERIES)?;
+        self.require_own(&event.device, "the event is from another device")?;
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("event resets").into());
+        }
+        if stage.contains(vk::PipelineStageFlags2::HOST) {
+            return Err(CommandError::Invalid(
+                "a list can't reset an event after the host's stage",
+            )
+            .into());
+        }
+        self.require_pipeline_stages(stage)?;
+        // SAFETY: outside rendering, with a stage of this queue; the caller
+        // vouches no wait is executing.
         unsafe { self.device().cmd_reset_event2(self.raw(), event.raw, stage) };
         self.retain(event.clone());
+        Ok(())
     }
 
     fn event_barrier(&self, dependency: &EventDependency) -> Option<vk::MemoryBarrier2<'static>> {

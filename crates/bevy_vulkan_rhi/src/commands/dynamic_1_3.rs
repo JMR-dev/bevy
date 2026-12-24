@@ -29,19 +29,20 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Sets the primitive topology, which must be of the same class (points,
-    /// lines, triangles or patches) as the pipeline's.
+    /// Sets the primitive topology. Draws check that it is of the same class
+    /// (points, lines, triangles or patches) as the pipeline's, unless the
+    /// device takes any.
     pub fn set_primitive_topology(
         &mut self,
         topology: vk::PrimitiveTopology,
     ) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        // SAFETY: the validation layer checks the class; any value is safe.
+        // SAFETY: draws check the class.
         unsafe {
             self.device()
                 .cmd_set_primitive_topology(self.raw(), topology);
         }
-        self.dynamic.set(S::PRIMITIVE_TOPOLOGY);
+        self.dynamic.set_topology(topology);
         Ok(())
     }
 
@@ -131,7 +132,7 @@ impl CommandRecorder<'_> {
             self.device()
                 .cmd_set_rasterizer_discard_enable(self.raw(), enable);
         }
-        self.dynamic.set(S::RASTERIZER_DISCARD_ENABLE);
+        self.dynamic.set_rasterizer_discard(enable);
         Ok(())
     }
 

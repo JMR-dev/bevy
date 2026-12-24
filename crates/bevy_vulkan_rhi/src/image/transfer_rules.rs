@@ -155,7 +155,7 @@ fn check_copied_formats(
 }
 
 /// The format of the plane of `format` that `aspect` names, if it's one.
-fn plane_format(format: vk::Format, aspect: vk::ImageAspectFlags) -> Option<vk::Format> {
+pub(super) fn plane_format(format: vk::Format, aspect: vk::ImageAspectFlags) -> Option<vk::Format> {
     let plane = planes(format).iter().position(|&plane| plane == aspect)?;
     plane_formats(format).get(plane).copied()
 }
@@ -186,6 +186,28 @@ pub(crate) fn check_blit(
             "blits don't convert to or from integers",
         ),
     ])
+}
+
+/// The feature the source's format needs to be blitted with `filter`, and its
+/// name, if it needs one.
+pub(crate) fn filter_feature(
+    filter: vk::Filter,
+    source: vk::ImageType,
+) -> Result<Option<(vk::FormatFeatureFlags2, &'static str)>, ImageError> {
+    use vk::FormatFeatureFlags2 as Features;
+    match filter {
+        vk::Filter::NEAREST => Ok(None),
+        vk::Filter::LINEAR => Ok(Some((
+            Features::SAMPLED_IMAGE_FILTER_LINEAR,
+            "SAMPLED_IMAGE_FILTER_LINEAR",
+        ))),
+        vk::Filter::CUBIC_EXT if source == vk::ImageType::TYPE_2D => Ok(Some((
+            Features::SAMPLED_IMAGE_FILTER_CUBIC,
+            "SAMPLED_IMAGE_FILTER_CUBIC",
+        ))),
+        vk::Filter::CUBIC_EXT => Err(ImageError::Invalid("cubic blits read 2D images")),
+        _ => Err(ImageError::Invalid("blits filter nearest, linear or cubic")),
+    }
 }
 
 /// Checks an image of `src` can be resolved into one of `dst`. Resolves of

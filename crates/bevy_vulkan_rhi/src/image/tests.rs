@@ -9,13 +9,16 @@ use super::{full_range, Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandPool, QueueTimeline};
+use crate::device::extension_properties;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::format::first_supported;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
 use crate::test_fixture::assert_refused;
-use crate::test_support::{skip, test_device, test_device_offering, TestDevice};
+use crate::test_support::{
+    skip, support_for, test_device, test_device_offering, test_device_with, TestDevice,
+};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const SAMPLED: vk::ImageUsageFlags = vk::ImageUsageFlags::SAMPLED;
@@ -483,7 +486,7 @@ fn clears_an_image_and_reads_it_back() {
             )
             .unwrap();
         recorder.retain(target.clone());
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         recorder.end_rendering();
         recorder
             .image_barrier_on(
@@ -526,4 +529,42 @@ fn extent(width: u32, height: u32, depth: u32) -> vk::Extent3D {
         height,
         depth,
     }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn views_layers_of_blocks_as_texels_where_the_device_can() {
+    const TEST: &str = "views_layers_of_blocks_as_texels_where_the_device_can";
+    let extension = ash::khr::maintenance6::NAME;
+    if support_for(TEST, &[extension], &["maintenance6"]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceMaintenance6FeaturesKHR| f.maintenance6(true));
+    let Some(test) = test_device_with(TEST, &request) else {
+        return;
+    };
+    let allocator = allocator(&test);
+    let desc = ImageDesc {
+        array_layers: 2,
+        flags: vk::ImageCreateFlags::MUTABLE_FORMAT
+            | vk::ImageCreateFlags::BLOCK_TEXEL_VIEW_COMPATIBLE,
+        ..ImageDesc::new("blocks", vk::Format::BC7_UNORM_BLOCK, SAMPLED)
+    };
+    let image = Image::new(&allocator, &desc).unwrap();
+    let layered = ImageViewDesc {
+        format: vk::Format::R32G32B32A32_UINT,
+        ..ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D_ARRAY)
+    };
+    let properties: Option<vk::PhysicalDeviceMaintenance6PropertiesKHR<'_>> =
+        extension_properties(&test.device, extension);
+    let can = properties
+        .is_some_and(|found| found.block_texel_view_compatible_multiple_layers == vk::TRUE);
+    let viewed = ImageView::new(&image, &layered);
+    assert_eq!(viewed.is_ok(), can, "{viewed:?}");
+    drop((viewed, image, allocator));
+    test.finish();
 }

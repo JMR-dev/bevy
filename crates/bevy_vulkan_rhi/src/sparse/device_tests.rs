@@ -364,6 +364,52 @@ fn refuses_a_sparse_buffer_larger_than_the_address_space() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn sparse_resources_share_the_address_space() {
+    let test_name = "sparse_resources_share_the_address_space";
+    let Some(test) = sparse_device(test_name, |f| f) else {
+        return;
+    };
+    let limits = test.device.limits();
+    let space = limits.sparse_address_space_size;
+    // A buffer can't have more than half of the space on some drivers.
+    let size = (space / 2 + 1).min(test.device.max_buffer_size());
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    let make = || Buffer::new_sparse(&test.device, "large", (size, usage), SparseUse::default());
+    let Ok(first) = make() else {
+        test.finish();
+        return skip(test_name, &"no sparse buffer has half of the address space");
+    };
+    let mut made = vec![first];
+    let most = usize::try_from(space / size).unwrap().min(64);
+    let refused = loop {
+        match make() {
+            Ok(buffer) if made.len() < most => made.push(buffer),
+            last => break last,
+        }
+    };
+    if most == 64 {
+        test.finish();
+        return skip(test_name, &"too many buffers fit in the address space");
+    }
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Sparse(SparseError::OutOfRange {
+                what: "a sparse buffer",
+                ..
+            }))
+        ),
+        "{refused:?}"
+    );
+    // Once one is gone, there is room for another.
+    made.pop();
+    drop(make().unwrap());
+    drop(made);
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect() {
     let test_name = "binds_nothing_for_an_empty_list_and_refuses_an_empty_aspect";
     let Some(test) = sparse_device(test_name, |f| f.sparse_residency_image2_d(true)) else {

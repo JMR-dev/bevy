@@ -26,6 +26,11 @@ fn transient_images_are_only_attachments_and_not_sparse() {
             F::empty(),
             invalid("an image has at least one usage"),
         ),
+        (
+            U::INVOCATION_MASK_HUAWEI,
+            F::empty(),
+            invalid("invocation masks are tiled linearly, and no image here is"),
+        ),
     ];
     for (usage, flags, expected) in cases {
         let desc = ImageDesc {
@@ -73,6 +78,8 @@ fn some_usages_need_one_of_their_features() {
             &["attachmentFragmentShadingRate", "shadingRateImage"],
         ),
         (U::FRAGMENT_DENSITY_MAP_EXT, &["fragmentDensityMap"]),
+        (U::SAMPLE_WEIGHT_QCOM, &["textureSampleWeighted"]),
+        (U::SAMPLE_BLOCK_MATCH_QCOM, &["textureBlockMatch"]),
     ];
     for (usage, features) in cases {
         let unmet = unmet_usage(plain | usage, |_| false).unwrap();

@@ -7,7 +7,9 @@ use ash::vk::DynamicState as S;
 
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
-use super::viewport::{check_scissors, check_viewports, ViewportLimits};
+use super::viewport::{
+    check_depth_bounds, check_scissors, check_viewports, unrestricted_depth, ViewportLimits,
+};
 use super::CommandError;
 use crate::error::VulkanError;
 
@@ -124,17 +126,11 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Sets the depth bounds, each within 0..=1 and `min` at most `max`.
+    /// Sets the depth bounds, `min` at most `max`, and each within 0..=1 unless
+    /// `VK_EXT_depth_range_unrestricted` is on.
     pub fn set_depth_bounds(&mut self, min: f32, max: f32) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        if !(0.0..=1.0).contains(&min) || !(0.0..=1.0).contains(&max) {
-            return Err(CommandError::Invalid("depth bounds lie within 0..=1").into());
-        }
-        if min > max {
-            return Err(
-                CommandError::Invalid("the lower depth bound is at most the upper one").into(),
-            );
-        }
+        check_depth_bounds(min, max, unrestricted_depth(self.device_shared()))?;
         // SAFETY: the bounds were checked.
         unsafe { self.device().cmd_set_depth_bounds(self.raw(), min, max) };
         self.dynamic.set(S::DEPTH_BOUNDS);

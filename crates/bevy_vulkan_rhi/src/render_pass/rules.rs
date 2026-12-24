@@ -7,6 +7,7 @@ use super::attachment_rules::{
     check_attachment, check_depth_layout, check_input_aspects, check_stencil_layout,
 };
 use super::sample_rules::{check_subpass_samples, SampleMixing, SubpassSamples};
+use super::use_rules::{check_clears, check_shared_uses, check_use_formats, check_use_layouts};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
@@ -35,6 +36,8 @@ pub enum RenderPassError {
 pub(crate) struct RenderPassLimits {
     /// `maxColorAttachments`.
     pub max_color_attachments: u32,
+    /// `maxPerStageDescriptorInputAttachments`.
+    pub max_input_attachments: u32,
     /// Whether `multiview` is enabled.
     pub multiview: bool,
     /// `maxMultiviewViewCount`.
@@ -133,6 +136,7 @@ pub(crate) fn check_render_pass(
     for subpass in desc.subpasses {
         check_subpass(subpass, desc.attachments, limits)?;
     }
+    check_clears(desc)?;
     check_view_masks(desc, limits)
 }
 
@@ -186,14 +190,16 @@ fn check_subpass(
     attachments: &[AttachmentDesc],
     limits: &RenderPassLimits,
 ) -> Result<(), RenderPassError> {
-    let colors = count(subpass.colors.len());
-    if colors > limits.max_color_attachments {
-        return Err(RenderPassError::Limit {
-            what: "maxColorAttachments",
-            value: colors,
-            max: limits.max_color_attachments,
-        });
-    }
+    check_limit(
+        "maxColorAttachments",
+        count(subpass.colors.len()),
+        limits.max_color_attachments,
+    )?;
+    check_limit(
+        "maxPerStageDescriptorInputAttachments",
+        count(subpass.inputs.len()),
+        limits.max_input_attachments,
+    )?;
     if !subpass.resolves.is_empty() && subpass.resolves.len() != subpass.colors.len() {
         return Err(RenderPassError::Invalid(
             "resolves need one per color attachment",
@@ -202,6 +208,9 @@ fn check_subpass(
     for reference in references(subpass) {
         check_reference(reference, count(attachments.len()))?;
     }
+    check_use_layouts(subpass)?;
+    check_use_formats(subpass, attachments)?;
+    check_shared_uses(subpass)?;
     let depth_stencil = subpass
         .depth_stencil
         .and_then(|reference| Some((reference, referenced(&reference, attachments)?)));
@@ -258,6 +267,11 @@ fn check_view_masks(
     desc: &RenderPassDesc<'_>,
     limits: &RenderPassLimits,
 ) -> Result<(), RenderPassError> {
+    if share_views(desc.correlated_view_masks) {
+        return Err(RenderPassError::Invalid(
+            "correlated view masks don't share views",
+        ));
+    }
     let viewed = desc.subpasses.iter().filter(|s| s.view_mask != 0).count();
     match viewed {
         0 if !desc.correlated_view_masks.is_empty() => Err(RenderPassError::Invalid(
@@ -268,18 +282,28 @@ fn check_view_masks(
             "every subpass sets a view mask, or none does",
         )),
         _ if !limits.multiview => Err(RenderPassError::FeatureNotEnabled("multiview")),
-        _ => check_view_count(layers_viewed(desc.subpasses), limits.max_views),
+        _ => check_limit(
+            "maxMultiviewViewCount",
+            layers_viewed(desc.subpasses),
+            limits.max_views,
+        ),
     }
 }
 
-/// Checks view masks reaching `views` views stay within the device's `max`.
-fn check_view_count(views: u32, max: u32) -> Result<(), RenderPassError> {
-    if views > max {
-        return Err(RenderPassError::Limit {
-            what: "maxMultiviewViewCount",
-            value: views,
-            max,
-        });
+/// Whether a view is in more than one of `masks`.
+fn share_views(masks: &[u32]) -> bool {
+    let mut seen = 0;
+    masks.iter().any(|mask| {
+        let shared = seen & mask != 0;
+        seen |= mask;
+        shared
+    })
+}
+
+/// Checks `value` is within the device's limit named `what`.
+fn check_limit(what: &'static str, value: u32, max: u32) -> Result<(), RenderPassError> {
+    if value > max {
+        return Err(RenderPassError::Limit { what, value, max });
     }
     Ok(())
 }

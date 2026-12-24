@@ -5,12 +5,15 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::clear_rules::check_clears;
 use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
+use super::secondary::check_inline;
 use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::image::{check_blit, check_copy, check_resolve, Image};
+use crate::image::{check_blit, check_copy, check_resolve, filter_feature, Image};
+use crate::sampler::check_cubic_filter;
 
 impl CommandRecorder<'_> {
     /// Clears `ranges` of a color image in `layout` to `color`. Fails
@@ -72,22 +75,29 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Clears regions of the current rendering's attachments.
+    /// Clears regions of the current rendering's attachments. Refused outside
+    /// rendering, and for empty regions.
     ///
     /// # Safety
-    /// Must be recorded inside dynamic rendering, on a queue family that
-    /// supports graphics, with attachments and rectangles inside the render
-    /// area.
+    /// The rectangles must be inside the render area, with layers that every
+    /// attachment cleared has. In a secondary list or a render pass, the color
+    /// attachments must exist.
     pub unsafe fn clear_attachments(
         &mut self,
         attachments: &[vk::ClearAttachment],
         rects: &[vk::ClearRect],
-    ) {
-        // SAFETY: the caller vouches for the rendering scope.
+    ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
+        check_inline(self.rendering, "attachment clears")?;
+        let colors = self.begun.map(|begun| begun.colors);
+        check_clears(attachments, rects, colors, self.rendered_views() > 0)?;
+        // SAFETY: inside rendering, on a graphics queue; the caller vouches for
+        // the regions.
         unsafe {
             self.device()
                 .cmd_clear_attachments(self.raw(), attachments, rects);
         }
+        Ok(())
     }
 
     /// Copies `regions` from `src` to `dst`, which have the same sample
@@ -96,11 +106,10 @@ impl CommandRecorder<'_> {
     /// without graphics, only single-sampled.
     ///
     /// # Safety
-    /// Layouts must be current and valid for transfers; regions must lie in
-    /// both images, on whole blocks of compressed formats and on the queue
-    /// family's image transfer granularity, and not overlap; barriers must
-    /// order the copy. Each region's `p_next` must be null or a valid chain
-    /// of what Vulkan lets the region have.
+    /// Layouts must be current and valid for transfers; regions must lie on
+    /// the queue family's image transfer granularity and not overlap;
+    /// barriers must order the copy. Each region's `p_next` must be null or a
+    /// valid chain of what Vulkan lets the region have.
     pub unsafe fn copy_image(
         &mut self,
         src: &Arc<Image>,
@@ -119,14 +128,15 @@ impl CommandRecorder<'_> {
         check_regions(regions)?;
         check_image_regions(self.queue_flags(), src.samples(), regions)?;
         check_copy(src.format(), dst.format(), regions)?;
+        src.check_copies_to(dst, regions, self.names_all_left())?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages, sample counts and formats checked; the caller
-        // vouches for the rest.
+        // SAFETY: usages, sample counts, formats and regions checked; the
+        // caller vouches for the rest.
         unsafe { self.device().cmd_copy_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
@@ -134,12 +144,12 @@ impl CommandRecorder<'_> {
 
     /// Scales and converts `regions` from `src` to `dst`, both
     /// single-sampled, with `filter`. Integers blit only to integers as
-    /// signed as they are, and depth and stencil only to the same format.
+    /// signed as they are, and depth and stencil only to the same format. A
+    /// cubic `filter` needs `VK_EXT_filter_cubic` or `VK_IMG_filter_cubic` and
+    /// a 2D `src` whose format can be filtered with it.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`], and both sides of a region must name
-    /// the same aspects. A cubic `filter` needs `VK_EXT_filter_cubic` and a
-    /// 2D `src` whose format can be filtered with it.
+    /// As for [`Self::copy_image`].
     pub unsafe fn blit_image(
         &mut self,
         src: &Arc<Image>,
@@ -156,14 +166,14 @@ impl CommandRecorder<'_> {
             return Err(CommandError::SampleCount("blits take single-sampled images").into());
         }
         check_blit(src.format(), dst.format(), filter)?;
-        let linear = filter == vk::Filter::LINEAR;
+        check_cubic_filter(self.device_shared(), filter)?;
         require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
         require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
-        if linear {
-            let feature = vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
-            require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
+        if let Some((feature, name)) = filter_feature(filter, src.image_type())? {
+            require_format_feature(src, feature, name)?;
         }
         check_regions(regions)?;
+        src.check_blits_to(dst, regions, self.names_all_left())?;
         let info = vk::BlitImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
@@ -171,8 +181,8 @@ impl CommandRecorder<'_> {
             .dst_image_layout(dst_layout)
             .regions(regions)
             .filter(filter);
-        // SAFETY: usages, sample counts and format features checked; the
-        // caller vouches for the rest.
+        // SAFETY: usages, sample counts, format features and regions checked;
+        // the caller vouches for the rest.
         unsafe { self.device().cmd_blit_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
@@ -182,7 +192,7 @@ impl CommandRecorder<'_> {
     /// of one color format that can be rendered to with `dst`'s tiling.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`], and regions must name the color aspect.
+    /// As for [`Self::copy_image`].
     pub unsafe fn resolve_image(
         &mut self,
         src: &Arc<Image>,
@@ -203,14 +213,15 @@ impl CommandRecorder<'_> {
         check_resolve(src.format(), dst.format())?;
         let attachment = vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
         require_format_feature(dst, attachment, "COLOR_ATTACHMENT")?;
+        src.check_resolves_to(dst, regions, self.names_all_left())?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages, sample counts and formats checked; the caller
-        // vouches for the rest.
+        // SAFETY: usages, sample counts, formats and regions checked; the
+        // caller vouches for the rest.
         unsafe { self.device().cmd_resolve_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())

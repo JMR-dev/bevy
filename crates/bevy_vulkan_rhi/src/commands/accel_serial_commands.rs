@@ -61,6 +61,8 @@ impl CommandRecorder<'_> {
     ///   level that
     ///   [`AccelerationStructure::is_compatible`] accepts, and
     ///   `destination` must be at least its deserialized size.
+    /// - The data must hold no blocks for `VK_KHR_opacity_micromap`, which
+    ///   this crate doesn't support. Structures serialized here have none.
     /// - A top level's bottom-level handles must name `bottom_levels`.
     /// - If the original attached micromaps, each must be deserialized from
     ///   its own serialized data before the destination is copied,

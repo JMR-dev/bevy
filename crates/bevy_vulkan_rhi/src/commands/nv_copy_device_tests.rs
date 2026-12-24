@@ -52,12 +52,12 @@ fn copy_command(src: u64, dst: u64, size: u64) -> Vec<u8> {
         .collect()
 }
 
-/// The bytes of a `VkCopyMemoryToImageIndirectCommandNV` filling the
-/// first layer of a `SIDE` × `SIDE` image from `src`.
-fn image_command(src: u64) -> Vec<u8> {
+/// The bytes of a `VkCopyMemoryToImageIndirectCommandNV` filling a layer or
+/// slice of a `SIDE` × `SIDE` image from `src`.
+fn image_command(src: u64, layer: u32) -> Vec<u8> {
     let aspect = vk::ImageAspectFlags::COLOR.as_raw();
     // Row length and height, the subresource, the offset, the extent.
-    let words = [0, 0, aspect, 0, 0, 1, 0, 0, 0, SIDE, SIDE, 1];
+    let words = [0, 0, aspect, 0, layer, 1, 0, 0, 0, SIDE, SIDE, 1];
     let mut bytes = src.to_le_bytes().to_vec();
     bytes.extend(words.iter().flat_map(|word: &u32| word.to_le_bytes()));
     bytes
@@ -133,7 +133,7 @@ fn copies_memory_into_an_image() {
         vk::BufferUsageFlags::empty(),
         MemoryUsage::Upload,
     );
-    let command = image_command(address(&source));
+    let command = image_command(address(&source), 0);
     let commands = fixture.buffer(
         &command,
         vk::BufferUsageFlags::INDIRECT_BUFFER,
@@ -216,7 +216,7 @@ fn copy_commands_stay_unmapped_until_the_gpu_reads_them() {
     });
 
     let image = copy_target(&fixture);
-    let command = image_command(address(&source));
+    let command = image_command(address(&source), 0);
     let commands = fixture.buffer(&command, indirect, MemoryUsage::Upload);
     let target_layers = [vk::ImageSubresourceLayers {
         aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -342,7 +342,7 @@ fn refuses_indirect_copies_inside_rendering() {
         // SAFETY: the rendering has no attachments, and both copies are
         // refused before recording.
         unsafe {
-            recorder.begin_rendering(&info);
+            recorder.begin_rendering(&info).unwrap();
             let to_memory = recorder.copy_memory_indirect(&commands, 0, 1, COPY);
             let to_image = recorder.copy_memory_to_image_indirect(
                 &commands,
@@ -442,5 +442,88 @@ fn indirect_copies_need_the_extension() {
         ));
     });
     drop((commands, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn copies_memory_into_a_slice_of_a_3d_image() {
+    const SLICE: u32 = 2;
+    let Some(test) = copy_device("copies_memory_into_a_slice_of_a_3d_image") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC;
+    let desc = ImageDesc {
+        image_type: vk::ImageType::TYPE_3D,
+        extent: vk::Extent3D {
+            width: SIDE,
+            height: SIDE,
+            depth: 4,
+        },
+        ..ImageDesc::new("slices", vk::Format::R8G8B8A8_UINT, usage)
+    };
+    let image = Image::new(&fixture.allocator, &desc).unwrap();
+    let none = vk::BufferUsageFlags::empty();
+    let source = fixture.buffer(&sequence(), none, MemoryUsage::Upload);
+    let command = image_command(address(&source), SLICE);
+    let indirect = vk::BufferUsageFlags::INDIRECT_BUFFER;
+    let commands = fixture.buffer(&command, indirect, MemoryUsage::Upload);
+    let readback = fixture.buffer(
+        &[0; 256],
+        vk::BufferUsageFlags::TRANSFER_DST,
+        MemoryUsage::Readback,
+    );
+    let layers = |first| vk::ImageSubresourceLayers {
+        aspect_mask: vk::ImageAspectFlags::COLOR,
+        mip_level: 0,
+        base_array_layer: first,
+        layer_count: 1,
+    };
+    let region = vk::BufferImageCopy {
+        image_subresource: layers(0),
+        image_extent: image.extent(),
+        ..Default::default()
+    };
+    let range = full_range(&image);
+    let (write, read_from) = (
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+    );
+    let (written, copied) = ([Access::TransferWrite], [Access::TransferRead]);
+    fixture.run(|recorder| {
+        // SAFETY: the barriers order the clear, the copy into the image and the
+        // copy out of it, and the command reads only `source`.
+        unsafe {
+            recorder
+                .image_barrier_on(&image, range, &[], &written, Contents::Discard)
+                .unwrap();
+            let zero = vk::ClearColorValue::default();
+            recorder
+                .clear_color_image(&image, write, zero, &[range])
+                .unwrap();
+            recorder
+                .image_barrier_on(&image, range, &written, &written, Contents::Keep)
+                .unwrap();
+            let target = [layers(SLICE)];
+            recorder
+                .copy_memory_to_image_indirect(&commands, 0, COPY_TO_IMAGE, &image, write, &target)
+                .unwrap();
+            recorder
+                .image_barrier_on(&image, range, &written, &copied, Contents::Keep)
+                .unwrap();
+            recorder
+                .copy_image_to_buffer(&image, read_from, &readback, &[region])
+                .unwrap();
+        }
+        recorder
+            .buffer_barrier(&readback, &written, &[Access::HostRead])
+            .unwrap();
+    });
+    let found = read(&readback);
+    assert_eq!(found[..128], [0; 128]);
+    assert_eq!(found[128..192], sequence());
+    assert_eq!(found[192..], [0; 64]);
+    drop((image, source, commands, readback, fixture));
     test.finish();
 }

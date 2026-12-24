@@ -35,6 +35,12 @@ mod sample_device_tests;
 mod sample_rules;
 #[cfg(test)]
 mod sample_rules_tests;
+mod shape;
+#[cfg(test)]
+mod shape_tests;
+mod use_rules;
+#[cfg(test)]
+mod use_rules_tests;
 
 pub use self::desc::{
     AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc,
@@ -44,4 +50,6 @@ pub use self::framebuffer_rules::FramebufferLimits;
 pub use self::object::{Framebuffer, RenderPass};
 pub use self::rules::RenderPassError;
 pub(crate) use self::rules::{check_subpass_target, SubpassProgress};
-pub(crate) use self::sample_rules::{check_pipeline_samples, PipelineSamples, SampleMixing};
+pub(crate) use self::sample_rules::{
+    check_listed_mix, check_pipeline_samples, PipelineSamples, SampleMixing, SubpassSamples,
+};

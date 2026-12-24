@@ -44,6 +44,7 @@ use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
 use crate::queue_selection::QueueRole;
 use crate::sampler::LiveSamplers;
+use crate::sparse::SparseSpace;
 use crate::surface::WindowSurface;
 
 /// Owns the logical device and its queues.
@@ -66,6 +67,8 @@ pub struct DeviceShared {
     timelines: maintain::TimelineRegistry,
     /// How many samplers exist, which the device limits.
     pub(crate) samplers: LiveSamplers,
+    /// How much address space sparse resources take up, which is limited too.
+    pub(crate) sparse_space: SparseSpace,
     /// Set once a call reports `VK_ERROR_DEVICE_LOST`, or a caller says so.
     lost: AtomicBool,
     /// Set once one of this crate's own calls reports it.
@@ -329,8 +332,10 @@ impl DeviceShared {
 #[expect(unsafe_code, reason = "destroys the device")]
 impl Drop for DeviceShared {
     fn drop(&mut self) {
-        if let Err(error) = self.wait_idle() {
-            error!("before device destruction: {error}");
+        if !self.is_done_with("a device") {
+            // Vulkan wants the instance destroyed after its devices.
+            core::mem::forget(self.instance.clone());
+            return;
         }
         // SAFETY: every child object holds an `Arc` to this device, so none remain,
         // and the GPU has finished with them.

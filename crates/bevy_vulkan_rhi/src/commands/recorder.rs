@@ -12,7 +12,7 @@ use super::active_scope::ActiveScope;
 use super::dynamic_tracker::DynamicTracker;
 use super::labels::LabelDepth;
 use super::pool::PoolShared;
-use super::queue_rules::TRANSFERS;
+use super::queue_rules::{GRAPHICS, TRANSFERS};
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
 use super::timeline::TimelineId;
@@ -317,19 +317,33 @@ impl<'pool> CommandRecorder<'pool> {
         Ok(())
     }
 
-    /// Begins dynamic rendering.
+    /// Begins dynamic rendering. Refused inside rendering or a video coding
+    /// scope.
     ///
     /// # Safety
-    /// The list's queue family must support graphics. Rendering must not
-    /// already be in progress, whether this list began it or inherited it,
-    /// and no video coding scope may be active. `info` must follow Vulkan's
-    /// rules, whatever is chained to it included: its render area isn't
-    /// empty and stays inside every attachment, which has the layers or
-    /// views rendered, and its features are on. The attachments must
-    /// belong to this device, be in the layouts named, and outlive the
+    /// `info` must follow Vulkan's rules, whatever is chained to it included:
+    /// its render area isn't empty and stays inside every attachment, which has
+    /// the layers or views rendered, and its features are on. The attachments
+    /// must belong to this device, be in the layouts named, and outlive the
     /// list's submission; barriers must order their accesses.
-    pub unsafe fn begin_rendering(&mut self, info: &vk::RenderingInfo<'_>) {
-        // SAFETY: the caller vouches for the attachments.
+    pub unsafe fn begin_rendering(
+        &mut self,
+        info: &vk::RenderingInfo<'_>,
+    ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
+        self.outside_video_coding()?;
+        if self.rendering.is_some() {
+            return Err(CommandError::InsideRendering("renderings").into());
+        }
+        let nests = self.kind != ListKind::Primary
+            && info
+                .flags
+                .contains(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        if nests && !self.device_shared().has_enabled("nestedCommandBuffer") {
+            return Err(CommandError::FeatureNotEnabled("nestedCommandBuffer").into());
+        }
+        // SAFETY: outside rendering and video coding, on a graphics queue; the
+        // caller vouches for the attachments.
         unsafe { self.device().cmd_begin_rendering(self.raw, info) };
         self.rendering = Some(info.flags);
         self.begun = Some(BegunRendering {
@@ -337,6 +351,7 @@ impl<'pool> CommandRecorder<'pool> {
             view_mask: info.view_mask,
         });
         self.rendering_count = self.rendering_count.wrapping_add(1);
+        Ok(())
     }
 
     /// Ends dynamic rendering. Does nothing in a list that inherited its

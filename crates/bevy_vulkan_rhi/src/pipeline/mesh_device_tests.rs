@@ -190,7 +190,7 @@ fn mesh_queries_count_primitives_and_invocations() {
             recorder.draw_mesh_tasks(ONE_GROUP),
             Err(VulkanError::Command(CommandError::OutsideRendering(_)))
         ));
-        recorder.begin_rendering(&for_secondary_lists);
+        recorder.begin_rendering(&for_secondary_lists).unwrap();
         assert!(matches!(
             recorder.draw_mesh_tasks(ONE_GROUP),
             Err(VulkanError::Command(CommandError::SecondaryContext(_)))

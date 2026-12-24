@@ -4,10 +4,11 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::transfer_tests::transfer_image;
+use super::transfer_tests::{transfer_buffer, transfer_image};
 use super::CommandPool;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageError};
+use crate::sampler::SamplerError;
 use crate::test_fixture::Fixture;
 use crate::test_support::test_device;
 
@@ -115,5 +116,125 @@ fn transfers_refuse_formats_that_do_not_fit() {
     }
     drop(recorder.finish().unwrap());
     drop((small, many, large, integers, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn buffer_copies_refuse_regions_outside_either_side() {
+    let Some(test) = test_device("buffer_copies_refuse_regions_outside_either_side") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let buffer = transfer_buffer(&fixture);
+    let region = |width, offset| {
+        [vk::BufferImageCopy::default()
+            .buffer_offset(offset)
+            .image_subresource(color())
+            .image_extent(vk::Extent3D {
+                width,
+                height: 1,
+                depth: 1,
+            })]
+    };
+    let mut pool = CommandPool::new(&fixture.timeline, "outside").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let wide = region(image.extent().width + 1, 0);
+    let past = region(1, buffer.size());
+    let outside = "the region is empty or runs outside its mip level";
+    let past_end = "the region runs past the end of the buffer";
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    unsafe {
+        for (region, reason) in [(&wide, outside), (&past, past_end)] {
+            let copied = recorder.copy_buffer_to_image(&buffer, &image, LAYOUT, region);
+            assert_refused(copied, reason);
+            let copied = recorder.copy_image_to_buffer(&image, LAYOUT, &buffer, region);
+            assert_refused(copied, reason);
+        }
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, buffer, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn image_transfers_refuse_regions_outside_either_image() {
+    let Some(test) = test_device("image_transfers_refuse_regions_outside_either_image") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let many = transfer_image(&fixture, vk::SampleCountFlags::TYPE_4);
+    let mut pool = CommandPool::new(&fixture.timeline, "outside").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let size = image.extent();
+    let end = vk::Offset3D {
+        x: size.width.cast_signed(),
+        y: size.height.cast_signed(),
+        z: 1,
+    };
+    let past = vk::Offset3D { x: 1, y: 0, z: 0 };
+    let copies = [vk::ImageCopy2::default()
+        .src_subresource(color())
+        .dst_subresource(color())
+        .dst_offset(past)
+        .extent(size)];
+    let blits = [vk::ImageBlit2::default()
+        .src_subresource(color())
+        .src_offsets([vk::Offset3D::default(), end])
+        .dst_subresource(color())
+        .dst_offsets([
+            past,
+            vk::Offset3D {
+                x: end.x + 1,
+                ..end
+            },
+        ])];
+    let resolves = [vk::ImageResolve2::default()
+        .src_subresource(color())
+        .src_offset(past)
+        .dst_subresource(color())
+        .extent(size)];
+    let outside = "the region is empty or runs outside its mip level";
+    let nearest = vk::Filter::NEAREST;
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    unsafe {
+        let copied = recorder.copy_image(&image, LAYOUT, &image, LAYOUT, &copies);
+        assert_refused(copied, outside);
+        let blitted = recorder.blit_image(&image, LAYOUT, &image, LAYOUT, &blits, nearest);
+        assert_refused(blitted, "a blitted region runs outside its mip level");
+        let resolved = recorder.resolve_image(&many, LAYOUT, &image, LAYOUT, &resolves);
+        assert_refused(resolved, outside);
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, many, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn cubic_blits_need_their_extension() {
+    let Some(test) = test_device("cubic_blits_need_their_extension") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let mut pool = CommandPool::new(&fixture.timeline, "cubic").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let cubic = vk::Filter::CUBIC_EXT;
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    let blitted = unsafe { recorder.blit_image(&image, LAYOUT, &image, LAYOUT, &[], cubic) };
+    let refusal = "cubic filters need VK_EXT_filter_cubic or VK_IMG_filter_cubic";
+    assert!(
+        matches!(
+            blitted,
+            Err(VulkanError::Sampler(SamplerError::Invalid(why))) if why == refusal
+        ),
+        "{blitted:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((image, pool, fixture));
     test.finish();
 }

@@ -23,7 +23,7 @@ impl GatedUsage {
     }
 }
 
-const GATED_USAGES: [GatedUsage; 4] = [
+const GATED_USAGES: [GatedUsage; 6] = [
     GatedUsage {
         usage: vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT,
         features: &["attachmentFeedbackLoopLayout"],
@@ -46,6 +46,16 @@ const GATED_USAGES: [GatedUsage; 4] = [
         features: &["fragmentDensityMap"],
         reason: "density map images need the fragmentDensityMap feature",
     },
+    GatedUsage {
+        usage: vk::ImageUsageFlags::SAMPLE_WEIGHT_QCOM,
+        features: &["textureSampleWeighted"],
+        reason: "sample weight images need the textureSampleWeighted feature",
+    },
+    GatedUsage {
+        usage: vk::ImageUsageFlags::SAMPLE_BLOCK_MATCH_QCOM,
+        features: &["textureBlockMatch"],
+        reason: "block matching images need the textureBlockMatch feature",
+    },
 ];
 
 /// Checks `desc`'s usages go together, and with its flags and samples, on a
@@ -62,6 +72,10 @@ pub(super) fn check_usage_fits(
         && (attachments | U::TRANSIENT_ATTACHMENT).contains(desc.usage);
     first_broken(&[
         (!desc.usage.is_empty(), "an image has at least one usage"),
+        (
+            !desc.usage.contains(U::INVOCATION_MASK_HUAWEI),
+            "invocation masks are tiled linearly, and no image here is",
+        ),
         (
             !transient || only_attached,
             "a transient image is an attachment and nothing else",

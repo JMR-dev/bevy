@@ -149,3 +149,37 @@ fn stencils_take_layouts_of_their_own() {
     RenderPass::new(&test.device, &desc).unwrap();
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_subpass_reads_as_many_inputs_as_a_shader_can() {
+    let Some(test) = test_device("a_subpass_reads_as_many_inputs_as_a_shader_can") else {
+        return;
+    };
+    let max = test
+        .device
+        .limits()
+        .max_per_stage_descriptor_input_attachments;
+    let inputs = vec![AttachmentReference::UNUSED; max as usize + 1];
+    let desc = RenderPassDesc {
+        name: "too many inputs",
+        attachments: &[],
+        subpasses: &[SubpassDesc {
+            inputs: &inputs,
+            ..SubpassDesc::default()
+        }],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    let expected = RenderPassError::Limit {
+        what: "maxPerStageDescriptorInputAttachments",
+        value: max + 1,
+        max,
+    };
+    let made = RenderPass::new(&test.device, &desc);
+    assert!(
+        matches!(&made, Err(VulkanError::RenderPass(error)) if *error == expected),
+        "{made:?}"
+    );
+    test.finish();
+}

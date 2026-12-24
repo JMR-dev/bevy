@@ -1,5 +1,8 @@
 //! Images, their views, and format queries.
 
+mod buffer_region_rules;
+#[cfg(test)]
+mod buffer_region_rules_tests;
 mod create_info;
 #[expect(unsafe_code, reason = "queries DRM format modifiers and plane layouts")]
 mod drm;
@@ -20,11 +23,17 @@ mod host_copy_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "copies between host memory and images")]
 mod host_copy_tests;
+mod image_region_rules;
+#[cfg(test)]
+mod image_region_rules_tests;
 #[expect(unsafe_code, reason = "queries image view handles and addresses")]
 mod nvx_handle;
 #[cfg(test)]
 mod nvx_handle_tests;
 mod range_rules;
+mod region_rules;
+#[cfg(test)]
+mod region_rules_tests;
 mod shape_rules;
 #[cfg(test)]
 mod shape_rules_tests;
@@ -65,7 +74,7 @@ pub use self::host_copy::HostImageRegion;
 pub(crate) use self::range_rules::has_aspect;
 pub(crate) use self::shape_rules::SPARSE_FLAGS;
 use self::shape_rules::{check_shape, check_whole_flags};
-pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve};
+pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve, filter_feature};
 use self::usage_rules::check_usage_fits;
 pub(crate) use self::usage_rules::unmet_usage;
 pub use self::view::{ImageView, ImageViewDesc};

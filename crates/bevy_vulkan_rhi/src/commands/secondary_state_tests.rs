@@ -85,7 +85,7 @@ fn a_secondary_list_draws_inside_the_primarys_rendering() {
             )
             .unwrap();
         primary.retain(scene.view.clone());
-        primary.begin_rendering(&info);
+        primary.begin_rendering(&info).unwrap();
         primary.execute_commands(vec![secondary]).unwrap();
         scene.end_and_copy(&mut primary);
     }
@@ -141,7 +141,7 @@ fn rendering_for_secondary_lists_refuses_the_primarys_draws() {
     bind_triangle(&mut recorder, &pipeline, &scene);
     // SAFETY: the rendering has no attachments, and the draw is refused.
     let drawn = unsafe {
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         let drawn = recorder.draw(3, 1, 0, 0);
         recorder.end_rendering();
         drawn
@@ -332,7 +332,7 @@ fn assert_context_refused(fixture: &Fixture, info: &vk::RenderingInfo<'_>, reaso
     let mut recorder = pool.begin().unwrap();
     // SAFETY: the rendering has no attachments, and the list is refused.
     let refused = unsafe {
-        recorder.begin_rendering(info);
+        recorder.begin_rendering(info).unwrap();
         let refused = recorder.execute_commands(vec![secondary]);
         recorder.end_rendering();
         refused

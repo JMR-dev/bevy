@@ -463,13 +463,15 @@ impl Drop for QueueTimeline {
             error!("waiting for the queue timeline: {error}");
             false
         });
-        if !finished {
+        let over = finished || {
             error!("the queue timeline didn't finish within {DROP_WAIT:?}; waiting for the device");
-            if let Err(error) = self.device.wait_idle() {
-                error!("before queue timeline destruction: {error}");
-            }
+            self.device.is_done_with("what a queue timeline submitted")
+        };
+        let pending = core::mem::take(&mut self.lock_state().pending);
+        if !over {
+            // The submissions keep the device, and signal the semaphore.
+            core::mem::forget((pending, self.completion.clone()));
         }
-        self.lock_state().pending.clear();
         self.queue().release();
     }
 }

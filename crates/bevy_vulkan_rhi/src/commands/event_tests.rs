@@ -12,7 +12,7 @@ use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::pipeline::triangle_scene::{area, submit_and_wait};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{skip_under_gpu_assisted, test_device};
+use crate::test_support::{skip_under_gpu_assisted, test_device, test_device_pair};
 
 fn buffer(allocator: &Arc<MemoryAllocator>, name: &str, memory: MemoryUsage) -> Arc<Buffer> {
     let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
@@ -47,7 +47,7 @@ fn orders_work_split_by_an_event() {
     unsafe {
         recorder.fill_buffer(&source, 0, 64, 0x0403_0201).unwrap();
         recorder.set_event(&event, &dependency).unwrap();
-        recorder.wait_event(&event, &dependency);
+        recorder.wait_event(&event, &dependency).unwrap();
         let copy = vk::BufferCopy {
             src_offset: 0,
             dst_offset: 0,
@@ -159,7 +159,7 @@ fn lists_set_events_for_device_work_only() {
         // follows the host's set.
         unsafe {
             event.set().unwrap();
-            recorder.wait_event(&event, &from_host);
+            recorder.wait_event(&event, &from_host).unwrap();
         }
     }
     drop(recorder.finish().unwrap());
@@ -182,13 +182,34 @@ fn lists_set_events_outside_rendering() {
         .layer_count(1);
     let dependency =
         EventDependency::memory(&[Access::TransferWrite], &[Access::TransferRead]).unwrap();
-    // SAFETY: the rendering has no attachments, and the event isn't set.
-    let set = unsafe {
-        recorder.begin_rendering(&info);
+    let from_host = EventDependency::memory(&[Access::HostWrite], &[Access::TransferRead]).unwrap();
+    // SAFETY: the rendering has no attachments, and the events are refused.
+    let (set, reset, waited) = unsafe {
+        recorder.begin_rendering(&info).unwrap();
         let set = recorder.set_event(&event, &dependency);
+        let reset = recorder.reset_event(&event, vk::PipelineStageFlags2::ALL_TRANSFER);
+        let waited = recorder.wait_event(&event, &from_host);
         recorder.end_rendering();
-        set
+        (set, reset, waited)
     };
+    assert!(
+        matches!(
+            reset,
+            Err(VulkanError::Command(CommandError::InsideRendering(
+                "event resets"
+            )))
+        ),
+        "{reset:?}"
+    );
+    assert!(
+        matches!(
+            waited,
+            Err(VulkanError::Command(CommandError::InsideRendering(
+                "event waits for the host"
+            )))
+        ),
+        "{waited:?}"
+    );
     assert!(
         matches!(
             set,
@@ -217,9 +238,46 @@ fn a_list_resets_an_event() {
     let mut pool = CommandPool::new(&timeline, "events").unwrap();
     let mut recorder = pool.begin().unwrap();
     // SAFETY: nothing waits on the event, outside rendering.
-    unsafe { recorder.reset_event(&event, vk::PipelineStageFlags2::ALL_TRANSFER) };
+    unsafe { recorder.reset_event(&event, vk::PipelineStageFlags2::ALL_TRANSFER) }.unwrap();
     submit_and_wait(&timeline, recorder.finish().unwrap());
     assert!(!event.is_set().unwrap());
     drop((pool, event, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn lists_use_events_of_their_device_in_stages_it_has() {
+    let name = "lists_use_events_of_their_device_in_stages_it_has";
+    let Some((test, other)) = test_device_pair(name) else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let foreign = Event::new(&other.device, "foreign", true).unwrap();
+    let own = Event::new(&test.device, "own", true).unwrap();
+    let dependency =
+        EventDependency::memory(&[Access::TransferWrite], &[Access::TransferRead]).unwrap();
+    let mut pool = CommandPool::new(&timeline, "events").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let transfer = vk::PipelineStageFlags2::ALL_TRANSFER;
+    let assert_refused = |refused: Result<(), VulkanError>, reason: &str| {
+        let said = refused.unwrap_err().to_string();
+        assert!(said.contains(reason), "{said:?} lacks {reason:?}");
+    };
+    let elsewhere = "the event is from another device";
+    let on_host = "a list can't reset an event after the host's stage";
+    let feature = "transformFeedback";
+    // SAFETY: each command is refused before it records.
+    unsafe {
+        assert_refused(recorder.wait_event(&foreign, &dependency), elsewhere);
+        assert_refused(recorder.reset_event(&foreign, transfer), elsewhere);
+        let host = vk::PipelineStageFlags2::HOST;
+        assert_refused(recorder.reset_event(&own, host | transfer), on_host);
+        let feedback = vk::PipelineStageFlags2::TRANSFORM_FEEDBACK_EXT;
+        assert_refused(recorder.reset_event(&own, feedback), feature);
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, own, foreign, timeline));
+    other.finish();
     test.finish();
 }

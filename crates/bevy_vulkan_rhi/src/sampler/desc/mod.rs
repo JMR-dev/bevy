@@ -104,7 +104,13 @@ impl Default for SamplerDesc {
 }
 
 impl SamplerDesc {
-    /// Whether it filters by taking the least or greatest texel.
+    /// Whether it clamps averages to the range of the texels in them.
+    fn clamps_to_range(&self) -> bool {
+        self.reduction == Some(vk::SamplerReductionMode::WEIGHTED_AVERAGE_RANGECLAMP_QCOM)
+    }
+
+    /// Whether it does more than average texels: takes the least or greatest,
+    /// or clamps averages to their range. Vulkan has one set of rules for both.
     pub(super) fn takes_min_or_max(&self) -> bool {
         self.reduction
             .is_some_and(|mode| mode != vk::SamplerReductionMode::WEIGHTED_AVERAGE)
@@ -132,7 +138,9 @@ impl SamplerDesc {
                 .iter()
                 .all(|mode| addresses.contains(mode))
             && self.compare.is_none_or(|op| compares.contains(&op))
-            && self.reduction.is_none_or(|mode| reductions.contains(&mode))
+            && self
+                .reduction
+                .is_none_or(|mode| reductions.contains(&mode) || self.clamps_to_range())
     }
 
     /// Trilinear filtering with repeat.
@@ -211,6 +219,8 @@ pub struct SamplerLimits {
     pub anisotropy: bool,
     /// Whether `samplerFilterMinmax` is enabled.
     pub filter_minmax: bool,
+    /// Whether `cubicRangeClamp` is enabled, from `VK_QCOM_filter_cubic_clamp`.
+    pub cubic_range_clamp: bool,
     /// Whether `customBorderColors` is enabled.
     pub custom_border_colors: bool,
     /// Whether `customBorderColorWithoutFormat` is enabled.
@@ -248,7 +258,9 @@ pub fn check(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerEr
 fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerError> {
     let anisotropy = desc.max_anisotropy.unwrap_or(1.0);
     let floats = [desc.mip_lod_bias, desc.min_lod, desc.max_lod, anisotropy];
-    let cubic = [desc.mag_filter, desc.min_filter].contains(&vk::Filter::CUBIC_EXT);
+    let filters = [desc.mag_filter, desc.min_filter];
+    let cubic = filters.contains(&vk::Filter::CUBIC_EXT);
+    let all_cubic = filters == [vk::Filter::CUBIC_EXT; 2];
     let rules = [
         (floats.iter().all(|value| !value.is_nan()), "a value is NaN"),
         (desc.min_lod <= desc.max_lod, "min_lod is above max_lod"),
@@ -285,6 +297,10 @@ fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Sample
             desc.compare.is_none() || !desc.takes_min_or_max(),
             "comparing samplers can't use min or max filtering",
         ),
+        (
+            all_cubic || !desc.clamps_to_range(),
+            "clamping averages to the range of the texels needs cubic filters",
+        ),
     ];
     first_broken(&rules).map_or(Ok(()), |rule| Err(SamplerError::Invalid(rule)))
 }
@@ -306,6 +322,10 @@ fn check_features(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Samp
         (
             !mirrored || limits.mirror_clamp_to_edge,
             "samplerMirrorClampToEdge",
+        ),
+        (
+            !desc.clamps_to_range() || limits.cubic_range_clamp,
+            "cubicRangeClamp",
         ),
         (!custom || limits.custom_border_colors, "customBorderColors"),
         (

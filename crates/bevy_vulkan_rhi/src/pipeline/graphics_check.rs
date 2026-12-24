@@ -96,7 +96,8 @@ impl GraphicsLimits {
                 enabled,
                 device.enabled_extensions(),
                 any_dynamic_topology(device),
-            ),
+            )
+            .with_versions(|extension| device.extension_version(extension)),
             viewport_extras: ViewportExtraLimits::of(device),
         }
     }

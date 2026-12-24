@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::drm_rules::features_for_usage;
 use super::format::{chroma_divisor, is_compressed, needs_conversion, viewable};
 use super::format_class::{plane_formats, viewable_as};
 use super::range_rules::{covered, has_aspect, planes};
@@ -60,16 +61,26 @@ pub(super) fn check_conversion(
     ])
 }
 
+/// What a device allows of views beyond the least.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ViewSupport {
+    /// `imageCubeArray`.
+    pub cube_arrays: bool,
+    /// `blockTexelViewCompatibleMultipleLayers`, of `maintenance6`.
+    pub block_layers: bool,
+}
+
 /// Checks `desc`'s type, range, format and usage against `image`, on a
-/// device that has cube arrays if `cube_arrays`.
+/// device with `support`.
 pub(super) fn check_view(
     image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
-    cube_arrays: bool,
+    support: ViewSupport,
 ) -> Result<(), ImageError> {
+    let blocks = viewed_blocks(image, desc);
     let rules = [
         (
-            cube_arrays || desc.view_type != vk::ImageViewType::CUBE_ARRAY,
+            support.cube_arrays || desc.view_type != vk::ImageViewType::CUBE_ARRAY,
             "cube array views need the imageCubeArray feature",
         ),
         (
@@ -89,8 +100,12 @@ pub(super) fn check_view(
             "the image can't be viewed in this format",
         ),
         (
-            block_texels_fit(image, desc),
-            "a view of compressed blocks as texels has one level and one layer",
+            blocks.is_none_or(|(levels, _)| levels == 1),
+            "a view of compressed blocks as texels has one level",
+        ),
+        (
+            support.block_layers || blocks.is_none_or(|(_, layers)| layers == 1),
+            "the device views compressed blocks as texels one layer at a time",
         ),
         (
             usage_fits(image.usage, desc.usage.unwrap_or(image.usage)),
@@ -104,12 +119,30 @@ pub(super) fn check_view(
     first_broken(&rules)
 }
 
+/// Checks a view can be used as `usage` says, in a format that has `features`
+/// with the image's tiling.
+pub(super) fn check_view_features(
+    usage: vk::ImageUsageFlags,
+    mut features: vk::FormatFeatureFlags2,
+) -> Result<(), ImageError> {
+    let copies = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
+    if features.contains(vk::FormatFeatureFlags2::LINEAR_COLOR_ATTACHMENT_NV) {
+        features |= vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
+    }
+    first_broken(&[(
+        features.contains(features_for_usage(usage & !copies)),
+        "the device can't use the view's format as the view's usage says",
+    )])
+}
+
 /// Checks a view of a shading rate image is flat, and covers one layer
-/// unless the device has `layered` shading rate attachments.
+/// unless the device has `layered` shading rate attachments. Where they are
+/// `nvidia`'s, by the `shadingRateImage` feature, they have one format.
 pub(super) fn check_rate_view(
     image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
     layered: bool,
+    nvidia: bool,
 ) -> Result<(), ImageError> {
     use vk::ImageViewType as V;
     let rates = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
@@ -124,6 +157,10 @@ pub(super) fn check_rate_view(
         (
             layered || one_layer || !attached,
             "the device's shading rate attachments have one layer",
+        ),
+        (
+            !nvidia || !image.usage.contains(rates) || desc.format == vk::Format::R8_UINT,
+            "views of NVIDIA's shading rate images are R8_UINT",
         ),
     ])
 }
@@ -204,11 +241,11 @@ fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
     listed && (same || other)
 }
 
-/// Whether the view reads one level and one layer, if it reads a compressed
-/// image's blocks as texels.
-fn block_texels_fit(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
+/// The levels and layers in which the view reads a compressed image's blocks as
+/// texels, if it does.
+fn viewed_blocks(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> Option<(u32, u32)> {
     let as_texels = is_compressed(image.format) && !is_compressed(desc.format);
-    !as_texels || covered_range(image, desc) == Some((1, 1))
+    covered_range(image, desc).filter(|_| as_texels)
 }
 
 /// The size of the first level in `range`, in the texels a view of `image`

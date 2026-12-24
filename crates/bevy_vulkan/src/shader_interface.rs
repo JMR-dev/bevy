@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 
 use ash::vk;
 use naga::valid::{FunctionInfo, ModuleInfo};
-use naga::{AddressSpace, ImageClass, TypeInner};
+use naga::{AddressSpace, ImageClass, ImageDimension, StorageAccess, TypeInner};
+use wgpu_types::TextureViewDimension;
 
 use crate::type_sizes::end_of_type;
 use crate::workgroup_memory::workgroup_memory;
@@ -40,6 +41,34 @@ pub struct ShaderResource {
     /// How many descriptors it declares, or `None` for an array without a
     /// size.
     pub count: Option<u32>,
+    /// What each is declared as.
+    pub ty: ResourceType,
+}
+
+/// What a shader declares of a descriptor beyond its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceType {
+    /// A uniform or storage buffer.
+    Buffer {
+        /// Bytes it has at least, with one element of an array without a size.
+        size: u64,
+        /// Whether the shader may write to it.
+        written: bool,
+    },
+    /// A sampler.
+    Sampler {
+        /// Whether it compares.
+        comparison: bool,
+    },
+    /// A sampled or storage texture.
+    Texture {
+        /// The dimension of its views; `None` for one that views can't have.
+        dimension: Option<TextureViewDimension>,
+        /// What it holds.
+        class: ImageClass,
+    },
+    /// An acceleration structure.
+    Other,
 }
 
 /// A value a shader reads or writes at a location.
@@ -103,6 +132,7 @@ fn resources(module: &naga::Module, uses: &FunctionInfo) -> Vec<ShaderResource> 
                 binding: binding.binding,
                 kind: descriptor_type(variable.space, &module.types[ty].inner),
                 count,
+                ty: resource_type(module, variable.space, ty),
             })
         })
         .collect()
@@ -133,6 +163,46 @@ fn descriptor_type(space: AddressSpace, ty: &TypeInner) -> vk::DescriptorType {
             vk::DescriptorType::ACCELERATION_STRUCTURE_KHR
         }
         _ => vk::DescriptorType::STORAGE_BUFFER,
+    }
+}
+
+/// What a variable of type `ty` in `space` is declared as.
+fn resource_type(
+    module: &naga::Module,
+    space: AddressSpace,
+    ty: naga::Handle<naga::Type>,
+) -> ResourceType {
+    match module.types[ty].inner {
+        TypeInner::Sampler { comparison } => ResourceType::Sampler { comparison },
+        TypeInner::Image {
+            dim,
+            arrayed,
+            class,
+        } => ResourceType::Texture {
+            dimension: view_dimension(dim, arrayed),
+            class,
+        },
+        TypeInner::AccelerationStructure { .. } => ResourceType::Other,
+        _ => ResourceType::Buffer {
+            size: end_of_type(module, ty),
+            written: matches!(
+                space,
+                AddressSpace::Storage { access } if access.contains(StorageAccess::STORE)
+            ),
+        },
+    }
+}
+
+/// The dimension of views of such an image, if there can be any.
+fn view_dimension(dimension: ImageDimension, arrayed: bool) -> Option<TextureViewDimension> {
+    match (dimension, arrayed) {
+        (ImageDimension::D1, false) => Some(TextureViewDimension::D1),
+        (ImageDimension::D2, false) => Some(TextureViewDimension::D2),
+        (ImageDimension::D2, true) => Some(TextureViewDimension::D2Array),
+        (ImageDimension::D3, false) => Some(TextureViewDimension::D3),
+        (ImageDimension::Cube, false) => Some(TextureViewDimension::Cube),
+        (ImageDimension::Cube, true) => Some(TextureViewDimension::CubeArray),
+        (ImageDimension::D1 | ImageDimension::D3, true) => None,
     }
 }
 

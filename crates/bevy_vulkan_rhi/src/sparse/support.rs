@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::space::SpaceLimits;
 use super::SparseFeatures;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
@@ -38,20 +39,26 @@ pub(crate) fn enabled_sparse_features(device: &DeviceShared) -> SparseFeatures {
     }
 }
 
-/// The size of the address space sparse buffers of `usage` live in, which
-/// `extendedSparseAddressSpace` makes larger for some usages.
-pub(crate) fn buffer_address_space(device: &DeviceShared, usage: vk::BufferUsageFlags) -> u64 {
+/// The address space sparse resources live in, and whether one with a usage that
+/// `has_extended` finds in the driver's list may use all of it. Without
+/// `extendedSparseAddressSpace`, all may.
+pub(super) fn address_space(
+    device: &DeviceShared,
+    has_extended: impl Fn(&vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV<'_>) -> bool,
+) -> (bool, SpaceLimits) {
+    let standard = device.limits().sparse_address_space_size;
     let on = device
         .enabled_features()
         .is_on("extendedSparseAddressSpace");
-    extension_properties::<vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV>(
-        device,
-        ash::nv::extended_sparse_address_space::NAME,
-    )
-    .filter(|extended| on && extended.extended_sparse_buffer_usage_flags.contains(usage))
-    .map_or(device.limits().sparse_address_space_size, |extended| {
-        extended.extended_sparse_address_space_size
-    })
+    let extended =
+        extension_properties::<vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV>(
+            device,
+            ash::nv::extended_sparse_address_space::NAME,
+        )
+        .filter(|_| on);
+    let all = extended.map_or(standard, |space| space.extended_sparse_address_space_size);
+    let is_extended = extended.is_some_and(|space| has_extended(&space));
+    (is_extended, SpaceLimits { all, standard })
 }
 
 /// The kind of image [`sparse_image_format_properties`] asks about.

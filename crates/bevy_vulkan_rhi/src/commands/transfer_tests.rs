@@ -82,7 +82,7 @@ fn rendering_refuses_transfers() {
         .layer_count(1);
     // SAFETY: the rendering has no attachments, and refuses transfers.
     let refusals = unsafe {
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         let refusals = try_transfers(&mut recorder, &buffer, &image);
         recorder.end_rendering();
         refusals

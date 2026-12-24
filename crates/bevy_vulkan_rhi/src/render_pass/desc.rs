@@ -93,7 +93,7 @@ impl AttachmentReference {
 
 /// How work in one subpass waits for work in another, or in the same one.
 /// `SUBPASS_EXTERNAL` stands for work outside the pass.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SubpassDependency {
     /// The subpass waited for.
     pub src_subpass: u32,

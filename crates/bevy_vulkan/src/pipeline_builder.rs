@@ -21,6 +21,7 @@ use crate::adapter::{
     graphics_state, immediate_range, set_layout_desc, vertex_input, AdapterError, DepthFormats,
     StateInput,
 };
+use crate::binding_check::check_bindings;
 use crate::entry_point::{ChosenEntry, EntryPointError};
 use crate::interface_check::{
     check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
@@ -115,6 +116,7 @@ impl PipelineBuilder {
         let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, module.module());
         stage.entry = &entry.name;
         check_compute(&entry.interface, layout.shared(), self.device.limits())?;
+        check_bindings(naga::ShaderStage::Compute, &entry.interface, &desc.layout)?;
         let desc = ComputePipelineDesc::new(name, &layout.layout, stage);
         // SAFETY: naga validated the module and has the entry point, and the
         // shader was just checked to fit the layout. There are no
@@ -180,6 +182,14 @@ impl PipelineBuilder {
             },
             &DeviceRules::of(&self.device),
         )?;
+        check_bindings(naga::ShaderStage::Vertex, &vertex.1.interface, &desc.layout)?;
+        if let Some((_, fragment)) = &fragment {
+            check_bindings(
+                naga::ShaderStage::Fragment,
+                &fragment.interface,
+                &desc.layout,
+            )?;
+        }
         let mut state = GraphicsState::new(
             &stages,
             Targets {

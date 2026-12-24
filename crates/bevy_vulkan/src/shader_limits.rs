@@ -68,6 +68,10 @@ const MAX_CHAIN: u32 = 1024;
 /// limits a chain of them further, but naga has recursed through it by then.
 const MAX_ELSES: usize = 4096;
 
+/// The most values that a shader's constants stand for, and the most that naga
+/// lists for a SPIR-V file beyond those in it. Each takes naga up to 250 bytes.
+pub(crate) const MAX_VALUES: u64 = 1 << 21;
+
 /// Refuses a shader of `bytes` that is too long for a stack with this
 /// `divisor`.
 pub(crate) fn check_size(bytes: usize, divisor: usize) -> Result<(), String> {

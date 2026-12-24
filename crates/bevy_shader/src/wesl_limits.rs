@@ -15,6 +15,9 @@
 //! | Declaration that uses another one | 2,400  | 920       |
 //! | Template list around such a use   | 6,400  | 440       |
 //! | Character beyond ASCII in a token | 6,400  | 0         |
+//!
+//! The web has no threads to give the compiler a stack of its own, so there the
+//! limits are lower, to fit the one it has.
 
 use alloc::borrow::Cow;
 use core::cell::Cell;
@@ -23,11 +26,16 @@ use wesl::error::{Diagnostic, Error, ResolveError};
 use wesl::syntax::ModulePath;
 use wesl::Resolver;
 
+use crate::hex_floats;
 use crate::nesting::{blank_comments, Nesting};
 
 /// A stack to compile WESL on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stack {
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(dead_code, reason = "no thread is started with it")
+    )]
     pub(crate) bytes: usize,
     /// What the limits on nesting are divided by, so that the stack holds what
     /// they allow.
@@ -40,6 +48,7 @@ pub(crate) struct Stack {
 ///
 /// The limits here allow 11 MiB of operators, 5 MiB of blocks, 38 MiB of
 /// declarations and 25 MiB for a token in a debug build.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) const STACKS: &[Stack] = &[
     Stack {
         bytes: 128 << 20,
@@ -50,6 +59,30 @@ pub(crate) const STACKS: &[Stack] = &[
         divisor: 4,
     },
 ];
+
+/// The stack with room for the most. What it has no room for is refused for good.
+pub(crate) const LARGEST_STACK: Stack = STACKS[0];
+
+/// The one stack on the web, which is the caller's. This is its usual size, both
+/// for the module and in the JavaScript engine.
+#[cfg(target_family = "wasm")]
+pub(crate) const STACKS: &[Stack] = &[Stack {
+    bytes: 1 << 20,
+    divisor: WEB_DIVISOR,
+}];
+
+/// The divisor on the web, where what it allows took less than half of either
+/// stack in Node 26. Code that isn't optimized needs several times as much, and
+/// debug assertions are the only hint at that.
+#[cfg(target_family = "wasm")]
+const WEB_DIVISOR: u32 = if cfg!(debug_assertions) {
+    UNOPTIMIZED_WEB_DIVISOR
+} else {
+    2
+};
+
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) const UNOPTIMIZED_WEB_DIVISOR: u32 = 8;
 
 /// The most operators, brackets and members that can depend on each other in
 /// one statement.
@@ -143,8 +176,9 @@ fn most_beyond_ascii(code: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// A resolver that refuses modules by [`check_nesting`]. It adds up all it
-/// resolves, so each shader compiled needs a new one.
+/// A resolver that refuses modules by [`check_nesting`], and rewrites those with
+/// hexadecimal floats. It adds up all it resolves, so each shader compiled needs
+/// a new one.
 pub(crate) struct LimitedResolver<R> {
     resolver: R,
     divisor: u32,
@@ -172,19 +206,19 @@ impl<R> LimitedResolver<R> {
 impl<R: Resolver> Resolver for LimitedResolver<R> {
     fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
         let source = self.resolver.resolve_source(path)?;
-        let check = |divisor| {
-            check_nesting(&source, self.total.get(), divisor).map_err(|reason| {
-                Diagnostic::from(Error::Custom(reason))
-                    .with_module_path(path.clone(), self.display_name(path))
-            })
+        let refusal = |reason| {
+            Diagnostic::from(Error::Custom(reason))
+                .with_module_path(path.clone(), self.display_name(path))
         };
-        let total = check(1)?;
+        let check = |divisor| check_nesting(&source, self.total.get(), divisor).map_err(refusal);
+        let total = check(LARGEST_STACK.divisor)?;
         if let Err(refusal) = check(self.divisor) {
             self.needs_larger_stack.set(true);
             return Err(refusal.into());
         }
         self.total.set(total);
-        Ok(source)
+        let in_decimal = hex_floats::in_decimal(&source).map_err(refusal)?;
+        Ok(in_decimal.map_or(source, Cow::Owned))
     }
 
     fn display_name(&self, path: &ModulePath) -> Option<String> {
@@ -223,11 +257,15 @@ pub(crate) fn on_own_stack<T: Send>(
 }
 
 /// Runs `compile` on the caller's stack, since the web has no threads to give
-/// it another. A shader within the limits can still overflow that one.
+/// it another. It overflows if the caller has used most of it, or if the browser
+/// or the app has a much smaller one than usual.
 #[cfg(target_family = "wasm")]
 pub(crate) fn on_own_stack<T: Send>(
-    _stacks: &[Stack],
+    stacks: &[Stack],
     compile: impl Fn(u32) -> T + Sync,
 ) -> std::io::Result<T> {
-    Ok(compile(1))
+    let stack = stacks
+        .first()
+        .ok_or_else(|| std::io::Error::other("there is no stack to try"))?;
+    Ok(compile(stack.divisor))
 }

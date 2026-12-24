@@ -23,9 +23,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ash::vk;
-use tracing::warn;
 
-use self::rules::{is_over, AcquiredImages};
+use self::rules::AcquiredImages;
 pub use self::rules::{SwapchainDesc, SwapchainError};
 pub use self::timing::LatencySleepMode;
 use self::timing_rules::PresentIds;
@@ -222,25 +221,14 @@ impl Swapchain {
         self.device
             .noted(result, "vkWaitForFences (present fences)")
     }
-
-    /// Whether the work that `waited` stands for is over. If not, what it
-    /// uses can't be destroyed, and this logs that the swapchain leaks.
-    fn work_is_over(&self, waited: &Result<(), VulkanError>) -> bool {
-        let over = is_over(waited, self.device.is_loss_confirmed());
-        if let Err(error) = waited
-            && !over
-        {
-            warn!("Swapchain work never finished ({error}); leaking the swapchain");
-        }
-        over
-    }
 }
 
 #[expect(unsafe_code, reason = "destroys the swapchain and what it owns")]
 impl Drop for Swapchain {
     fn drop(&mut self) {
-        let over = self.work_is_over(&self.device.wait_idle())
-            && self.work_is_over(&self.wait_for_presents());
+        let what = "a swapchain";
+        let over = self.device.is_done_with(what)
+            && self.device.is_work_over(&self.wait_for_presents(), what);
         if !over {
             // Vulkan wants these destroyed after the swapchain.
             core::mem::forget((self.device.clone(), self.surface.clone()));

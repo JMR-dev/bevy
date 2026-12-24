@@ -101,7 +101,8 @@ impl CommandRecorder<'_> {
 
 /// The granularity that keeps a render area efficient for rendering the
 /// views of `view_mask` to attachments of these formats, `UNDEFINED` where
-/// there is none. `None` without `VK_KHR_maintenance5`.
+/// there is none. `None` without `VK_KHR_maintenance5`, and for more colors than
+/// the device can render to.
 pub fn rendering_area_granularity(
     device: &DeviceShared,
     view_mask: u32,
@@ -110,6 +111,9 @@ pub fn rendering_area_granularity(
     stencil: vk::Format,
 ) -> Option<vk::Extent2D> {
     let fns = device.maintenance5()?;
+    if colors.len() > device.limits().max_color_attachments as usize {
+        return None;
+    }
     let info = vk::RenderingAreaInfoKHR::default()
         .view_mask(view_mask)
         .color_attachment_formats(colors)

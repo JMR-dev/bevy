@@ -1,5 +1,5 @@
 use super::ShaderDefVal;
-use crate::wesl_limits::{check_nesting, on_own_stack, Stack, Total, STACKS};
+use crate::wesl_limits::{check_nesting, on_own_stack, Stack, Total, LARGEST_STACK, STACKS};
 use alloc::borrow::Cow;
 use bevy_asset::{io::Reader, Asset, AssetLoader, AssetPath, Handle, LoadContext};
 use bevy_ecs::error::ErrorChain;
@@ -31,6 +31,11 @@ fn scan_wesl_imports(
         }
     }
 
+    // Compiling the shader reports what is wrong with it.
+    let Ok(in_decimal) = crate::hex_floats::in_decimal(source) else {
+        return Vec::new();
+    };
+    let source = in_decimal.as_deref().unwrap_or(source);
     let Ok(translation_unit) = source.parse::<wesl::syntax::TranslationUnit>() else {
         return Vec::new();
     };
@@ -252,7 +257,8 @@ impl Shader {
     }
 
     /// [`Self::read_imports`], tried again a few times if no thread can start.
-    /// Nothing else tries again: the asset stays failed. `stacks` gives the
+    /// Nothing else tries again: the asset stays failed. On the web, which can't
+    /// sleep, the first try never fails. `stacks` gives the
     /// stacks for each try, which should be [`STACKS`].
     pub(crate) fn read_imports_with_retries(
         &mut self,
@@ -273,7 +279,7 @@ impl Shader {
     pub(crate) fn read_imports(&mut self, stacks: &[Stack]) -> std::io::Result<()> {
         let source = self.source.as_str();
         // Compiling the shader reports why it was refused.
-        if check_nesting(source, Total::default(), 1).is_ok()
+        if check_nesting(source, Total::default(), LARGEST_STACK.divisor).is_ok()
             && let Some(module_path) = crate::shader_cache::wesl_module_path(&self.import_path)
         {
             let imports = on_own_stack(stacks, |divisor| {

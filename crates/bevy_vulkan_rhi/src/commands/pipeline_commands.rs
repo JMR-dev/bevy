@@ -40,6 +40,7 @@ impl CommandRecorder<'_> {
         self.shaders.unbind(pipeline.bind_point());
         if pipeline.bind_point() == vk::PipelineBindPoint::GRAPHICS {
             self.dynamic.bind(pipeline.dynamic_states());
+            self.dynamic.limit_topology(pipeline.topology());
             self.pipeline_stages = pipeline.stages();
         }
         self.retain(pipeline.clone());

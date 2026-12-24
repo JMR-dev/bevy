@@ -5,7 +5,7 @@ use wesl::resolver::VirtualResolver;
 use wesl::syntax::TranslationUnit;
 use wesl::CompileOptions;
 
-use crate::wesl_limits_tests::{assert_accepted, assert_refused, compile_with};
+use crate::wesl_limits_tests::{assert_accepted, assert_refused, compile, compile_with};
 use crate::{wesl_driver, ShaderDefVal};
 
 const MAIN: &str = "@fragment fn main() -> @location(0) f32 { return x; }";
@@ -30,6 +30,18 @@ fn names_imported_in_a_circle_are_refused() {
     for sources in circles {
         assert_refused(sources, "is imported in a circle");
     }
+}
+
+/// The WESL compiler reads their exponents as powers of 16.
+#[test]
+fn hexadecimal_floats_keep_their_values() {
+    let main = format!("import package::shaders::m1::y; const x = 0x1p4 + y; {MAIN}");
+    let wgsl = compile(&[&main, "const y = 0x1.8p-1f + 0x0p999;"]).unwrap();
+    assert!(wgsl.contains("= 16.0 +"), "{wgsl}");
+    assert!(wgsl.contains("= 0.75f + 0.0;"), "{wgsl}");
+    let too_large = "const y = 0x1p99999999999;";
+    assert_refused(&[&main, too_large], "`0x1p99999999999` is too large");
+    assert_refused(&[&main, too_large], "shaders/m1.wesl");
 }
 
 /// The compiler says the first byte after the last symbol is where the end of
@@ -73,6 +85,39 @@ fn names_passed_on_by_modules_compile() {
         "import package::shaders::m3::y as x;",
         "const y = 1.0;",
     ]);
+}
+
+/// The new name can be that of something else in the module the import is from.
+/// Modules are visited in a random order, which decided whether that mattered.
+#[test]
+fn renamed_imports_are_not_mistaken_for_what_has_their_new_name() {
+    let main = "import package::shaders::m1::scale; import package::shaders::m2::f; \
+        @fragment fn main() -> @location(0) f32 { return scale + f(); }";
+    let both = "const scale = 2.0; const offset = 3.0;";
+    let renamed = "import package::shaders::m1::offset as scale;";
+    let renames = format!("{renamed} fn f() -> f32 {{ return scale; }}");
+    let one_later = "import package::shaders::m3::g; fn f() -> f32 { return g(); }";
+    let renames_later = format!("{renamed} fn g() -> f32 {{ return scale; }}");
+    let passes_on = "import package::shaders::m4::offset; const scale = 2.0;";
+    let cases: [&[&str]; 3] = [
+        &[main, both, &renames],
+        &[main, both, one_later, &renames_later],
+        &[
+            main,
+            passes_on,
+            one_later,
+            &renames_later,
+            "const offset = 3.0;",
+        ],
+    ];
+    for sources in cases {
+        for _ in 0..20 {
+            let wgsl = compile(sources).unwrap();
+            for declared in ["= 2.0;", "= 3.0;"] {
+                assert!(wgsl.contains(declared), "lacks {declared:?}: {wgsl}");
+            }
+        }
+    }
 }
 
 /// The compiler drops blocks outside functions that have no `@if`.
@@ -135,8 +180,78 @@ fn shaders_compile_to_what_wesl_makes_of_them() {
          const helper = 7.0;",
         "const c = helper; const helper = 8.0;",
     ];
+    assert_same_as_wesl(&modules);
+}
+
+/// Names of constants, a type and parameters are used again for variables. Only
+/// the constants and the type are renamed when their module is imported.
+#[test]
+fn local_names_hide_those_of_declarations_as_in_wesl() {
+    let hides = "const a = 1.0; const b = 2.0; const c = 3; alias T = vec2<f32>;
+        struct S { @align(c) a: T, b: array<T, c> }
+        @workgroup_size(c) fn sized() {}
+        fn f(a: f32, d: T) -> T {
+            let e = array<T, c>(T(a, b), d, T(b));
+            let b = a + b;
+            { let a = b; let c = a; _ = T(a, f32(c)); }
+            _ = f32(c) + a;
+            if b > a { let a = c; _ = a; }
+            else if f32(c) > a { let c = a; _ = c; }
+            else { let b = c; _ = b; }
+            switch c { case c, 7: { let c = b; _ = c; } default: { _ = c; } }
+            for (var c = c; c < 9; c++) { let a = c; let c = a; _ = c; }
+            for (var i = c; i < c; i += c) { let c = i; let i = c; _ = i; }
+            while f32(c) < a { let a = c; let c = a; _ = c; }
+            loop {
+                let a = b;
+                let c = c;
+                if a > b { break; }
+                continuing { let b = a; let a = c; break if f32(a) > b; }
+            }
+            var c = c;
+            c++;
+            c += c;
+            let T = T(f32(c), a);
+            const_assert a < b;
+            g(&c, T);
+            return T;
+        }
+        fn g(c: ptr<function, i32>, a: T) { *c = i32(a.x + b) + i32(sized == sized); }";
+    let main = "import package::m1::{f, S}; var<private> s: S;
+        @fragment fn main() -> @location(0) vec2<f32> { return f(s.a.x, s.b[0]); }";
+    assert_same_as_wesl(&[main, hides]);
+}
+
+/// Going through all names in scope for each one used takes over 30 seconds for
+/// these in a debug build. It ends with the names that are built in.
+#[test]
+fn many_names_in_scope_compile() {
+    let constants: String = (0..15_000).map(|i| format!("const c{i} = 1;")).collect();
+    let uses = "_ = f32(1);".repeat(30_000);
+    assert_accepted(&[&format!(
+        "{constants} @fragment fn main() -> @location(0) f32 {{ {uses} return 1.0; }}"
+    )]);
+}
+
+/// As above, for imports, with paths that start with one of them.
+#[test]
+fn many_imports_in_scope_compile() {
+    let imports: String = (0..15_000)
+        .map(|i| format!("import package::shaders::m1::c{i};"))
+        .collect();
+    let uses = "_ = module::c0;".repeat(30_000);
+    let main = format!(
+        "{imports} import package::shaders::m1 as module; \
+         @fragment fn main() -> @location(0) f32 {{ {uses} return module::c1; }}"
+    );
+    assert_accepted(&[&main, "const c0 = 1.0; const c1 = 2.0;"]);
+}
+
+/// Checks that `modules`, called `m0`, `m1` and so on, compile to the same as with
+/// `wesl::compile`.
+fn assert_same_as_wesl(modules: &[&str]) {
     let mut resolver = VirtualResolver::new();
-    for (index, source) in modules.into_iter().enumerate() {
+    for (index, &source) in modules.iter().enumerate() {
         let path = format!("package::m{index}").parse().unwrap();
         resolver.add_module(path, source.into());
     }

@@ -3,12 +3,12 @@
 
 use bevy_asset::{uuid::Uuid, AssetId};
 
-use crate::wesl_limits::{Stack, STACKS};
+use crate::wesl_limits::{check_nesting, Stack, Total, STACKS, UNOPTIMIZED_WEB_DIVISOR};
 use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ShaderImport};
 
 /// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
 /// on, and returns the WGSL of the first.
-fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
+pub(crate) fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
     let paths = (0..sources.len()).map(|index| format!("shaders/m{index}.wesl"));
     let shaders: Vec<_> = paths.zip(sources.iter().copied()).collect();
     compile_with(&shaders, &[])
@@ -373,6 +373,18 @@ fn limits_are_where_they_say() {
     );
 }
 
+/// Parsing some of these panics if they aren't rewritten.
+#[test]
+fn imports_beside_hexadecimal_floats_are_read() {
+    let source = |number: &str| {
+        let shader = format!("import package::shaders::colors::red; const x = {number};");
+        Shader::from_wesl(shader, "shaders/root.wesl")
+    };
+    assert!(!source("0x0p999").imports.is_empty());
+    // Compiling this one reports why it is refused.
+    assert!(source("0x1p99999999999").imports.is_empty());
+}
+
 #[test]
 fn reading_imports_is_tried_until_a_thread_starts() {
     let source = format!("import package::shaders::colors::red; {}", fragment(""));
@@ -407,4 +419,27 @@ fn deeply_nested_imports_are_refused() {
     };
     assert_accepted(&[&shader(100)]);
     assert_refused(&[&shader(20_000)], "over 127 blocks nested");
+}
+
+/// An unoptimized web build overflows at 55 of these blocks, 297 of these
+/// conditions, 762 operators, and 1,130 characters beyond ASCII. Tests don't run
+/// on the web, so this only keeps the limits below half of that.
+#[test]
+fn unoptimized_web_builds_have_room_for_what_is_allowed() {
+    let refused =
+        |shader: String| check_nesting(&shader, Total::default(), UNOPTIMIZED_WEB_DIVISOR).is_err();
+    let blocks = |levels: usize| {
+        let (open, close) = ("if x > 0.0 {".repeat(levels), "}".repeat(levels));
+        fragment(&format!("{open}{close}"))
+    };
+    let condition = |flags: usize| format!("@if(A{}) const c = 1;", "||A".repeat(flags));
+    let operators = |links: usize| fragment(&format!("_ = x{};", "+x".repeat(links)));
+    let name = |length: usize| format!("const {} = 1;", "é".repeat(length));
+    assert!(refused(blocks(27)));
+    assert!(refused(condition(148)));
+    assert!(refused(operators(381)));
+    assert!(refused(name(565)));
+    // Ordinary shaders need far less than this.
+    assert!(!refused(blocks(12)));
+    assert!(!refused(operators(100)));
 }

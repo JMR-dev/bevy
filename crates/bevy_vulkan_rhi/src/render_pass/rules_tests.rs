@@ -26,9 +26,10 @@ fn reference(index: u32) -> AttachmentReference {
     AttachmentReference::new(index, COLOR_LAYOUT)
 }
 
-fn limits() -> RenderPassLimits {
+pub(super) fn limits() -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: 8,
+        max_input_attachments: 4,
         multiview: false,
         max_views: 6,
         mixing: SampleMixing::None,
@@ -36,7 +37,7 @@ fn limits() -> RenderPassLimits {
     }
 }
 
-fn desc<'a>(
+pub(super) fn desc<'a>(
     attachments: &'a [AttachmentDesc],
     subpasses: &'a [SubpassDesc<'a>],
 ) -> RenderPassDesc<'a> {
@@ -216,6 +217,31 @@ fn view_masks_are_all_set_or_all_clear_and_need_multiview() {
 }
 
 #[test]
+fn correlated_views_are_in_one_mask() {
+    let multiview = RenderPassLimits {
+        multiview: true,
+        ..limits()
+    };
+    let check = |correlated_view_masks| {
+        let subpasses = [SubpassDesc {
+            view_mask: 0b1111,
+            ..SubpassDesc::default()
+        }];
+        let desc = RenderPassDesc {
+            correlated_view_masks,
+            ..desc(&[], &subpasses)
+        };
+        check_render_pass(&desc, &multiview)
+    };
+    assert_eq!(check(&[0b0011, 0b1100]), Ok(()));
+    let refusal = Err(RenderPassError::Invalid(
+        "correlated view masks don't share views",
+    ));
+    assert_eq!(check(&[0b0011, 0b0110]), refusal);
+    assert_eq!(check(&[0b0001, 0b0010, 0b0001]), refusal);
+}
+
+#[test]
 fn view_masks_stay_within_the_view_count() {
     let multiview = RenderPassLimits {
         multiview: true,
@@ -251,6 +277,27 @@ fn color_attachments_stay_within_the_limit() {
             what: "maxColorAttachments",
             value: 9,
             max: 8,
+        })
+    );
+}
+
+#[test]
+fn input_attachments_stay_within_the_limit() {
+    let check = |inputs: &[AttachmentReference]| {
+        let subpass = SubpassDesc {
+            inputs,
+            ..SubpassDesc::default()
+        };
+        check_render_pass(&desc(&[], &[subpass]), &limits())
+    };
+    // Unused ones count, too.
+    assert_eq!(check(&[AttachmentReference::UNUSED; 4]), Ok(()));
+    assert_eq!(
+        check(&[AttachmentReference::UNUSED; 5]),
+        Err(RenderPassError::Limit {
+            what: "maxPerStageDescriptorInputAttachments",
+            value: 5,
+            max: 4,
         })
     );
 }

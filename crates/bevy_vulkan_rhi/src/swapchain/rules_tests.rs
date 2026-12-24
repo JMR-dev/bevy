@@ -5,7 +5,7 @@ use ash::vk;
 
 use super::rules::{
     check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
-    choose_image_count, is_over, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
+    choose_image_count, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
@@ -274,14 +274,6 @@ fn image_counts_cover_every_switchable_mode() {
     assert_eq!(choose_image_count(&[caps(2, 8), caps(4, 8)]), 5);
     assert_eq!(choose_image_count(&[caps(3, 3)]), 3);
     assert_eq!(choose_image_count(&[caps(2, 4), caps(3, 0)]), 4);
-}
-
-#[test]
-fn objects_go_once_their_work_is_over_or_the_device_lost() {
-    let timed_out = Err(vk::Result::TIMEOUT);
-    assert!(is_over(&Ok::<(), vk::Result>(()), false));
-    assert!(!is_over(&timed_out, false));
-    assert!(is_over(&timed_out, true));
 }
 
 /// Presents image `index` with nothing else to do first.

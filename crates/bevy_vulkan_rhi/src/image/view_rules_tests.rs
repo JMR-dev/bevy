@@ -5,7 +5,8 @@ use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, Imag
 
 use super::range_rules::{covered, has_aspect};
 use super::view_rules::{
-    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView, ImageFacts,
+    check_conversion, check_rate_view, check_view, check_view_features, viewed_extent,
+    ConvertedView, ImageFacts, ViewSupport,
 };
 use super::{ImageError, ImageViewDesc};
 
@@ -83,6 +84,12 @@ fn view(view_type: V, levels: (u32, u32), layers: (u32, u32)) -> ImageViewDesc<'
     }
 }
 
+/// A device that has cube arrays, but views blocks as texels a layer at a time.
+const ALL_BUT_BLOCK_LAYERS: ViewSupport = ViewSupport {
+    cube_arrays: true,
+    block_layers: false,
+};
+
 /// A view of one layer's `aspect` as `format`.
 fn viewed_as(format: vk::Format, aspect: A) -> ImageViewDesc<'static> {
     let mut desc = view(V::TYPE_2D, (0, 1), (0, 1));
@@ -95,7 +102,7 @@ fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]
     for (image, desc, refusal) in cases {
         let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
         assert_eq!(
-            check_view(image, desc, true),
+            check_view(image, desc, ALL_BUT_BLOCK_LAYERS),
             expected,
             "{image:?} {desc:?}"
         );
@@ -131,8 +138,31 @@ fn shading_rate_views_are_flat_with_the_layers_allowed() {
         (array(), cube, false, Ok(())),
     ];
     for (image, desc, layered, expected) in cases {
-        let checked = check_rate_view(&image, &desc, layered);
+        let checked = check_rate_view(&image, &desc, layered, false);
         assert_eq!(checked, expected, "{image:?} {desc:?} {layered}");
+    }
+}
+
+#[test]
+fn views_of_nvidias_shading_rate_images_have_their_format() {
+    let rates = ImageFacts {
+        usage: vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
+        ..array()
+    };
+    let one = view(V::TYPE_2D, (0, 1), (0, 1));
+    let mut indices = one;
+    indices.format = vk::Format::R8_UINT;
+    let refusal = Err(ImageError::Invalid(
+        "views of NVIDIA's shading rate images are R8_UINT",
+    ));
+    for (image, desc, nvidia, expected) in [
+        (rates, indices, true, Ok(())),
+        (rates, one, true, refusal),
+        (rates, one, false, Ok(())),
+        (array(), one, true, Ok(())),
+    ] {
+        let checked = check_rate_view(&image, &desc, true, nvidia);
+        assert_eq!(checked, expected, "{image:?} {desc:?} {nvidia}");
     }
 }
 
@@ -225,11 +255,15 @@ fn views_swizzle_with_values_vulkan_defines() {
 fn only_cube_arrays_need_the_cube_array_feature() {
     let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
     let of_type = |view_type| view(view_type, (0, 1), (0, 6));
+    let without = ViewSupport {
+        cube_arrays: false,
+        block_layers: false,
+    };
     for view_type in [V::CUBE, V::TYPE_2D_ARRAY] {
-        assert_eq!(check_view(&cube, &of_type(view_type), false), Ok(()));
+        assert_eq!(check_view(&cube, &of_type(view_type), without), Ok(()));
     }
     assert_eq!(
-        check_view(&cube, &of_type(V::CUBE_ARRAY), false),
+        check_view(&cube, &of_type(V::CUBE_ARRAY), without),
         Err(ImageError::Invalid(
             "cube array views need the imageCubeArray feature"
         ))
@@ -434,17 +468,31 @@ fn blocks_are_viewed_as_texels_of_their_size() {
         ..view(V::TYPE_2D_ARRAY, levels, layers)
     };
     let one = (0, 1);
-    let single = "a view of compressed blocks as texels has one level and one layer";
+    let single_level = "a view of compressed blocks as texels has one level";
+    let single = "the device views compressed blocks as texels one layer at a time";
     let (srgb, other_block) = (vk::Format::BC7_SRGB_BLOCK, vk::Format::BC5_UNORM_BLOCK);
     check_all(&[
         (bc7, ranged(texels, one, one), None),
         (bc7, ranged(texels, (2, REST), (11, REST)), None),
-        (bc7, ranged(texels, (0, 2), one), Some(single)),
+        (bc7, ranged(texels, (0, 2), one), Some(single_level)),
         (bc7, ranged(texels, one, (0, 2)), Some(single)),
         (bc7, ranged(vk::Format::R32G32_UINT, one, one), Some(FORMAT)),
         (bc7, ranged(srgb, (0, 3), (0, 12)), None),
         (bc7, ranged(other_block, one, one), Some(FORMAT)),
     ]);
+    let layered = ViewSupport {
+        block_layers: true,
+        ..ALL_BUT_BLOCK_LAYERS
+    };
+    let single_level = ImageError::Invalid("a view of compressed blocks as texels has one level");
+    assert_eq!(
+        check_view(&bc7, &ranged(texels, one, (0, 2)), layered),
+        Ok(())
+    );
+    assert_eq!(
+        check_view(&bc7, &ranged(texels, (0, 2), one), layered),
+        Err(single_level)
+    );
 }
 
 #[test]
@@ -487,4 +535,34 @@ fn views_are_as_large_as_the_texels_they_read() {
             "{image:?} as {format:?}, level {level}"
         );
     }
+}
+
+#[test]
+fn views_have_formats_their_usage_works_with() {
+    use ash::vk::{FormatFeatureFlags2 as Features, ImageUsageFlags as U};
+    let refusal = Err(ImageError::Invalid(
+        "the device can't use the view's format as the view's usage says",
+    ));
+    let all = Features::SAMPLED_IMAGE
+        | Features::STORAGE_IMAGE
+        | Features::COLOR_ATTACHMENT
+        | Features::DEPTH_STENCIL_ATTACHMENT;
+    for (usage, feature) in [
+        (U::SAMPLED, Features::SAMPLED_IMAGE),
+        (U::STORAGE, Features::STORAGE_IMAGE),
+        (U::COLOR_ATTACHMENT, Features::COLOR_ATTACHMENT),
+        (
+            U::DEPTH_STENCIL_ATTACHMENT,
+            Features::DEPTH_STENCIL_ATTACHMENT,
+        ),
+    ] {
+        assert_eq!(check_view_features(usage, feature), Ok(()), "{usage:?}");
+        let others = all & !feature;
+        assert_eq!(check_view_features(usage, others), refusal, "{usage:?}");
+    }
+    let linear = Features::LINEAR_COLOR_ATTACHMENT_NV;
+    assert_eq!(check_view_features(U::COLOR_ATTACHMENT, linear), Ok(()));
+    // Views aren't copied.
+    let copied = U::TRANSFER_SRC | U::TRANSFER_DST | U::INPUT_ATTACHMENT;
+    assert_eq!(check_view_features(copied, Features::empty()), Ok(()));
 }

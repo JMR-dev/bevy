@@ -5,7 +5,8 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::view_rules::{
-    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView,
+    check_conversion, check_rate_view, check_view, check_view_features, viewed_extent,
+    ConvertedView, ViewSupport,
 };
 use super::{full_range, Image, ImageError};
 use crate::device::{extension_properties, DeviceShared};
@@ -24,7 +25,8 @@ pub struct ImageViewDesc<'a> {
     /// view of one plane, and one of the image's view formats if it lists
     /// any. A `BLOCK_TEXEL_VIEW_COMPATIBLE` image also takes an uncompressed
     /// format with texels as large as the image's blocks, for a view of one
-    /// level and one layer.
+    /// level, and of one layer unless `maintenance6` is on and the device's
+    /// `blockTexelViewCompatibleMultipleLayers` allows more.
     pub format: vk::Format,
     /// Swizzle applied when reading.
     pub components: vk::ComponentMapping,
@@ -68,9 +70,14 @@ impl ImageView {
     /// Checks `desc` against `image`, then creates the view.
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
         let device = image.device();
-        let cube_arrays = device.enabled_features().is_on("imageCubeArray");
-        check_view(&image.facts(), desc, cube_arrays)?;
-        check_rate_view(&image.facts(), desc, layered_rates(device))?;
+        let support = ViewSupport {
+            cube_arrays: device.enabled_features().is_on("imageCubeArray"),
+            block_layers: views_block_layers(device),
+        };
+        check_view(&image.facts(), desc, support)?;
+        let nvidia_rates = device.enabled_features().is_on("shadingRateImage");
+        check_rate_view(&image.facts(), desc, layered_rates(device), nvidia_rates)?;
+        check_features(image, desc)?;
         let converted = ConvertedView {
             format: desc.format,
             usage: desc.usage.unwrap_or(image.usage()),
@@ -187,12 +194,31 @@ impl ImageView {
     }
 }
 
+/// Checks the format of `desc` can do what the view is for. If it is the image's
+/// own, making the image has shown that, unless the image's usage goes beyond it.
+fn check_features(image: &Image, desc: &ImageViewDesc<'_>) -> Result<(), VulkanError> {
+    let extended = image.flags().contains(vk::ImageCreateFlags::EXTENDED_USAGE);
+    if desc.format == image.format() && !extended {
+        return Ok(());
+    }
+    let features = image.features_viewed_as(desc.format)?;
+    check_view_features(desc.usage.unwrap_or(image.usage()), features)?;
+    Ok(())
+}
+
 /// Whether `device`'s shading rate attachments can have several layers.
 /// Only `VK_KHR_fragment_shading_rate` limits them.
 fn layered_rates(device: &DeviceShared) -> bool {
     let properties: Option<vk::PhysicalDeviceFragmentShadingRatePropertiesKHR<'_>> =
         extension_properties(device, ash::khr::fragment_shading_rate::NAME);
     properties.is_none_or(|rates| rates.layered_shading_rate_attachments == vk::TRUE)
+}
+
+/// Whether `device` can view several layers of compressed blocks as texels.
+fn views_block_layers(device: &DeviceShared) -> bool {
+    let properties: Option<vk::PhysicalDeviceMaintenance6PropertiesKHR<'_>> =
+        extension_properties(device, ash::khr::maintenance6::NAME);
+    properties.is_some_and(|found| found.block_texel_view_compatible_multiple_layers == vk::TRUE)
 }
 
 /// Whether `components` reads every component as itself.
