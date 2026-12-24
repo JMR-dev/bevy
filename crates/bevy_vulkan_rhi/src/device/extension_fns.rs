@@ -34,7 +34,9 @@ pub struct ExtensionFns {
     pub(crate) buffer_marker: Option<ash::amd::buffer_marker::Device>,
     /// `VK_NV_device_diagnostic_checkpoints`, for checkpoints read after a loss.
     pub(crate) checkpoints: Option<ash::nv::device_diagnostic_checkpoints::Device>,
-    /// `VK_EXT_extended_dynamic_state2`, for logic op and patch control points.
+    /// `VK_EXT_extended_dynamic_state2`, for logic op and patch control
+    /// points. `VK_EXT_shader_object` brings it too, as it does
+    /// `vertex_input_dynamic_state` and `extended_dynamic_state3`.
     pub(crate) extended_dynamic_state2: Option<ash::ext::extended_dynamic_state2::Device>,
     /// `VK_EXT_vertex_input_dynamic_state`.
     pub(crate) vertex_input_dynamic_state: Option<ash::ext::vertex_input_dynamic_state::Device>,

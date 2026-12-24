@@ -23,7 +23,7 @@ impl CommandRecorder<'_> {
         self.require_queue(GRAPHICS)?;
         self.require_setter("extendedDynamicState2LogicOp")?;
         let functions = self.eds2()?;
-        // SAFETY: the extension and feature are on.
+        // SAFETY: what allows the setter is on.
         unsafe { functions.cmd_set_logic_op(self.raw(), op) };
         self.dynamic.set(S::LOGIC_OP_EXT);
         Ok(())
@@ -46,7 +46,7 @@ impl CommandRecorder<'_> {
             .into());
         }
         let functions = self.eds2()?;
-        // SAFETY: the extension and feature are on and the count was checked.
+        // SAFETY: what allows the setter is on and the count was checked.
         unsafe { functions.cmd_set_patch_control_points(self.raw(), points) };
         self.dynamic.set(S::PATCH_CONTROL_POINTS_EXT);
         Ok(())
@@ -92,7 +92,7 @@ impl CommandRecorder<'_> {
             .ok_or(CommandError::FeatureNotEnabled(
                 "VK_EXT_vertex_input_dynamic_state",
             ))?;
-        // SAFETY: the extension and feature are on and the input was checked.
+        // SAFETY: what allows the setter is on and the input was checked.
         unsafe { functions.cmd_set_vertex_input(self.raw(), &bindings, &attributes) };
         self.dynamic.set(S::VERTEX_INPUT_EXT);
         Ok(())

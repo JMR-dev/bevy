@@ -37,7 +37,7 @@ impl CommandRecorder<'_> {
         self.check_attachments(first, enables.len())?;
         let raw: Vec<vk::Bool32> = enables.iter().map(|&on| vk::Bool32::from(on)).collect();
         let eds3 = self.eds3("extendedDynamicState3ColorBlendEnable")?;
-        // SAFETY: the extension and feature are on; the range was checked.
+        // SAFETY: what allows the setter is on; the range was checked.
         unsafe { eds3.cmd_set_color_blend_enable(self.raw(), first, &raw) };
         self.dynamic.set(S::COLOR_BLEND_ENABLE_EXT);
         Ok(())
@@ -75,7 +75,7 @@ impl CommandRecorder<'_> {
             self.require_feature("dualSrcBlend")?;
         }
         let eds3 = self.eds3("extendedDynamicState3ColorBlendEquation")?;
-        // SAFETY: the extension and features are on; the range and ops
+        // SAFETY: what allows the setter and value is on; the range and ops
         // were checked.
         unsafe { eds3.cmd_set_color_blend_equation(self.raw(), first, equations) };
         self.dynamic.set(S::COLOR_BLEND_EQUATION_EXT);
@@ -90,7 +90,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_attachments(first, masks.len())?;
         let eds3 = self.eds3("extendedDynamicState3ColorWriteMask")?;
-        // SAFETY: the extension and feature are on; the range was checked.
+        // SAFETY: what allows the setter is on; the range was checked.
         unsafe { eds3.cmd_set_color_write_mask(self.raw(), first, masks) };
         self.dynamic.set(S::COLOR_WRITE_MASK_EXT);
         Ok(())
@@ -115,7 +115,7 @@ impl CommandRecorder<'_> {
             ))?;
         check_advanced(first, advanced, &properties)?;
         let eds3 = self.eds3("extendedDynamicState3ColorBlendAdvanced")?;
-        // SAFETY: the extension and feature are on; the range and options
+        // SAFETY: what allows the setter is on; the range and options
         // were checked against the device.
         unsafe { eds3.cmd_set_color_blend_advanced(self.raw(), first, advanced) };
         self.dynamic.set(S::COLOR_BLEND_ADVANCED_EXT);
