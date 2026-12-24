@@ -422,6 +422,33 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_features_that_need_others() {
+        let mut request = DeviceRequest::default();
+        request.extensions.push(ash::ext::robustness2::NAME);
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceRobustness2FeaturesEXT| f.robust_buffer_access2(true));
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceVulkan11Features| {
+                f.multiview_geometry_shader(true).variable_pointers(true)
+            });
+        let test_name = "opens_with_features_that_need_others";
+        let Some(test) = test_device_offering(test_name, &request) else {
+            return;
+        };
+        for needed in [
+            "robustBufferAccess",
+            "multiview",
+            "variablePointersStorageBuffer",
+        ] {
+            assert!(test.device.has_enabled(needed), "{needed}");
+        }
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
     fn opens_with_an_extension_whose_instance_dependency_is_core() {
         let mut request = DeviceRequest::default();
         request.extensions.push(ash::khr::external_fence::NAME);

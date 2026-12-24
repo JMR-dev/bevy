@@ -347,6 +347,30 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_needs_the_one_it_turns_on_supported() {
+        let name = ash::ext::robustness2::NAME;
+        let robust =
+            |f: vk::PhysicalDeviceRobustness2FeaturesEXT<'static>| f.robust_buffer_access2(true);
+        let mut request = DeviceRequest::default();
+        request.extensions.push(name);
+        request.features.enable(robust);
+        let mut device = support(vk::API_VERSION_1_3, &[name]);
+        device.features.enable(robust);
+        assert_eq!(
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+            DeviceRequestError::MissingFeatures(vec![MissingFeature {
+                structure: "VkPhysicalDeviceFeatures",
+                member: "robustBufferAccess",
+            }])
+        );
+        device
+            .features
+            .enable_core(|f| f.robust_buffer_access(true));
+        let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
+        assert!(validated.features.is_on("robustBufferAccess"));
+    }
+
+    #[test]
     fn refuses_extensions_that_exclude_each_other() {
         let names = [
             ash::khr::buffer_device_address::NAME,
