@@ -37,7 +37,8 @@ impl CommandRecorder<'_> {
     /// - The inputs must hold what the geometries describe: positions up to
     ///   `max_vertex`, indices below it, and instances naming only
     ///   `bottom_levels`, which must be built before this runs.
-    /// - An attached micromap's indices, with its base triangle added,
+    /// - The last build or copy recorded into an attached micromap must be
+    ///   done before this runs. Its indices, with its base triangle added,
     ///   must name its triangles or be special values. Without indices,
     ///   a deserialized micromap must hold a triangle for each of the
     ///   geometry's from the base triangle on. The usage counts must be
