@@ -17,6 +17,7 @@
 //! | `else if`, lowered           | 12,900 | 860       |
 //! | Constant using a later one   | 740    | 330       |
 //! | SPIR-V block, read           | 2,000  | 360       |
+//! | SPIR-V type, made atomic     | 1,250  | 420       |
 //! | Block, validated and written | 47,100 | 1,540     |
 
 use alloc::format;

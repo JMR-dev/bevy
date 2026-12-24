@@ -220,3 +220,40 @@ fn deeply_nested_spirv_is_refused() {
     let result = translate_spirv(&bytes, &ValidateShader::Enabled, &support);
     assert_refused(result, NESTED_BLOCKS);
 }
+
+/// A compute shader with an atomic load from a variable that nests `count`
+/// arrays, in as few bytes as naga reads.
+fn nested_spirv_types(count: u32) -> Vec<u8> {
+    let last = 20 + count;
+    let mut words = vec![0x0723_0203, 0x0001_0300, 0, last + 10, 0];
+    push(&mut words, 17, &[1]); // OpCapability Shader
+    push(&mut words, 14, &[0, 1]); // OpMemoryModel Logical GLSL450
+    push(&mut words, 15, &[5, 5, u32::from_le_bytes(*b"main"), 0]); // OpEntryPoint
+    push(&mut words, 16, &[5, 17, 1, 1, 1]); // OpExecutionMode LocalSize
+    push(&mut words, 19, &[1]); // OpTypeVoid
+    push(&mut words, 33, &[2, 1]); // OpTypeFunction
+    push(&mut words, 21, &[20, 32, 0]); // OpTypeInt
+    push(&mut words, 43, &[20, 7, 1]); // OpConstant
+    for level in 20..last {
+        push(&mut words, 28, &[level + 1, level, 7]); // OpTypeArray
+    }
+    let (pointer, variable) = (last + 1, last + 2);
+    push(&mut words, 32, &[pointer, 4, last]); // OpTypePointer Workgroup
+    push(&mut words, 59, &[pointer, variable, 4]); // OpVariable
+    push(&mut words, 54, &[1, 5, 0, 2]); // OpFunction
+    push(&mut words, 248, &[8]); // OpLabel
+    push(&mut words, 227, &[20, 9, variable, 7, 7]); // OpAtomicLoad
+    push(&mut words, 253, &[]); // OpReturn
+    push(&mut words, 56, &[]); // OpFunctionEnd
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
+/// naga rebuilds a type that is used atomically by recursion, before this
+/// crate can see how deep it nests.
+#[test]
+fn deeply_nested_spirv_types_are_refused() {
+    let support = ShaderSupport::new(&baseline_features());
+    let bytes = nested_spirv_types(10_000);
+    let result = translate_spirv(&bytes, &ValidateShader::Enabled, &support);
+    assert_refused(result, "over 255 types nested");
+}
