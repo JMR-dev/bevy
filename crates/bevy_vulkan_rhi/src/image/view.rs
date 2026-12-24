@@ -68,12 +68,16 @@ impl ImageView {
         let device = image.device();
         let cube_arrays = device.enabled_features().is_on("imageCubeArray");
         check_view(&image.facts(), desc, cube_arrays)?;
-        check_conversion(&ConvertedView {
+        let converted = ConvertedView {
             format: desc.format,
             usage: desc.usage.unwrap_or(image.usage()),
             identity_swizzle: is_identity(desc.components),
             conversion: desc.ycbcr.map(|ycbcr| ycbcr.format()),
-        })?;
+        };
+        let plain_rgba10x6 = device
+            .enabled_features()
+            .is_on("formatRgba10x6WithoutYCbCrSampler");
+        check_conversion(&converted, plain_rgba10x6)?;
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()
             .image(image.raw())
