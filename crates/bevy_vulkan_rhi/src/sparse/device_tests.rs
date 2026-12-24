@@ -263,6 +263,10 @@ fn sparse_formats_are_described_from_plain_values() {
             usage: vk::ImageUsageFlags::empty(),
             ..shape
         },
+        SparseImageShape {
+            tiling: vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
+            ..shape
+        },
     ];
     for shape in unsupported {
         assert!(blocks(shape).is_empty(), "{shape:?}");

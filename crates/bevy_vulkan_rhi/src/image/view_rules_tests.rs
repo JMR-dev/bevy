@@ -239,6 +239,8 @@ fn view_formats_are_the_images_unless_it_is_mutable() {
     ]);
 }
 
+const RGBA10X6: vk::Format = vk::Format::R10X6G10X6B10X6A10X6_UNORM_4PACK16;
+
 #[test]
 fn views_in_ycbcr_formats_are_sampled_through_a_conversion() {
     let packed = vk::Format::G8B8G8R8_422_UNORM;
@@ -277,12 +279,37 @@ fn views_in_ycbcr_formats_are_sampled_through_a_conversion() {
         (plain(NV12), missing),
         (plain(packed), missing),
         (plain(full), missing),
+        (
+            plain(vk::Format::R12X4G12X4B12X4A12X4_UNORM_4PACK16),
+            missing,
+        ),
+        (plain(RGBA10X6), missing),
+        (converted(RGBA10X6), None),
         (swizzled(converted(NV12)), mapped),
         (elsewhere, other),
     ];
     for (view, refusal) in cases {
         let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
-        assert_eq!(check_conversion(&view), expected, "{view:?}");
+        assert_eq!(check_conversion(&view, false), expected, "{view:?}");
+    }
+}
+
+#[test]
+fn only_rgba10x6_is_sampled_plainly_with_its_feature() {
+    let missing = ImageError::Invalid("sampled views in a YCbCr format need a conversion");
+    let cases = [
+        (RGBA10X6, Ok(())),
+        (vk::Format::R12X4G12X4B12X4A12X4_UNORM_4PACK16, Err(missing)),
+        (NV12, Err(missing)),
+    ];
+    for (format, expected) in cases {
+        let view = ConvertedView {
+            format,
+            usage: SAMPLED,
+            identity_swizzle: true,
+            conversion: None,
+        };
+        assert_eq!(check_conversion(&view, true), expected, "{format:?}");
     }
 }
 

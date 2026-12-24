@@ -14,7 +14,8 @@ use crate::error::VulkanError;
 use crate::image::format::first_supported;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device, test_device_offering, TestDevice};
+use crate::test_fixture::assert_refused;
+use crate::test_support::{skip, test_device, test_device_offering, TestDevice};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const SAMPLED: vk::ImageUsageFlags = vk::ImageUsageFlags::SAMPLED;
@@ -388,6 +389,27 @@ fn views_cube_arrays_only_with_the_feature() {
     };
     drop(cube_array(&with).unwrap());
     with.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn plain_views_of_rgba10x6_need_its_feature() {
+    let name = "plain_views_of_rgba10x6_need_its_feature";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let format = vk::Format::R10X6G10X6B10X6A10X6_UNORM_4PACK16;
+    let sampled = vk::FormatFeatureFlags2::SAMPLED_IMAGE;
+    if first_supported(&test.device, &[format], sampled).is_none() {
+        skip(name, &"RGBA10X6 can't be sampled");
+        return test.finish();
+    }
+    let desc = ImageDesc::new("packed", format, SAMPLED);
+    let image = Image::new(&allocator(&test), &desc).unwrap();
+    let refusal = ImageError::Invalid("sampled views in a YCbCr format need a conversion");
+    assert_refused(view(&image, vk::ImageViewType::TYPE_2D), refusal);
+    drop(image);
+    test.finish();
 }
 
 #[test]

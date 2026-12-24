@@ -47,12 +47,17 @@ const FEEDBACK: Feedback = Feedback::from_raw(
 /// SKIP line when there is none.
 pub(super) fn encode_device(test_name: &'static str) -> Option<TestDevice> {
     support_for(test_name, &EXTENSIONS, &[])?;
+    test_device_with(test_name, &encode_request())
+}
+
+/// A request for an encode queue and H.264 encoding.
+pub(super) fn encode_request() -> DeviceRequest {
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoEncode],
         ..DeviceRequest::default()
     };
     request.extensions.extend(EXTENSIONS);
-    test_device_with(test_name, &request)
+    request
 }
 
 pub(super) fn profile() -> VideoProfile {
@@ -255,7 +260,7 @@ fn upload(recorder: &mut CommandRecorder<'_>, image: &Arc<Image>, staging: &Arc<
     }
 }
 
-fn bitstream(fixture: &Fixture) -> Arc<Buffer> {
+pub(super) fn bitstream(fixture: &Fixture) -> Arc<Buffer> {
     let desc = BufferDesc {
         name: "bitstream",
         size: BITSTREAM_SIZE,

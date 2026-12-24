@@ -6,7 +6,7 @@ use ash::vk::ComponentSwizzle as C;
 
 use super::desc::SamplerError;
 use super::YcbcrConversionDesc;
-use crate::image::format::{chroma_divisor, needs_conversion};
+use crate::image::format::{chroma_divisor, needs_conversion, packs_full_chroma};
 
 /// Checks the swizzle `desc` applies before converting gives its model the
 /// components it converts. Its format is a UNORM one.
@@ -105,7 +105,7 @@ fn component_bits(format: vk::Format) -> [u8; 4] {
         | F::R16G16B16_UNORM
         | F::BC1_RGB_UNORM_BLOCK
         | F::ETC2_R8G8B8_UNORM_BLOCK => [DEEP, DEEP, DEEP, 0],
-        _ if needs_conversion(format) => [DEEP, DEEP, DEEP, 0],
+        _ if needs_conversion(format) && !packs_full_chroma(format) => [DEEP, DEEP, DEEP, 0],
         _ => [DEEP; 4],
     }
 }

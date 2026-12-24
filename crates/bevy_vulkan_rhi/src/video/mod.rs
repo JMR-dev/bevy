@@ -37,6 +37,9 @@ pub(crate) mod h264_slice_rules;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "zeroes std-video structs for device tests")]
 pub(crate) mod h264_test_sets;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records coding commands that are refused")]
+mod other_device_tests;
 #[expect(unsafe_code, reason = "makes and destroys session parameters")]
 mod parameters;
 #[cfg(test)]

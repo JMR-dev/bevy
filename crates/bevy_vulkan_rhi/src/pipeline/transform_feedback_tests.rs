@@ -23,7 +23,7 @@ use crate::queue_selection::QueueRole;
 use crate::render_pass::{
     AttachmentReference, Framebuffer, RenderPass, RenderPassDesc, SubpassDesc,
 };
-use crate::test_fixture::empty_framebuffer_of_views;
+use crate::test_fixture::{assert_refused, empty_framebuffer_of_views};
 use crate::test_support::{support_for, test_device_with, TestDevice};
 
 const CAPTURE: &[u8] = include_bytes!("../test_shaders/capture.vert.spv");
@@ -264,6 +264,13 @@ fn refuses_misplaced_transform_feedback() {
             refused(recorder.begin_transform_feedback(0, &[])),
             CommandError::OutsideRendering(_)
         ));
+        let past_pool = QueryError::OutOfRange {
+            first: 1,
+            count: 1,
+            size: 1,
+        };
+        let begun = recorder.begin_stream_query(&capture.queries, 1, 0);
+        assert_refused(begun, past_pool);
         scene.begin(&mut recorder);
         bind_triangle(&mut recorder, &pipeline, &scene.vertices);
         assert!(matches!(

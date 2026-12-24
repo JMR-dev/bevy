@@ -10,7 +10,6 @@ use super::recorder::CommandRecorder;
 use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::image::format::format_features;
 use crate::image::{check_blit, check_copy, check_resolve, Image};
 
 impl CommandRecorder<'_> {
@@ -158,11 +157,11 @@ impl CommandRecorder<'_> {
         }
         check_blit(src.format(), dst.format(), filter)?;
         let linear = filter == vk::Filter::LINEAR;
-        self.require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
-        self.require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
+        require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
+        require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
         if linear {
             let feature = vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
-            self.require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
+            require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
         }
         check_regions(regions)?;
         let info = vk::BlitImageInfo2::default()
@@ -180,7 +179,7 @@ impl CommandRecorder<'_> {
     }
 
     /// Resolves the multisampled `src` into the single-sampled `dst`, both
-    /// of one color format that can be rendered to.
+    /// of one color format that can be rendered to with `dst`'s tiling.
     ///
     /// # Safety
     /// As for [`Self::copy_image`], and regions must name the color aspect.
@@ -203,7 +202,7 @@ impl CommandRecorder<'_> {
         check_regions(regions)?;
         check_resolve(src.format(), dst.format())?;
         let attachment = vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
-        self.require_format_feature(dst, attachment, "COLOR_ATTACHMENT")?;
+        require_format_feature(dst, attachment, "COLOR_ATTACHMENT")?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
@@ -217,23 +216,6 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    fn require_format_feature(
-        &self,
-        image: &Image,
-        feature: vk::FormatFeatureFlags2,
-        name: &'static str,
-    ) -> Result<(), CommandError> {
-        let features = format_features(self.device_shared(), image.format()).optimal;
-        if features.contains(feature) {
-            Ok(())
-        } else {
-            Err(CommandError::MissingFormatFeature {
-                format: image.format(),
-                feature: name,
-            })
-        }
-    }
-
     fn require_transfer_pair(&self, src: &Image, dst: &Image) -> Result<(), CommandError> {
         self.require_image_usage(src, vk::ImageUsageFlags::TRANSFER_SRC, "TRANSFER_SRC")?;
         self.require_image_usage(dst, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")
@@ -243,4 +225,20 @@ impl CommandRecorder<'_> {
         self.retain(src.clone());
         self.retain(dst.clone());
     }
+}
+
+/// Checks `image`'s format has `feature`, called `name`, with its tiling.
+fn require_format_feature(
+    image: &Image,
+    feature: vk::FormatFeatureFlags2,
+    name: &'static str,
+) -> Result<(), VulkanError> {
+    if image.format_features()?.contains(feature) {
+        return Ok(());
+    }
+    Err(CommandError::MissingFormatFeature {
+        format: image.format(),
+        feature: name,
+    }
+    .into())
 }

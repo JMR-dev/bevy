@@ -12,6 +12,7 @@ use super::ImageError;
 
 const RGBA8: F = F::R8G8B8A8_UNORM;
 const NV12: F = F::G8_B8R8_2PLANE_420_UNORM;
+const PACKED_444: F = F::R10X6G10X6B10X6A10X6_UNORM_4PACK16;
 
 const OUTSIDE: &str = "the range's levels and layers aren't all in the image";
 const NOT_COLOR: &str = "color clears take uncompressed color images";
@@ -80,6 +81,7 @@ fn color_clears_stay_in_color_images() {
         (F::D32_SFLOAT, whole, Some(NOT_COLOR)),
         (F::BC7_UNORM_BLOCK, whole, Some(NOT_COLOR)),
         (NV12, whole, Some(NOT_COLOR)),
+        (PACKED_444, whole, Some(NOT_COLOR)),
         (F::R64G64_SFLOAT, whole, None),
         (
             F::R64G64B64A64_SFLOAT,
@@ -234,6 +236,8 @@ fn blits_convert_only_between_like_numbers() {
         ),
         (NV12, RGBA8, nearest, Some(planes)),
         (RGBA8, F::G8B8G8R8_422_UNORM, nearest, Some(planes)),
+        (PACKED_444, RGBA8, nearest, Some(planes)),
+        (RGBA8, PACKED_444, nearest, Some(planes)),
     ];
     for (src, dst, filter, expected) in cases {
         let checked = check_blit(src, dst, filter);

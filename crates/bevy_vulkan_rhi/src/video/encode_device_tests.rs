@@ -5,15 +5,15 @@
 use ash::vk;
 
 use super::encode_test_support::{
-    disabled_rate_control, encode_device, encode_fixture, feedback_pool, nal_types, profile, Frame,
-    BITSTREAM_SIZE,
+    bitstream, disabled_rate_control, encode_device, encode_fixture, encode_request, feedback_pool,
+    nal_types, profile, Frame, BITSTREAM_SIZE,
 };
 use super::{video_capabilities, VideoCapabilities, VideoCodingControl, VideoEncode, VideoProfile};
 use crate::commands::gate::assert_unmappable_while_pending;
 use crate::commands::CommandError;
 use crate::error::VulkanError;
 use crate::query::{QueryError, QueryKind, QueryPool};
-use crate::test_fixture::read;
+use crate::test_fixture::{assert_refused, read, Fixture};
 
 #[test]
 #[ignore = "needs a Vulkan device"]
@@ -165,6 +165,14 @@ fn refuses_encodes_the_rules_forbid() {
         dst_range: BITSTREAM_SIZE - caps.min_bitstream_buffer_size_alignment,
         ..encode
     };
+    let another = test.another_device_with(&encode_request());
+    let foreign = Fixture::on(&another);
+    let their_output = bitstream(&foreign);
+    let elsewhere = VideoEncode {
+        dst: &their_output,
+        ..encode
+    };
+    let not_ours = CommandError::Invalid("the buffer is from another device");
     let too_good = VideoCodingControl {
         quality_level: Some(caps.encode.max_quality_levels),
         ..VideoCodingControl::default()
@@ -185,6 +193,7 @@ fn refuses_encodes_the_rules_forbid() {
                 .control_video_coding(&disabled_rate_control())
                 .unwrap();
             assert!(invalid(recorder.encode_video(&misaligned)));
+            assert_refused(recorder.encode_video(&elsewhere), not_ours);
             assert!(matches!(
                 recorder.control_video_coding(&too_good),
                 Err(VulkanError::Command(CommandError::OverLimit { .. }))
@@ -192,7 +201,7 @@ fn refuses_encodes_the_rules_forbid() {
         }
         recorder.end_video_coding().unwrap();
     });
-    drop((frame, fixture));
+    drop((frame, fixture, their_output, foreign, another));
     test.finish();
 }
 

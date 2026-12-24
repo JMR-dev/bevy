@@ -14,6 +14,7 @@ use super::{
 };
 use crate::barrier::{Access, Contents};
 use crate::commands::{CommandError, QueueTimeline};
+use crate::device::DeviceShared;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
@@ -36,7 +37,7 @@ pub(super) const RESET: VideoCodingControl<'static> = VideoCodingControl {
     quality_level: None,
 };
 
-fn video_request() -> DeviceRequest {
+pub(super) fn video_request() -> DeviceRequest {
     let mut request = DeviceRequest {
         queue_roles: alloc::vec![QueueRole::VideoDecode],
         ..DeviceRequest::default()
@@ -58,9 +59,13 @@ pub(super) fn decode_profile() -> VideoProfile {
 }
 
 pub(super) fn decode_fixture(test: &TestDevice) -> Fixture {
+    decode_fixture_on(&test.device)
+}
+
+pub(super) fn decode_fixture_on(device: &Arc<DeviceShared>) -> Fixture {
     Fixture {
-        allocator: MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap(),
-        timeline: QueueTimeline::new(&test.device, QueueRole::VideoDecode).unwrap(),
+        allocator: MemoryAllocator::new(device, AllocatorConfig::default()).unwrap(),
+        timeline: QueueTimeline::new(device, QueueRole::VideoDecode).unwrap(),
     }
 }
 
@@ -119,7 +124,10 @@ pub(super) fn empty_parameters(session: &Arc<VideoSession>) -> Arc<VideoSessionP
 }
 
 /// A DPB picture of the session's size, made for the decode profile.
-fn dpb_picture(fixture: &Fixture, desc: &VideoSessionDesc<'_>) -> (Arc<Image>, Arc<ImageView>) {
+pub(super) fn dpb_picture(
+    fixture: &Fixture,
+    desc: &VideoSessionDesc<'_>,
+) -> (Arc<Image>, Arc<ImageView>) {
     let profiles = [desc.profile];
     let image_desc = ImageDesc {
         extent: vk::Extent3D {

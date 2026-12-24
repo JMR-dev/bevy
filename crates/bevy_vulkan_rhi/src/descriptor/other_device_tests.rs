@@ -129,11 +129,17 @@ fn sets_refuse_another_devices_resources_sets_and_templates() {
         },
         images(&their_view),
         images(&their_sampler),
+        DescriptorWrite::Samplers {
+            binding: 2,
+            first_element: 0,
+            samplers: &[&foreign.sampler],
+        },
     ];
     let refusals = [
         "the buffer is from another device",
         "the buffer is from another device",
         "the image is from another device",
+        "the sampler is from another device",
         "the sampler is from another device",
     ];
     for (write, refusal) in writes.into_iter().zip(refusals) {
