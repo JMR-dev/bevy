@@ -61,16 +61,26 @@ pub(super) fn check_conversion(
     ])
 }
 
+/// What a device allows of views beyond the least.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ViewSupport {
+    /// `imageCubeArray`.
+    pub cube_arrays: bool,
+    /// `blockTexelViewCompatibleMultipleLayers`, of `maintenance6`.
+    pub block_layers: bool,
+}
+
 /// Checks `desc`'s type, range, format and usage against `image`, on a
-/// device that has cube arrays if `cube_arrays`.
+/// device with `support`.
 pub(super) fn check_view(
     image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
-    cube_arrays: bool,
+    support: ViewSupport,
 ) -> Result<(), ImageError> {
+    let blocks = viewed_blocks(image, desc);
     let rules = [
         (
-            cube_arrays || desc.view_type != vk::ImageViewType::CUBE_ARRAY,
+            support.cube_arrays || desc.view_type != vk::ImageViewType::CUBE_ARRAY,
             "cube array views need the imageCubeArray feature",
         ),
         (
@@ -90,8 +100,12 @@ pub(super) fn check_view(
             "the image can't be viewed in this format",
         ),
         (
-            block_texels_fit(image, desc),
-            "a view of compressed blocks as texels has one level and one layer",
+            blocks.is_none_or(|(levels, _)| levels == 1),
+            "a view of compressed blocks as texels has one level",
+        ),
+        (
+            support.block_layers || blocks.is_none_or(|(_, layers)| layers == 1),
+            "the device views compressed blocks as texels one layer at a time",
         ),
         (
             usage_fits(image.usage, desc.usage.unwrap_or(image.usage)),
@@ -227,11 +241,11 @@ fn format_fits(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
     listed && (same || other)
 }
 
-/// Whether the view reads one level and one layer, if it reads a compressed
-/// image's blocks as texels.
-fn block_texels_fit(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> bool {
+/// The levels and layers in which the view reads a compressed image's blocks as
+/// texels, if it does.
+fn viewed_blocks(image: &ImageFacts<'_>, desc: &ImageViewDesc<'_>) -> Option<(u32, u32)> {
     let as_texels = is_compressed(image.format) && !is_compressed(desc.format);
-    !as_texels || covered_range(image, desc) == Some((1, 1))
+    covered_range(image, desc).filter(|_| as_texels)
 }
 
 /// The size of the first level in `range`, in the texels a view of `image`

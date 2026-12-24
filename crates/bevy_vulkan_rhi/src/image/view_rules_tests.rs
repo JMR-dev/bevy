@@ -6,7 +6,7 @@ use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, Imag
 use super::range_rules::{covered, has_aspect};
 use super::view_rules::{
     check_conversion, check_rate_view, check_view, check_view_features, viewed_extent,
-    ConvertedView, ImageFacts,
+    ConvertedView, ImageFacts, ViewSupport,
 };
 use super::{ImageError, ImageViewDesc};
 
@@ -84,6 +84,12 @@ fn view(view_type: V, levels: (u32, u32), layers: (u32, u32)) -> ImageViewDesc<'
     }
 }
 
+/// A device that has cube arrays, but views blocks as texels a layer at a time.
+const ALL_BUT_BLOCK_LAYERS: ViewSupport = ViewSupport {
+    cube_arrays: true,
+    block_layers: false,
+};
+
 /// A view of one layer's `aspect` as `format`.
 fn viewed_as(format: vk::Format, aspect: A) -> ImageViewDesc<'static> {
     let mut desc = view(V::TYPE_2D, (0, 1), (0, 1));
@@ -96,7 +102,7 @@ fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]
     for (image, desc, refusal) in cases {
         let expected = refusal.map_or(Ok(()), |reason| Err(ImageError::Invalid(reason)));
         assert_eq!(
-            check_view(image, desc, true),
+            check_view(image, desc, ALL_BUT_BLOCK_LAYERS),
             expected,
             "{image:?} {desc:?}"
         );
@@ -249,11 +255,15 @@ fn views_swizzle_with_values_vulkan_defines() {
 fn only_cube_arrays_need_the_cube_array_feature() {
     let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
     let of_type = |view_type| view(view_type, (0, 1), (0, 6));
+    let without = ViewSupport {
+        cube_arrays: false,
+        block_layers: false,
+    };
     for view_type in [V::CUBE, V::TYPE_2D_ARRAY] {
-        assert_eq!(check_view(&cube, &of_type(view_type), false), Ok(()));
+        assert_eq!(check_view(&cube, &of_type(view_type), without), Ok(()));
     }
     assert_eq!(
-        check_view(&cube, &of_type(V::CUBE_ARRAY), false),
+        check_view(&cube, &of_type(V::CUBE_ARRAY), without),
         Err(ImageError::Invalid(
             "cube array views need the imageCubeArray feature"
         ))
@@ -458,17 +468,31 @@ fn blocks_are_viewed_as_texels_of_their_size() {
         ..view(V::TYPE_2D_ARRAY, levels, layers)
     };
     let one = (0, 1);
-    let single = "a view of compressed blocks as texels has one level and one layer";
+    let single_level = "a view of compressed blocks as texels has one level";
+    let single = "the device views compressed blocks as texels one layer at a time";
     let (srgb, other_block) = (vk::Format::BC7_SRGB_BLOCK, vk::Format::BC5_UNORM_BLOCK);
     check_all(&[
         (bc7, ranged(texels, one, one), None),
         (bc7, ranged(texels, (2, REST), (11, REST)), None),
-        (bc7, ranged(texels, (0, 2), one), Some(single)),
+        (bc7, ranged(texels, (0, 2), one), Some(single_level)),
         (bc7, ranged(texels, one, (0, 2)), Some(single)),
         (bc7, ranged(vk::Format::R32G32_UINT, one, one), Some(FORMAT)),
         (bc7, ranged(srgb, (0, 3), (0, 12)), None),
         (bc7, ranged(other_block, one, one), Some(FORMAT)),
     ]);
+    let layered = ViewSupport {
+        block_layers: true,
+        ..ALL_BUT_BLOCK_LAYERS
+    };
+    let single_level = ImageError::Invalid("a view of compressed blocks as texels has one level");
+    assert_eq!(
+        check_view(&bc7, &ranged(texels, one, (0, 2)), layered),
+        Ok(())
+    );
+    assert_eq!(
+        check_view(&bc7, &ranged(texels, (0, 2), one), layered),
+        Err(single_level)
+    );
 }
 
 #[test]
