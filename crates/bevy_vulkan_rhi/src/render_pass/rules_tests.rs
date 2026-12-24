@@ -29,6 +29,7 @@ fn reference(index: u32) -> AttachmentReference {
 pub(super) fn limits() -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: 8,
+        max_input_attachments: 4,
         multiview: false,
         max_views: 6,
         mixing: SampleMixing::None,
@@ -251,6 +252,27 @@ fn color_attachments_stay_within_the_limit() {
             what: "maxColorAttachments",
             value: 9,
             max: 8,
+        })
+    );
+}
+
+#[test]
+fn input_attachments_stay_within_the_limit() {
+    let check = |inputs: &[AttachmentReference]| {
+        let subpass = SubpassDesc {
+            inputs,
+            ..SubpassDesc::default()
+        };
+        check_render_pass(&desc(&[], &[subpass]), &limits())
+    };
+    // Unused ones count, too.
+    assert_eq!(check(&[AttachmentReference::UNUSED; 4]), Ok(()));
+    assert_eq!(
+        check(&[AttachmentReference::UNUSED; 5]),
+        Err(RenderPassError::Limit {
+            what: "maxPerStageDescriptorInputAttachments",
+            value: 5,
+            max: 4,
         })
     );
 }

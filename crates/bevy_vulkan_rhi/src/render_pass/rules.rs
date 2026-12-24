@@ -36,6 +36,8 @@ pub enum RenderPassError {
 pub(crate) struct RenderPassLimits {
     /// `maxColorAttachments`.
     pub max_color_attachments: u32,
+    /// `maxPerStageDescriptorInputAttachments`.
+    pub max_input_attachments: u32,
     /// Whether `multiview` is enabled.
     pub multiview: bool,
     /// `maxMultiviewViewCount`.
@@ -188,14 +190,16 @@ fn check_subpass(
     attachments: &[AttachmentDesc],
     limits: &RenderPassLimits,
 ) -> Result<(), RenderPassError> {
-    let colors = count(subpass.colors.len());
-    if colors > limits.max_color_attachments {
-        return Err(RenderPassError::Limit {
-            what: "maxColorAttachments",
-            value: colors,
-            max: limits.max_color_attachments,
-        });
-    }
+    check_limit(
+        "maxColorAttachments",
+        count(subpass.colors.len()),
+        limits.max_color_attachments,
+    )?;
+    check_limit(
+        "maxPerStageDescriptorInputAttachments",
+        count(subpass.inputs.len()),
+        limits.max_input_attachments,
+    )?;
     if !subpass.resolves.is_empty() && subpass.resolves.len() != subpass.colors.len() {
         return Err(RenderPassError::Invalid(
             "resolves need one per color attachment",
@@ -272,18 +276,18 @@ fn check_view_masks(
             "every subpass sets a view mask, or none does",
         )),
         _ if !limits.multiview => Err(RenderPassError::FeatureNotEnabled("multiview")),
-        _ => check_view_count(layers_viewed(desc.subpasses), limits.max_views),
+        _ => check_limit(
+            "maxMultiviewViewCount",
+            layers_viewed(desc.subpasses),
+            limits.max_views,
+        ),
     }
 }
 
-/// Checks view masks reaching `views` views stay within the device's `max`.
-fn check_view_count(views: u32, max: u32) -> Result<(), RenderPassError> {
-    if views > max {
-        return Err(RenderPassError::Limit {
-            what: "maxMultiviewViewCount",
-            value: views,
-            max,
-        });
+/// Checks `value` is within the device's limit named `what`.
+fn check_limit(what: &'static str, value: u32, max: u32) -> Result<(), RenderPassError> {
+    if value > max {
+        return Err(RenderPassError::Limit { what, value, max });
     }
     Ok(())
 }
