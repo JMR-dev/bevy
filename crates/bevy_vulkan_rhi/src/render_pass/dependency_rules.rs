@@ -1,10 +1,13 @@
 //! Checks for the dependencies between a render pass's subpasses. No Vulkan
 //! calls.
 
+use alloc::vec::Vec;
+
 use ash::vk;
 use ash::vk::DependencyFlags as Flags;
 use ash::vk::PipelineStageFlags2 as Stages;
 
+use super::rules::keeps;
 use super::{RenderPassError, SubpassDependency, SubpassDesc};
 use crate::barrier::{all_graphics, each_stage, unsupported_accesses, FRAMEBUFFER_SPACE};
 use crate::commands::missing_stage_feature;
@@ -19,7 +22,8 @@ const FLAGS: Flags = Flags::from_raw(
 
 /// Checks each of `dependencies` runs forward between `subpasses`, or from
 /// or to work outside the pass, with flags, stages and accesses that suit
-/// them. `is_on` says whether a feature or extension is enabled.
+/// them, and that they reach what subpasses preserve. `is_on` says whether
+/// a feature or extension is enabled.
 pub(super) fn check_dependencies(
     dependencies: &[SubpassDependency],
     subpasses: &[SubpassDesc<'_>],
@@ -33,6 +37,29 @@ pub(super) fn check_dependencies(
         let (src, dst) = (dependency.src_subpass, dependency.dst_subpass);
         check_scope(src, dependency.src_stages, dependency.src_accesses, &is_on)?;
         check_scope(dst, dependency.dst_stages, dependency.dst_accesses, &is_on)?;
+    }
+    check_preserved(dependencies, subpasses)
+}
+
+/// Checks each subpass that preserves an attachment depends on an earlier
+/// one that uses or preserves it.
+fn check_preserved(
+    dependencies: &[SubpassDependency],
+    subpasses: &[SubpassDesc<'_>],
+) -> Result<(), RenderPassError> {
+    for (subpass, index) in subpasses.iter().zip(0_u32..) {
+        // `SUBPASS_EXTERNAL` is past every subpass, so it's never earlier.
+        let earlier: Vec<_> = dependencies
+            .iter()
+            .filter(|dependency| dependency.dst_subpass == index && dependency.src_subpass < index)
+            .filter_map(|dependency| subpasses.get(dependency.src_subpass as usize))
+            .collect();
+        let kept = |&attachment: &u32| earlier.iter().any(|from| keeps(from, attachment));
+        if !subpass.preserve.iter().all(kept) {
+            return Err(RenderPassError::Invalid(
+                "a subpass depends on an earlier one that keeps what it preserves",
+            ));
+        }
     }
     Ok(())
 }
