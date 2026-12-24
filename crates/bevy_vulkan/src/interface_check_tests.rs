@@ -14,7 +14,7 @@ use crate::interface_check::{
     check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
 };
 use crate::shader_interface::{EntryInterface, ShaderResource};
-use crate::shader_translation::wgsl_to_spirv;
+use crate::shader_translation::{translate_spirv, wgsl_to_spirv};
 
 const NO_LAYOUT: SharedLayout<'_> = SharedLayout {
     sets: &[],
@@ -95,7 +95,8 @@ fn only_what_an_entry_point_uses_is_in_its_interface() {
         }],
         push_constant_size: 20,
         workgroup_size: [4, 2, 1],
-        workgroup_memory: 32,
+        // SPIR-V before 1.4 counts variables no entry point uses, too.
+        workgroup_memory: 32 + 2000,
         ..Default::default()
     };
     assert_eq!(interface(source, Compute), expected);
@@ -269,6 +270,55 @@ fn workgroups_must_fit_the_device() {
         });
         assert_eq!(found, over, "{size}, {words} words");
     }
+}
+
+#[test]
+fn workgroup_memory_is_laid_out_like_a_buffer() {
+    let cases = [
+        ("var<workgroup> a: u32; var<workgroup> b: atomic<u32>;", 32),
+        ("var<workgroup> a: array<bool, 5>;", 32),
+        ("var<workgroup> a: array<vec2<bool>, 5>;", 48),
+        ("var<workgroup> a: array<vec3<f32>, 3>;", 48),
+        ("var<workgroup> a: mat2x3<f32>;", 32),
+        ("var<workgroup> a: u32; var<workgroup> b: vec3<f64>;", 64),
+        (
+            "struct S { a: vec3<f32>, b: bool, c: vec3<f32> } var<workgroup> a: array<S, 2>;",
+            64,
+        ),
+        (
+            "struct S { a: bool, @size(400) b: bool } var<workgroup> a: S;",
+            16,
+        ),
+    ];
+    for (variables, bytes) in cases {
+        let source = format!(
+            "enable wgpu_f64; {variables}
+            @compute @workgroup_size(1) fn main() {{ _ = &a; }}"
+        );
+        let memory = interface(&source, Compute).workgroup_memory;
+        assert_eq!(memory, bytes, "{variables}");
+    }
+}
+
+/// SPIR-V files can give an array in workgroup memory any stride, which
+/// drivers ignore.
+#[test]
+fn workgroup_memory_ignores_strides() {
+    const OP_DECORATE: u32 = (4 << 16) | 71;
+    const ARRAY_STRIDE: u32 = 6;
+    let source = "var<workgroup> scratch: array<u32, 1000>;
+        @compute @workgroup_size(1) fn main() { scratch[0] = 1u; }";
+    let support = ShaderSupport::new(&baseline_features());
+    let translated = wgsl_to_spirv(source, &ValidateShader::Disabled, &support);
+    let mut words = translated.unwrap().words;
+    let decoration = words
+        .windows(4)
+        .position(|words| matches!(words, [OP_DECORATE, _, ARRAY_STRIDE, 4]))
+        .unwrap();
+    words[decoration + 3] = 1;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let translated = translate_spirv(&bytes, &ValidateShader::Disabled, &support).unwrap();
+    assert_eq!(translated.entry_points[0].interface.workgroup_memory, 4000);
 }
 
 /// The state to check shaders against; no vertex buffers and a plain target

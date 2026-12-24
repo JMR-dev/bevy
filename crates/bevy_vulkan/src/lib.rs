@@ -57,6 +57,7 @@ pub mod timing;
 mod type_sizes;
 #[expect(unsafe_code, reason = "creates a surface from a window's raw handles")]
 pub mod window;
+mod workgroup_memory;
 
 pub use bevy_vulkan_rhi as rhi;
 
