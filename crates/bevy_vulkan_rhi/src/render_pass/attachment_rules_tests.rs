@@ -148,9 +148,8 @@ fn depth_layouts_go_with_stencil_layouts_given_apart() {
     }
 }
 
-/// Checks a reference to `attachment` in `layout` with every feature off.
-fn check_unfeatured_reference(attachment: u32, layout: Layout) -> Result<(), RenderPassError> {
-    let reference = AttachmentReference::new(attachment, layout);
+/// Checks `reference` with every feature off.
+fn check_unfeatured_reference(reference: AttachmentReference) -> Result<(), RenderPassError> {
     let subpass = SubpassDesc {
         depth_stencil: Some(reference),
         ..SubpassDesc::default()
@@ -183,7 +182,7 @@ fn unused_references_may_name_depth_layouts_without_the_feature() {
     ];
     for (attachment, layout, expected) in cases {
         assert_eq!(
-            check_unfeatured_reference(attachment, layout),
+            check_unfeatured_reference(AttachmentReference::new(attachment, layout)),
             expected,
             "{attachment} in {layout:?}"
         );
@@ -214,6 +213,20 @@ fn stencil_apart(layout: Layout, stencil: Layout) -> AttachmentReference {
         stencil_layout: Some(stencil),
         ..AttachmentReference::new(0, layout)
     }
+}
+
+#[test]
+fn a_references_stencil_layout_needs_the_feature() {
+    let general = Layout::GENERAL;
+    let read = stencil_apart(general, Layout::STENCIL_READ_ONLY_OPTIMAL);
+    assert_eq!(
+        check_unfeatured_reference(read),
+        Err(RenderPassError::FeatureNotEnabled(
+            "separateDepthStencilLayouts"
+        ))
+    );
+    let shared = stencil_apart(general, general);
+    assert_eq!(check_unfeatured_reference(shared), Ok(()));
 }
 
 #[test]

@@ -309,3 +309,40 @@ fn clear_values_reach_the_last_cleared_attachment() {
     assert_eq!(clears_needed(&[stencil_cleared, loaded]), 1);
     assert_eq!(clears_needed(&[loaded, ignored]), 0);
 }
+
+#[test]
+fn passes_check_the_layouts_of_their_depth_and_stencil() {
+    use ash::vk::ImageLayout as Layout;
+    let attachments = [AttachmentDesc::new(
+        vk::Format::D32_SFLOAT_S8_UINT,
+        Layout::GENERAL,
+    )];
+    let check = |layout, stencil_layout| {
+        let depth_stencil = AttachmentReference {
+            stencil_layout,
+            ..AttachmentReference::new(0, layout)
+        };
+        let subpasses = [SubpassDesc {
+            depth_stencil: Some(depth_stencil),
+            ..SubpassDesc::default()
+        }];
+        check_render_pass(&desc(&attachments, &subpasses), &limits())
+    };
+    let depth = Layout::DEPTH_ATTACHMENT_OPTIMAL;
+    assert_eq!(
+        check(Layout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL, None),
+        Ok(())
+    );
+    assert_eq!(
+        check(depth, None),
+        Err(RenderPassError::Invalid(
+            "a depth/stencil reference's layouts must suit its format"
+        ))
+    );
+    assert_eq!(
+        check(depth, Some(COLOR_LAYOUT)),
+        Err(RenderPassError::Invalid(
+            "a reference's stencil layout must be one for stencil"
+        ))
+    );
+}
