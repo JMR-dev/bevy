@@ -437,7 +437,9 @@ mod tests {
         let mut cache = world.resource_mut::<VulkanShaderCache>();
         cache.cache.set_shader(id, mended());
         assert!(!builds(&mut world), "translated again without a change");
-        world.resource_mut::<VulkanShaderCache>().pipelines_dirty = true;
+        world
+            .resource_mut::<VulkanShaderCache>()
+            .set_shader(id, mended());
         assert!(builds(&mut world), "the shader changed");
 
         let mut cache = world.resource_mut::<VulkanShaderCache>();
