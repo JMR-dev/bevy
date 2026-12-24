@@ -87,6 +87,24 @@ fn short_integers_load_only_with_16_bit_storage() {
 }
 
 #[test]
+#[ignore = "requires shaderInt16 and 16-bit storage"]
+fn short_integer_inputs_are_refused_without_storage_input_output_16() {
+    let wgsl = "enable wgpu_int16;
+        @fragment fn main(@location(0) @interpolate(flat) x: u16) -> @location(0) vec4<f32> {
+            return vec4<f32>(f32(x));
+        }";
+    let mut request = DeviceRequest::default();
+    request.features.enable_core(|f| f.shader_int16(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| {
+            f.storage_buffer16_bit_access(true)
+                .uniform_and_storage_buffer16_bit_access(true)
+        });
+    assert_refused(load(wgsl, &request), "storageInputOutput16");
+}
+
+#[test]
 #[ignore = "requires shaderInt64 and 64-bit atomics"]
 fn long_workgroup_atomics_load_only_with_shared_atomics() {
     let wgsl = "var<workgroup> v: atomic<u64>;

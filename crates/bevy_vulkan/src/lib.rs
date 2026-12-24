@@ -49,6 +49,7 @@ mod shader_limits;
 mod shader_limits_tests;
 mod shader_nesting;
 pub mod shader_translation;
+mod short_numbers;
 #[cfg(test)]
 mod smoke_test;
 #[cfg(test)]

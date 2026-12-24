@@ -10,6 +10,7 @@ use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
 use crate::shader_limits::{blank_comments, check_chains, check_size, STACK_BYTES};
 use crate::shader_nesting::check_nesting;
+use crate::short_numbers::check_short_numbers;
 use crate::type_sizes::has_members_past_their_struct;
 
 /// A shader entry point naga found.
@@ -165,6 +166,7 @@ fn write_spirv(
     if has_members_past_their_struct(module) {
         return Err(module_error("a struct's offsets overflow".to_string()));
     }
+    check_short_numbers(module, support).map_err(module_error)?;
     let unsized_arrays = has_unsized_binding_array(module);
     if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
         return Err(module_error(
