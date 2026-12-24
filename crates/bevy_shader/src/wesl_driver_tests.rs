@@ -58,6 +58,8 @@ fn errors_show_the_module_they_are_in() {
         // The mistake is in the main module here.
         assert_refused(&[&format!("{mistake} {MAIN}")], "shaders/m0.wesl");
     }
+    let too_long = format!("const x = 1.0{};", "+1.0".repeat(2_000));
+    assert_refused(&[&main, &too_long], "shaders/m1.wesl");
     // With what is wrong, the source around it is shown.
     assert_refused(&[&main, "const x = missing;"], "const x = missing;");
 }

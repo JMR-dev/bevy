@@ -286,6 +286,17 @@ fn chains_in_nested_brackets_add_up() {
     }
 }
 
+#[test]
+fn chains_of_brackets_and_signs_are_refused() {
+    for (open, close) in [("x[", "]"), ("(", ")"), ("!", ""), ("~", ""), ("-", " ")] {
+        let chain = format!("{}x{}", open.repeat(20_000), close.repeat(20_000));
+        assert_refused(
+            &[&fragment(&format!("_ = {chain};"))],
+            "chains over 1024 operators",
+        );
+    }
+}
+
 /// Neither `<<` nor `<=` can start a template list.
 #[test]
 fn many_shifts_and_comparisons_compile() {
@@ -336,15 +347,18 @@ fn limits_are_where_they_say() {
     assert_accepted(&[&name(4_096)]);
     assert_refused(&[&name(4_097)], "over 4096 characters beyond ASCII");
 
-    // Each of these counts as four declarations, and `main` is one more.
-    let lists = |count: usize| {
-        let lists: String = (0..count)
+    // Each of these counts as four declarations. `main` and `b` are two more.
+    let lists = |more: &str| {
+        let lists: String = (0..4_095)
             .map(|i| format!("alias a{i}=vec2<f32>;"))
             .collect();
-        format!("{lists} {}", fragment(""))
+        format!("{lists} const b=1; {more} {}", fragment(""))
     };
-    assert_accepted(&[&lists(4_095)]);
-    assert_refused(&[&lists(4_096)], "over 16384 declarations");
+    assert_accepted(&[&lists("const c=1; const d=1;")]);
+    assert_refused(
+        &[&lists("const c=1; const d=1; const e=1;")],
+        "over 16384 declarations",
+    );
 }
 
 #[test]

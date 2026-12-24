@@ -73,6 +73,7 @@ fn names_declared_twice_are_refused() {
         ("", "const a = 1.0; fn a() {}"),
         (import, "const a = 1.0;"),
         ("import package::shaders::m1::{a, b::{c, a}};", ""),
+        ("import package::shaders::m1::{a, b as a};", ""),
     ] {
         let main = format!("{imports} {}", shader(declarations, "1.0"));
         assert_refused(&[&main, "const a = 1.0;"], "duplicate declaration of `a`");
