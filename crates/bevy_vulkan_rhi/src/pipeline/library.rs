@@ -113,8 +113,8 @@ impl Pipeline {
     pub unsafe fn link(desc: &LinkDesc<'_>) -> Result<Arc<Self>, VulkanError> {
         let device = desc.layout.device();
         require_library_support(device)?;
-        check_link(desc)?;
         let mut flags = check_flags(desc.layout, PipelineKind::Graphics, desc.flags, F::empty())?;
+        check_link(desc, flags.all)?;
         let raw: Vec<vk::Pipeline> = desc.libraries.iter().map(|library| library.raw()).collect();
         let mut libraries = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let mut info = vk::GraphicsPipelineCreateInfo::default()
@@ -159,9 +159,9 @@ impl Pipeline {
 }
 
 /// Checks the libraries hold every part once, share the link's layout,
-/// agree on the state their parts share, and have flags that fit the
-/// link's.
-fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
+/// agree on the state their parts share, and have flags that fit `flags`,
+/// all of the link's.
+fn check_link(desc: &LinkDesc<'_>, flags: F) -> Result<(), PipelineError> {
     let parts: Vec<Parts> = desc.libraries.iter().map(|library| library.parts).collect();
     check_link_parts(&parts)?;
     let shared = desc
@@ -179,14 +179,14 @@ fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
         .map(|library| library.shared)
         .collect();
     check_link_states(&states)?;
-    let flags: Vec<F> = desc
+    let library_flags: Vec<F> = desc
         .libraries
         .iter()
         .map(|library| library.pipeline.flags())
         .collect();
-    check_link_flags(desc.flags, &flags)?;
+    check_link_flags(flags, &library_flags)?;
     let by_identifier = desc.libraries.iter().map(|l| l.pipeline.by_identifier());
-    check_identifier_libraries(by_identifier, desc.flags)
+    check_identifier_libraries(by_identifier, flags)
 }
 
 /// The dynamic states of all `libraries`, each once.
