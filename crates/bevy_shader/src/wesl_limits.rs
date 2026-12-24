@@ -29,8 +29,7 @@ use crate::nesting::{blank_comments, Nesting};
 ///
 /// The limits here allow 11 MiB of operators, 5 MiB of blocks, 38 MiB of
 /// declarations and 25 MiB for a token in a debug build.
-#[cfg(not(target_family = "wasm"))]
-const STACK_BYTES: usize = 128 << 20;
+pub(crate) const STACK_BYTES: usize = 128 << 20;
 
 /// The most operators, brackets and members that can depend on each other in
 /// one statement.
@@ -155,14 +154,17 @@ impl<R: Resolver> Resolver for LimitedResolver<R> {
     }
 }
 
-/// Runs `compile` on a thread with [`STACK_BYTES`] of stack. Fails if the
-/// thread can't start.
+/// Runs `compile` on a thread with `stack_bytes` of stack, which should be
+/// [`STACK_BYTES`]. Fails if the thread can't start.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn on_own_stack<T: Send>(compile: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+pub(crate) fn on_own_stack<T: Send>(
+    stack_bytes: usize,
+    compile: impl FnOnce() -> T + Send,
+) -> std::io::Result<T> {
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .name("WESL compiler".to_string())
-            .stack_size(STACK_BYTES)
+            .stack_size(stack_bytes)
             .spawn_scoped(scope, compile)?;
         Ok(thread
             .join()
@@ -173,6 +175,9 @@ pub(crate) fn on_own_stack<T: Send>(compile: impl FnOnce() -> T + Send) -> std::
 /// Runs `compile` on the caller's stack, since the web has no threads to give
 /// it another. A shader within the limits can still overflow that one.
 #[cfg(target_family = "wasm")]
-pub(crate) fn on_own_stack<T: Send>(compile: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+pub(crate) fn on_own_stack<T: Send>(
+    _stack_bytes: usize,
+    compile: impl FnOnce() -> T + Send,
+) -> std::io::Result<T> {
     Ok(compile())
 }

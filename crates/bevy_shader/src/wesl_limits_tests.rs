@@ -3,6 +3,7 @@
 
 use bevy_asset::{uuid::Uuid, AssetId};
 
+use crate::wesl_limits::STACK_BYTES;
 use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderImport};
 
 /// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
@@ -230,6 +231,19 @@ fn imports_of_a_refused_shader_are_not_read() {
     let colors = ShaderImport::AssetPath("/shaders/colors".to_string());
     assert!(shader(500).imports.contains(&colors));
     assert!(shader(20_000).imports.is_empty());
+}
+
+/// More stack than there are addresses, so that no thread can have it.
+const TOO_MUCH_STACK: usize = 1 << 60;
+
+#[test]
+fn imports_are_not_lost_when_no_thread_can_start() {
+    let source = format!("import package::shaders::colors::red; {}", fragment(""));
+    let mut shader = Shader::with_unread_imports(source, "shaders/root.wesl");
+    assert!(shader.read_imports(TOO_MUCH_STACK).is_err());
+    shader.read_imports(STACK_BYTES).unwrap();
+    let colors = ShaderImport::AssetPath("/shaders/colors".to_string());
+    assert!(shader.imports.contains(&colors));
 }
 
 #[test]

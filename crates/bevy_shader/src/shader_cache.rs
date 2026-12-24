@@ -1,6 +1,6 @@
 use crate::shader::*;
 use crate::wesl_driver;
-use crate::wesl_limits::{on_own_stack, LimitedResolver};
+use crate::wesl_limits::{on_own_stack, LimitedResolver, STACK_BYTES};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use bevy_asset::AssetId;
@@ -320,7 +320,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 &constants_source,
                             );
 
-                            let compiled = on_own_stack(|| {
+                            let compiled = on_own_stack(STACK_BYTES, || {
                                 compile_wesl(&module_path, &features, &shader_resolver)
                             })
                             .map_err(|error| {
