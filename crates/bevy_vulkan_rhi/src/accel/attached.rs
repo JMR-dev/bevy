@@ -11,7 +11,7 @@ use super::{Geometry, Triangles};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::micromap::{
-    check_usage_levels, micromap_limits, AttachedMicromap, Micromap, MicromapError,
+    check_unindexed, check_usage_levels, micromap_limits, AttachedMicromap, Micromap, MicromapError,
 };
 
 /// An attachment in Vulkan's form, boxed so the triangles chaining it can
@@ -21,21 +21,28 @@ pub(crate) type RawAttachment<'a> = Box<vk::AccelerationStructureTrianglesOpacit
 /// Bytes of one micromap index.
 const INDEX_SIZE: u64 = 4;
 
-/// `attached` in Vulkan's form, after checking its micromap is built and
-/// its indices aligned.
+/// `attached` to `count` triangles in Vulkan's form, after checking its
+/// micromap is built, and its indices aligned or, without any, its
+/// triangles enough.
 pub(crate) fn raw_attachment<'a>(
     attached: &AttachedMicromap<'a>,
+    count: u32,
 ) -> Result<RawAttachment<'a>, VulkanError> {
-    if attached.micromap.built().is_none() {
-        return Err(MicromapError::Invalid("an attached micromap is built first").into());
-    }
+    let built = attached.micromap.built().ok_or(MicromapError::Invalid(
+        "an attached micromap is built first",
+    ))?;
     let (index_type, index_address) = match attached.indices {
         Some(indices) => {
             let start = indices.address()?;
             check_address("micromap index address", start, INDEX_SIZE)?;
             (vk::IndexType::UINT32, start)
         }
-        None => (vk::IndexType::NONE_KHR, 0),
+        None => {
+            if let Some(triangles) = built.triangles {
+                check_unindexed(attached.base_triangle, count, triangles)?;
+            }
+            (vk::IndexType::NONE_KHR, 0)
+        }
     };
     Ok(Box::new(
         vk::AccelerationStructureTrianglesOpacityMicromapEXT::default()

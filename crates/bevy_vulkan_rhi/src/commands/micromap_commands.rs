@@ -14,7 +14,7 @@ use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::micromap::{
     check_triangles, functions, micromap_build_sizes, micromap_limits, usage_counts, Micromap,
-    MicromapBuildDesc, MicromapError, TRIANGLE_SIZE,
+    MicromapBuildDesc, MicromapError, MicromapRecord, TRIANGLE_SIZE,
 };
 use crate::query::{QueryKind, QueryPool};
 
@@ -67,7 +67,10 @@ impl CommandRecorder<'_> {
             self.buffers.push(slice.buffer.clone());
         }
         self.retain(build.destination.clone());
-        build.destination.note_build(build.flags);
+        build.destination.note_build(MicromapRecord {
+            flags: build.flags,
+            triangles: Some(build.triangles.len() as u64),
+        });
         Ok(())
     }
 
@@ -89,7 +92,7 @@ impl CommandRecorder<'_> {
         let fns = functions(self.device_shared())?;
         self.require_own_micromap(source)?;
         self.require_own_micromap(destination)?;
-        let flags = check_copy(source, destination, mode)?;
+        let record = check_copy(source, destination, mode)?;
         let raw_mode = match mode {
             CopyMode::Clone => vk::CopyMicromapModeEXT::CLONE,
             CopyMode::Compact => vk::CopyMicromapModeEXT::COMPACT,
@@ -100,7 +103,7 @@ impl CommandRecorder<'_> {
             .mode(raw_mode);
         // SAFETY: the copy was checked; the caller vouches for ordering.
         unsafe { (fns.fp().cmd_copy_micromap_ext)(self.raw(), &info) };
-        destination.note_build(flags);
+        destination.note_build(record);
         self.retain(source.clone());
         self.retain(destination.clone());
         Ok(())
@@ -192,28 +195,34 @@ fn check_input(slice: BufferSlice<'_>) -> Result<(), VulkanError> {
     Ok(())
 }
 
-/// Checks a copy, returning the flags the destination ends up built with.
+/// Checks a copy, returning what the destination ends up holding.
 fn check_copy(
     source: &Micromap,
     destination: &Micromap,
     mode: CopyMode,
-) -> Result<vk::BuildMicromapFlagsEXT, MicromapError> {
+) -> Result<MicromapRecord, MicromapError> {
     if source.raw() == destination.raw() {
         return Err(MicromapError::Invalid(
             "a copy's source and destination differ",
         ));
     }
-    let flags = source
+    let record = source
         .built()
         .ok_or(MicromapError::Invalid("a copy needs a built source"))?;
     match mode {
-        CopyMode::Compact if !flags.contains(vk::BuildMicromapFlagsEXT::ALLOW_COMPACTION) => Err(
-            MicromapError::Invalid("compaction needs a source built with ALLOW_COMPACTION"),
-        ),
+        CopyMode::Compact
+            if !record
+                .flags
+                .contains(vk::BuildMicromapFlagsEXT::ALLOW_COMPACTION) =>
+        {
+            Err(MicromapError::Invalid(
+                "compaction needs a source built with ALLOW_COMPACTION",
+            ))
+        }
         CopyMode::Clone if destination.size() < source.size() => Err(MicromapError::Invalid(
             "the copy's destination is smaller than its source",
         )),
-        CopyMode::Compact | CopyMode::Clone => Ok(flags),
+        CopyMode::Compact | CopyMode::Clone => Ok(record),
     }
 }
 
@@ -241,10 +250,14 @@ fn check_properties(
         return Err(MicromapError::Invalid("the queries run past the pool"));
     }
     for micromap in micromaps {
-        let flags = micromap.built().ok_or(MicromapError::Invalid(
+        let record = micromap.built().ok_or(MicromapError::Invalid(
             "a property query needs a built micromap",
         ))?;
-        if compacted && !flags.contains(vk::BuildMicromapFlagsEXT::ALLOW_COMPACTION) {
+        if compacted
+            && !record
+                .flags
+                .contains(vk::BuildMicromapFlagsEXT::ALLOW_COMPACTION)
+        {
             return Err(MicromapError::Invalid(
                 "a compacted size needs a micromap built with ALLOW_COMPACTION",
             ));

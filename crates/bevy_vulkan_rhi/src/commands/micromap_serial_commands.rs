@@ -8,7 +8,7 @@ use ash::vk;
 use super::recorder::CommandRecorder;
 use crate::accel::BufferSlice;
 use crate::error::VulkanError;
-use crate::micromap::{functions, Micromap, MicromapError};
+use crate::micromap::{functions, Micromap, MicromapError, MicromapRecord};
 
 /// The alignment of serialized micromap memory.
 const SERIAL_ALIGNMENT: u64 = 256;
@@ -79,7 +79,10 @@ impl CommandRecorder<'_> {
         self.retain(destination.clone());
         // How the original was built isn't known, so compaction isn't
         // allowed.
-        destination.note_build(vk::BuildMicromapFlagsEXT::empty());
+        destination.note_build(MicromapRecord {
+            flags: vk::BuildMicromapFlagsEXT::empty(),
+            triangles: None,
+        });
         Ok(())
     }
 }

@@ -10,8 +10,8 @@ use super::device_tests::{
     TRIANGLES, TRIANGLE_ARRAY_OFFSET,
 };
 use super::{
-    micromap_build_sizes, micromap_limits, AttachedMicromap, Micromap, MicromapBuildDesc,
-    MicromapError, MicromapSizes, OpacityFormat,
+    micromap_build_sizes, micromap_limits, usage_counts, AttachedMicromap, Micromap,
+    MicromapBuildDesc, MicromapError, MicromapSizes, OpacityFormat,
 };
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::{accel_limits, build_sizes, AccelError, BufferSlice, Level};
@@ -376,5 +376,40 @@ fn rendering_refuses_micromap_commands() {
     };
     assert_refused_inside_rendering(&scene.timeline, rows);
     drop((pool, micromap, inputs, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_attachments_past_the_micromaps_triangles() {
+    let Some(test) = micromap_device("refuses_attachments_past_the_micromaps_triangles") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let micromap = build_micromap(&scene, &inputs, PLAIN);
+    let size = micromap.size();
+    let copy = Micromap::new(&scene.allocator, "copy", size).unwrap();
+    scene.run(|recorder| {
+        // SAFETY: the micromap was built by the last submission, which the
+        // host waited for.
+        unsafe { recorder.copy_micromap(&micromap, &copy, CopyMode::Clone) }.unwrap();
+    });
+    let usage_counts = usage_counts(&TRIANGLES);
+    for micromap in [&micromap, &copy] {
+        // The micromap and the geometry have one triangle each.
+        let attached = AttachedMicromap {
+            micromap,
+            indices: None,
+            base_triangle: 1,
+            usage_counts: &usage_counts,
+        };
+        let geometry = [attached_triangle(&scene, attached)];
+        assert_refused(
+            build_sizes(&test.device, Level::Bottom, BUILD, &geometry),
+            MicromapError::Invalid("without indices, an attachment's triangles are the micromap's"),
+        );
+    }
+    drop((copy, micromap, inputs, scene));
     test.finish();
 }

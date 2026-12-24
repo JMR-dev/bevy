@@ -1,9 +1,9 @@
 use ash::vk;
 
 use super::rules::{
-    attached_usage_counts, check_triangles, check_usage_levels, data_bytes, index_bytes,
-    triangle_bytes, usage_counts, MicromapError, MicromapLimits, MicromapTriangle, OpacityFormat,
-    OpacityIndex,
+    attached_usage_counts, check_triangles, check_unindexed, check_usage_levels, data_bytes,
+    index_bytes, triangle_bytes, usage_counts, MicromapError, MicromapLimits, MicromapTriangle,
+    OpacityFormat, OpacityIndex,
 };
 
 const LIMITS: MicromapLimits = MicromapLimits {
@@ -166,4 +166,16 @@ fn attached_counts_name_a_format_within_the_device_levels() {
     assert_eq!(check(2, 3), past(four_state, 3, 2));
     assert_eq!(check(0, 0), unknown);
     assert_eq!(check(3, 0), unknown);
+}
+
+#[test]
+fn unindexed_attachments_stay_in_the_micromap() {
+    let past = Err(MicromapError::Invalid(
+        "without indices, an attachment's triangles are the micromap's",
+    ));
+    assert_eq!(check_unindexed(0, 4, 4), Ok(()));
+    assert_eq!(check_unindexed(3, 1, 4), Ok(()));
+    assert_eq!(check_unindexed(0, 5, 4), past);
+    assert_eq!(check_unindexed(4, 1, 4), past);
+    assert_eq!(check_unindexed(u32::MAX, u32::MAX, 4), past);
 }

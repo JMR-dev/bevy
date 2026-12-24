@@ -22,10 +22,18 @@ use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
 pub struct Micromap {
     raw: vk::MicromapEXT,
     size: u64,
-    /// The flags of the last recorded build or copy, if any.
-    built: Mutex<Option<vk::BuildMicromapFlagsEXT>>,
+    /// The last recorded build or copy, if any.
+    built: Mutex<Option<MicromapRecord>>,
     /// Last, so the micromap is destroyed before its storage.
     buffer: Arc<Buffer>,
+}
+
+/// What a micromap's last recorded build or copy left in it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MicromapRecord {
+    pub flags: vk::BuildMicromapFlagsEXT,
+    /// How many triangles it holds; unknown after deserialization.
+    pub triangles: Option<u64>,
 }
 
 /// What a micromap build needs: the micromap's size and its scratch
@@ -114,15 +122,15 @@ impl Micromap {
         self.buffer.device()
     }
 
-    /// The flags of the last recorded build or copy, if one was recorded.
-    pub(crate) fn built(&self) -> Option<vk::BuildMicromapFlagsEXT> {
+    /// The last recorded build or copy, if one was recorded.
+    pub(crate) fn built(&self) -> Option<MicromapRecord> {
         *self.built.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Notes a recorded build or copy made with `flags`.
-    pub(crate) fn note_build(&self, flags: vk::BuildMicromapFlagsEXT) {
+    /// Notes a recorded build or copy.
+    pub(crate) fn note_build(&self, record: MicromapRecord) {
         // A plain assignment, so a poisoned lock still holds a whole value.
-        *self.built.lock().unwrap_or_else(PoisonError::into_inner) = Some(flags);
+        *self.built.lock().unwrap_or_else(PoisonError::into_inner) = Some(record);
     }
 }
 

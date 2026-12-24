@@ -268,3 +268,14 @@ fn check_level(
     }
     Ok(())
 }
+
+/// Checks a structure's `count` triangles, attached without indices from
+/// micromap triangle `base`, are among the micromap's `triangles`.
+pub(crate) fn check_unindexed(base: u32, count: u32, triangles: u64) -> Result<(), MicromapError> {
+    if u64::from(base) + u64::from(count) > triangles {
+        return Err(MicromapError::Invalid(
+            "without indices, an attachment's triangles are the micromap's",
+        ));
+    }
+    Ok(())
+}

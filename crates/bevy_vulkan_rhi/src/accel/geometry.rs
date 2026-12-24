@@ -186,7 +186,7 @@ fn raw_data<'a>(
         Geometry::Triangles(triangles) => {
             let mut raw = raw_triangles(&triangles)?;
             if let Some(attached) = &triangles.micromap {
-                let attachment = raw_attachment(attached)?;
+                let attachment = raw_attachment(attached, triangles.count)?;
                 // The box keeps its address while `attachments` grows.
                 raw.p_next = ptr::from_ref(attachment.as_ref()).cast();
                 attachments.push(attachment);

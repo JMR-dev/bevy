@@ -22,10 +22,10 @@ mod rules;
 mod rules_tests;
 
 pub use self::desc::{AttachedMicromap, MicromapBuildDesc};
-pub(crate) use self::object::{functions, micromap_limits};
+pub(crate) use self::object::{functions, micromap_limits, MicromapRecord};
 pub use self::object::{micromap_build_sizes, Micromap, MicromapSizes};
-pub(crate) use self::rules::check_usage_levels;
 pub use self::rules::{
     attached_usage_counts, check_triangles, data_bytes, index_bytes, triangle_bytes, usage_counts,
     MicromapError, MicromapLimits, MicromapTriangle, OpacityFormat, OpacityIndex, TRIANGLE_SIZE,
 };
+pub(crate) use self::rules::{check_unindexed, check_usage_levels};
