@@ -333,17 +333,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full git history is needed to get a proper list of changed files within `super-linter`
+          # Full git history is needed to get a proper list of changed files
           fetch-depth: 0
           persist-credentials: false
+      - name: Install rumdl
+        uses: rvben/rumdl@fd5cb6dbca46cf91637c55567dbda6bfcdc20b06 # v0.4.4
+        with:
+          # Keep in sync with the version of the action
+          version: "0.4.4"
+          install-only: true
       - name: Run Markdown Lint
-        uses: super-linter/super-linter/slim@2da136927bd4a73596db63044b504547c62cb854 # v9.0.0
+        # `bash` also fails the step if `git diff` does
+        shell: bash
         env:
-          MULTI_STATUS: false
-          VALIDATE_ALL_CODEBASE: false
-          VALIDATE_MARKDOWN: true
-          DEFAULT_BRANCH: main
-          ENABLE_GITHUB_PULL_REQUEST_SUMMARY_COMMENT: false
+          BASE_BRANCH: ${{ github.base_ref || 'main' }}
+        run: |
+          git diff --name-only --diff-filter=d -z "origin/${BASE_BRANCH}...HEAD" -- '*.md' |
+            xargs --null --no-run-if-empty \
+              rumdl check --output-format full --config .github/linters/.markdown-lint.yml --
 
   toml:
     runs-on: ubuntu-latest
