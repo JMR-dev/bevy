@@ -175,10 +175,12 @@ fn queue_families(
             .instance
             .get_physical_device_queue_family_properties(physical)
     };
+    let _shared = surface.map(WindowSurface::shared);
     let mut families = Vec::with_capacity(properties.len());
     for (index, family) in (0_u32..).zip(&properties) {
         let can_present = match surface {
-            // SAFETY: `new` checked that the surface is from this instance.
+            // SAFETY: `new` checked that the surface is from this instance,
+            // and no call has it to itself.
             Some(surface) => unsafe {
                 instance.surface_fn.get_physical_device_surface_support(
                     physical,

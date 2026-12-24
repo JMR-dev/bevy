@@ -4,6 +4,7 @@
 use alloc::sync::Arc;
 use core::ffi::CStr;
 use core::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
@@ -40,6 +41,19 @@ pub(crate) struct SlotPool {
 /// One slot of a [`SlotPool`], returned when dropped.
 pub(crate) struct Slot<'pool> {
     pool: &'pool SlotPool,
+}
+
+/// Checks that `query`, on another thread, succeeds, but only once `guard`
+/// drops.
+pub(crate) fn assert_waits_for<G>(guard: G, query: impl FnOnce() -> bool + Send) {
+    let (answer, answered) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || answer.send(query()).unwrap());
+        let early = answered.recv_timeout(Duration::from_millis(500));
+        drop(guard);
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        assert_eq!(answered.recv_timeout(Duration::from_secs(10)), Ok(true));
+    });
 }
 
 /// No slot came free within the timeout.

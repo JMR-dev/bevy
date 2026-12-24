@@ -59,9 +59,11 @@ impl Displays {
                 result: vk::Result::ERROR_TOO_MANY_OBJECTS,
             }
         })?;
+        let _shared = self.device.instance.shared_displays();
         let mut held = self.device.instance.held_cards();
         // SAFETY: `card` is open, and stays open until the display is given
-        // back; `display` belongs to this physical device.
+        // back; `display` belongs to this physical device, and no call has
+        // it to itself.
         unsafe { fns.acquire_drm_display(self.physical(), card.as_raw_fd(), display) }
             .during("vkAcquireDrmDisplayEXT")?;
         if driver_closes {
@@ -115,8 +117,9 @@ impl Displays {
     ) -> Result<(), VulkanError> {
         let fns = needs(self.fns.xlib.as_ref(), "VK_EXT_acquire_xlib_display")?;
         self.check_display(display)?;
+        let _shared = self.device.instance.shared_displays();
         // SAFETY: the caller keeps `xlib` open; `display` belongs to this
-        // physical device.
+        // physical device, and no call has it to itself.
         unsafe { (fns.fp().acquire_xlib_display_ext)(self.physical(), xlib.as_ptr(), display) }
             .result()
             .during("vkAcquireXlibDisplayEXT")
@@ -126,9 +129,11 @@ impl Displays {
     pub fn release_display(&self, display: vk::DisplayKHR) -> Result<(), VulkanError> {
         let fns = needs(self.fns.direct_mode.as_ref(), "VK_EXT_direct_mode_display")?;
         self.check_display(display)?;
+        let _shared = self.device.instance.shared_displays();
         #[cfg(unix)]
         let mut held = self.device.instance.held_cards();
-        // SAFETY: `display` belongs to this physical device.
+        // SAFETY: `display` belongs to this physical device, and no call has
+        // it to itself.
         unsafe { (fns.fp().release_display_ext)(self.physical(), display) }
             .result()
             .during("vkReleaseDisplayEXT")?;

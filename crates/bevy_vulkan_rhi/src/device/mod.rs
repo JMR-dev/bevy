@@ -299,7 +299,9 @@ impl DeviceShared {
     #[expect(unsafe_code, reason = "queries surface support")]
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
         surface.check_instance(&self.instance)?;
-        // SAFETY: the surface and this device's physical device share one instance.
+        let _shared = surface.shared();
+        // SAFETY: the surface and this device's physical device share one
+        // instance, and no call has the surface to itself.
         let supported = unsafe {
             self.instance
                 .surface_fn

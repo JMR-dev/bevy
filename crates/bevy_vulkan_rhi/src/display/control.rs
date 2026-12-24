@@ -74,8 +74,9 @@ impl Displays {
         let info = vk::DisplayEventInfoEXT::default()
             .display_event(vk::DisplayEventTypeEXT::FIRST_PIXEL_OUT);
         let mut fence = vk::Fence::null();
-        // SAFETY: `display` belongs to this device's GPU; the new fence is
-        // owned by the result.
+        let shared = self.device.instance.shared_displays();
+        // SAFETY: `display` belongs to this device's GPU, and no call has it
+        // to itself; the new fence is owned by the result.
         unsafe {
             (control.fp().register_display_event_ext)(
                 self.device.raw().handle(),
@@ -87,6 +88,7 @@ impl Displays {
         }
         .result()
         .during("vkRegisterDisplayEventEXT")?;
+        drop(shared);
         Ok(self.event_fence(fence))
     }
 
@@ -99,7 +101,9 @@ impl Displays {
         let control = self.control()?;
         self.check_display(display)?;
         let info = vk::DisplayPowerInfoEXT::default().power_state(state);
-        // SAFETY: `display` belongs to this device's GPU.
+        let _shared = self.device.instance.shared_displays();
+        // SAFETY: `display` belongs to this device's GPU, and no call has it
+        // to itself.
         unsafe {
             (control.fp().display_power_control_ext)(
                 self.device.raw().handle(),

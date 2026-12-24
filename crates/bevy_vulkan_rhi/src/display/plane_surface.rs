@@ -28,10 +28,12 @@ impl Displays {
             .global_alpha(desc.global_alpha)
             .alpha_mode(desc.alpha)
             .image_extent(desc.extent);
+        let shared = self.device.instance.shared_displays();
         // SAFETY: the checks above match `info` to what the display, mode
-        // and plane offer.
+        // and plane offer, and no call has the mode to itself.
         let surface = unsafe { self.fns.display.create_display_plane_surface(&info, None) }
             .during("vkCreateDisplayPlaneSurfaceKHR")?;
+        drop(shared);
         Ok(WindowSurface::from_raw(
             &self.device.instance,
             surface,
@@ -50,7 +52,9 @@ impl Displays {
         )?;
         self.device.ensure_can_present_to(surface)?;
         let mut capabilities = vk::SurfaceCapabilities2EXT::default();
-        // SAFETY: the physical device can present to the surface.
+        let _shared = surface.shared();
+        // SAFETY: the physical device can present to the surface, and no
+        // call has it to itself.
         unsafe {
             (counter.fp().get_physical_device_surface_capabilities2_ext)(
                 self.physical(),
