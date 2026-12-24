@@ -227,9 +227,32 @@ fn depth_bounds_stay_in_the_unit_range() {
     }
     let mut unrestricted = bounded.clone();
     unrestricted.unrestricted_depth = true;
+    state.depth_stencil.depth_bounds = Some((-1.0, 2.0));
     assert_eq!(check_state(&state, &unrestricted), Ok(()));
     state.dynamic_states = &[vk::DynamicState::DEPTH_BOUNDS];
     assert_eq!(check_state(&state, &bounded), Ok(()));
+}
+
+#[test]
+fn depth_bounds_are_in_order() {
+    let stages = stages();
+    let mut unrestricted = limits();
+    unrestricted.features.depth_bounds = vk::TRUE;
+    unrestricted.unrestricted_depth = true;
+    let mut state = GraphicsState::new(&stages, targets());
+    for bounds in [(0.75, 0.25), (2.0, 1.0), (f32::NAN, 1.0), (0.0, f32::NAN)] {
+        state.depth_stencil.depth_bounds = Some(bounds);
+        state.dynamic_states = &[];
+        assert_eq!(
+            check_state(&state, &unrestricted),
+            Err(PipelineError::Invalid(
+                "the lower depth bound is at most the upper one"
+            )),
+            "{bounds:?}"
+        );
+        state.dynamic_states = &[vk::DynamicState::DEPTH_BOUNDS];
+        assert_eq!(check_state(&state, &unrestricted), Ok(()), "{bounds:?}");
+    }
 }
 
 #[test]

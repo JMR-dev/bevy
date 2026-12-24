@@ -180,14 +180,23 @@ fn check_depth_bounds(
     let Some((min, max)) = state.depth_stencil.depth_bounds else {
         return Ok(());
     };
-    let inside = [min, max].iter().all(|bound| (0.0..=1.0).contains(bound));
-    if inside || dynamic || limits.unrestricted_depth {
-        Ok(())
-    } else {
-        Err(PipelineError::Invalid(
-            "depth bounds are between 0 and 1 without VK_EXT_depth_range_unrestricted",
-        ))
+    if dynamic {
+        return Ok(());
     }
+    let inside = [min, max].iter().all(|bound| (0.0..=1.0).contains(bound));
+    if !inside && !limits.unrestricted_depth {
+        return Err(PipelineError::Invalid(
+            "depth bounds are between 0 and 1 without VK_EXT_depth_range_unrestricted",
+        ));
+    }
+    // False when either is NaN.
+    let ordered = min <= max;
+    if !ordered {
+        return Err(PipelineError::Invalid(
+            "the lower depth bound is at most the upper one",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `target` blends with the fragment shader's second output.
