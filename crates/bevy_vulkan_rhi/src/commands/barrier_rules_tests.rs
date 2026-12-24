@@ -98,6 +98,23 @@ fn barriers_inside_rendering_keep_to_the_framebuffer_and_layouts() {
     );
 }
 
+/// They must be in a layout for local reads, which no attachment access names.
+#[test]
+fn attachments_take_no_image_barriers_inside_rendering() {
+    let on = dynamic(0, LocalReads::On);
+    let reason = "inside rendering, order accesses to attachments with a memory barrier";
+    for (before, after) in [
+        (Access::ColorAttachmentWrite, Access::ColorAttachmentRead),
+        (
+            Access::DepthStencilAttachmentWrite,
+            Access::DepthStencilAttachmentRead,
+        ),
+    ] {
+        assert_invalid(on, IMAGE, &masks(before, after), reason);
+        assert!(barrier_flags(on, MEMORY, &masks(before, after)).is_ok());
+    }
+}
+
 #[test]
 fn without_local_reads_rendering_takes_no_barriers() {
     let attachments = masks(Access::ColorAttachmentWrite, Access::ColorAttachmentRead);
