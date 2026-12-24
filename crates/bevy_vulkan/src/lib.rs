@@ -52,6 +52,7 @@ pub mod shader_translation;
 mod short_numbers;
 #[cfg(test)]
 mod smoke_test;
+mod surface_loss;
 #[cfg(test)]
 mod test_support;
 pub mod timing;
@@ -173,6 +174,7 @@ impl Plugin for VulkanPlugin {
                 (
                     render::start_frame_timer.in_set(VulkanSystems::ExtractCommands),
                     (
+                        surface_loss::drop_lost_surfaces,
                         window::create_window_states.run_if(device_loss::device_usable),
                         window::prepare_swapchains,
                         render::prepare_pipelines,

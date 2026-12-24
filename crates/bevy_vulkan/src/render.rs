@@ -12,6 +12,7 @@ use crate::commands::{record_frame, submit_frame, FrameTarget};
 use crate::pipeline::TrianglePipeline;
 use crate::pipeline_builder::BuildError;
 use crate::shader::VulkanShaderCache;
+use crate::surface_loss::is_surface_lost;
 use crate::timing::FrameTimeStats;
 use crate::window::VulkanWindowState;
 use bevy_vulkan_rhi::device::DeviceShared;
@@ -166,6 +167,7 @@ pub fn render_windows(mut windows: Query<(Entity, &mut VulkanWindowState)>) {
             // `FrameSync::begin` the semaphore its acquire signaled.
             error!("Rendering window {entity} failed: {error}");
             state.rebuild_reason = Some("render error");
+            state.surface_lost = is_surface_lost(&error);
         }
     }
 }
@@ -227,6 +229,7 @@ fn render_window(state: &mut VulkanWindowState) -> Result<(), VulkanError> {
         // SAFETY: as above.
         None => unsafe { swapchain.present(&image) }?,
     };
+    state.has_presented = true;
     if suboptimal {
         state.rebuild_reason = Some("acquire: suboptimal");
     } else if present_wants_rebuild {
@@ -355,6 +358,10 @@ mod tests {
         let world = app.sub_app_mut(VulkanApp).world_mut();
         assert_eq!(frames_drawn(world, failing), 0);
         assert_eq!(frames_drawn(world, healthy), 3);
+        for (window, presented) in [(failing, false), (healthy, true)] {
+            let state = world.get::<VulkanWindowState>(window).unwrap();
+            assert_eq!(state.has_presented, presented);
+        }
 
         drop((app, instance));
         assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
