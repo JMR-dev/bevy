@@ -13,6 +13,8 @@ mod device_tests;
 mod order_tests;
 #[expect(unsafe_code, reason = "creates sparse buffers and images")]
 mod resource;
+#[cfg(test)]
+mod rule_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;

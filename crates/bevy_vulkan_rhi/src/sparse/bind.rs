@@ -8,7 +8,7 @@ use core::any::Any;
 
 use ash::vk;
 
-use super::rules::{blocks_in, check_block, check_memory, check_range, mip_extent};
+use super::rules::{blocks_in, check_block, check_memory, check_metadata, check_range, mip_extent};
 use super::{BlockBind, PageMemory, RangeBind, SparseBinds, SparseError, SparseMemory};
 use crate::commands::{QueueTimeline, Submission};
 use crate::device::DeviceShared;
@@ -202,7 +202,12 @@ fn build(binds: &SparseBinds<'_>) -> Result<Built, VulkanError> {
         }
     }
     for &(image, ranges) in binds.opaque {
-        let raw = ranges_to_raw(image_sparse(image)?, ranges)?;
+        let sparse = image_sparse(image)?;
+        for range in ranges.iter().filter(|range| range.metadata) {
+            let bytes = (range.offset, range.size);
+            check_metadata(sparse.image_requirements(), image.array_layers(), bytes)?;
+        }
+        let raw = ranges_to_raw(sparse, ranges)?;
         if !raw.is_empty() {
             built.opaque.push((image.raw(), raw));
             built.retained.push(image.clone());

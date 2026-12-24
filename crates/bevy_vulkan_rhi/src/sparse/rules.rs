@@ -161,6 +161,44 @@ pub fn check_range(
     aligned("a bind's size", size, alignment)
 }
 
+/// Checks a metadata bind of `size` bytes at `offset` lies in the metadata
+/// of one layer of an image with `layers` layers, whose aspects need
+/// `aspects`.
+pub(super) fn check_metadata(
+    aspects: &[vk::SparseImageMemoryRequirements],
+    layers: u32,
+    (offset, size): (u64, u64),
+) -> Result<(), SparseError> {
+    let is_metadata = |aspect: &&vk::SparseImageMemoryRequirements| {
+        let mask = aspect.format_properties.aspect_mask;
+        mask.contains(vk::ImageAspectFlags::METADATA)
+    };
+    let metadata = aspects
+        .iter()
+        .find(is_metadata)
+        .ok_or(SparseError::Invalid("the image has no metadata to bind"))?;
+    let shared = vk::SparseImageFormatFlags::SINGLE_MIPTAIL;
+    let regions = if metadata.format_properties.flags.contains(shared) {
+        1
+    } else {
+        layers
+    };
+    let end = offset.saturating_add(size);
+    let covers = |region: u32| {
+        let before = metadata.image_mip_tail_stride.saturating_mul(region.into());
+        let start = metadata.image_mip_tail_offset.saturating_add(before);
+        let region_end = start.saturating_add(metadata.image_mip_tail_size);
+        start <= offset && end <= region_end
+    };
+    if (0..regions).any(covers) {
+        Ok(())
+    } else {
+        Err(SparseError::Invalid(
+            "a metadata bind lies in the metadata of one layer",
+        ))
+    }
+}
+
 /// Checks `size` bytes of memory at `offset` in a block of `block_size`
 /// bytes start on `alignment`.
 pub fn check_memory(

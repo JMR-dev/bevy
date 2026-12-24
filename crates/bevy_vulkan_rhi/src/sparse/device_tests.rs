@@ -28,7 +28,7 @@ const RESIDENT: SparseUse = SparseUse {
     aliased: false,
 };
 
-fn sparse_device(
+pub(super) fn sparse_device(
     name: &'static str,
     residency: impl FnOnce(vk::PhysicalDeviceFeatures) -> vk::PhysicalDeviceFeatures,
 ) -> Option<TestDevice> {
@@ -53,7 +53,10 @@ fn host_buffer(allocator: &Arc<MemoryAllocator>, size: u64, memory: MemoryUsage)
 }
 
 /// Binds `binds` and returns the bind's submission.
-fn bind(timeline: &Arc<QueueTimeline>, binds: &SparseBinds<'_>) -> Result<Submission, VulkanError> {
+pub(super) fn bind(
+    timeline: &Arc<QueueTimeline>,
+    binds: &SparseBinds<'_>,
+) -> Result<Submission, VulkanError> {
     // SAFETY: the resources are unused so far, the blocks come from their
     // own resources' allocations, and there are no semaphores.
     unsafe { timeline.bind_sparse(binds, &[], &[]) }
@@ -207,7 +210,10 @@ fn refuses_bad_buffer_binds(
 }
 
 /// A sparse image of `blocks` blocks wide and one high, and its block.
-fn resident_image(allocator: &Arc<MemoryAllocator>, blocks: u32) -> (Arc<Image>, vk::Extent3D) {
+pub(super) fn resident_image(
+    allocator: &Arc<MemoryAllocator>,
+    blocks: u32,
+) -> (Arc<Image>, vk::Extent3D) {
     let usage = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
     let probe = ImageDesc::new("probe", FORMAT, usage);
     let probe = Image::new_sparse(allocator, &probe, RESIDENT).unwrap();
