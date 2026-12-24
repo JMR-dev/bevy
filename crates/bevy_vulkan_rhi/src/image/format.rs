@@ -58,19 +58,23 @@ pub(crate) fn image_format_properties(
     device: &DeviceShared,
     info: &vk::PhysicalDeviceImageFormatInfo2<'_>,
 ) -> Result<Option<vk::ImageFormatProperties>, VulkanError> {
-    image_format_properties_with(device, info, None)
+    image_format_properties_with(
+        device,
+        info,
+        None::<&mut vk::ExternalImageFormatProperties<'_>>,
+    )
 }
 
-/// As [`image_format_properties`], also filling `external` when `info`
-/// chains an external handle type.
-pub(crate) fn image_format_properties_with(
+/// As [`image_format_properties`], also filling `more`, if given. `info` must
+/// chain what that needs, such as an external handle type.
+pub(crate) fn image_format_properties_with<T: vk::ExtendsImageFormatProperties2>(
     device: &DeviceShared,
     info: &vk::PhysicalDeviceImageFormatInfo2<'_>,
-    external: Option<&mut vk::ExternalImageFormatProperties<'_>>,
+    more: Option<&mut T>,
 ) -> Result<Option<vk::ImageFormatProperties>, VulkanError> {
     let mut properties = vk::ImageFormatProperties2::default();
-    if let Some(external) = external {
-        properties = properties.push_next(external);
+    if let Some(more) = more {
+        properties = properties.push_next(more);
     }
     // SAFETY: the physical device belongs to the device's instance.
     let result = unsafe {

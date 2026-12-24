@@ -259,9 +259,14 @@ fn ycbcr_samplers_are_combined_with_their_images() {
     let plain = samplers.get(&clamped).unwrap();
     let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
     let layouts = SetLayoutCache::new(&test.device);
-    layouts
-        .get(&immutable(combined, core::slice::from_ref(&converting)))
-        .unwrap();
+    let desc = immutable(combined, core::slice::from_ref(&converting));
+    let each = conversion.descriptor_count();
+    assert!(
+        (1..=3).contains(&each),
+        "one for each plane at most: {each}"
+    );
+    assert_eq!(desc.pool_sizes(None).counts, vec![(combined, each)]);
+    layouts.get(&desc).unwrap();
     let refusals = [
         (
             immutable(

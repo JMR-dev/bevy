@@ -41,6 +41,9 @@ pub struct BindingDesc {
     pub flags: vk::DescriptorBindingFlags,
     immutable_samplers: Vec<vk::Sampler>,
     retained_samplers: Vec<Arc<Sampler>>,
+    /// How many descriptors of a pool each one of the binding takes. That can
+    /// be several when its samplers have a YCbCr conversion.
+    descriptors_each: u32,
 }
 
 impl BindingDesc {
@@ -59,6 +62,7 @@ impl BindingDesc {
             flags: vk::DescriptorBindingFlags::empty(),
             immutable_samplers: Vec::new(),
             retained_samplers: Vec::new(),
+            descriptors_each: 1,
         }
     }
 
@@ -72,9 +76,14 @@ impl BindingDesc {
     /// samplers must be bound this way.
     #[must_use]
     pub fn with_immutable_samplers(self, samplers: &[Arc<Sampler>]) -> Self {
+        let conversions = samplers.iter().filter_map(|sampler| sampler.ycbcr());
         Self {
             immutable_samplers: samplers.iter().map(|sampler| sampler.raw()).collect(),
             retained_samplers: samplers.to_vec(),
+            descriptors_each: conversions
+                .map(|conversion| conversion.descriptor_count())
+                .max()
+                .unwrap_or(1),
             ..self
         }
     }
@@ -237,7 +246,8 @@ impl SetLayoutDesc {
                     count
                 }
                 _ => binding.count,
-            };
+            }
+            .saturating_mul(binding.descriptors_each);
             if binding.kind == vk::DescriptorType::INLINE_UNIFORM_BLOCK {
                 inline_blocks += 1;
             }
