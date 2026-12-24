@@ -44,7 +44,8 @@ pub struct RayTracingPipelineDesc<'a> {
     pub interface: Option<LibraryInterface>,
     /// Handles captured from a pipeline made with the same description,
     /// one for each of `groups`, to give its groups again. Needs the
-    /// capture replay flag.
+    /// capture replay flag, and [`Pipeline::ray_tracing`] says when a
+    /// device can replay them.
     pub replay_handles: Option<&'a [u8]>,
 }
 
@@ -68,6 +69,12 @@ impl Pipeline {
     /// other, those of the libraries included, must agree on the payloads,
     /// hit attributes and callable data they pass, and an interface, if
     /// given, must have room for them.
+    ///
+    /// Without `rayTracingPipelineShaderGroupHandleCaptureReplayMixed`, a
+    /// device that has made ray tracing pipelines or libraries takes
+    /// [`RayTracingPipelineDesc::replay_handles`] only if an earlier one had
+    /// them, so make one that replays before any that don't. No other
+    /// thread may make one without them at the same time either.
     ///
     /// ```compile_fail,E0133
     /// # use bevy_vulkan_rhi::pipeline::{Pipeline, RayTracingPipelineDesc};

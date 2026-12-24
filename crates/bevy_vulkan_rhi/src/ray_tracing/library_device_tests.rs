@@ -317,33 +317,36 @@ fn replays_captured_group_handles() {
     if support_for(name, &[], &[feature]).is_none() {
         return;
     }
-    let Some(test) = test_device_with(name, &capture_request()) else {
+    // Each run has a device of its own, as only some let pipelines that
+    // replay handles follow ones that don't.
+    let run = |replay_handles: Option<&[u8]>| {
+        let test = test_device_with(name, &capture_request())?;
+        let scene = Scene::new(&test);
+        let (bottom, top) = scene.build();
+        let bindings = bindings(&test, &scene, &top);
+        let modules = modules(&test);
+        let stages = stages(&modules);
+        let plain_desc = desc(&bindings.layout, &stages);
+        let pipeline = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
+            flags: CAPTURE,
+            replay_handles,
+            ..plain_desc
+        })
+        .unwrap();
+        let replay = pipeline.capture_replay_handles(0, 3).unwrap();
+        let handles = pipeline.group_handles(0, 3).unwrap();
+        let plain = test_pipelines::ray_tracing(&plain_desc).unwrap();
+        assert!(matches!(
+            plain.capture_replay_handles(0, 3),
+            Err(VulkanError::RayTracing(RayTracingError::Invalid(_)))
+        ));
+        drop((plain, pipeline, bindings, top, bottom, scene));
+        test.finish();
+        Some((replay, handles))
+    };
+    let Some((replay, handles)) = run(None) else {
         return;
     };
-    let scene = Scene::new(&test);
-    let (bottom, top) = scene.build();
-    let bindings = bindings(&test, &scene, &top);
-    let modules = modules(&test);
-    let stages = stages(&modules);
-    let captured_desc = RayTracingPipelineDesc {
-        flags: CAPTURE,
-        ..desc(&bindings.layout, &stages)
-    };
-    let captured = test_pipelines::ray_tracing(&captured_desc).unwrap();
-    let replay = captured.capture_replay_handles(0, 3).unwrap();
-    let handles = captured.group_handles(0, 3).unwrap();
-    drop(captured);
-    let replayed = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
-        replay_handles: Some(&replay),
-        ..captured_desc
-    })
-    .unwrap();
-    assert_eq!(replayed.group_handles(0, 3).unwrap(), handles);
-    let plain = test_pipelines::ray_tracing(&desc(&bindings.layout, &stages)).unwrap();
-    assert!(matches!(
-        plain.capture_replay_handles(0, 3),
-        Err(VulkanError::RayTracing(RayTracingError::Invalid(_)))
-    ));
-    drop((plain, replayed, bindings, top, bottom, scene));
-    test.finish();
+    let (_, replayed) = run(Some(&replay)).unwrap();
+    assert_eq!(replayed, handles);
 }
