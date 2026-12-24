@@ -39,8 +39,9 @@ impl Displays {
     ///
     /// The driver uses the file for as long, so it gets a copy of `drm` that
     /// stays open, and may keep the card's DRM master, until then. Dropping
-    /// this value doesn't give the display back: another one of the same
-    /// instance still can, and destroying the instance ends the takeover.
+    /// this value doesn't give the display back, though another one of the
+    /// same instance still can. Give it back before the instance goes: with
+    /// Mesa's drivers, the copy otherwise stays open until the process exits.
     #[cfg(unix)]
     pub fn acquire_drm_display(
         &self,
