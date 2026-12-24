@@ -41,6 +41,17 @@ pub(super) struct Limit {
     after_bind: Named,
 }
 
+impl Limit {
+    /// The most in all layouts together.
+    fn highest(&self) -> Named {
+        if self.after_bind.1 > self.ordinary.1 {
+            self.after_bind
+        } else {
+            self.ordinary
+        }
+    }
+}
+
 const SAMPLERS: &[T] = &[T::SAMPLER, T::COMBINED_IMAGE_SAMPLER];
 const SAMPLED_IMAGES: &[T] = &[
     T::COMBINED_IMAGE_SAMPLER,
@@ -57,6 +68,38 @@ const DYNAMIC_STORAGES: &[T] = &[T::STORAGE_BUFFER_DYNAMIC];
 const ALL_STORAGES: &[T] = &[T::STORAGE_BUFFER, T::STORAGE_BUFFER_DYNAMIC];
 const INLINE_BLOCKS: &[T] = &[T::INLINE_UNIFORM_BLOCK];
 const ACCELERATION_STRUCTURES: &[T] = &[T::ACCELERATION_STRUCTURE_KHR];
+
+/// What counts as a resource that a stage reads.
+const RESOURCES: &[T] = &[
+    T::COMBINED_IMAGE_SAMPLER,
+    T::SAMPLED_IMAGE,
+    T::STORAGE_IMAGE,
+    T::UNIFORM_TEXEL_BUFFER,
+    T::STORAGE_TEXEL_BUFFER,
+    T::UNIFORM_BUFFER,
+    T::STORAGE_BUFFER,
+    T::UNIFORM_BUFFER_DYNAMIC,
+    T::STORAGE_BUFFER_DYNAMIC,
+    T::INPUT_ATTACHMENT,
+];
+
+/// The limit on the resources one stage of a pipeline reads, for
+/// [`check_resources`].
+pub(super) fn resource_limit(
+    core: &vk::PhysicalDeviceLimits,
+    v12: &vk::PhysicalDeviceVulkan12Properties<'_>,
+) -> Limit {
+    Limit {
+        kinds: RESOURCES,
+        unit: Unit::Descriptors,
+        scope: Scope::Stage,
+        ordinary: ("maxPerStageResources", core.max_per_stage_resources),
+        after_bind: (
+            "maxPerStageUpdateAfterBindResources",
+            v12.max_per_stage_update_after_bind_resources,
+        ),
+    }
+}
 
 /// The limits on types every device has.
 pub(super) fn core_limits(
@@ -334,20 +377,49 @@ pub(super) fn check_limits(
     sets: &[&SetLayoutDesc],
     limits: &[Limit],
 ) -> Result<(), DescriptorError> {
-    let ordinary: Vec<_> = sets
-        .iter()
-        .copied()
-        .filter(|set| !set.updates_after_bind())
-        .collect();
+    let ordinary = ordinary_sets(sets);
     limits.iter().try_for_each(|limit| {
         within(limit, &ordinary, limit.ordinary)?;
-        let highest = if limit.after_bind.1 > limit.ordinary.1 {
-            limit.after_bind
-        } else {
-            limit.ordinary
-        };
-        within(limit, sets, highest)
+        within(limit, sets, limit.highest())
     })
+}
+
+/// Checks that each of a pipeline's `stages` reads no more resources from
+/// `sets` than `limit` allows. The fragment shader's `colors`, the color
+/// attachments it writes, count as well.
+pub(super) fn check_resources(
+    sets: &[&SetLayoutDesc],
+    limit: &Limit,
+    stages: vk::ShaderStageFlags,
+    colors: u32,
+) -> Result<(), DescriptorError> {
+    let ordinary = ordinary_sets(sets);
+    for bit in 0..u32::BITS {
+        let stage = vk::ShaderStageFlags::from_raw(1 << bit);
+        if !stages.contains(stage) {
+            continue;
+        }
+        let written = if stage == vk::ShaderStageFlags::FRAGMENT {
+            colors
+        } else {
+            0
+        };
+        for (sets, (what, max)) in [(&ordinary[..], limit.ordinary), (sets, limit.highest())] {
+            let value = count(limit, sets, stage).saturating_add(written);
+            if value > max {
+                return Err(DescriptorError::Limit { what, value, max });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Those of `sets` that don't update after bind.
+fn ordinary_sets<'a>(sets: &[&'a SetLayoutDesc]) -> Vec<&'a SetLayoutDesc> {
+    sets.iter()
+        .copied()
+        .filter(|set| !set.updates_after_bind())
+        .collect()
 }
 
 fn within(

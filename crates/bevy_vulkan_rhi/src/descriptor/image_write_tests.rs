@@ -13,7 +13,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::image::{Image, ImageDesc, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
-use crate::sampler::{SamplerCache, SamplerDesc};
+use crate::sampler::{Sampler, SamplerCache, SamplerDesc};
 use crate::test_support::{skip, test_device, test_device_offering, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -232,6 +232,38 @@ fn descriptors_read_slices_with_their_features() {
     test.finish();
 }
 
+/// Asserts `sampler`, which has a conversion, can't be written into a set:
+/// neither into `combined`, with the image of `plain`, nor by itself.
+fn assert_converting_samplers_refused(
+    test: &TestDevice,
+    combined: &DescriptorSet,
+    sampler: &Arc<Sampler>,
+    plain: &Arc<ImageView>,
+) {
+    let alone = set_of_one(test, vk::DescriptorType::SAMPLER);
+    let images = [ImageBinding {
+        view: plain,
+        layout: READ_ONLY,
+        sampler: Some(sampler),
+    }];
+    let with_image = DescriptorWrite::Images {
+        binding: 0,
+        first_element: 0,
+        images: &images,
+    };
+    let by_itself = DescriptorWrite::Samplers {
+        binding: 0,
+        first_element: 0,
+        samplers: &[sampler],
+    };
+    let reason = "samplers with a YCbCr conversion must be immutable samplers of a layout";
+    // SAFETY: nothing is submitted, so no submission uses the sets.
+    unsafe {
+        assert_refused(combined.write(&[with_image]), reason);
+        assert_refused(alone.write(&[by_itself]), reason);
+    }
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn views_convert_as_their_immutable_sampler_does() {
@@ -290,6 +322,7 @@ fn views_convert_as_their_immutable_sampler_does() {
         assert_refused(unconverted.copy_from(&set, &first), mixed);
         assert_refused(set.copy_from(&unconverted, &first), mixed);
     }
+    assert_converting_samplers_refused(&test, &unconverted, &sampler, &plain);
     drop((twin, unconverted));
     drop((set, sampled, converted, plain, nv12, color, sampler));
     drop((conversion, equal));

@@ -101,10 +101,7 @@ pub(super) fn check_view(
             "a view's swizzle isn't one Vulkan defines",
         ),
     ];
-    match rules.iter().find(|(holds, _)| !holds) {
-        Some((_, reason)) => Err(ImageError::Invalid(reason)),
-        None => Ok(()),
-    }
+    first_broken(&rules)
 }
 
 /// Checks a view of a shading rate image is flat, and covers one layer

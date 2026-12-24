@@ -59,16 +59,6 @@ pub fn choose_extent(
     has_area.then_some(extent)
 }
 
-/// Requests one image more than the minimum, within the surface's limit (0 means no limit).
-pub fn choose_image_count(capabilities: &vk::SurfaceCapabilitiesKHR) -> u32 {
-    let desired = capabilities.min_image_count + 1;
-    if capabilities.max_image_count == 0 {
-        desired
-    } else {
-        desired.min(capabilities.max_image_count)
-    }
-}
-
 /// Whether the surface now dictates a different extent than the swapchain was built with.
 ///
 /// X11 reports the window's real size, which can lag a requested resize; a
@@ -235,19 +225,6 @@ mod tests {
     fn zero_window_size_gives_none_when_current_extent_is_undefined() {
         let caps = capabilities((u32::MAX, u32::MAX), (0, 0), (4096, 4096));
         assert_eq!(choose_extent(&caps, 0, 600), None);
-    }
-
-    #[test]
-    fn image_count_is_min_plus_one_when_unbounded() {
-        let caps = capabilities((1, 1), (1, 1), (1, 1));
-        assert_eq!(choose_image_count(&caps), 3);
-    }
-
-    #[test]
-    fn image_count_respects_maximum() {
-        let mut caps = capabilities((1, 1), (1, 1), (1, 1));
-        caps.max_image_count = 2;
-        assert_eq!(choose_image_count(&caps), 2);
     }
 
     fn extent(width: u32, height: u32) -> vk::Extent2D {

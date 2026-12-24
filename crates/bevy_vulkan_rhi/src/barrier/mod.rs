@@ -66,22 +66,24 @@ pub enum BarrierError {
 }
 
 /// Masks for a buffer or global memory barrier between `before` and `after`,
-/// or `None` when no barrier is needed.
+/// or `None` when no barrier is needed. Reads need one after other reads if one
+/// of them is new: a write from earlier was only made visible to the others.
 pub fn memory_masks(
     before: &[Access],
     after: &[Access],
 ) -> Result<Option<BarrierMasks>, BarrierError> {
     let before_writes = check_set(before)?;
     let after_writes = check_set(after)?;
-    if before.is_empty() || (!before_writes && !after_writes) {
+    let new_reader = !after_writes && !covers(before, after);
+    if before.is_empty() || !(before_writes || after_writes || new_reader) {
         return Ok(None);
     }
-    Ok(Some(masks(before, after, before_writes)))
+    Ok(Some(masks(before, after, before_writes || new_reader)))
 }
 
 /// Masks and layouts for an image barrier between `before` and `after`, or
-/// `None` when no barrier is needed. A layout change is itself a write, so
-/// it is made visible to `after` even when `before` only read.
+/// `None` when no barrier is needed, as for [`memory_masks`]. A layout change is
+/// itself a write, so it is made visible to `after` even when `before` only read.
 pub fn image_masks(
     before: &[Access],
     after: &[Access],
@@ -98,38 +100,50 @@ pub fn image_masks(
     if transition && new_layout == vk::ImageLayout::UNDEFINED {
         return Err(BarrierError::NoNewLayout);
     }
-    if !transition && (before.is_empty() || (!before_writes && !after_writes)) {
+    let new_reader = !after_writes && !covers(before, after);
+    if !transition && (before.is_empty() || !(before_writes || after_writes || new_reader)) {
         return Ok(None);
     }
     Ok(Some(ImageMasks {
-        masks: masks(before, after, before_writes || transition),
+        masks: masks(before, after, before_writes || transition || new_reader),
         old_layout,
         new_layout,
     }))
 }
 
-/// Masks and layouts for moving a resource between queue families. Unlike
+/// Masks for moving a buffer between queue families. Unlike
+/// [`memory_masks`], these always exist: the release and acquire barriers are
+/// needed even between reads.
+pub(crate) fn buffer_ownership_masks(
+    before: &[Access],
+    after: &[Access],
+) -> Result<BarrierMasks, BarrierError> {
+    check_set(before)?;
+    check_set(after)?;
+    Ok(masks(before, after, true))
+}
+
+/// Masks and layouts for moving an image between queue families. Unlike
 /// [`image_masks`], these always exist: the release and acquire barriers are
-/// needed even between reads. Buffers ignore the layouts.
+/// needed even between reads.
 pub fn ownership_masks(
     before: &[Access],
     after: &[Access],
     contents: Contents,
 ) -> Result<ImageMasks, BarrierError> {
-    check_set(before)?;
-    check_set(after)?;
+    let masks = buffer_ownership_masks(before, after)?;
     let old_layout = match contents {
         Contents::Keep => common_layout(before)?,
         Contents::Discard => vk::ImageLayout::UNDEFINED,
     };
     Ok(ImageMasks {
-        masks: masks(before, after, true),
+        masks,
         old_layout,
         new_layout: common_layout(after)?,
     })
 }
 
-/// As [`ownership_masks`], for an image, whose move names a layout.
+/// As [`ownership_masks`], refusing a move that names no layout.
 pub(crate) fn image_ownership_masks(
     before: &[Access],
     after: &[Access],
@@ -149,6 +163,17 @@ fn check_set(set: &[Access]) -> Result<bool, BarrierError> {
         return Err(BarrierError::WriteWithOtherAccesses);
     }
     Ok(writes)
+}
+
+/// Whether what was made visible to `before` is visible to all of `after`: each
+/// has its stages and accesses in common with one of `before`.
+fn covers(before: &[Access], after: &[Access]) -> bool {
+    after.iter().map(|access| access.info()).all(|next| {
+        before
+            .iter()
+            .map(|access| access.info())
+            .any(|last| last.stage.contains(next.stage) && last.access.contains(next.access))
+    })
 }
 
 fn masks(before: &[Access], after: &[Access], make_visible: bool) -> BarrierMasks {
@@ -184,16 +209,26 @@ fn masks(before: &[Access], after: &[Access], make_visible: bool) -> BarrierMask
     }
 }
 
-/// The layout every access in `set` needs; `UNDEFINED` for an empty set.
+/// The layout every access in `set` can use; `UNDEFINED` for an empty set.
 fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
     let mut layouts = set.iter().map(|access| access.info().layout);
     let Some(first) = layouts.next() else {
         return Ok(vk::ImageLayout::UNDEFINED);
     };
-    if layouts.all(|layout| layout == first) {
-        Ok(first)
-    } else {
-        Err(BarrierError::LayoutMismatch)
+    layouts
+        .try_fold(first, shared_layout)
+        .ok_or(BarrierError::LayoutMismatch)
+}
+
+/// The layout for what needs `a` and what needs `b`, if there is one.
+fn shared_layout(a: vk::ImageLayout, b: vk::ImageLayout) -> Option<vk::ImageLayout> {
+    let tested = vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+    match (a, b) {
+        _ if a == b => Some(a),
+        // Shaders can sample a depth image in this layout, too.
+        _ if [(tested, sampled), (sampled, tested)].contains(&(a, b)) => Some(tested),
+        _ => None,
     }
 }
 

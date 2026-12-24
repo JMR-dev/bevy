@@ -9,7 +9,7 @@ use tracing::info;
 
 use super::rules::{
     check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
-    choose_image_count_for, AcquiredImages, SurfaceOffer,
+    choose_image_count, AcquiredImages, SurfaceOffer,
 };
 use super::timing_rules::PresentIds;
 use super::{Swapchain, SwapchainDesc, SwapchainError};
@@ -17,9 +17,7 @@ use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
 use crate::surface::{SurfaceSupport, WindowSurface};
-use crate::surface_config::{
-    choose_extent, choose_image_count, choose_present_mode, choose_surface_format,
-};
+use crate::surface_config::{choose_extent, choose_present_mode, choose_surface_format};
 use crate::surface_modes::PresentModeSupport;
 
 /// The choices made for a swapchain, checked against the surface.
@@ -215,10 +213,10 @@ fn image_limits(
 /// it may not switch.
 fn image_count(caps: &vk::SurfaceCapabilitiesKHR, switchable: &[PresentModeSupport]) -> u32 {
     if switchable.is_empty() {
-        return choose_image_count(caps);
+        return choose_image_count(core::slice::from_ref(caps));
     }
     let per_mode: Vec<_> = switchable.iter().map(|mode| mode.capabilities).collect();
-    choose_image_count_for(&per_mode)
+    choose_image_count(&per_mode)
 }
 
 fn create_raw(

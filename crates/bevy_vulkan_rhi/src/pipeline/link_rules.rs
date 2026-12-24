@@ -4,7 +4,7 @@ use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
-use super::library_parts::stage_parts;
+use super::library_parts::stage_flags;
 use super::tessellation::fixed_topology;
 use super::{GraphicsPipelineDesc, Multisample, PipelineError};
 use crate::shading_rate::FragmentShadingRate;
@@ -31,6 +31,8 @@ pub(super) struct LinkState {
     pub topology: Option<vk::PrimitiveTopology>,
     /// The shader stages its parts hold.
     pub stages: vk::ShaderStageFlags,
+    /// How many color attachments its parts draw to.
+    pub colors: u32,
 }
 
 impl LinkState {
@@ -38,12 +40,6 @@ impl LinkState {
     /// a dynamic topology can be of another class than the pipeline's.
     pub fn new(desc: &GraphicsPipelineDesc<'_>, parts: Parts, any_topology: bool) -> Self {
         let state = &desc.state;
-        let stages = state
-            .stages
-            .iter()
-            .map(|stage| stage.stage)
-            .filter(|&stage| parts.intersects(stage_parts(stage)))
-            .fold(vk::ShaderStageFlags::empty(), |all, stage| all | stage);
         Self {
             parts,
             target: match desc.subpass {
@@ -53,7 +49,8 @@ impl LinkState {
             shading_rate: state.shading_rate.unwrap_or(FragmentShadingRate::new(1, 1)),
             multisample: state.multisample,
             topology: fixed_topology(state, any_topology),
-            stages,
+            stages: stage_flags(state.stages, parts),
+            colors: desc.color_count(parts),
         }
     }
 }

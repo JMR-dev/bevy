@@ -99,6 +99,9 @@ mod ray_tracing;
 mod ray_tracing_create;
 #[expect(unsafe_code, reason = "has callers vouch for a library's stages")]
 mod ray_tracing_library;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "asks for pipelines of stages without code")]
+mod resource_device_tests;
 #[expect(unsafe_code, reason = "creates and destroys shader modules")]
 mod shader;
 mod shader_groups;

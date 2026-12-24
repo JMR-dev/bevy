@@ -5,7 +5,7 @@ use ash::vk;
 
 use super::rules::{
     check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
-    choose_image_count_for, is_over, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
+    choose_image_count, is_over, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
@@ -270,10 +270,10 @@ fn image_counts_cover_every_switchable_mode() {
         max_image_count: max,
         ..Default::default()
     };
-    assert_eq!(choose_image_count_for(&[caps(2, 0)]), 3);
-    assert_eq!(choose_image_count_for(&[caps(2, 8), caps(4, 8)]), 5);
-    assert_eq!(choose_image_count_for(&[caps(3, 3)]), 3);
-    assert_eq!(choose_image_count_for(&[caps(2, 4), caps(3, 0)]), 4);
+    assert_eq!(choose_image_count(&[caps(2, 0)]), 3);
+    assert_eq!(choose_image_count(&[caps(2, 8), caps(4, 8)]), 5);
+    assert_eq!(choose_image_count(&[caps(3, 3)]), 3);
+    assert_eq!(choose_image_count(&[caps(2, 4), caps(3, 0)]), 4);
 }
 
 #[test]

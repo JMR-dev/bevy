@@ -294,6 +294,19 @@ impl<'a> GraphicsPipelineDesc<'a> {
             subpass: None,
         }
     }
+
+    /// How many color attachments it draws to, or 0 without `parts` that do.
+    pub(super) fn color_count(&self, parts: vk::GraphicsPipelineLibraryFlagsEXT) -> u32 {
+        if !parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::FRAGMENT_OUTPUT_INTERFACE) {
+            return 0;
+        }
+        // The formats of a subpass are in its render pass.
+        let is_used = |target: &&ColorTarget| {
+            self.subpass.is_some() || target.format != vk::Format::UNDEFINED
+        };
+        let used = self.state.targets.colors.iter().filter(is_used).count();
+        u32::try_from(used).unwrap_or(u32::MAX)
+    }
 }
 
 /// A subpass of a render pass. A pipeline made for it blends one color per

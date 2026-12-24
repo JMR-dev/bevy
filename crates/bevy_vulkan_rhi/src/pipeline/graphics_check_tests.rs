@@ -237,6 +237,35 @@ fn optional_states_need_their_features() {
     }
 }
 
+/// Vulkan ignores the pipeline's values for these then, and recording checks
+/// the ones it sets.
+#[test]
+fn values_left_to_recording_need_no_features() {
+    let stages = stages();
+    let mut wide = GraphicsState::new(&stages, targets());
+    wide.rasterization.line_width = 2.0;
+    let mut clamped = GraphicsState::new(&stages, targets());
+    clamped.rasterization.depth_bias = Some(DepthBias {
+        constant: 1.0,
+        clamp: 0.5,
+        slope: 0.0,
+    });
+    let width = [vk::DynamicState::LINE_WIDTH];
+    let bias = [vk::DynamicState::DEPTH_BIAS];
+    for (mut state, own, other, feature) in [
+        (wide, &width, &bias, "wideLines"),
+        (clamped, &bias, &width, "depthBiasClamp"),
+    ] {
+        state.dynamic_states = own;
+        assert_eq!(check_state(&state, &limits()), Ok(()), "{feature}");
+        state.dynamic_states = other;
+        assert_eq!(
+            refused(&state, &limits()),
+            PipelineError::FeatureNotEnabled(feature)
+        );
+    }
+}
+
 #[test]
 fn several_exclusive_scissors_need_multi_viewport() {
     let stages = stages();

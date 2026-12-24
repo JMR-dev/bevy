@@ -12,6 +12,7 @@ use crate::capabilities::feature_set::FeatureSet;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::all_features;
+use crate::image::format::image_format_properties_with;
 
 /// How to create a [`YcbcrConversion`].
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +90,7 @@ impl YcbcrDefinition {
 pub struct YcbcrConversion {
     raw: vk::SamplerYcbcrConversion,
     definition: YcbcrDefinition,
+    descriptor_count: u32,
     device: Arc<DeviceShared>,
 }
 
@@ -104,6 +106,7 @@ impl YcbcrConversion {
         }
         check_cubic(&[desc.chroma_filter], false, cubic_filtering(device))?;
         check_conversion(desc, all_features(device, desc.format)?)?;
+        let descriptor_count = descriptors_for(device, desc.format)?;
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
             .format(desc.format)
             .ycbcr_model(desc.model)
@@ -120,6 +123,7 @@ impl YcbcrConversion {
         let conversion = Arc::new(Self {
             raw,
             definition: YcbcrDefinition::new(desc),
+            descriptor_count,
             device: device.clone(),
         });
         // SAFETY: the conversion belongs to this device.
@@ -142,6 +146,12 @@ impl YcbcrConversion {
         self.definition
     }
 
+    /// How many descriptors of a pool each combined image sampler that
+    /// converts takes.
+    pub(crate) fn descriptor_count(&self) -> u32 {
+        self.descriptor_count
+    }
+
     /// The multi-planar format it converts.
     pub fn format(&self) -> vk::Format {
         self.definition.format
@@ -162,6 +172,25 @@ impl Drop for YcbcrConversion {
                 .destroy_sampler_ycbcr_conversion(self.raw, None);
         }
     }
+}
+
+/// The most descriptors `device` takes to sample an image of `format` through
+/// a conversion, whatever the image's tiling.
+fn descriptors_for(device: &DeviceShared, format: vk::Format) -> Result<u32, VulkanError> {
+    let mut most = 1;
+    for tiling in [vk::ImageTiling::OPTIMAL, vk::ImageTiling::LINEAR] {
+        let info = vk::PhysicalDeviceImageFormatInfo2::default()
+            .format(format)
+            .ty(vk::ImageType::TYPE_2D)
+            .tiling(tiling)
+            .usage(vk::ImageUsageFlags::SAMPLED);
+        let mut conversion = vk::SamplerYcbcrConversionImageFormatProperties::default();
+        let supported = image_format_properties_with(device, &info, Some(&mut conversion))?;
+        if supported.is_some() {
+            most = most.max(conversion.combined_image_sampler_descriptor_count);
+        }
+    }
+    Ok(most)
 }
 
 /// Whether `samplerYcbcrConversion` is on, through the Vulkan 1.1 struct or

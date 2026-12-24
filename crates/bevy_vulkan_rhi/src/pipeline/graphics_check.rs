@@ -295,6 +295,9 @@ fn check_targets(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(
 fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(), PipelineError> {
     let features = &limits.features;
     let raster = &state.rasterization;
+    // Vulkan ignores the pipeline's value of what recording sets.
+    let is_fixed = |dynamic| !state.dynamic_states.contains(&dynamic);
+    let clamps_bias = raster.depth_bias.is_some_and(|bias| bias.clamp != 0.0);
     let exclusive_scissors = state
         .viewport_extras
         .exclusive_scissors
@@ -314,11 +317,15 @@ fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
         ),
         (raster.depth_clamp, features.depth_clamp, "depthClamp"),
         (
-            raster.depth_bias.is_some_and(|bias| bias.clamp != 0.0),
+            clamps_bias && is_fixed(vk::DynamicState::DEPTH_BIAS),
             features.depth_bias_clamp,
             "depthBiasClamp",
         ),
-        (raster.line_width != 1.0, features.wide_lines, "wideLines"),
+        (
+            raster.line_width != 1.0 && is_fixed(vk::DynamicState::LINE_WIDTH),
+            features.wide_lines,
+            "wideLines",
+        ),
         (
             state.multisample.min_sample_shading.is_some(),
             features.sample_rate_shading,

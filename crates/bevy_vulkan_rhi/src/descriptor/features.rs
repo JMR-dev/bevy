@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::layout_limits::{
-    acceleration_structure_limits, core_limits, inline_block_limits, Limit,
+    acceleration_structure_limits, core_limits, inline_block_limits, resource_limit, Limit,
 };
 use super::DescriptorFeatures;
 use crate::device::{extension_properties, DeviceShared};
@@ -134,6 +134,20 @@ pub(super) fn layout_limits(device: &DeviceShared) -> Vec<Limit> {
         limits.extend(acceleration_structure_limits(&properties));
     }
     limits
+}
+
+/// The limit `device` puts on the resources one stage of a pipeline reads.
+pub(super) fn stage_resource_limit(device: &DeviceShared) -> Limit {
+    let mut v12 = vk::PhysicalDeviceVulkan12Properties::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut v12);
+    // SAFETY: the physical device belongs to the device's instance.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_properties2(device.physical_device, &mut properties);
+    }
+    resource_limit(device.limits(), &v12)
 }
 
 /// `VK_EXT_descriptor_buffer`'s properties, or `None` unless the extension

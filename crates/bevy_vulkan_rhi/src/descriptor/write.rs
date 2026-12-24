@@ -8,7 +8,9 @@ use core::ops::Range;
 
 use ash::vk;
 
-use super::write_check::{check_buffer, check_image, check_target, BufferLimits, WriteKind};
+use super::write_check::{
+    check_buffer, check_image, check_target, check_written_sampler, BufferLimits, WriteKind,
+};
 use super::{DescriptorError, SetLayoutDesc};
 use crate::accel::{AccelerationStructure, Level};
 use crate::buffer::Buffer;
@@ -379,6 +381,7 @@ impl<'a> PreparedWrites<'a> {
         }
         let start = self.images.len();
         for (element, sampler) in (first..).zip(samplers) {
+            check_written_sampler(sampler)?;
             self.images.push(vk::DescriptorImageInfo {
                 sampler: sampler.raw(),
                 ..Default::default()

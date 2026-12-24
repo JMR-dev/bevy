@@ -29,6 +29,7 @@ fn quarters() -> [LinkState; 4] {
         multisample: Multisample::default(),
         topology: Some(vk::PrimitiveTopology::TRIANGLE_LIST),
         stages,
+        colors: 0,
     };
     let none = vk::ShaderStageFlags::empty();
     [

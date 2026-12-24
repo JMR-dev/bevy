@@ -395,6 +395,25 @@ fn variable_counts_replace_the_upper_bound_in_pool_sizes() {
     );
 }
 
+/// A driver may read each plane of a video image through a descriptor.
+#[test]
+fn samplers_that_convert_can_take_several_descriptors_each() {
+    let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
+    let converting = |number, count| BindingDesc {
+        descriptors_each: 3,
+        ..binding(number, combined, count)
+    };
+    let desc = layout(vec![converting(0, 2), binding(1, combined, 4)]);
+    assert_eq!(desc.pool_sizes(None).counts, vec![(combined, 2 * 3 + 4)]);
+
+    let variable = BindingDesc {
+        flags: vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
+        ..converting(0, 8)
+    };
+    let desc = layout(vec![variable]);
+    assert_eq!(desc.pool_sizes(Some(5)).counts, vec![(combined, 5 * 3)]);
+}
+
 #[test]
 fn equal_layouts_share_a_key_whatever_the_binding_order() {
     let a = layout(vec![

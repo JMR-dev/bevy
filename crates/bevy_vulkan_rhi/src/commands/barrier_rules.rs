@@ -6,7 +6,7 @@ use ash::vk;
 use super::CommandError;
 use crate::barrier::{BarrierMasks, FRAMEBUFFER_SPACE};
 
-/// The accesses barriers for tile image reads may name.
+/// Accesses to attachments, the only ones barriers for tile image reads may name.
 const ATTACHMENTS: vk::AccessFlags2 = vk::AccessFlags2::from_raw(
     vk::AccessFlags2::COLOR_ATTACHMENT_READ.as_raw()
         | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE.as_raw()
@@ -103,6 +103,11 @@ fn check_local_read(
     if scope == changes_layout {
         return Err(CommandError::Invalid(
             "an image keeps its layout inside rendering",
+        ));
+    }
+    if matches!(scope, BarrierScope::Image { .. }) && ATTACHMENTS.intersects(accesses) {
+        return Err(CommandError::Invalid(
+            "inside rendering, order accesses to attachments with a memory barrier",
         ));
     }
     Ok(())

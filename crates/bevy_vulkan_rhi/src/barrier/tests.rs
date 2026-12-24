@@ -47,13 +47,6 @@ fn write_after_read_needs_only_an_execution_dependency() {
 }
 
 #[test]
-fn read_after_read_needs_no_barrier() {
-    let before = [Access::VertexBuffer, Access::IndexBuffer];
-    let after = [Access::ShaderStorageRead(Shader::Compute)];
-    assert_eq!(memory_masks(&before, &after), Ok(None));
-}
-
-#[test]
 fn several_readers_merge_their_stages() {
     let after = [
         Access::ShaderStorageRead(Shader::Compute),
@@ -129,10 +122,44 @@ fn a_layout_change_after_reads_still_makes_its_write_visible() {
 }
 
 #[test]
-fn reads_in_one_layout_need_no_image_barrier() {
+fn reads_by_the_same_readers_need_no_image_barrier() {
+    let fragment = Access::ShaderSampledRead(Shader::Fragment);
+    let compute = Access::ShaderSampledRead(Shader::Compute);
+    for (before, after) in [
+        (vec![fragment], vec![fragment]),
+        (vec![fragment, compute], vec![compute]),
+    ] {
+        assert_eq!(image_masks(&before, &after, Contents::Keep), Ok(None));
+        assert_eq!(memory_masks(&before, &after), Ok(None));
+    }
+}
+
+/// An earlier write was only made visible to the readers before. The barrier
+/// goes on from their stages, so it follows the one after that write.
+#[test]
+fn a_new_reader_needs_a_barrier_after_other_reads() {
     let before = [Access::ShaderSampledRead(Shader::Fragment)];
     let after = [Access::ShaderSampledRead(Shader::Compute)];
-    assert_eq!(image_masks(&before, &after, Contents::Keep), Ok(None));
+    let expected = BarrierMasks {
+        src_stage: FRAGMENT,
+        src_access: vk::AccessFlags2::NONE,
+        dst_stage: COMPUTE,
+        dst_access: vk::AccessFlags2::SHADER_SAMPLED_READ,
+    };
+    assert_eq!(memory_masks(&before, &after), Ok(Some(expected)));
+    let image = image_masks(&before, &after, Contents::Keep)
+        .unwrap()
+        .unwrap();
+    assert_eq!(image.masks, expected);
+    assert_eq!(image.old_layout, image.new_layout);
+
+    // Two readers that together have the stage and the access don't cover one
+    // that has both.
+    let apart = [
+        Access::UniformRead(Shader::Compute),
+        Access::ShaderSampledRead(Shader::Fragment),
+    ];
+    assert!(memory_masks(&apart, &after).unwrap().is_some());
 }
 
 #[test]
@@ -143,6 +170,46 @@ fn accesses_in_one_set_must_share_a_layout() {
     ];
     assert_eq!(
         image_masks(&before, &[Access::TransferWrite], Contents::Keep),
+        Err(BarrierError::LayoutMismatch)
+    );
+}
+
+/// Soft particles, for one, test against a depth image and sample it.
+#[test]
+fn a_depth_image_can_be_tested_against_and_sampled() {
+    let test = Access::DepthStencilAttachmentRead;
+    let sample = Access::ShaderSampledRead(Shader::Fragment);
+    for after in [[test, sample], [sample, test]] {
+        let image = image_masks(
+            &[Access::DepthStencilAttachmentWrite],
+            &after,
+            Contents::Keep,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            image.new_layout,
+            vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+        );
+        assert_eq!(
+            image.masks.dst_access,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags2::SHADER_SAMPLED_READ
+        );
+        // After being tested against only, it is in that layout already, but
+        // what was written isn't visible to the shader yet.
+        let sampled_too = image_masks(&[test], &after, Contents::Keep)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sampled_too.old_layout, sampled_too.new_layout);
+        assert_eq!(sampled_too.masks.dst_access, image.masks.dst_access);
+        assert_eq!(image_masks(&after, &[test], Contents::Keep), Ok(None));
+    }
+    assert_eq!(
+        image_masks(
+            &[Access::DepthStencilAttachmentWrite],
+            &[test, sample, Access::TransferRead],
+            Contents::Keep
+        ),
         Err(BarrierError::LayoutMismatch)
     );
 }
@@ -345,6 +412,28 @@ fn an_image_barrier_to_no_access_has_no_layout_to_change_to() {
             "{contents:?}"
         );
     }
-    let buffer = ownership_masks(&[Access::TransferWrite], &[], Contents::Keep);
-    assert!(buffer.is_ok(), "buffers have no layout: {buffer:?}");
+}
+
+#[test]
+fn buffers_move_between_queues_whatever_layouts_images_would_need() {
+    let reads = [
+        Access::TransferRead,
+        Access::UniformRead(Shader::Fragment),
+        Access::ShaderSampledRead(Shader::Compute),
+    ];
+    let masks = buffer_ownership_masks(&[Access::TransferWrite], &reads).unwrap();
+    assert_eq!(masks.src_access, vk::AccessFlags2::TRANSFER_WRITE);
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::TRANSFER_READ
+            | vk::AccessFlags2::UNIFORM_READ
+            | vk::AccessFlags2::SHADER_SAMPLED_READ
+    );
+    // The release and the acquire are needed even between reads.
+    assert!(buffer_ownership_masks(&reads, &reads).is_ok());
+    assert!(buffer_ownership_masks(&[Access::TransferWrite], &[]).is_ok());
+    assert_eq!(
+        buffer_ownership_masks(&[Access::TransferWrite, Access::TransferRead], &[]),
+        Err(BarrierError::WriteWithOtherAccesses)
+    );
 }

@@ -115,6 +115,13 @@ impl Pipeline {
         require_library_support(device)?;
         let mut flags = check_flags(desc.layout, PipelineKind::Graphics, desc.flags, F::empty())?;
         check_link(desc, flags.all)?;
+        // Only now do a fragment shader and its attachments come together.
+        for fragment in desc.libraries {
+            for output in desc.libraries {
+                desc.layout
+                    .require_resources_for(fragment.shared.stages, output.shared.colors)?;
+            }
+        }
         let raw: Vec<vk::Pipeline> = desc.libraries.iter().map(|library| library.raw()).collect();
         let mut libraries = vk::PipelineLibraryCreateInfoKHR::default().libraries(&raw);
         let mut info = vk::GraphicsPipelineCreateInfo::default()

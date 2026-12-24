@@ -90,7 +90,8 @@ impl CommandRecorder<'_> {
     /// The first barrier on a swapchain's image after its acquire has
     /// [`Access::Acquired`] as `before`, even when the contents are
     /// discarded. Inside rendering, the rules are [`Self::buffer_barrier`]'s,
-    /// and the layout can't change.
+    /// the layout can't change, and accesses to attachments are ordered with
+    /// [`Self::memory_barrier`] instead.
     ///
     /// # Safety
     /// `image` must belong to this device and outlive the list's submission,
