@@ -1,14 +1,15 @@
 //! What allows the extended dynamic state setters: for pipelines, a feature
-//! of each setter's own; for shader objects, `shaderObject`. No Vulkan
-//! calls.
+//! of each setter's own; for shader objects, `shaderObject`. Either way,
+//! some setters exist only beside another extension. No Vulkan calls.
 
 use super::CommandError;
 
 const LINE_RASTERIZATION: &[&str] = &["VK_EXT_line_rasterization", "VK_KHR_line_rasterization"];
 
-/// The setters `VK_EXT_shader_object` brings only beside another extension,
-/// by their own feature, with the extensions, any one of which will do.
-pub(super) const BESIDE: [(&str, &[&str]); 20] = [
+/// The setters that exist only beside another extension, by their own
+/// feature, with the extensions, any one of which will do. Without one, the
+/// driver may lack the function, and calling it would abort.
+const BESIDE: [(&str, &[&str]); 20] = [
     (
         "extendedDynamicState3RasterizationStream",
         &["VK_EXT_transform_feedback"],
@@ -94,10 +95,7 @@ pub(super) fn check_setter(
     feature: &'static str,
     is_on: impl Fn(&str) -> bool,
 ) -> Result<(), CommandError> {
-    if is_on(feature) {
-        return Ok(());
-    }
-    if !is_on("shaderObject") {
+    if !is_on(feature) && !is_on("shaderObject") {
         return Err(CommandError::FeatureNotEnabled(feature));
     }
     let beside = BESIDE.iter().find(|(setter, _)| *setter == feature);
