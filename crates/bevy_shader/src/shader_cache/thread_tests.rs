@@ -71,6 +71,50 @@ fn shaders_are_retried_while_no_thread_can_start() {
     }
 }
 
+/// Another pipeline may compile a shader first, or the shader may have a
+/// mistake. Either way a thread started, which ends the row of failures.
+#[test]
+fn any_other_result_starts_the_count_anew() {
+    let source = format!("const c0 = 1.0; {MAIN}");
+    let mut cache = cache_with(source.clone());
+    for ends_the_row in ["another pipeline", "a mistake"] {
+        cache.stack_bytes = TOO_MUCH_STACK;
+        assert_retried(&mut cache, 0, MAX_FAILED_STARTS - 1);
+        cache.stack_bytes = STACK_BYTES;
+        if ends_the_row == "a mistake" {
+            cache.set_shader(ID, Shader::from_wesl("const c0 = ;", "main.wesl"));
+            cache.get(0, ID, &[]).unwrap_err();
+        } else {
+            cache.get(1, ID, &[]).unwrap();
+            cache.get(0, ID, &[]).unwrap();
+        }
+        cache.set_shader(ID, Shader::from_wesl(source.clone(), "main.wesl"));
+        cache.stack_bytes = TOO_MUCH_STACK;
+        assert_retried(&mut cache, 0, 1);
+        cache.stack_bytes = STACK_BYTES;
+        cache.get(0, ID, &[]).unwrap();
+        cache.set_shader(ID, Shader::from_wesl(source.clone(), "main.wesl"));
+    }
+}
+
+/// A pipeline asks for the shaders of its stages one after the other, so one
+/// that is compiled mustn't hide that another never is.
+#[test]
+fn a_compiled_shader_does_not_keep_another_retrying() {
+    let mut cache = cache_with(format!("const c0 = 1.0; {MAIN}"));
+    cache.get(0, ID, &[]).unwrap();
+    cache.stack_bytes = TOO_MUCH_STACK;
+    let fragment = [ShaderDefVal::from("FRAGMENT")];
+    for _ in 1..MAX_FAILED_STARTS {
+        cache.get(0, ID, &[]).unwrap();
+        let error = cache.get(0, ID, &fragment).unwrap_err();
+        assert!(matches!(error, ShaderCacheError::CompilerUnavailable(_)));
+    }
+    cache.get(0, ID, &[]).unwrap();
+    let error = cache.get(0, ID, &fragment).unwrap_err();
+    assert!(matches!(error, ShaderCacheError::ProcessShaderError(_)));
+}
+
 #[test]
 fn module_loading_is_retried_while_no_thread_can_start() {
     let mut cache = ShaderCache::<(), ()>::new((), |(), _, _| {

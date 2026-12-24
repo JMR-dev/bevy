@@ -240,6 +240,18 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
         id: AssetId<Shader>,
         shader_defs: &[ShaderDefVal],
     ) -> Result<Arc<ShaderModule>, ShaderCacheError> {
+        let result = self.get_or_compile(pipeline, id, shader_defs);
+        self.failed_starts
+            .limit((pipeline, id, shader_defs), result)
+    }
+
+    /// [`Self::get`], without a limit on how often no thread can start.
+    fn get_or_compile(
+        &mut self,
+        pipeline: CachedPipelineId,
+        id: AssetId<Shader>,
+        shader_defs: &[ShaderDefVal],
+    ) -> Result<Arc<ShaderModule>, ShaderCacheError> {
         let shader = self
             .shaders
             .get(&id)
@@ -335,9 +347,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 compile_wesl(&module_path, &features, &shader_resolver)
                             })
                             .map_err(|error| {
-                                let error =
-                                    ShaderCacheError::CompilerUnavailable(error.to_string());
-                                self.failed_starts.limit(pipeline, error)
+                                ShaderCacheError::CompilerUnavailable(error.to_string())
                             })?
                             .map_err(|error| match error {
                                 WeslError::MissingImport(message) => {
@@ -368,9 +378,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                 };
 
                 let shader_module =
-                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)
-                        .map_err(|error| self.failed_starts.limit(pipeline, error))?;
-                self.failed_starts.reset(pipeline);
+                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)?;
 
                 entry.insert_with_key(shader_defs.into(), Arc::new(shader_module))
             }
