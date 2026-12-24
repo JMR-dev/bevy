@@ -20,6 +20,21 @@ pub(super) fn is_out_of_memory(error: &VulkanError) -> bool {
     }
 }
 
+/// Runs `attempt` with the memory type `first`, and when that has no room, with
+/// `fallback`, if there is one. Returns the type that had room as well.
+pub(super) fn first_with_room<T>(
+    first: u32,
+    fallback: Option<u32>,
+    mut attempt: impl FnMut(u32) -> Result<T, VulkanError>,
+) -> Result<(u32, T), VulkanError> {
+    match (attempt(first), fallback) {
+        (Err(error), Some(fallback)) if is_out_of_memory(&error) => {
+            Ok((fallback, attempt(fallback)?))
+        }
+        (result, _) => Ok((first, result?)),
+    }
+}
+
 /// Runs `attempt`; when it runs out of memory, runs `release` and tries once
 /// more, whatever that released: another thread may have freed memory since.
 /// `release` returns `false` when the attempt can't be repeated.
@@ -65,6 +80,34 @@ mod tests {
         assert!(!is_out_of_memory(&VulkanError::Memory(
             MemoryError::NotHostVisible
         )));
+    }
+
+    #[test]
+    fn the_fallback_type_is_tried_only_when_the_first_has_no_room() {
+        let tried = |fallback, room_in: u32| {
+            let mut types = Vec::new();
+            let result = first_with_room(4, fallback, |index| {
+                types.push(index);
+                if index == room_in {
+                    Ok("memory")
+                } else {
+                    Err(out_of_memory())
+                }
+            });
+            (types, result.ok())
+        };
+        assert_eq!(tried(Some(2), 4), (vec![4], Some((4, "memory"))));
+        assert_eq!(tried(Some(2), 2), (vec![4, 2], Some((2, "memory"))));
+        assert_eq!(tried(Some(2), 9), (vec![4, 2], None));
+        assert_eq!(tried(None, 2), (vec![4], None));
+
+        let mut attempts = 0;
+        let lost: Result<(u32, ()), _> = first_with_room(4, Some(2), |_| {
+            attempts += 1;
+            Err(VulkanError::Memory(MemoryError::NotHostVisible))
+        });
+        assert!(lost.is_err());
+        assert_eq!(attempts, 1, "more room wouldn't help");
     }
 
     #[test]

@@ -136,6 +136,25 @@ pub fn find_memory_type(
     best.or_else(|| (0..count).find(|&index| allowed(index, required)))
 }
 
+/// The memory type for `usage` when the best one has no room, if there is
+/// another: uploads can go to memory that the GPU reads from the host. The
+/// type they prefer is often a small part of a graphics card's memory.
+pub(super) fn fallback_type(
+    usage: MemoryUsage,
+    type_bits: u32,
+    types: &[vk::MemoryPropertyFlags],
+) -> Option<u32> {
+    if usage != MemoryUsage::Upload {
+        return None;
+    }
+    let on_host = (0..u32::BITS)
+        .zip(types)
+        .filter(|(_, flags)| !flags.contains(vk::MemoryPropertyFlags::DEVICE_LOCAL))
+        .fold(0, |bits, (index, _)| bits | 1 << index);
+    let coherent = vk::MemoryPropertyFlags::HOST_COHERENT;
+    find_memory_type(type_bits & on_host, usage.required_flags(), coherent, types)
+}
+
 /// The `VkMappedMemoryRange` offset and size covering `len` bytes at
 /// `offset`, aligned to `atom` (`nonCoherentAtomSize`). A range reaching the
 /// end of the memory object becomes `VK_WHOLE_SIZE`, as the spec requires
@@ -242,6 +261,32 @@ mod tests {
         let types = nvidia_types();
         assert_eq!(find_memory_type(0b10010, HV, HV, &types), Some(4));
         assert_eq!(find_memory_type(0b00010, HV, HV, &types), None);
+    }
+
+    #[test]
+    fn uploads_fall_back_to_memory_the_gpu_reads_from_the_host() {
+        let nvidia = nvidia_types();
+        let upload = MemoryUsage::Upload;
+        let first = find_memory_type(
+            u32::MAX,
+            upload.required_flags(),
+            upload.preferred_flags(),
+            &nvidia,
+        );
+        assert_eq!(first, Some(4));
+        assert_eq!(fallback_type(upload, u32::MAX, &nvidia), Some(2));
+        // The resource can't use the coherent type, so any other will do.
+        assert_eq!(fallback_type(upload, 0b11000, &nvidia), Some(3));
+        assert_eq!(fallback_type(upload, 0b10000, &nvidia), None);
+        // An integrated GPU's memory is all one heap.
+        assert_eq!(fallback_type(upload, u32::MAX, &lavapipe_types()), None);
+        for usage in [
+            MemoryUsage::DeviceLocal,
+            MemoryUsage::LazilyAllocated,
+            MemoryUsage::Readback,
+        ] {
+            assert_eq!(fallback_type(usage, u32::MAX, &nvidia), None, "{usage:?}");
+        }
     }
 
     #[test]

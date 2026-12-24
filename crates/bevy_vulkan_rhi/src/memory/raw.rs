@@ -8,7 +8,8 @@ use core::ptr::NonNull;
 
 use ash::vk;
 
-use super::placement::find_memory_type;
+use super::placement::{fallback_type, find_memory_type};
+use super::retry::first_with_room;
 use super::{AllocationRequest, MemoryAllocator, MemoryError, MemoryTarget};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -89,9 +90,20 @@ pub(super) fn allocate(
         } => (type_bits, Some(size)),
         RawExternal::None | RawExternal::Export(_) => (u32::MAX, None),
     };
-    let type_index = choose_type(allocator, request, type_bits)?;
     let size = size.unwrap_or(request.requirements.size);
-    let memory = allocate_chained(allocator, request, options, type_index, size)?;
+    let first = choose_type(allocator, request, type_bits)?;
+    let fallback = match options.external {
+        RawExternal::None | RawExternal::Export(_) => fallback_type(
+            request.usage,
+            request.requirements.memory_type_bits,
+            &allocator.memory_types,
+        ),
+        // Memory to import is where it is.
+        RawExternal::ImportFd { .. } | RawExternal::ImportHost { .. } => None,
+    };
+    let (type_index, memory) = first_with_room(first, fallback, |type_index| {
+        allocate_chained(allocator, request, options, type_index, size)
+    })?;
     let properties = allocator.memory_types[type_index as usize];
     let exportable = match options.external {
         RawExternal::Export(types) => types,
