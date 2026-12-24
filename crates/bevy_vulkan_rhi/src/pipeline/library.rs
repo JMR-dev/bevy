@@ -13,6 +13,7 @@ use super::graphics::create_graphics;
 use super::library_parts::{check_library_parts, check_link_parts};
 use super::link_rules::{check_link_flags, check_link_states, LinkState};
 use super::object::{check_flags, take_one, PipelineTraits};
+use super::stage::check_identifier_libraries;
 use super::state_rules::any_dynamic_topology;
 use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
 use crate::descriptor::PipelineLayout;
@@ -89,7 +90,8 @@ pub struct LinkDesc<'a> {
     /// A cache to look in and add to.
     pub cache: Option<&'a PipelineCache>,
     /// Create flags; `LINK_TIME_OPTIMIZATION_EXT` needs every library made
-    /// with `RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT`.
+    /// with `RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT`. Libraries of stages
+    /// named by identifier need `FAIL_ON_PIPELINE_COMPILE_REQUIRED`.
     pub flags: vk::PipelineCreateFlags2KHR,
 }
 
@@ -182,7 +184,9 @@ fn check_link(desc: &LinkDesc<'_>) -> Result<(), PipelineError> {
         .iter()
         .map(|library| library.pipeline.flags())
         .collect();
-    check_link_flags(desc.flags, &flags)
+    check_link_flags(desc.flags, &flags)?;
+    let by_identifier = desc.libraries.iter().map(|l| l.pipeline.by_identifier());
+    check_identifier_libraries(by_identifier, desc.flags)
 }
 
 /// The dynamic states of all `libraries`, each once.

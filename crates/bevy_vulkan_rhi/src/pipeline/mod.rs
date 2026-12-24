@@ -60,6 +60,8 @@ mod graphics_tests;
 #[expect(unsafe_code, reason = "asks drivers for shader module identifiers")]
 mod identifier;
 #[cfg(test)]
+mod identifier_library_tests;
+#[cfg(test)]
 mod introspection_device_tests;
 #[cfg(test)]
 mod introspection_tests;

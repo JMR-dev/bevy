@@ -33,6 +33,9 @@ pub struct Pipeline {
     ray_tracing_groups: Vec<MadeGroup>,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
+    /// Whether any of its own stages was named by identifier; always false
+    /// for compute pipelines, which nothing links.
+    by_identifier: bool,
     /// The buffer generated compute commands bind it through, if it
     /// was made for them; kept alive with it.
     indirect_metadata: Option<Arc<Buffer>>,
@@ -88,6 +91,12 @@ impl Pipeline {
         self.stages
     }
 
+    /// Whether it is a library with stages named by identifier, which only
+    /// pipelines that fail rather than compile may link.
+    pub(super) fn by_identifier(&self) -> bool {
+        self.by_identifier
+    }
+
     /// The buffer generated compute commands bind it through; `None`
     /// unless it was made for them.
     pub fn indirect_metadata(&self) -> Option<&Arc<Buffer>> {
@@ -124,6 +133,7 @@ pub(super) struct PipelineTraits {
     pub group_count: u32,
     pub ray_tracing_groups: Vec<MadeGroup>,
     pub stages: vk::ShaderStageFlags,
+    pub by_identifier: bool,
     pub indirect_metadata: Option<Arc<Buffer>>,
 }
 
@@ -132,6 +142,7 @@ impl PipelineTraits {
     pub fn compute(flags: vk::PipelineCreateFlags2KHR) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::COMPUTE,
+            by_identifier: false,
             dynamic_states: Vec::new(),
             flags,
             libraries: Vec::new(),
@@ -151,6 +162,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::RAY_TRACING_KHR,
+            by_identifier: false,
             dynamic_states,
             flags,
             libraries: Vec::new(),
@@ -170,6 +182,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::GRAPHICS,
+            by_identifier: false,
             dynamic_states,
             flags,
             libraries: Vec::new(),
@@ -264,6 +277,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        by_identifier,
         indirect_metadata,
     } = traits;
     Ok(Arc::new(Pipeline {
@@ -276,6 +290,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        by_identifier,
         indirect_metadata,
         layout: layout.clone(),
         device: device.clone(),

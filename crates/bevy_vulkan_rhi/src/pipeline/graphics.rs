@@ -18,7 +18,7 @@ use super::shader_groups::{check_shader_groups, with_shader_groups, GroupBase};
 use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
 };
-use super::stage::{RawStages, StageSupport};
+use super::stage::{any_by_identifier, RawStages, StageSupport};
 use super::state_rules::check_multiview_stages;
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
@@ -213,6 +213,7 @@ pub(super) unsafe fn create_graphics(
             .input_assembly_state(&fixed.input_assembly);
     }
     let mut traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    traits.by_identifier = any_by_identifier(&stages);
     traits.stages = stages
         .iter()
         .fold(vk::ShaderStageFlags::empty(), |all, stage| {

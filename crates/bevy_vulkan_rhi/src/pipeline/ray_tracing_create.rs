@@ -11,7 +11,7 @@ use ash::vk::PipelineCreateFlags2KHR as F;
 use super::flag_rules::PipelineKind;
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::ray_tracing_library::require_pipeline_library;
-use super::stage::{RawStages, StageSupport};
+use super::stage::{any_by_identifier, check_identifier_libraries, RawStages, StageSupport};
 use super::{Pipeline, PipelineCache, PipelineError, RayTracingPipelineDesc};
 use crate::deferred::ClaimedOperation;
 use crate::device::DeviceShared;
@@ -50,6 +50,8 @@ pub(super) unsafe fn create_ray_tracing(
     )?;
     let linked_flags = desc.libraries.iter().map(|l| l.pipeline().flags());
     check_library_flags(flags.all, linked_flags)?;
+    let by_identifier = desc.libraries.iter().map(|l| l.pipeline().by_identifier());
+    check_identifier_libraries(by_identifier, flags.all)?;
     let mut raw_stages = RawStages::new(desc.stages, &StageSupport::of(device, flags.all))?;
     let stage_infos = raw_stages.infos();
     let groups = raw_groups(desc, ray_tracing_limits(device)?.replay_handle_size);
@@ -93,6 +95,7 @@ pub(super) unsafe fn create_ray_tracing(
         .map(|l| l.pipeline().clone())
         .collect();
     traits.ray_tracing_groups = all_groups(desc);
+    traits.by_identifier = any_by_identifier(desc.stages);
     let call = "vkCreateRayTracingPipelinesKHR";
     let pipeline = take_one(device, result, call, traits, desc.layout)?;
     // SAFETY: the pipeline was just made on this device.

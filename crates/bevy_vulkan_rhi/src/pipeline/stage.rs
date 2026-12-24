@@ -178,17 +178,38 @@ impl<'a> StageSupport<'a> {
     }
 }
 
+/// Whether any of `stages` names its code by identifier.
+pub(super) fn any_by_identifier(stages: &[ShaderStage<'_>]) -> bool {
+    stages
+        .iter()
+        .any(|stage| matches!(stage.code, ShaderCode::Identifier(_)))
+}
+
+/// Checks a pipeline asks to fail rather than compile if one of the
+/// `libraries` it links has stages named by identifier, as Vulkan requires.
+/// Each entry says whether that library does.
+pub(super) fn check_identifier_libraries(
+    libraries: impl IntoIterator<Item = bool>,
+    flags: vk::PipelineCreateFlags2KHR,
+) -> Result<(), PipelineError> {
+    let by_identifier = libraries.into_iter().any(|named| named);
+    let fails = flags.contains(vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED);
+    if by_identifier && !fails {
+        return Err(PipelineError::Invalid(
+            "libraries of stages named by identifier need FAIL_ON_PIPELINE_COMPILE_REQUIRED",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a pipeline whose stages name code by identifier asks to fail
 /// rather than compile, as Vulkan requires.
 pub(super) fn check_identifier_stages(
     stages: &[ShaderStage<'_>],
     flags: vk::PipelineCreateFlags2KHR,
 ) -> Result<(), PipelineError> {
-    let by_identifier = stages
-        .iter()
-        .any(|stage| matches!(stage.code, ShaderCode::Identifier(_)));
     let fails = flags.contains(vk::PipelineCreateFlags2KHR::FAIL_ON_PIPELINE_COMPILE_REQUIRED);
-    if by_identifier && !fails {
+    if any_by_identifier(stages) && !fails {
         return Err(PipelineError::Invalid(
             "stages named by identifier need FAIL_ON_PIPELINE_COMPILE_REQUIRED",
         ));
