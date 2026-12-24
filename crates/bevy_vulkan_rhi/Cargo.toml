@@ -1,0 +1,35 @@
+[package]
+name = "bevy_vulkan_rhi"
+version = "0.20.0-dev"
+edition = "2024"
+description = "Experimental Vulkan rendering hardware interface for Bevy Engine, with no ECS dependencies"
+homepage = "https://bevy.org"
+repository = "https://github.com/bevyengine/bevy"
+license = "MIT OR Apache-2.0"
+keywords = ["bevy", "vulkan"]
+publish = false
+
+[dependencies]
+ash = "0.38"
+ash-window = "0.13"
+blake3 = { version = "1.8", default-features = false }
+gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
+raw-window-handle = { version = "0.6", features = ["std"] }
+thiserror = { version = "2", default-features = false, features = ["std"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Lists RandR outputs for the Xlib display lookup test; already in the
+# lockfile through winit.
+x11-dl = "2.21"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+rustdoc-args = [
+  "-Zunstable-options",
+  "--generate-link-to-definition",
+  "--generate-macro-expansion",
+]
+all-features = true
