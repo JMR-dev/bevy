@@ -85,6 +85,13 @@ fn pushes_descriptors_directly_and_through_templates() {
     let template =
         DescriptorUpdateTemplate::for_push(&pipeline_layout, COMPUTE_POINT, 1, "push", &[entry(1)])
             .unwrap();
+    let nowhere = vk::PipelineBindPoint::from_raw(77);
+    let unbound =
+        DescriptorUpdateTemplate::for_push(&pipeline_layout, nowhere, 1, "push", &[entry(1)]);
+    assert_refused(
+        unbound.map(drop),
+        "no pipeline this crate makes has this bind point",
+    );
     let data = buffer_info_bytes(&buffer);
     let buffers = [BufferBinding::whole(&buffer)];
     let write = [DescriptorWrite::Buffers {

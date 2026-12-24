@@ -202,6 +202,26 @@ fn view_types_fit_their_images() {
 }
 
 #[test]
+fn views_swizzle_with_values_vulkan_defines() {
+    use vk::ComponentSwizzle as S;
+    let plain = view(V::TYPE_2D, (0, 1), (0, 1));
+    let blue_from = |b| ImageViewDesc {
+        components: vk::ComponentMapping {
+            r: S::ONE,
+            b,
+            ..plain.components
+        },
+        ..plain
+    };
+    let undefined = Some("a view's swizzle isn't one Vulkan defines");
+    check_all(&[
+        (array(), blue_from(S::A), None),
+        (array(), blue_from(S::from_raw(7)), undefined),
+        (array(), blue_from(S::from_raw(-1)), undefined),
+    ]);
+}
+
+#[test]
 fn only_cube_arrays_need_the_cube_array_feature() {
     let cube = formatted(RGBA8, F::CUBE_COMPATIBLE);
     let of_type = |view_type| view(view_type, (0, 1), (0, 6));

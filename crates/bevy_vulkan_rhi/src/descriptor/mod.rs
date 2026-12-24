@@ -12,6 +12,7 @@ mod image_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets")]
 mod image_write_tests;
+mod known_values;
 #[expect(unsafe_code, reason = "creates and destroys set layouts")]
 mod layout;
 mod layout_desc;

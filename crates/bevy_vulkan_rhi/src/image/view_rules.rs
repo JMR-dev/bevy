@@ -96,6 +96,10 @@ pub(super) fn check_view(
             usage_fits(image.usage, desc.usage.unwrap_or(image.usage)),
             "the view's usage isn't one the image has and views can use",
         ),
+        (
+            swizzle_is_defined(desc.components),
+            "a view's swizzle isn't one Vulkan defines",
+        ),
     ];
     match rules.iter().find(|(holds, _)| !holds) {
         Some((_, reason)) => Err(ImageError::Invalid(reason)),
@@ -125,6 +129,12 @@ pub(super) fn check_rate_view(
             "the device's shading rate attachments have one layer",
         ),
     ])
+}
+
+fn swizzle_is_defined(components: vk::ComponentMapping) -> bool {
+    let defined = vk::ComponentSwizzle::IDENTITY..=vk::ComponentSwizzle::A;
+    let vk::ComponentMapping { r, g, b, a } = components;
+    [r, g, b, a].iter().all(|read| defined.contains(read))
 }
 
 fn type_fits(image: &ImageFacts<'_>, view_type: vk::ImageViewType) -> bool {

@@ -9,6 +9,7 @@ use ash::vk;
 pub use self::backing::check_pipeline_backings;
 use self::backing::{check_buffer_backed, check_embedded};
 use self::samplers::check_immutable_samplers;
+use super::known_values::check_stages;
 use super::write_check::WriteKind;
 use super::DescriptorError;
 use crate::device::DeviceShared;
@@ -329,6 +330,9 @@ fn check_binding(
             "layouts of this descriptor type aren't wrapped yet",
         ));
     }
+    if binding.count > 0 {
+        check_stages(binding.stages)?;
+    }
     check_flags(binding, features)?;
     check_immutable_samplers(binding)?;
     let beyond_fragment = !vk::ShaderStageFlags::FRAGMENT.contains(binding.stages);
@@ -365,6 +369,15 @@ fn check_flags(
             "descriptorBindingUpdateUnusedWhilePending",
         ),
     ];
+    let known = required.iter().fold(
+        vk::DescriptorBindingFlags::UPDATE_AFTER_BIND,
+        |all, (flag, _, _)| all | *flag,
+    );
+    if !known.contains(binding.flags) {
+        return Err(DescriptorError::Invalid(
+            "a binding's flags include one that isn't wrapped yet",
+        ));
+    }
     if let Some((_, _, name)) = required
         .iter()
         .find(|(flag, enabled, _)| binding.has(*flag) && !enabled)

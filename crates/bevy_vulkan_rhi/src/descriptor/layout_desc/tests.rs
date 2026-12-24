@@ -83,6 +83,37 @@ fn layouts_hold_only_the_types_writes_do() {
 }
 
 #[test]
+fn bindings_name_stages_and_flags_vulkan_defines() {
+    let storage = binding(0, vk::DescriptorType::STORAGE_BUFFER, 1);
+    let staged = |stages, count| BindingDesc {
+        stages,
+        count,
+        ..storage.clone()
+    };
+    let undefined = vk::ShaderStageFlags::from_raw(1 << 30);
+    let flagged = BindingDesc {
+        flags: vk::DescriptorBindingFlags::from_raw(1 << 30),
+        ..storage.clone()
+    };
+    let stage = "the shader stages include one Vulkan doesn't define";
+    let flag = "a binding's flags include one that isn't wrapped yet";
+    let cases = [
+        (staged(vk::ShaderStageFlags::ALL, 1), Ok(())),
+        (staged(undefined, 0), Ok(())),
+        (staged(undefined | COMPUTE, 1), Err(stage)),
+        (flagged, Err(flag)),
+    ];
+    for (binding, expected) in cases {
+        let checked = check(&layout(vec![binding.clone()]), &bindless_features());
+        assert_eq!(
+            checked,
+            expected.map_err(DescriptorError::Invalid),
+            "{binding:?}"
+        );
+    }
+}
+
+#[test]
 fn binding_flags_need_their_features() {
     let partial = BindingDesc {
         flags: vk::DescriptorBindingFlags::PARTIALLY_BOUND,

@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use super::known_values::check_stages;
 use super::DescriptorError;
 
 /// Checks a pipeline layout's push constant ranges: each aligned to 4
@@ -20,6 +21,7 @@ pub fn check_ranges(
                 "a push constant range needs stages",
             ));
         }
+        check_stages(range.stage_flags)?;
         let end = range.offset.saturating_add(range.size);
         if end > max_size {
             return Err(DescriptorError::Limit {

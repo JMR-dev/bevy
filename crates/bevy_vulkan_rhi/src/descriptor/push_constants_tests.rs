@@ -45,6 +45,19 @@ fn ranges_are_aligned_and_inside_the_limit() {
 }
 
 #[test]
+fn ranges_name_stages_vulkan_defines() {
+    let undefined = vk::ShaderStageFlags::from_raw(1 << 30);
+    assert_eq!(
+        check_ranges(&[range(VERTEX | undefined, 0, 4)], 128),
+        Err(DescriptorError::Invalid(
+            "the shader stages include one Vulkan doesn't define"
+        ))
+    );
+    let all = range(vk::ShaderStageFlags::ALL, 0, 4);
+    assert_eq!(check_ranges(&[all], 128), Ok(()));
+}
+
+#[test]
 fn a_stage_appears_in_one_range() {
     let both = VERTEX | FRAGMENT;
     assert!(matches!(
