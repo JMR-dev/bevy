@@ -160,7 +160,7 @@ fn check_desc(
     building_library: bool,
 ) -> Result<u32, VulkanError> {
     let limits = ray_tracing_limits(device)?;
-    if building_library || !desc.libraries.is_empty() {
+    if building_library || !desc.libraries.is_empty() || desc.interface.is_some() {
         require_pipeline_library(device)?;
     }
     if desc

@@ -299,12 +299,15 @@ fn libraries_need_the_pipeline_library_extension() {
     let bindings = bindings(&test, &scene, &top);
     let modules = modules(&test);
     let stages = stages(&modules);
-    assert!(matches!(
-        test_pipelines::ray_tracing_library(&desc(&bindings.layout, &stages), INTERFACE),
-        Err(VulkanError::Pipeline(PipelineError::NeedsExtension(
-            "VK_KHR_pipeline_library"
-        )))
-    ));
+    let desc = desc(&bindings.layout, &stages);
+    let missing = PipelineError::NeedsExtension("VK_KHR_pipeline_library");
+    let library = test_pipelines::ray_tracing_library(&desc, INTERFACE);
+    assert_refused(library, missing);
+    let with_interface = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
+        interface: Some(INTERFACE),
+        ..desc
+    });
+    assert_refused(with_interface, missing);
     drop((bindings, top, bottom, scene));
     test.finish();
 }

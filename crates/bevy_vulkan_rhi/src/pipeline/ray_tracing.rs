@@ -40,7 +40,7 @@ pub struct RayTracingPipelineDesc<'a> {
     /// Libraries to link, made with this recursion depth and interface.
     pub libraries: &'a [Arc<RayTracingLibrary>],
     /// What the shaders pass between them; a pipeline linking libraries
-    /// needs it.
+    /// needs it. Needs `VK_KHR_pipeline_library`.
     pub interface: Option<LibraryInterface>,
     /// Handles captured from a pipeline made with the same description,
     /// one for each of `groups`, to give its groups again. Needs the
