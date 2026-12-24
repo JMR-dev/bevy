@@ -39,6 +39,8 @@ jobs:
 
   build:
     strategy:
+      # A failure on one OS says nothing about the others, so let them finish
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
