@@ -341,21 +341,35 @@ fn random_suffix() -> u64 {
 /// over `path`. The new file's name is random, so other saves to `path`,
 /// and files left by a process that was killed, don't get in the way.
 pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let suffixes = core::iter::repeat_with(random_suffix).take(NAME_ATTEMPTS);
-    // Failing here leaves nothing of ours to clean up.
-    let (temporary, mut file) = create_beside(path, suffixes)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    // When this was closed after the rename, Windows sometimes kept it open
-    // for over 20 seconds, and refused other saves to `path` meanwhile.
-    drop(file);
-    let finished = written.and_then(|()| replace(&temporary, path));
-    if let Err(error) = finished {
-        if let Err(cleanup) = fs::remove_file(&temporary) {
-            tracing::warn!("couldn't remove {}: {cleanup}", temporary.display());
-        }
+    let temporary = write_beside(path, bytes)?;
+    if let Err(error) = replace(&temporary, path) {
+        remove_temporary(&temporary);
         return Err(error);
     }
     sync_parent(path)
+}
+
+/// Writes `bytes` to a new file beside `path`, syncs and closes it, and
+/// returns its path. Leaves no file behind when that fails.
+///
+/// The file is closed here because renaming one that is still open can make
+/// Windows refuse other renames to the same path for over 20 seconds.
+fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let suffixes = core::iter::repeat_with(random_suffix).take(NAME_ATTEMPTS);
+    let (temporary, mut file) = create_beside(path, suffixes)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        remove_temporary(&temporary);
+        return Err(error);
+    }
+    Ok(temporary)
+}
+
+/// Removes a file whose save failed. The save's own error matters more, so
+/// failing here is only logged.
+fn remove_temporary(temporary: &Path) {
+    if let Err(error) = fs::remove_file(temporary) {
+        tracing::warn!("couldn't remove {}: {error}", temporary.display());
+    }
 }
 
 /// Renames `temporary` over `path`. Windows refuses that while a program,
