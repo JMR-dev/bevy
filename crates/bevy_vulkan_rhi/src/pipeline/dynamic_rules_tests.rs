@@ -141,3 +141,26 @@ fn vendor_states_need_their_extension_or_feature() {
         assert_eq!(check_dynamic_states(&[state], &all()), Ok(()));
     }
 }
+
+#[test]
+fn some_vendor_states_need_version_2_of_their_extension() {
+    let first = all().with_versions(|_| 1);
+    let discard = "version 2 of VK_EXT_discard_rectangles";
+    for (state, needed) in [
+        (S::DISCARD_RECTANGLE_ENABLE_EXT, discard),
+        (S::DISCARD_RECTANGLE_MODE_EXT, discard),
+        (
+            S::EXCLUSIVE_SCISSOR_ENABLE_NV,
+            "version 2 of VK_NV_scissor_exclusive",
+        ),
+    ] {
+        assert_eq!(
+            check_dynamic_states(&[state], &first),
+            Err(PipelineError::NeedsExtension(needed))
+        );
+        let third = all().with_versions(|_| 3);
+        assert_eq!(check_dynamic_states(&[state], &third), Ok(()));
+    }
+    let both = [S::DISCARD_RECTANGLE_EXT, S::EXCLUSIVE_SCISSOR_NV];
+    assert_eq!(check_dynamic_states(&both, &first), Ok(()));
+}
