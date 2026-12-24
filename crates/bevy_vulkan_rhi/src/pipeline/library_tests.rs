@@ -19,6 +19,7 @@ use crate::descriptor::{BindingDesc, PipelineLayout, SetBacking, SetLayoutCache,
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
+use crate::render_pass::{RenderPass, RenderPassDesc, SubpassDesc};
 use crate::shading_rate::FragmentShadingRate;
 use crate::test_fixture::empty_framebuffer;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
@@ -380,11 +381,13 @@ fn refuses_to_link_across_a_render_pass() {
     };
     let scene = TriangleScene::new(&test);
     let framebuffer = empty_framebuffer(&test.device);
-    let link_in = |passes: &[P]| {
+    let pass = framebuffer.render_pass();
+    let link_in = |pass_of: &dyn Fn(P) -> Option<Arc<RenderPass>>| {
         let mut quarters = Vec::new();
         for part in ONE_EACH {
-            let subpass = passes.contains(&part).then_some(Subpass {
-                render_pass: framebuffer.render_pass(),
+            let render_pass = pass_of(part);
+            let subpass = render_pass.as_ref().map(|render_pass| Subpass {
+                render_pass,
                 index: 0,
             });
             quarters.push(scene.with_desc(
@@ -395,11 +398,35 @@ fn refuses_to_link_across_a_render_pass() {
         }
         link(&scene, &quarters, F::empty())
     };
-    let crossing = link_in(&[P::PRE_RASTERIZATION_SHADERS, P::FRAGMENT_SHADER]);
+    let shaders = P::PRE_RASTERIZATION_SHADERS | P::FRAGMENT_SHADER;
+    let crossing = link_in(&|part| shaders.contains(part).then(|| pass.clone()));
     let reason = "linked libraries draw in the same subpass, or all outside one";
     assert!(refused_for(&crossing, reason), "{crossing:?}");
-    link_in(&ONE_EACH).unwrap();
-    link_in(&[]).unwrap();
+    link_in(&|_| Some(pass.clone())).unwrap();
+    link_in(&|_| None).unwrap();
+
+    // Passes that only differ in names are compatible, and those with another
+    // number of subpasses aren't.
+    let empty_pass = |subpasses: usize| {
+        let desc = RenderPassDesc {
+            name: "empty",
+            attachments: &[],
+            subpasses: &vec![SubpassDesc::default(); subpasses],
+            dependencies: &[],
+            correlated_view_masks: &[],
+        };
+        RenderPass::new(&test.device, &desc).unwrap()
+    };
+    let (one, another, two) = (empty_pass(1), empty_pass(1), empty_pass(2));
+    let mixed = |other: &Arc<RenderPass>| {
+        let is_fragment = |part| part == P::FRAGMENT_SHADER;
+        link_in(&|part| Some(if is_fragment(part) { other } else { &one }.clone()))
+    };
+    mixed(&another).unwrap();
+    let incompatible = mixed(&two);
+    let reason = "linked libraries are for compatible render passes";
+    assert!(refused_for(&incompatible, reason), "{incompatible:?}");
+    drop((one, another, two));
     drop((framebuffer, scene));
     test.finish();
 }

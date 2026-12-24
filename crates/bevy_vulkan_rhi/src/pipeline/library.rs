@@ -19,6 +19,7 @@ use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
+use crate::render_pass::RenderPass;
 
 /// Some parts of a graphics pipeline, to link with the others. It can't
 /// be bound, only linked.
@@ -28,6 +29,8 @@ pub struct PipelineLibrary {
     parts: Parts,
     /// What the libraries it links with must agree with.
     shared: LinkState,
+    /// The render pass it was made for, if any.
+    render_pass: Option<Arc<RenderPass>>,
 }
 
 impl PipelineLibrary {
@@ -59,6 +62,7 @@ impl PipelineLibrary {
             pipeline,
             parts,
             shared,
+            render_pass: desc.subpass.map(|subpass| subpass.render_pass.clone()),
         }))
     }
 
@@ -193,6 +197,7 @@ fn check_link(desc: &LinkDesc<'_>, flags: F) -> Result<(), PipelineError> {
         .map(|library| library.shared)
         .collect();
     check_link_states(&states)?;
+    check_render_passes(desc.libraries)?;
     let library_flags: Vec<F> = desc
         .libraries
         .iter()
@@ -201,6 +206,25 @@ fn check_link(desc: &LinkDesc<'_>, flags: F) -> Result<(), PipelineError> {
     check_link_flags(flags, &library_flags)?;
     let by_identifier = desc.libraries.iter().map(|l| l.pipeline.by_identifier());
     check_identifier_libraries(by_identifier, flags)
+}
+
+/// Checks that `libraries` with shaders or outputs were made for compatible
+/// render passes. Vertex input doesn't depend on one.
+fn check_render_passes(libraries: &[&Arc<PipelineLibrary>]) -> Result<(), PipelineError> {
+    let mut passes = libraries
+        .iter()
+        .filter(|library| library.parts != Parts::VERTEX_INPUT_INTERFACE)
+        .filter_map(|library| library.render_pass.as_ref());
+    let Some(first) = passes.next() else {
+        return Ok(());
+    };
+    if passes.all(|pass| pass.is_compatible_with(first)) {
+        Ok(())
+    } else {
+        Err(PipelineError::Invalid(
+            "linked libraries are for compatible render passes",
+        ))
+    }
 }
 
 /// The dynamic states of all `libraries`, each once.

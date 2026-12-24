@@ -35,6 +35,9 @@ mod sample_device_tests;
 mod sample_rules;
 #[cfg(test)]
 mod sample_rules_tests;
+mod shape;
+#[cfg(test)]
+mod shape_tests;
 mod use_rules;
 #[cfg(test)]
 mod use_rules_tests;
