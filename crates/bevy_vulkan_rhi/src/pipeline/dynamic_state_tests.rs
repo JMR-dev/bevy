@@ -172,6 +172,8 @@ fn refuses_state_the_pipeline_or_device_lacks() {
         scene.begin(&mut recorder);
         assert!(recorder.set_line_width(2.0).is_err(), "needs wideLines");
         assert!(recorder.set_depth_bounds(-1.0, 1.0).is_err());
+        assert!(recorder.set_depth_bounds(0.75, 0.25).is_err());
+        assert!(recorder.set_depth_bounds(f32::NAN, 1.0).is_err());
         assert!(recorder
             .set_stencil_compare_mask(vk::StencilFaceFlags::empty(), 0)
             .is_err());

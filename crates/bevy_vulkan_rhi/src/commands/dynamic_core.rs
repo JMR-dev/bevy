@@ -124,11 +124,16 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Sets the depth bounds, each within 0..=1.
+    /// Sets the depth bounds, each within 0..=1 and `min` at most `max`.
     pub fn set_depth_bounds(&mut self, min: f32, max: f32) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
         if !(0.0..=1.0).contains(&min) || !(0.0..=1.0).contains(&max) {
             return Err(CommandError::Invalid("depth bounds lie within 0..=1").into());
+        }
+        if min > max {
+            return Err(
+                CommandError::Invalid("the lower depth bound is at most the upper one").into(),
+            );
         }
         // SAFETY: the bounds were checked.
         unsafe { self.device().cmd_set_depth_bounds(self.raw(), min, max) };
