@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::{VideoCapabilities, VideoProfile, VideoSessionDesc};
+use super::{VideoCapabilities, VideoCodec, VideoProfile, VideoSessionDesc};
 use crate::commands::CommandError;
 use crate::memory::MemoryUsage;
 
@@ -19,24 +19,44 @@ const ENCODE_BUFFER: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
         | vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR.as_raw(),
 );
 
-fn one_bit(raw: u32) -> bool {
-    raw.count_ones() == 1
+/// Whether `depth` is one bit depth Vulkan defines.
+fn is_depth(depth: vk::VideoComponentBitDepthFlagsKHR) -> bool {
+    use vk::VideoComponentBitDepthFlagsKHR as Depth;
+    matches!(depth, Depth::TYPE_8 | Depth::TYPE_10 | Depth::TYPE_12)
 }
 
-/// Checks a profile names one chroma subsampling and one bit depth for
-/// each component it has.
+/// Checks a profile names one chroma subsampling, one bit depth for each
+/// component it has and, to decode H.264, one picture layout, all of them
+/// defined.
 pub(crate) fn check_profile(profile: &VideoProfile) -> Result<(), CommandError> {
-    let monochrome = profile.chroma_subsampling == vk::VideoChromaSubsamplingFlagsKHR::MONOCHROME;
-    let chroma_ok = monochrome || one_bit(profile.chroma_bit_depth.as_raw());
-    if !one_bit(profile.chroma_subsampling.as_raw())
-        || !one_bit(profile.luma_bit_depth.as_raw())
-        || !chroma_ok
-    {
+    use vk::VideoChromaSubsamplingFlagsKHR as Chroma;
+    let chroma_depth = profile.chroma_bit_depth;
+    let chroma_ok = match profile.chroma_subsampling {
+        Chroma::MONOCHROME => chroma_depth.is_empty() || is_depth(chroma_depth),
+        Chroma::TYPE_420 | Chroma::TYPE_422 | Chroma::TYPE_444 => is_depth(chroma_depth),
+        _ => false,
+    };
+    if !chroma_ok || !is_depth(profile.luma_bit_depth) {
         return Err(CommandError::Invalid(
             "profiles name one chroma subsampling and one depth per component",
         ));
     }
-    Ok(())
+    check_picture_layout(&profile.codec)
+}
+
+fn check_picture_layout(codec: &VideoCodec) -> Result<(), CommandError> {
+    use vk::VideoDecodeH264PictureLayoutFlagsKHR as Layout;
+    let VideoCodec::DecodeH264 { picture_layout, .. } = codec else {
+        return Ok(());
+    };
+    match *picture_layout {
+        Layout::PROGRESSIVE
+        | Layout::INTERLACED_INTERLEAVED_LINES
+        | Layout::INTERLACED_SEPARATE_PLANES => Ok(()),
+        _ => Err(CommandError::Invalid(
+            "H.264 profiles name one picture layout known here",
+        )),
+    }
 }
 
 /// Whether `extent` lies between `min` and `max` in both dimensions.

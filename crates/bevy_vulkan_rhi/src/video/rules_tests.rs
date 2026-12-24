@@ -434,3 +434,42 @@ fn video_images_have_a_profile_for_each_operation() {
         );
     }
 }
+
+#[test]
+fn profile_values_are_defined_ones() {
+    use vk::VideoDecodeH264PictureLayoutFlagsKHR as Layout;
+    let with_layout = |picture_layout| VideoProfile {
+        codec: VideoCodec::DecodeH264 {
+            profile_idc: HIGH,
+            picture_layout,
+        },
+        ..profile()
+    };
+    for layout in [
+        Layout::PROGRESSIVE,
+        Layout::INTERLACED_INTERLEAVED_LINES,
+        Layout::INTERLACED_SEPARATE_PLANES,
+    ] {
+        assert!(check_profile(&with_layout(layout)).is_ok(), "{layout:?}");
+    }
+    let both = Layout::INTERLACED_INTERLEAVED_LINES | Layout::INTERLACED_SEPARATE_PLANES;
+    let sampling = VideoProfile {
+        chroma_subsampling: Chroma::from_raw(1 << 4),
+        ..profile()
+    };
+    let luma = VideoProfile {
+        luma_bit_depth: Depth::from_raw(1 << 1),
+        ..profile()
+    };
+    let chroma = VideoProfile {
+        chroma_bit_depth: Depth::from_raw(1 << 1),
+        ..profile()
+    };
+    let monochrome = VideoProfile {
+        chroma_subsampling: Chroma::MONOCHROME,
+        ..chroma
+    };
+    for bad in [with_layout(both), sampling, luma, chroma, monochrome] {
+        assert!(invalid(check_profile(&bad)), "{bad:?}");
+    }
+}

@@ -241,6 +241,19 @@ fn queries_about_profiles_need_well_formed_ones() {
         video_capabilities(&test.device, &two_depths),
         CommandError::Invalid("profiles name one chroma subsampling and one depth per component"),
     );
+    let undefined_layout = VideoProfile::new(VideoCodec::DecodeH264 {
+        profile_idc: HIGH,
+        picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR::from_raw(1 << 2),
+    });
+    let expected = || CommandError::Invalid("H.264 profiles name one picture layout known here");
+    assert_refused(
+        video_capabilities(&test.device, &undefined_layout),
+        expected(),
+    );
+    assert_refused(
+        video_formats(&test.device, &[undefined_layout], DST),
+        expected(),
+    );
     assert_refused(
         video_formats(&test.device, &[], DST),
         CommandError::Invalid("formats are asked for at least one profile"),
