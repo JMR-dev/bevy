@@ -82,7 +82,10 @@ impl RenderPass {
 
     /// How many views each subpass renders; 0 without multiview.
     pub(crate) fn subpass_views(&self) -> Vec<u32> {
-        self.subpasses.iter().map(|subpass| subpass.views).collect()
+        self.subpasses
+            .iter()
+            .map(|subpass| subpass.view_mask.count_ones())
+            .collect()
     }
 
     /// How many clear values beginning the pass takes.

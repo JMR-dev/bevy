@@ -273,7 +273,7 @@ fn a_subpass_pipeline_blends_each_of_its_colors() {
             color: Some(vk::SampleCountFlags::TYPE_1),
             depth_stencil: None,
         },
-        views: 0,
+        view_mask: 0,
     });
     let check =
         |subpass, blended, view_mask| check_subpass_target(&targets, subpass, blended, view_mask);

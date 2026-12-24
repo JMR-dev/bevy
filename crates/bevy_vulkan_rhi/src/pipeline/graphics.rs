@@ -18,10 +18,11 @@ use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
 };
 use super::stage::{RawStages, StageSupport};
+use super::state_rules::check_multiview_stages;
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
-    ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, Pipeline,
-    PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
+    ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
+    Pipeline, PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -304,6 +305,10 @@ fn check_subpass(
         blended,
         state.targets.view_mask,
     )?;
+    if parts.contains(Parts::PRE_RASTERIZATION_SHADERS) {
+        let limits = MultiviewLimits::of(device);
+        check_multiview_stages(state.stages, targets.view_mask, &limits)?;
+    }
     let dynamic = state
         .dynamic_states
         .contains(&vk::DynamicState::RASTERIZATION_SAMPLES_EXT);

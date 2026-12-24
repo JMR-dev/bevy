@@ -23,6 +23,8 @@ mod framebuffer_rules;
 mod framebuffer_rules_tests;
 #[expect(unsafe_code, reason = "creates and destroys passes and framebuffers")]
 mod object;
+#[cfg(test)]
+mod pipeline_device_tests;
 #[expect(unsafe_code, reason = "creates render passes from chained structs")]
 mod raw;
 mod rules;

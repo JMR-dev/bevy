@@ -49,8 +49,8 @@ pub(crate) struct SubpassTargets {
     /// How many color attachments it has, unused ones included.
     pub colors: u32,
     pub samples: SubpassSamples,
-    /// How many views it renders; 0 without multiview.
-    pub views: u32,
+    /// The views it renders; 0 without multiview.
+    pub view_mask: u32,
 }
 
 impl SubpassTargets {
@@ -59,7 +59,7 @@ impl SubpassTargets {
         Self {
             colors: count(subpass.colors.len()),
             samples: SubpassSamples::of(subpass, attachments),
-            views: subpass.view_mask.count_ones(),
+            view_mask: subpass.view_mask,
         }
     }
 }

@@ -5,7 +5,7 @@ use ash::vk;
 
 use super::graphics_check::{at_most, GraphicsLimits};
 use super::mesh::has_mesh_stage;
-use super::{ColorTarget, GraphicsState, PipelineError};
+use super::{ColorTarget, GraphicsState, PipelineError, ShaderStage};
 use crate::device::{extension_properties, vulkan_1_1_properties, DeviceShared};
 
 type Parts = vk::GraphicsPipelineLibraryFlagsEXT;
@@ -64,8 +64,9 @@ pub(super) fn check_state_rules(
     if parts.contains(Parts::VERTEX_INPUT_INTERFACE) && !has_mesh_stage(state.stages) {
         check_assembly(state, limits)?;
     }
-    if parts.contains(Parts::PRE_RASTERIZATION_SHADERS) && state.targets.view_mask != 0 {
-        check_multiview_stages(state, &limits.multiview_limits)?;
+    let view_mask = state.targets.view_mask;
+    if parts.contains(Parts::PRE_RASTERIZATION_SHADERS) {
+        check_multiview_stages(state.stages, view_mask, &limits.multiview_limits)?;
     }
     if parts.contains(Parts::FRAGMENT_SHADER) {
         check_depth_bounds(state, limits)?;
@@ -77,7 +78,7 @@ pub(super) fn check_state_rules(
     }
     if parts.intersects(Parts::PRE_RASTERIZATION_SHADERS | Parts::FRAGMENT_SHADER) {
         let max = limits.multiview_limits.max_views;
-        at_most(view_count(state), max, "maxMultiviewViewCount")?;
+        at_most(view_count(view_mask), max, "maxMultiviewViewCount")?;
     }
     Ok(())
 }
@@ -131,11 +132,17 @@ fn check_assembly(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
     ])
 }
 
-fn check_multiview_stages(
-    state: &GraphicsState<'_>,
+/// Checks the device runs `stages` for the views of `view_mask`, which is 0
+/// without multiview.
+pub(super) fn check_multiview_stages(
+    stages: &[ShaderStage<'_>],
+    view_mask: u32,
     limits: &MultiviewLimits,
 ) -> Result<(), PipelineError> {
-    let has = |stage| state.stages.iter().any(|s| s.stage == stage);
+    if view_mask == 0 {
+        return Ok(());
+    }
+    let has = |stage| stages.iter().any(|s| s.stage == stage);
     let mesh = has(Stage::MESH_EXT);
     first_missing(&[
         (
@@ -150,7 +157,7 @@ fn check_multiview_stages(
         ),
         (mesh, limits.mesh, "multiviewMeshShader"),
     ])?;
-    let mesh_views = if mesh { view_count(state) } else { 0 };
+    let mesh_views = if mesh { view_count(view_mask) } else { 0 };
     at_most(
         mesh_views,
         limits.max_mesh_views,
@@ -158,9 +165,9 @@ fn check_multiview_stages(
     )
 }
 
-/// Views up to the highest the view mask names.
-fn view_count(state: &GraphicsState<'_>) -> u32 {
-    u32::BITS - state.targets.view_mask.leading_zeros()
+/// Views up to the highest `view_mask` names.
+fn view_count(view_mask: u32) -> u32 {
+    u32::BITS - view_mask.leading_zeros()
 }
 
 fn check_depth_bounds(
