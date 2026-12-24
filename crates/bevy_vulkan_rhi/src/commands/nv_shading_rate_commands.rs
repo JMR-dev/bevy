@@ -14,9 +14,9 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::image::ImageView;
 use crate::shading_rate::{
-    check_coarse_orders, check_enum_rate, check_palettes, enum_rate_support, image_rate_support,
-    is_rate_view, raw_orders, raw_palettes, shading_rate_support, CustomSampleOrder,
-    EnumShadingRate, ShadingRateError,
+    check_coarse_orders, check_enum_rate, check_palettes, check_rates_enabled, enum_rate_support,
+    image_rate_support, is_rate_view, raw_orders, raw_palettes, shading_rate_support,
+    CustomSampleOrder, EnumShadingRate, ShadingRateError,
 };
 
 impl CommandRecorder<'_> {
@@ -111,11 +111,9 @@ impl CommandRecorder<'_> {
             .ok_or(CommandError::NeedsExtension(
                 "VK_NV_fragment_shading_rate_enums",
             ))?;
-        check_enum_rate(
-            &rate,
-            &enum_rate_support(device),
-            &shading_rate_support(device),
-        )?;
+        let support = shading_rate_support(device);
+        check_rates_enabled(&support)?;
+        check_enum_rate(&rate, &enum_rate_support(device), &support)?;
         let set = fns.fp().cmd_set_fragment_shading_rate_enum_nv;
         // SAFETY: the extension is enabled and the rate checked; the
         // combiners outlive the call.

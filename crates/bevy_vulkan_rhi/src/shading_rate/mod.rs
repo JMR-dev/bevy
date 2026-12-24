@@ -34,6 +34,7 @@ pub use self::nv_rules::{
 };
 pub use self::nv_support::shading_rate_texel_size;
 pub(crate) use self::nv_support::{enum_rate_support, image_rate_support};
+pub(crate) use self::rules::check_rates_enabled;
 pub use self::rules::{
     attachment_rate, check_fragment_shading_rate, check_texel_size, FragmentShadingRate,
     ShadingRateError, ShadingRateSupport, TexelLimits,
