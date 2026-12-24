@@ -156,8 +156,9 @@ impl DescriptorSet {
     }
 
     /// Copies `copy.count` descriptors from `source` into this set, which
-    /// then holds what they hold. `source` may be this set, if the elements
-    /// copied don't overlap. Both sets update after bind, or neither does.
+    /// then holds what they hold, immutable samplers included. `source` may
+    /// be this set, if the elements copied don't overlap. Both sets update
+    /// after bind, or neither does.
     ///
     /// # Safety
     /// As for [`Self::write`], for this set, and as for
@@ -167,7 +168,7 @@ impl DescriptorSet {
         source: &DescriptorSet,
         copy: &SetCopy,
     ) -> Result<(), VulkanError> {
-        self.check_copy(source, copy)?;
+        let src = self.check_copy(source, copy)?;
         let (mut held, source_held) = lock_both(self, source);
         let copied = records(
             source_held.as_deref().unwrap_or(&held),
@@ -192,12 +193,24 @@ impl DescriptorSet {
             entry.binding = copy.dst_binding;
             held.insert((entry.binding, entry.element), entry);
         }
+        // The source's layout holds these, and this set's layout doesn't.
+        let samplers =
+            (0..copy.count).map_while(|index| src.immutable_sampler(copy.src_element + index));
+        for (element, sampler) in (copy.dst_element..).zip(samplers) {
+            held.entry((copy.dst_binding, element))
+                .or_insert_with(|| Held::new(copy.dst_binding, element, Vec::new()))
+                .keep(sampler.clone());
+        }
         Ok(())
     }
 
     /// Checks both ranges of `copy` lie in bindings of one type that may be
-    /// copied between, and don't overlap.
-    fn check_copy(&self, source: &DescriptorSet, copy: &SetCopy) -> Result<(), DescriptorError> {
+    /// copied between, and don't overlap. Returns the source binding.
+    fn check_copy<'s>(
+        &self,
+        source: &'s DescriptorSet,
+        copy: &SetCopy,
+    ) -> Result<&'s BindingDesc, DescriptorError> {
         let refusal = DescriptorError::Invalid("the source set is from another device");
         let device = self.layout.device();
         device.require_same(source.layout.device(), refusal)?;
@@ -239,7 +252,7 @@ impl DescriptorSet {
                 "a set can't copy descriptors onto themselves",
             ));
         }
-        Ok(())
+        Ok(src)
     }
 
     /// The buffers read through the set, for host-access tracking.

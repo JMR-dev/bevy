@@ -17,6 +17,7 @@ use crate::commands::{CommandPool, QueueTimeline};
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
+use crate::sampler::{SamplerCache, SamplerDesc};
 use crate::test_support::{test_device, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -272,5 +273,46 @@ fn threads_copy_between_two_sets_both_ways() {
         thread.join().unwrap();
     }
     drop((sets, descriptors, layout, small, large));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn sets_keep_the_immutable_samplers_copied_into_them() {
+    let Some(test) = test_device("sets_keep_the_immutable_samplers_copied_into_them") else {
+        return;
+    };
+    let sampler = SamplerCache::new(&test.device)
+        .get(&SamplerDesc::linear())
+        .unwrap();
+    let descriptors = DescriptorAllocator::new(&test.device);
+    let set_of = |binding| {
+        let desc = SetLayoutDesc {
+            bindings: vec![binding],
+            backing: SetBacking::Pool,
+        };
+        let layout = SetLayoutCache::new(&test.device).get(&desc).unwrap();
+        descriptors.allocate(&layout, "samplers").unwrap()
+    };
+    let plain = BindingDesc::new(0, vk::DescriptorType::SAMPLER, 2, COMPUTE);
+    let immutable = plain
+        .clone()
+        .with_immutable_samplers(&[sampler.clone(), sampler.clone()]);
+    let [target, next] = [(); 2].map(|()| set_of(plain.clone()));
+    let source = set_of(immutable);
+    // SAFETY: no submission uses any of the sets.
+    unsafe {
+        target.copy_from(&source, &one_element(1, 0)).unwrap();
+        next.copy_from(&target, &one_element(0, 1)).unwrap();
+    }
+
+    let alive = Arc::downgrade(&sampler);
+    drop((source, sampler));
+    assert!(alive.upgrade().is_some(), "both sets hold it");
+    drop(target);
+    assert!(alive.upgrade().is_some(), "the last set holds it");
+    drop(next);
+    assert!(alive.upgrade().is_none(), "nothing holds it");
+    drop(descriptors);
     test.finish();
 }

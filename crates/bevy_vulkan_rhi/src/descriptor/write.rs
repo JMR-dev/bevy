@@ -159,11 +159,28 @@ impl DescriptorWrite<'_> {
 pub(crate) struct Held {
     pub binding: u32,
     pub element: u32,
-    pub _resources: Vec<Arc<dyn Any + Send + Sync>>,
+    resources: Vec<Arc<dyn Any + Send + Sync>>,
     /// A buffer read through the element, for host-access tracking.
     pub buffer: Option<Arc<Buffer>>,
     /// For dynamic buffers: the written offset and range, and the buffer size.
     pub dynamic_extent: Option<(u64, u64, u64)>,
+}
+
+impl Held {
+    pub fn new(binding: u32, element: u32, resources: Vec<Arc<dyn Any + Send + Sync>>) -> Self {
+        Self {
+            binding,
+            element,
+            resources,
+            buffer: None,
+            dynamic_extent: None,
+        }
+    }
+
+    /// Keeps `resource` alive too.
+    pub fn keep(&mut self, resource: Arc<dyn Any + Send + Sync>) {
+        self.resources.push(resource);
+    }
 }
 
 enum Source {
@@ -281,7 +298,7 @@ impl<'a> PreparedWrites<'a> {
                 ));
             }
             self.structures.push(structure.raw());
-            let held = self.hold(target.binding, element, vec![(*structure).clone()]);
+            let held = Held::new(target.binding, element, vec![(*structure).clone()]);
             self.held.push(held);
         }
         Ok(Source::Structures(start..self.structures.len()))
@@ -318,7 +335,7 @@ impl<'a> PreparedWrites<'a> {
             } else {
                 binding.range
             };
-            let mut held = self.hold(target.binding, element, Vec::new());
+            let mut held = Held::new(target.binding, element, Vec::new());
             held.buffer = Some(binding.buffer.clone());
             held.dynamic_extent = dynamic.then_some((binding.offset, range, size));
             self.held.push(held);
@@ -345,7 +362,7 @@ impl<'a> PreparedWrites<'a> {
             if let Some(sampler) = binding.sampler {
                 resources.push(sampler.clone());
             }
-            let held = self.hold(target.binding, element, resources);
+            let held = Held::new(target.binding, element, resources);
             self.held.push(held);
         }
         Ok(Source::Images(start..self.images.len()))
@@ -366,7 +383,7 @@ impl<'a> PreparedWrites<'a> {
                 sampler: sampler.raw(),
                 ..Default::default()
             });
-            let held = self.hold(target.binding, element, vec![(*sampler).clone()]);
+            let held = Held::new(target.binding, element, vec![(*sampler).clone()]);
             self.held.push(held);
         }
         Ok(Source::Images(start..self.images.len()))
@@ -394,21 +411,11 @@ impl<'a> PreparedWrites<'a> {
                 return Err(DescriptorError::MissingUsage(usage.1));
             }
             self.texels.push(view.raw());
-            let mut held = self.hold(target.binding, element, vec![(*view).clone()]);
+            let mut held = Held::new(target.binding, element, vec![(*view).clone()]);
             held.buffer = Some(view.buffer().clone());
             self.held.push(held);
         }
         Ok(Source::Texels(start..self.texels.len()))
-    }
-
-    fn hold(&self, binding: u32, element: u32, resources: Vec<Arc<dyn Any + Send + Sync>>) -> Held {
-        Held {
-            binding,
-            element,
-            _resources: resources,
-            buffer: None,
-            dynamic_extent: None,
-        }
     }
 
     /// The Vulkan writes into `set`; null for push descriptors. The
