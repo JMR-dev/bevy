@@ -70,6 +70,9 @@ pub fn prepare_pipelines(
         }
     }
     for mut state in &mut windows {
+        if state.device.is_lost() {
+            continue;
+        }
         let Some(format) = state
             .swapchain
             .as_ref()
@@ -143,12 +146,16 @@ fn build_pipeline(
 }
 
 /// Acquires, records, submits and presents one frame per ready window.
+/// Skips windows whose device was lost.
 pub fn render_windows(mut windows: Query<(Entity, &mut VulkanWindowState)>) {
     for (entity, mut state) in &mut windows {
+        if state.device.is_lost() {
+            continue;
+        }
         if let Err(error) = render_window(&mut state) {
             if state.device.is_lost() {
-                // `report_device_loss` logs it, once for all windows.
-                return;
+                // `report_device_loss` logs it, once for all its windows.
+                continue;
             }
             // The rebuild replaces an image acquired but never presented, and
             // `FrameSync::begin` the semaphore its acquire signaled.
@@ -227,7 +234,12 @@ fn render_window(state: &mut VulkanWindowState) -> Result<(), VulkanError> {
 mod tests {
     use super::*;
     use crate::entry_point::EntryPointError;
+    use crate::present_timing::PresentTiming;
+    use crate::resources::VulkanDevice;
     use crate::test_support::headless_surface;
+    use crate::{VulkanApp, VulkanPlugin};
+    use bevy_app::{App, TaskPoolPlugin};
+    use bevy_asset::AssetPlugin;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
@@ -257,6 +269,92 @@ mod tests {
         assert!(matches!(refused, Err(BuildError::Vulkan(_))));
     }
 
+    /// A headless window on a device of its own, with a swapchain and no
+    /// pipeline, and a cache with a shader for one. `None` after a skip line.
+    fn headless_window(
+        test_name: &str,
+        instance: &Arc<InstanceShared>,
+    ) -> Option<(VulkanWindowState, VulkanShaderCache)> {
+        let surface = headless_surface(test_name, instance)?;
+        let device =
+            DeviceShared::new(instance, &DeviceRequest::default(), Some(&surface)).expect("device");
+        let swapchain = Swapchain::new(&device, &surface, (64, 64), None, None)
+            .expect("swapchain")
+            .expect("the surface has area");
+        let mut cache = VulkanShaderCache::new(&device);
+        let source = format!("{VERTEX} {FRAGMENT}");
+        cache.set_shader(
+            AssetId::default(),
+            Shader::from_wgsl(source, "triangle.wgsl"),
+        );
+        let mut state = VulkanWindowState::new(device, surface).expect("window state");
+        state.swapchain = Some(swapchain);
+        state.rebuild_reason = None;
+        Some((state, cache))
+    }
+
+    fn swapchain_format(state: &VulkanWindowState) -> ash::vk::Format {
+        state.swapchain.as_ref().unwrap().format().format
+    }
+
+    /// A headless window that is ready to draw.
+    fn ready_window(test_name: &str, instance: &Arc<InstanceShared>) -> Option<VulkanWindowState> {
+        let (mut state, mut cache) = headless_window(test_name, instance)?;
+        let format = swapchain_format(&state);
+        let pipeline = build_pipeline(&state.device, &mut cache, AssetId::default(), format);
+        state.pipeline = Some(pipeline.expect("pipeline"));
+        Some(state)
+    }
+
+    /// How many frames `window` has submitted.
+    fn frames_drawn(world: &mut World, window: Entity) -> u64 {
+        let mut state = world.get_mut::<VulkanWindowState>(window).unwrap();
+        // SAFETY: only `render_window` submits, and it marks its frames.
+        let next = unsafe { state.frames.begin() }.unwrap().unwrap();
+        next.signal_value() - 1
+    }
+
+    /// The first window's timing is from the second's device, so its frames
+    /// fail as they would on a device that is lost.
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device that presents headless"]
+    fn a_lost_device_stops_only_its_own_windows() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let log = instance.validation_log().clone();
+        let test_name = "a_lost_device_stops_only_its_own_windows";
+        let Some(mut failing) = ready_window(test_name, &instance) else {
+            return;
+        };
+        let healthy = ready_window(test_name, &instance).expect("a second window");
+        failing.timing = Some(PresentTiming::with_semaphore(healthy.device.clone(), None));
+        let lost = failing.device.clone();
+        lost.note_error(VulkanError::Call {
+            call: "vkQueueSubmit2",
+            result: ash::vk::Result::ERROR_DEVICE_LOST,
+        });
+
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            VulkanPlugin::default(),
+        ));
+        app.finish();
+        let world = app.sub_app_mut(VulkanApp).world_mut();
+        world.insert_resource(VulkanDevice(lost));
+        let failing = world.spawn(failing).id();
+        let healthy = world.spawn(healthy).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.sub_app_mut(VulkanApp).world_mut();
+        assert_eq!(frames_drawn(world, failing), 0);
+        assert_eq!(frames_drawn(world, healthy), 3);
+
+        drop((app, instance));
+        assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
+    }
+
     /// Whether a window's pipeline, made for the format `built_for` picks
     /// given the swapchain's, is still there after a rebuild that fails, for
     /// want of the shader or of the whole cache. `None` after a skip line.
@@ -266,22 +364,12 @@ mod tests {
     ) -> Option<bool> {
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
         let test_name = "a_failed_rebuild_keeps_only_a_pipeline_that_fits";
-        let surface = headless_surface(test_name, &instance)?;
-        let device = DeviceShared::new(&instance, &DeviceRequest::default(), Some(&surface))
-            .expect("device");
-        let swapchain = Swapchain::new(&device, &surface, (64, 64), None, None)
-            .expect("swapchain")
-            .expect("the surface has area");
-        let format = built_for(swapchain.format().format);
+        let (mut state, mut cache) = headless_window(test_name, &instance)?;
+        let format = built_for(swapchain_format(&state));
         let id = AssetId::default();
-        let mut cache = VulkanShaderCache::new(&device);
-        let source = format!("{VERTEX} {FRAGMENT}");
-        cache.set_shader(id, Shader::from_wgsl(source, "triangle.wgsl"));
-        let pipeline = build_pipeline(&device, &mut cache, id, format);
-        let mut state = VulkanWindowState::new(device, surface).expect("window state");
+        let pipeline = build_pipeline(&state.device, &mut cache, id, format);
         state.pipeline = Some(pipeline.expect("pipeline"));
         state.pipeline_stale = true;
-        state.swapchain = Some(swapchain);
 
         let mut world = World::new();
         cache.remove_shader(id);

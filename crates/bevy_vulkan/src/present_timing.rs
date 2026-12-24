@@ -58,13 +58,21 @@ impl PresentTiming {
         } else {
             None
         };
-        Ok(Some(Self {
-            device: device.clone(),
+        Ok(Some(Self::with_semaphore(device.clone(), sleep_semaphore)))
+    }
+
+    /// Present timing with low latency mode if there is a semaphore for it.
+    pub(crate) fn with_semaphore(
+        device: Arc<DeviceShared>,
+        sleep_semaphore: Option<vk::Semaphore>,
+    ) -> Self {
+        Self {
+            device,
             sleep_semaphore,
             sleep_value: 0,
             waits: 0,
             wait_timeouts: 0,
-        }))
+        }
     }
 
     /// Turns low latency mode on for a freshly built swapchain.
@@ -249,13 +257,7 @@ mod tests {
             .expect("the surface has area");
         // Made by hand, since a driver that presents headless may lack
         // present waits.
-        let mut timing = PresentTiming {
-            device: ours,
-            sleep_semaphore: None,
-            sleep_value: 0,
-            waits: 0,
-            wait_timeouts: 0,
-        };
+        let mut timing = PresentTiming::with_semaphore(ours, None);
         assert!(timing.begin_frame(&mut swapchain).is_err());
         timing.device = theirs.clone();
         assert_eq!(timing.begin_frame(&mut swapchain).unwrap(), 1);

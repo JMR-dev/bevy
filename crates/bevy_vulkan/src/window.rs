@@ -170,11 +170,15 @@ fn create_window_state(
 }
 
 /// Builds or rebuilds swapchains for windows that are new, resized or out of date.
+/// Skips windows whose device was lost.
 pub fn prepare_swapchains(
     present_mode: Res<RequestedPresentMode>,
     mut windows: Query<(Entity, &ExtractedVulkanWindow, &mut VulkanWindowState)>,
 ) {
     for (entity, window, mut state) in &mut windows {
+        if state.device.is_lost() {
+            continue;
+        }
         let Some(reason) = rebuild_reason(window, &state) else {
             continue;
         };
@@ -214,8 +218,8 @@ pub fn prepare_swapchains(
                 state.swapchain = swapchain;
                 state.built_for_size = window.physical_size;
             }
-            // `report_device_loss` logs it, once for all windows.
-            Err(_) if device.is_lost() => return,
+            // `report_device_loss` logs it, once for all its windows.
+            Err(_) if device.is_lost() => {}
             Err(_) if reason == LAST_BUILD_FAILED => {}
             Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
         }

@@ -172,16 +172,13 @@ impl Plugin for VulkanPlugin {
                 (
                     render::start_frame_timer.in_set(VulkanSystems::ExtractCommands),
                     (
-                        window::create_window_states,
+                        window::create_window_states.run_if(device_loss::device_usable),
                         window::prepare_swapchains,
                         render::prepare_pipelines,
                     )
                         .chain()
-                        .run_if(device_loss::device_usable)
                         .in_set(VulkanSystems::Prepare),
-                    render::render_windows
-                        .run_if(device_loss::device_usable)
-                        .in_set(VulkanSystems::Render),
+                    render::render_windows.in_set(VulkanSystems::Render),
                     (device_loss::report_device_loss, render::finish_frame_timer)
                         .in_set(VulkanSystems::Cleanup),
                 ),
