@@ -103,16 +103,20 @@ fn launches_a_cuda_kernel_from_ptx() {
     };
     // SAFETY: the PTX is this crate's own test kernel.
     let module = unsafe { CudaModule::new(&test.device, "fill", &fill_ptx()) }.unwrap();
-    assert!(!module.cache().unwrap().is_empty());
-    let function = CudaFunction::new(&module, c"fill").unwrap();
+    let cache = module.cache().unwrap();
+    // SAFETY: the driver made the cache from that kernel.
+    let cached = unsafe { CudaModule::new(&test.device, "cached fill", &cache) }.unwrap();
     let fixture = Fixture::new(&test);
-    let written = fill_with(&fixture, |recorder, kernel| {
-        // SAFETY: the kernel writes `THREADS` words to the buffer whose
-        // address it is given, which outlives the wait.
-        unsafe { recorder.launch_cuda_kernel(&function, kernel) }.unwrap();
-    });
-    assert_filled(&written);
-    drop((function, module, fixture));
+    for module in [&module, &cached] {
+        let function = CudaFunction::new(module, c"fill").unwrap();
+        let written = fill_with(&fixture, |recorder, kernel| {
+            // SAFETY: the kernel writes `THREADS` words to the buffer whose
+            // address it is given, which outlives the wait.
+            unsafe { recorder.launch_cuda_kernel(&function, kernel) }.unwrap();
+        });
+        assert_filled(&written);
+    }
+    drop((cached, module, fixture));
     test.finish();
 }
 
