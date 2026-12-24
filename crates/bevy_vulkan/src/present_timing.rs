@@ -208,13 +208,15 @@ impl Drop for PresentTiming {
 }
 
 /// Whether the driver is done with a window's sleep semaphore, given the
-/// result of waiting for its last sleep. Nothing runs on a lost device.
+/// result of waiting for its last sleep. Nothing runs on a lost device, but
+/// only this wait proves the loss: anyone can report one to the device.
 fn sleeps_are_over(device: &DeviceShared, waited: Result<(), vk::Result>) -> bool {
+    let lost = waited == Err(vk::Result::ERROR_DEVICE_LOST);
     let Err(error) = waited.during("vkWaitSemaphores (last latency sleep)") else {
         return true;
     };
     let error = device.note_error(error);
-    if device.is_lost() {
+    if lost {
         return true;
     }
     // A sleep that never signaled may still; leaking is safer than destroying
@@ -279,5 +281,7 @@ mod tests {
 
         assert!(sleeps_are_over(&device, Err(vk::Result::ERROR_DEVICE_LOST)));
         assert!(device.is_lost());
+        // Any caller can report a loss, so that alone proves nothing.
+        assert!(!sleeps_are_over(&device, Err(vk::Result::TIMEOUT)));
     }
 }
