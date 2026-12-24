@@ -44,6 +44,7 @@ use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
 use crate::queue_selection::QueueRole;
 use crate::sampler::LiveSamplers;
+use crate::sparse::SparseSpace;
 use crate::surface::WindowSurface;
 
 /// Owns the logical device and its queues.
@@ -66,6 +67,8 @@ pub struct DeviceShared {
     timelines: maintain::TimelineRegistry,
     /// How many samplers exist, which the device limits.
     pub(crate) samplers: LiveSamplers,
+    /// How much address space sparse resources take up, which is limited too.
+    pub(crate) sparse_space: SparseSpace,
     /// Set once a call reports `VK_ERROR_DEVICE_LOST`, or a caller says so.
     lost: AtomicBool,
     /// Set once one of this crate's own calls reports it.

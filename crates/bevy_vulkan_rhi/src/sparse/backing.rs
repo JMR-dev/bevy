@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ash::vk;
 
+use super::space::ReservedSpace;
 use super::{SparseError, SparseUse};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -67,6 +68,8 @@ pub struct SparseMemory {
     /// Every block ever bound, kept until the resource is destroyed, since
     /// a bind on the queue can't tell when an older one stops being used.
     kept: Mutex<Vec<Arc<MemoryBlock>>>,
+    /// Given back after the resource is destroyed.
+    _space: ReservedSpace,
     device: Arc<DeviceShared>,
 }
 
@@ -74,7 +77,7 @@ impl SparseMemory {
     pub(crate) fn new(
         device: &Arc<DeviceShared>,
         use_: SparseUse,
-        requirements: vk::MemoryRequirements,
+        (requirements, space): (vk::MemoryRequirements, ReservedSpace),
         image: Vec<vk::SparseImageMemoryRequirements>,
     ) -> Self {
         Self {
@@ -83,6 +86,7 @@ impl SparseMemory {
             linear: image.is_empty(),
             image,
             kept: Mutex::new(Vec::new()),
+            _space: space,
             device: device.clone(),
         }
     }
