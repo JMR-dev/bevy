@@ -185,7 +185,7 @@ fn an_attachment_is_color_or_depth_in_a_subpass() {
     assert_eq!(
         with_color(AttachmentReference::new(0, Layout::GENERAL)),
         Err(RenderPassError::Invalid(
-            "a subpass uses an attachment for color or for depth/stencil, not both"
+            "color and resolve attachments have a color format"
         ))
     );
     let neither = SubpassDesc {
@@ -288,4 +288,28 @@ fn attachments_are_cleared_when_first_drawn_to() {
     assert_eq!(check(&cleared, &[SubpassDesc::default(), reads]), refusal);
     // Nothing uses this one, so nothing clears it.
     assert_eq!(check(&cleared, &[SubpassDesc::default()]), Ok(()));
+}
+
+#[test]
+fn attachments_have_formats_for_their_use() {
+    let general = [AttachmentReference::new(0, Layout::GENERAL)];
+    let as_color = SubpassDesc::colors(&general);
+    let as_depth = SubpassDesc {
+        depth_stencil: Some(general[0]),
+        ..SubpassDesc::default()
+    };
+    let color_refusal = "color and resolve attachments have a color format";
+    let depth_refusal = "a depth/stencil attachment has a depth or stencil format";
+    for (format, subpass, refusal) in [
+        (COLOR, as_color, None),
+        (DEPTH_STENCIL, as_color, Some(color_refusal)),
+        (vk::Format::S8_UINT, as_color, Some(color_refusal)),
+        (DEPTH_STENCIL, as_depth, None),
+        (vk::Format::S8_UINT, as_depth, None),
+        (COLOR, as_depth, Some(depth_refusal)),
+    ] {
+        let attachments = [AttachmentDesc::new(format, Layout::GENERAL)];
+        let expected = refusal.map_or(Ok(()), |reason| Err(RenderPassError::Invalid(reason)));
+        assert_eq!(check(&attachments, &[subpass]), expected, "{format:?}");
+    }
 }

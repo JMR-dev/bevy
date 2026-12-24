@@ -8,8 +8,9 @@ use ash::vk::ImageAspectFlags as Aspects;
 use ash::vk::ImageLayout as Layout;
 
 use super::attachment_rules::layout_aspects;
-use super::rules::references;
-use super::{AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
+use super::rules::{referenced, references};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
+use crate::image::aspects;
 
 /// Checks each attachment `subpass` uses is in a layout for that use.
 pub(super) fn check_use_layouts(subpass: &SubpassDesc<'_>) -> Result<(), RenderPassError> {
@@ -36,8 +37,32 @@ pub(super) fn check_use_layouts(subpass: &SubpassDesc<'_>) -> Result<(), RenderP
     Ok(())
 }
 
-/// Checks that `subpass` has each attachment it uses in one layout, uses none
-/// for both color and depth/stencil, and preserves none of them.
+/// Checks the `attachments` that `subpass` draws color to have a color format,
+/// and the one it tests depth or stencil against a format with one of those. As
+/// a result, no attachment is both.
+pub(super) fn check_use_formats(
+    subpass: &SubpassDesc<'_>,
+    attachments: &[AttachmentDesc],
+) -> Result<(), RenderPassError> {
+    let is_color = |reference: &AttachmentReference| {
+        referenced(reference, attachments).map(|used| aspects(used.format) == Aspects::COLOR)
+    };
+    let mut colors = subpass.colors.iter().chain(subpass.resolves);
+    if colors.any(|color| is_color(color) == Some(false)) {
+        return Err(RenderPassError::Invalid(
+            "color and resolve attachments have a color format",
+        ));
+    }
+    if subpass.depth_stencil.as_ref().and_then(is_color) == Some(true) {
+        return Err(RenderPassError::Invalid(
+            "a depth/stencil attachment has a depth or stencil format",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks that `subpass` has each attachment it uses in one layout, and
+/// preserves none of them.
 pub(super) fn check_shared_uses(subpass: &SubpassDesc<'_>) -> Result<(), RenderPassError> {
     let mut layouts = BTreeMap::new();
     for reference in references(subpass).filter(|reference| is_used(reference)) {
@@ -49,12 +74,6 @@ pub(super) fn check_shared_uses(subpass: &SubpassDesc<'_>) -> Result<(), RenderP
                 "a subpass uses an attachment in one layout",
             ));
         }
-    }
-    let depth = subpass.depth_stencil.filter(is_used);
-    if depth.is_some_and(|depth| names(subpass.colors, depth.attachment)) {
-        return Err(RenderPassError::Invalid(
-            "a subpass uses an attachment for color or for depth/stencil, not both",
-        ));
     }
     if subpass
         .preserve
