@@ -37,6 +37,10 @@ impl CommandRecorder<'_> {
     /// - The inputs must hold what the geometries describe: positions up to
     ///   `max_vertex`, indices below it, and instances naming only
     ///   `bottom_levels`, which must be built before this runs.
+    /// - An instance may set `DISABLE_OPACITY_MICROMAPS_EXT` only if its
+    ///   bottom level was built with `ALLOW_DISABLE_OPACITY_MICROMAPS_EXT`.
+    ///   That flag and `FORCE_OPACITY_MICROMAP_2_STATE_EXT` need the
+    ///   `micromap` feature.
     /// - When this runs, an update's source and each attached micromap must
     ///   hold what was last recorded into them before this, since the
     ///   checks here go by that.
