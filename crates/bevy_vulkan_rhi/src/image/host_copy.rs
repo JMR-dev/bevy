@@ -159,8 +159,12 @@ impl Image {
     /// No submitted work may use either image; the layouts must be current
     /// and allowed for host copies; the regions must lie within both images
     /// and on whole blocks of compressed formats, each with a null `p_next`.
-    /// The images' descriptions must also agree on video profiles and
-    /// optical flow usage, which aren't compared.
+    ///
+    /// Images don't record all they were created with, so the caller vouches
+    /// that these are the same for both: the descriptions' video profiles
+    /// and optical flow usage, the external memory handle type, and the DRM
+    /// format modifiers offered or, for imports, the modifier and its plane
+    /// layouts.
     pub unsafe fn copy_on_host(
         src: &Image,
         src_layout: vk::ImageLayout,
