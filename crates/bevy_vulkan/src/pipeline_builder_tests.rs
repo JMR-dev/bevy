@@ -336,6 +336,27 @@ fn refuses_compute_shaders_that_do_not_fit_their_layout() {
     setup.finish();
 }
 
+/// The struct is 32 bytes with its padding, which no push constant is in.
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_layout_needs_no_immediates_past_the_last_member() {
+    let mut setup = Setup::new();
+    let source = "struct Push { a: vec4<u32>, b: u32 }
+        var<immediate> push: Push;
+        @compute @workgroup_size(1) fn main() { _ = push.b; }";
+    let shader = setup.shader(source, 6);
+    for (id, (immediate_size, fits)) in [(20, true), (16, false)].into_iter().enumerate() {
+        let desc = ComputePipelineDescriptor {
+            shader: shader.clone(),
+            immediate_size,
+            ..ComputePipelineDescriptor::default()
+        };
+        let built = setup.builder.compute(&mut setup.shaders, id, &desc);
+        assert_eq!(built.is_ok(), fits, "{immediate_size} bytes");
+    }
+    setup.finish();
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn refuses_render_shaders_that_do_not_fit_their_state() {

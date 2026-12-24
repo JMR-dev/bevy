@@ -8,6 +8,7 @@ use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
+use crate::type_sizes::has_members_past_their_struct;
 
 /// A shader entry point naga found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +114,11 @@ fn write_spirv(
     options: &naga::back::spv::Options<'_>,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
+    // naga's own sizes are wrong for these, unless it was built to check for
+    // overflow and refused them.
+    if has_members_past_their_struct(module) {
+        return Err(module_error("a struct's offsets overflow".to_string()));
+    }
     let unsized_arrays = has_unsized_binding_array(module);
     if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
         return Err(module_error(
@@ -391,6 +397,25 @@ mod tests {
         words[switch + 1] = undefined;
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         assert_create_module_error_mentions(translated_spirv(&bytes), "naga panicked");
+    }
+
+    /// A struct that ends past 2^32 is refused by a panic where naga checks
+    /// for overflow, and by this crate where it doesn't.
+    #[test]
+    fn spirv_offsets_past_32_bits_are_refused() {
+        const OP_MEMBER_DECORATE: u32 = 72;
+        const OFFSET: u32 = 35;
+        let source = "struct Push { value: vec4<f32> }
+            var<immediate> push: Push;
+            var<workgroup> kept: vec4<f32>;
+            @compute @workgroup_size(1) fn main() { kept = push.value; }";
+        let translated = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
+        let mut words = translated.unwrap().words;
+        let decoration = find_instruction(&words, OP_MEMBER_DECORATE);
+        assert_eq!(words[decoration + 3], OFFSET);
+        words[decoration + 4] = 0_u32.wrapping_sub(16);
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_create_module_error_mentions(translated_spirv(&bytes), "overflow");
     }
 
     #[test]

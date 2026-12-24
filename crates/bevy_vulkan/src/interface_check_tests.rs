@@ -93,7 +93,7 @@ fn only_what_an_entry_point_uses_is_in_its_interface() {
             kind: vk::DescriptorType::STORAGE_BUFFER,
             count: Some(1),
         }],
-        push_constant_size: 32,
+        push_constant_size: 20,
         workgroup_size: [4, 2, 1],
         workgroup_memory: 32,
         ..Default::default()
@@ -201,6 +201,50 @@ fn immediates_must_fit_the_layout() {
         given: 4,
     };
     assert_eq!(check(4), Err(refused));
+}
+
+/// Moves the member at `index` of the struct called `name` to `offset`, and
+/// sizes the struct as naga does when its additions wrap.
+fn move_member(module: &mut naga::Module, name: &str, index: usize, offset: u32) {
+    let (handle, ty) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some(name))
+        .unwrap();
+    let mut ty = ty.clone();
+    let naga::TypeInner::Struct { members, span } = &mut ty.inner else {
+        panic!("{name} isn't a struct");
+    };
+    members[index].offset = offset;
+    let size = module.types[members[index].ty].inner.size(module.to_ctx());
+    *span = offset.wrapping_add(size);
+    module.types.replace(handle, ty);
+}
+
+#[test]
+fn immediates_past_32_bits_do_not_count_as_none() {
+    let source = "struct Inner { a: vec4<u32>, b: vec4<u32> }
+        struct Push { inner: Inner }
+        var<immediate> push: Push;
+        @compute @workgroup_size(1) fn main() { _ = push.inner.a; }";
+    let mut module = naga::front::wgsl::parse_str(source).unwrap();
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::IMMEDIATES,
+    )
+    .validate(&module)
+    .unwrap();
+    // naga refuses these offsets itself where it checks for overflow.
+    move_member(&mut module, "Inner", 1, 0_u32.wrapping_sub(4096 + 16));
+    move_member(&mut module, "Push", 0, 4096);
+    let shader = EntryInterface::of(&module, &info, 0);
+    let refused = InterfaceError::Immediates {
+        stage: Compute,
+        used: u32::MAX,
+        given: 0,
+    };
+    let checked = check_compute(&shader, NO_LAYOUT, &limits());
+    assert_eq!(checked, Err(refused));
 }
 
 #[test]

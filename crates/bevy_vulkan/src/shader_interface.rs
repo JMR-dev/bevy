@@ -7,12 +7,14 @@ use ash::vk;
 use naga::valid::{FunctionInfo, ModuleInfo};
 use naga::{AddressSpace, ImageClass, TypeInner};
 
+use crate::type_sizes::end_of_type;
+
 /// What one entry point uses, takes and gives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryInterface {
     /// The descriptors it uses.
     pub resources: Vec<ShaderResource>,
-    /// Bytes of push constants it uses.
+    /// Bytes of push constants it uses: where the last one ends.
     pub push_constant_size: u32,
     /// What it reads by location.
     pub inputs: Vec<Varying>,
@@ -132,12 +134,14 @@ fn descriptor_type(space: AddressSpace, ty: &TypeInner) -> vk::DescriptorType {
     }
 }
 
+/// Where push constants end; an end past 32 bits counts as the most.
 fn push_constant_size(module: &naga::Module, uses: &FunctionInfo) -> u32 {
-    used(module, uses)
+    let end = used(module, uses)
         .filter(|variable| variable.space == AddressSpace::Immediate)
-        .map(|variable| size_of_type(module, variable.ty))
+        .map(|variable| end_of_type(module, variable.ty))
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    u32::try_from(end).unwrap_or(u32::MAX)
 }
 
 /// Workgroup variables' bytes, each padded to 16 as Vulkan may count them.

@@ -47,6 +47,7 @@ mod smoke_test;
 #[cfg(test)]
 mod test_support;
 pub mod timing;
+mod type_sizes;
 #[expect(unsafe_code, reason = "creates a surface from a window's raw handles")]
 pub mod window;
 
