@@ -6,6 +6,7 @@ use ash::vk;
 
 use super::queue_rules::GRAPHICS;
 use super::CommandError;
+use crate::sparse::mip_extent;
 
 /// Bytes in a `VkCopyMemoryIndirectCommandNV`.
 pub(crate) const COPY_MEMORY: u32 = 24;
@@ -49,6 +50,8 @@ pub(crate) fn check_copy_queue(
 /// The parts of an image a copy may write.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ImageBounds {
+    pub image_type: vk::ImageType,
+    pub depth: u32,
     pub mip_levels: u32,
     pub array_layers: u32,
     pub aspects: vk::ImageAspectFlags,
@@ -95,11 +98,21 @@ pub(crate) fn check_image_targets(
     }
 }
 
+/// How many layers copies can name in `level`: the slices of a 3D image, or
+/// else its layers.
+fn layers_in(level: u32, bounds: &ImageBounds) -> u32 {
+    if bounds.image_type != vk::ImageType::TYPE_3D {
+        return bounds.array_layers;
+    }
+    let depth = bounds.depth;
+    mip_extent(vk::Extent3D::default().depth(depth), level).depth
+}
+
 fn inside(target: &vk::ImageSubresourceLayers, bounds: &ImageBounds) -> bool {
     let layers_end = u64::from(target.base_array_layer) + u64::from(target.layer_count);
     target.mip_level < bounds.mip_levels
         && target.layer_count > 0
-        && layers_end <= u64::from(bounds.array_layers)
+        && layers_end <= u64::from(layers_in(target.mip_level, bounds))
         && target.aspect_mask.as_raw().is_power_of_two()
         && bounds.aspects.contains(target.aspect_mask)
 }

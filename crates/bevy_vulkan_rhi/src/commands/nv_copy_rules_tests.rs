@@ -50,6 +50,8 @@ fn copies_record_on_the_queues_the_device_names() {
 
 const BOUNDS: ImageBounds = ImageBounds {
     mip_levels: 2,
+    image_type: vk::ImageType::TYPE_2D,
+    depth: 1,
     array_layers: 3,
     aspects: vk::ImageAspectFlags::COLOR,
     samples: vk::SampleCountFlags::TYPE_1,
@@ -86,6 +88,24 @@ fn image_targets_sit_inside_the_image_in_a_writable_layout() {
         ));
     }
     assert!(check_image_targets(&[], dst, &BOUNDS).is_err());
+}
+
+#[test]
+fn slices_of_3d_images_count_as_layers() {
+    // 8 slices, and 4 in the second level.
+    let deep = ImageBounds {
+        image_type: vk::ImageType::TYPE_3D,
+        depth: 8,
+        array_layers: 1,
+        ..BOUNDS
+    };
+    let general = vk::ImageLayout::GENERAL;
+    for target in [layers(0, 0, 8), layers(0, 7, 1), layers(1, 2, 2)] {
+        assert!(check_image_targets(&[target], general, &deep).is_ok());
+    }
+    for outside in [layers(0, 8, 1), layers(1, 3, 2), layers(0, u32::MAX, 2)] {
+        assert!(check_image_targets(&[outside], general, &deep).is_err());
+    }
 }
 
 #[test]

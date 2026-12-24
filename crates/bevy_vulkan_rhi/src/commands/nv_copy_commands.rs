@@ -48,7 +48,8 @@ impl CommandRecorder<'_> {
 
     /// Copies memory into `image`, one `VkCopyMemoryToImageIndirectCommandNV`
     /// per target in `targets`, read `stride` bytes apart from `offset` in
-    /// `commands`. The buffer and image are retained.
+    /// `commands`. A target's layers are slices if the image is 3D. The buffer
+    /// and image are retained.
     ///
     /// # Safety
     ///
@@ -71,6 +72,8 @@ impl CommandRecorder<'_> {
         let address = self.check_commands(commands, offset, count, stride, COPY_MEMORY_TO_IMAGE)?;
         self.require_image_usage(image, vk::ImageUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         let bounds = ImageBounds {
+            image_type: image.image_type(),
+            depth: image.extent().depth,
             mip_levels: image.mip_levels(),
             array_layers: image.array_layers(),
             aspects: aspects(image.format()),
