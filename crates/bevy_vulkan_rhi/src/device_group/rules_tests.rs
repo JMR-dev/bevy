@@ -20,6 +20,15 @@ fn a_dispatch_base_keeps_every_workgroup_within_the_limits() {
     let max = [65_535, 65_535, 65_535];
     assert_eq!(check_dispatch_base([0; 3], [1, 1, 1], max), Ok(()));
     assert_eq!(check_dispatch_base([4, 2, 0], [65_531, 1, 1], max), Ok(()));
+    assert_eq!(check_dispatch_base([65_534, 0, 0], [0, 1, 1], max), Ok(()));
+    assert_eq!(
+        check_dispatch_base([0, 0, 65_535], [1, 1, 0], max),
+        Err(DeviceGroupError::DispatchBase {
+            base: 65_535,
+            count: 0,
+            max: 65_535,
+        })
+    );
     assert_eq!(
         check_dispatch_base([0, 65_535, 0], [1, 1, 1], max),
         Err(DeviceGroupError::DispatchBase {
