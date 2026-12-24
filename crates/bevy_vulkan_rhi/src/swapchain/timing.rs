@@ -91,8 +91,12 @@ impl Swapchain {
     ///
     /// # Safety
     ///
-    /// `semaphore` is a timeline semaphore of this device, and `value` is
-    /// above its current and every pending value.
+    /// - `semaphore` is a timeline semaphore of this device, and `value` is
+    ///   above its current and every pending value.
+    /// - It isn't a [`QueueTimeline`](crate::commands::QueueTimeline)'s: only
+    ///   that timeline signals its semaphore, and frees resources by its
+    ///   value.
+    /// - It must stay alive until it reaches `value`.
     pub unsafe fn latency_sleep(
         &self,
         semaphore: vk::Semaphore,
