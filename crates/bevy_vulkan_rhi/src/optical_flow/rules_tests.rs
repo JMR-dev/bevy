@@ -2,9 +2,10 @@
 
 use ash::vk;
 use ash::vk::OpticalFlowGridSizeFlagsNV as Grid;
+use ash::vk::OpticalFlowPerformanceLevelNV as Level;
 use ash::vk::OpticalFlowSessionCreateFlagsNV as Flags;
 
-use super::rules::{check_execute, check_session, OpticalFlowSupport};
+use super::rules::{check_execute, check_session, check_usage, OpticalFlowSupport};
 use super::OpticalFlowSessionDesc;
 use crate::commands::CommandError;
 
@@ -142,4 +143,49 @@ fn regions_need_a_session_that_allows_them() {
             max: 4
         })
     ));
+}
+
+#[test]
+fn session_values_are_defined_ones() {
+    let everything = OpticalFlowSupport {
+        hint: true,
+        cost: true,
+        bidirectional: true,
+        global_flow: true,
+        max_regions: 1,
+        ..SUPPORT
+    };
+    for level in [Level::UNKNOWN, Level::SLOW, Level::MEDIUM, Level::FAST] {
+        let leveled = OpticalFlowSessionDesc {
+            performance_level: level,
+            ..desc()
+        };
+        assert!(check_session(&leveled, &everything).is_ok(), "{level:?}");
+    }
+    let flags = OpticalFlowSessionDesc {
+        flags: Flags::from_raw(1 << 5),
+        ..desc()
+    };
+    let level = OpticalFlowSessionDesc {
+        performance_level: Level::from_raw(4),
+        ..desc()
+    };
+    let unused_hint_grid = OpticalFlowSessionDesc {
+        hint_grid_size: Grid::from_raw(1 << 4),
+        ..desc()
+    };
+    for bad in [flags, level, unused_hint_grid] {
+        assert!(invalid(check_session(&bad, &everything)), "{bad:?}");
+    }
+}
+
+#[test]
+fn format_queries_name_defined_uses() {
+    use vk::OpticalFlowUsageFlagsNV as Usage;
+    let all = Usage::INPUT | Usage::OUTPUT | Usage::HINT | Usage::COST | Usage::GLOBAL_FLOW;
+    assert!(check_usage(Usage::INPUT).is_ok());
+    assert!(check_usage(all).is_ok());
+    for bad in [Usage::UNKNOWN, all | Usage::from_raw(1 << 5)] {
+        assert!(invalid(check_usage(bad)), "{bad:?}");
+    }
 }

@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use ash::vk;
 
-use super::rules::{check_session, OpticalFlowSupport};
+use super::rules::{check_session, check_usage, OpticalFlowSupport};
 use super::OpticalFlowSessionDesc;
 use crate::commands::CommandError;
 use crate::device::{extension_properties, DeviceShared};
@@ -51,6 +51,7 @@ pub fn optical_flow_formats(
     usage: vk::OpticalFlowUsageFlagsNV,
 ) -> Result<Vec<vk::Format>, VulkanError> {
     optical_flow_fns(device)?;
+    check_usage(usage)?;
     let instance = &device.instance;
     let functions = ash::nv::optical_flow::Instance::new(&instance.entry, &instance.instance);
     let list = functions

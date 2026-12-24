@@ -3,6 +3,7 @@
 
 use ash::vk;
 use ash::vk::OpticalFlowGridSizeFlagsNV as Grid;
+use ash::vk::OpticalFlowPerformanceLevelNV as Level;
 use ash::vk::OpticalFlowSessionCreateFlagsNV as Flags;
 
 use super::OpticalFlowSessionDesc;
@@ -54,6 +55,7 @@ pub(crate) fn check_session(
     support: &OpticalFlowSupport,
 ) -> Result<(), CommandError> {
     check_size(desc, support)?;
+    check_values(desc)?;
     if !is_one_of(desc.output_grid_size, support.output_grids) {
         return Err(CommandError::Invalid(
             "the output grid is one supported size",
@@ -68,6 +70,34 @@ pub(crate) fn check_session(
     if costed && desc.cost_format == vk::Format::UNDEFINED {
         return Err(CommandError::Invalid(
             "sessions with costs name a cost format",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a format query names uses, all of them defined.
+pub(crate) fn check_usage(usage: vk::OpticalFlowUsageFlagsNV) -> Result<(), CommandError> {
+    use vk::OpticalFlowUsageFlagsNV as Usage;
+    let known = Usage::INPUT | Usage::OUTPUT | Usage::HINT | Usage::COST | Usage::GLOBAL_FLOW;
+    if usage.is_empty() || !known.contains(usage) {
+        return Err(CommandError::Invalid(
+            "optical flow formats are asked for uses known here",
+        ));
+    }
+    Ok(())
+}
+
+/// Checks the performance level and hint grid are defined values, used or
+/// not.
+fn check_values(desc: &OpticalFlowSessionDesc<'_>) -> Result<(), CommandError> {
+    let level_known = matches!(
+        desc.performance_level,
+        Level::UNKNOWN | Level::SLOW | Level::MEDIUM | Level::FAST
+    );
+    let grids = Grid::TYPE_1X1 | Grid::TYPE_2X2 | Grid::TYPE_4X4 | Grid::TYPE_8X8;
+    if !level_known || !grids.contains(desc.hint_grid_size) {
+        return Err(CommandError::Invalid(
+            "the performance level and hint grid are ones known here",
         ));
     }
     Ok(())
@@ -107,6 +137,14 @@ fn check_flags(flags: Flags, support: &OpticalFlowSupport) -> Result<(), Command
         (Flags::ALLOW_REGIONS, support.max_regions > 0),
         (Flags::BOTH_DIRECTIONS, support.bidirectional),
     ];
+    let known = needs
+        .iter()
+        .fold(Flags::empty(), |all, &(flag, _)| all | flag);
+    if !known.contains(flags) {
+        return Err(CommandError::Invalid(
+            "optical flow session flags are ones known here",
+        ));
+    }
     if needs
         .iter()
         .any(|&(flag, supported)| flags.contains(flag) && !supported)

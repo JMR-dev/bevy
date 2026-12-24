@@ -329,6 +329,8 @@ fn refuses_sessions_and_executions_the_rules_forbid() {
         ..desc
     };
     assert!(invalid(OpticalFlowSession::new(&test.device, &depth)));
+    let undefined = FlowUsage::from_raw(1 << 5);
+    assert!(invalid(optical_flow_formats(&test.device, undefined)));
 
     let session = OpticalFlowSession::new(&test.device, &desc).unwrap();
     let flow = flow_fixture(&test);
