@@ -216,8 +216,8 @@ fn changed_forms(triangle: Triangles<'_>) -> [Triangles<'_>; 5] {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
-fn updates_keep_each_geometrys_form() {
-    let Some(test) = ray_device("updates_keep_each_geometrys_form") else {
+fn updates_keep_the_form_of_each_geometry() {
+    let Some(test) = ray_device("updates_keep_the_form_of_each_geometry") else {
         return;
     };
     let scene = Scene::new(&test);

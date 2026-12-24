@@ -64,8 +64,8 @@ fn check_refuses(own: &Arc<QueueTimeline>, other: &Arc<QueueTimeline>) {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
-fn a_queue_refuses_another_familys_lists_and_submissions() {
-    let test_name = "a_queue_refuses_another_familys_lists_and_submissions";
+fn a_queue_refuses_lists_and_submissions_of_another_family() {
+    let test_name = "a_queue_refuses_lists_and_submissions_of_another_family";
     let Some((test, transfer)) = separate_queue(test_name, QueueRole::Transfer, GRAPHICS) else {
         return;
     };

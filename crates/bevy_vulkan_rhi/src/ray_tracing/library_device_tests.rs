@@ -154,8 +154,8 @@ fn links_a_library_into_a_pipeline_that_traces() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
-fn links_ray_generation_from_a_librarys_library() {
-    let name = "links_ray_generation_from_a_librarys_library";
+fn links_ray_generation_from_a_library_in_a_library() {
+    let name = "links_ray_generation_from_a_library_in_a_library";
     let Some(test) = test_device_with(name, &library_request()) else {
         return;
     };
