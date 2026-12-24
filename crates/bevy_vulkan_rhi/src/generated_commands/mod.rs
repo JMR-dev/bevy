@@ -4,6 +4,9 @@
 //! and turns into commands.
 
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records generated binds in device tests")]
+mod bind_device_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records generated dispatches in device tests")]
 mod compute_device_tests;
 #[cfg(test)]
