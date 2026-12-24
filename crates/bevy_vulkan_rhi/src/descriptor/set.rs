@@ -14,8 +14,7 @@ use super::template::{DescriptorUpdateTemplate, TemplateTarget};
 use super::write::{prepare, DescriptorWrite, Held, IMMUTABLE_SAMPLERS};
 use super::write_check::{check_entries, check_target, BufferLimits, WriteKind};
 use super::write_devices::check_write_devices;
-use super::DescriptorError;
-use super::SetLayout;
+use super::{BindingDesc, DescriptorError, SetLayout};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 
@@ -227,19 +226,12 @@ impl DescriptorSet {
             copy.count,
             kind,
         )?;
-        if src.kind != dst.kind {
-            return Err(DescriptorError::Invalid(
-                "copies need equal descriptor types",
-            ));
-        }
+        check_copied_bindings(src, dst, copy)?;
         let after_bind = [source, self].map(|set| set.layout.desc().updates_after_bind());
         if after_bind[0] != after_bind[1] {
             return Err(DescriptorError::Invalid(
                 "sets that update after bind copy only among themselves",
             ));
-        }
-        if dst.kind == vk::DescriptorType::SAMPLER && !dst.immutable_samplers().is_empty() {
-            return Err(DescriptorError::Invalid(IMMUTABLE_SAMPLERS));
         }
         let one_binding = core::ptr::eq(self, source) && copy.src_binding == copy.dst_binding;
         if one_binding && copy.src_element.abs_diff(copy.dst_element) < copy.count {
@@ -310,6 +302,39 @@ pub struct SetCopy {
     pub dst_element: u32,
     /// Elements copied, or bytes for inline blocks.
     pub count: u32,
+}
+
+/// Checks `dst` can take the descriptors `copy` reads from `src`.
+fn check_copied_bindings(
+    src: &BindingDesc,
+    dst: &BindingDesc,
+    copy: &SetCopy,
+) -> Result<(), DescriptorError> {
+    if src.kind != dst.kind {
+        return Err(DescriptorError::Invalid(
+            "copies need equal descriptor types",
+        ));
+    }
+    if dst.kind == vk::DescriptorType::SAMPLER && !dst.immutable_samplers().is_empty() {
+        return Err(DescriptorError::Invalid(IMMUTABLE_SAMPLERS));
+    }
+    let conversion = |binding: &BindingDesc, element| {
+        let sampler = binding.immutable_sampler(element)?;
+        sampler.ycbcr().map(|conversion| conversion.definition())
+    };
+    let sampler_count = src
+        .immutable_samplers()
+        .len()
+        .max(dst.immutable_samplers().len());
+    let same_conversions = (0..copy.count).take(sampler_count).all(|index| {
+        conversion(src, copy.src_element + index) == conversion(dst, copy.dst_element + index)
+    });
+    if !same_conversions {
+        return Err(DescriptorError::Invalid(
+            "copies need the same YCbCr conversions in both bindings",
+        ));
+    }
+    Ok(())
 }
 
 /// Locks the records of `target` and `source`, whose lock is `None` when

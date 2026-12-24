@@ -7,7 +7,7 @@ use ash::vk;
 use super::layout_tests::{immutable, nv12_conversion};
 use super::{
     BindingDesc, DescriptorAllocator, DescriptorError, DescriptorSet, DescriptorWrite,
-    ImageBinding, SetBacking, SetLayoutCache, SetLayoutDesc,
+    ImageBinding, SetBacking, SetCopy, SetLayoutCache, SetLayoutDesc,
 };
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -273,6 +273,24 @@ fn views_convert_as_their_immutable_sampler_does() {
     assert_refused(write_image(&set, &plain, READ_ONLY), mismatch);
     let sampled = set_of_one(&test, vk::DescriptorType::SAMPLED_IMAGE);
     assert_refused(write_image(&sampled, &converted, READ_ONLY), mismatch);
+
+    let twin = set_of(&test, &immutable(combined, core::slice::from_ref(&sampler)));
+    let unconverted = set_of_one(&test, combined);
+    let first = SetCopy {
+        src_binding: 0,
+        src_element: 0,
+        dst_binding: 0,
+        dst_element: 0,
+        count: 1,
+    };
+    let mixed = "copies need the same YCbCr conversions in both bindings";
+    // SAFETY: nothing is submitted, so no submission uses the sets.
+    unsafe {
+        twin.copy_from(&set, &first).unwrap();
+        assert_refused(unconverted.copy_from(&set, &first), mixed);
+        assert_refused(set.copy_from(&unconverted, &first), mixed);
+    }
+    drop((twin, unconverted));
     drop((set, sampled, converted, plain, nv12, color, sampler));
     drop((conversion, equal));
     test.finish();
