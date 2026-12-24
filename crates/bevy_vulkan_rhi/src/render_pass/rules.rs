@@ -7,7 +7,7 @@ use super::attachment_rules::{
     check_attachment, check_depth_layout, check_input_aspects, check_stencil_layout,
 };
 use super::sample_rules::{check_subpass_samples, SampleMixing, SubpassSamples};
-use super::use_rules::check_use_layouts;
+use super::use_rules::{check_shared_uses, check_use_layouts};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
@@ -204,6 +204,7 @@ fn check_subpass(
         check_reference(reference, count(attachments.len()))?;
     }
     check_use_layouts(subpass)?;
+    check_shared_uses(subpass)?;
     let depth_stencil = subpass
         .depth_stencil
         .and_then(|reference| Some((reference, referenced(&reference, attachments)?)));
