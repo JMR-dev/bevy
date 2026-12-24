@@ -1,6 +1,6 @@
 //! Tests for the image usages that need a feature.
 
-use ash::vk::{Format, ImageCreateFlags as F, ImageUsageFlags as U};
+use ash::vk::{Format, ImageCreateFlags as F, ImageUsageFlags as U, SampleCountFlags as Samples};
 
 use super::usage_rules::{check_usage_fits, unmet_usage};
 use super::{ImageDesc, ImageError};
@@ -32,7 +32,29 @@ fn transient_images_are_only_attachments_and_not_sparse() {
             flags,
             ..ImageDesc::new("image", Format::R8G8B8A8_UNORM, usage)
         };
-        assert_eq!(check_usage_fits(&desc), expected, "{usage:?} {flags:?}");
+        let checked = check_usage_fits(&desc, false);
+        assert_eq!(checked, expected, "{usage:?} {flags:?}");
+    }
+}
+
+#[test]
+fn only_multisampled_storage_images_need_their_feature() {
+    let refused = Err(ImageError::Invalid(
+        "multisampled storage images need the shaderStorageImageMultisample feature",
+    ));
+    let cases = [
+        (U::STORAGE, Samples::TYPE_1, false, Ok(())),
+        (U::SAMPLED, Samples::TYPE_4, false, Ok(())),
+        (U::STORAGE | U::SAMPLED, Samples::TYPE_4, false, refused),
+        (U::STORAGE, Samples::TYPE_4, true, Ok(())),
+    ];
+    for (usage, samples, enabled, expected) in cases {
+        let desc = ImageDesc {
+            samples,
+            ..ImageDesc::new("image", Format::R8G8B8A8_UNORM, usage)
+        };
+        let checked = check_usage_fits(&desc, enabled);
+        assert_eq!(checked, expected, "{usage:?} {samples:?} {enabled}");
     }
 }
 

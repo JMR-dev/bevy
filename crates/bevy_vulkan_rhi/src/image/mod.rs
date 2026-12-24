@@ -385,9 +385,10 @@ pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result
 
 /// Checks `desc`'s usages fit it, and `device` has the features they need.
 fn check_usage(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
-    match unmet_usage(desc.usage, |name| device.enabled_features().is_on(name)) {
+    let is_on = |name: &str| device.enabled_features().is_on(name);
+    match unmet_usage(desc.usage, is_on) {
         Some(gated) => Err(ImageError::Invalid(gated.reason)),
-        None => check_usage_fits(desc),
+        None => check_usage_fits(desc, is_on("shaderStorageImageMultisample")),
     }
 }
 

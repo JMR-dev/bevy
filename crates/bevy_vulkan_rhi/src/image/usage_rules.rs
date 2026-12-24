@@ -48,9 +48,14 @@ const GATED_USAGES: [GatedUsage; 4] = [
     },
 ];
 
-/// Checks `desc`'s usages go together, and with its flags.
-pub(super) fn check_usage_fits(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+/// Checks `desc`'s usages go together, and with its flags and samples, on a
+/// device that has multisampled storage images if `multisampled_storage`.
+pub(super) fn check_usage_fits(
+    desc: &ImageDesc<'_>,
+    multisampled_storage: bool,
+) -> Result<(), ImageError> {
     use vk::ImageUsageFlags as U;
+    let single_sampled = desc.samples == vk::SampleCountFlags::TYPE_1;
     let transient = desc.usage.contains(U::TRANSIENT_ATTACHMENT);
     let attachments = U::COLOR_ATTACHMENT | U::DEPTH_STENCIL_ATTACHMENT | U::INPUT_ATTACHMENT;
     let only_attached = desc.usage.intersects(attachments)
@@ -64,6 +69,10 @@ pub(super) fn check_usage_fits(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
         (
             !transient || !desc.flags.intersects(SPARSE_FLAGS),
             "a transient image isn't sparse",
+        ),
+        (
+            multisampled_storage || single_sampled || !desc.usage.contains(U::STORAGE),
+            "multisampled storage images need the shaderStorageImageMultisample feature",
         ),
     ])
 }

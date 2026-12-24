@@ -3,11 +3,41 @@
 use ash::vk::{self, ImageUsageFlags as U};
 
 use super::{Image, ImageDesc, ImageError};
+use crate::device_request::DeviceRequest;
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::test_fixture::assert_refused;
-use crate::test_support::test_device;
+use crate::test_support::{test_device, test_device_offering, TestDevice};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn multisampled_storage_images_need_their_feature() {
+    const TEST: &str = "multisampled_storage_images_need_their_feature";
+    let mut request = DeviceRequest::default();
+    let desc = ImageDesc {
+        samples: vk::SampleCountFlags::TYPE_4,
+        ..ImageDesc::new("image", RGBA8, U::STORAGE)
+    };
+    let image = |test: &TestDevice| {
+        let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+        Image::new(&allocator, &desc)
+    };
+    let Some(without) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    let reason = "multisampled storage images need the shaderStorageImageMultisample feature";
+    assert_refused(image(&without), ImageError::Invalid(reason));
+    without.finish();
+    request
+        .features
+        .enable_core(|f| f.shader_storage_image_multisample(true));
+    let Some(with) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    drop(image(&with).unwrap());
+    with.finish();
+}
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
