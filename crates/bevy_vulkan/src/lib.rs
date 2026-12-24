@@ -9,8 +9,10 @@
 //! beside (not instead of) the wgpu-based `bevy_render`. Do not add both
 //! `RenderPlugin` and [`VulkanPlugin`] to the same app.
 //!
-//! Don't load shaders from anyone you don't trust: a WGSL file of a few lines
-//! can use up all memory. See [`shader_translation::wgsl_to_spirv`].
+//! Don't load shaders from anyone you don't trust: a WGSL file of a few lines,
+//! or a small SPIR-V file, can use up all memory. See
+//! [`shader_translation::wgsl_to_spirv`] and
+//! [`shader_translation::translate_spirv`].
 
 extern crate alloc;
 
