@@ -85,13 +85,17 @@ fn rewrite_wgsl(
 /// Files over 1 MiB, deeply nested ones, and malformed ones that make naga
 /// panic are refused as there, too.
 ///
-/// # Memory use
+/// # Memory use and time
 ///
 /// As with [`wgsl_to_spirv`], nothing limits the memory naga uses, so don't
 /// translate files from anyone you don't trust. naga writes out each element
 /// of an array that one is inserted into: a file of 240 bytes that does so with
 /// 20 million elements takes 4 GB. It also lists every constant again for every
 /// function, so a file with thousands of both takes gigabytes, too.
+///
+/// Only the file's size limits the time. naga follows an access chain again for
+/// each atomic load of it, so a file with a long chain and thousands of loads
+/// can take seconds, or over a minute in a debug build.
 pub fn translate_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
