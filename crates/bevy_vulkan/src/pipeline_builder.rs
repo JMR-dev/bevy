@@ -112,7 +112,7 @@ impl PipelineBuilder {
             constants: &desc.constants,
         };
         let (module, entry) = compile(shaders, id, &source, naga::ShaderStage::Compute)?;
-        let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, &module.module);
+        let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, module.module());
         stage.entry = &entry.name;
         check_compute(&entry.interface, layout.shared(), self.device.limits())?;
         let desc = ComputePipelineDesc::new(name, &layout.layout, stage);
@@ -252,7 +252,7 @@ fn stage(
     flags: vk::ShaderStageFlags,
     (module, entry): &(Arc<CompiledShader>, ChosenEntry),
 ) -> ShaderStage<'_> {
-    let mut stage = ShaderStage::new(flags, &module.module);
+    let mut stage = ShaderStage::new(flags, module.module());
     stage.entry = &entry.name;
     stage
 }

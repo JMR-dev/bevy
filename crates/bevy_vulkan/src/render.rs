@@ -127,7 +127,7 @@ fn build_pipeline(
     format: ash::vk::Format,
 ) -> Result<TrianglePipeline, BuildError> {
     let shader = shader_cache.cache.get(TRIANGLE_PIPELINE_ID, shader, &[])?;
-    if !Arc::ptr_eq(device, shader.module.device()) {
+    if !Arc::ptr_eq(device, shader.module().device()) {
         let refusal = PipelineError::Invalid("the shader module is from another device");
         return Err(VulkanError::from(refusal).into());
     }

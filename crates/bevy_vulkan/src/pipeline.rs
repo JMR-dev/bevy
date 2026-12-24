@@ -28,7 +28,7 @@ impl TrianglePipeline {
     /// of `shader`, on its device. Refuses a shader without them, or one
     /// that uses descriptors, immediates or vertex buffers.
     pub fn new(shader: &CompiledShader, color_format: vk::Format) -> Result<Self, BuildError> {
-        let device = shader.module.device();
+        let device = shader.module().device();
         let entries = Entries::of(shader, color_format)?;
         // SAFETY: an empty layout on a live device.
         let layout = unsafe {
@@ -87,10 +87,10 @@ impl Entries {
                 colors: &[ColorTarget::new(color_format)],
                 alpha_to_coverage: false,
             },
-            &DeviceRules::of(shader.module.device()),
+            &DeviceRules::of(shader.module().device()),
         )?;
         Ok(Self {
-            module: shader.module.raw(),
+            module: shader.module().raw(),
             vertex: vertex.name,
             fragment: fragment.name,
         })

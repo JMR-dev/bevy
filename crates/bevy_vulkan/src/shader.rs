@@ -33,14 +33,33 @@ impl ShaderContext {
 }
 
 /// A shader module, and the entry points naga found in it.
+///
+/// Pipelines are checked against the entry points and built from the module,
+/// so only this crate can pair them:
+///
+/// ```compile_fail,E0616
+/// use bevy_vulkan::shader::CompiledShader;
+///
+/// fn swap(a: &mut CompiledShader, b: &mut CompiledShader) {
+///     core::mem::swap(&mut a.module, &mut b.module);
+/// }
+/// ```
 pub struct CompiledShader {
-    /// The module.
-    pub module: Arc<ShaderModule>,
-    /// Its entry points.
+    module: Arc<ShaderModule>,
     entry_points: Vec<EntryPoint>,
 }
 
 impl CompiledShader {
+    /// The module.
+    pub fn module(&self) -> &Arc<ShaderModule> {
+        &self.module
+    }
+
+    /// Every entry point in the module.
+    pub fn entry_points(&self) -> &[EntryPoint] {
+        &self.entry_points
+    }
+
     /// The entry point for `stage`, chosen by [`choose_entry_point`].
     pub fn entry_point(
         &self,
