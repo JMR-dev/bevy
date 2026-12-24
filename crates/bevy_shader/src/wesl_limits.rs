@@ -14,6 +14,7 @@
 //! | Block                             | 37,600 | 10,700    |
 //! | Declaration that uses another one | 2,400  | 920       |
 //! | Template list around such a use   | 6,400  | 440       |
+//! | Character beyond ASCII in a token | 2,200  | 0         |
 
 use alloc::borrow::Cow;
 use core::cell::Cell;
@@ -26,8 +27,8 @@ use crate::nesting::{blank_comments, Nesting};
 
 /// The stack WESL is compiled on. Only what is used takes up memory.
 ///
-/// The limits here allow 11 MiB of operators, 5 MiB of blocks and 38 MiB of
-/// declarations in a debug build.
+/// The limits here allow 11 MiB of operators, 5 MiB of blocks, 38 MiB of
+/// declarations and 9 MiB for a token in a debug build.
 #[cfg(not(target_family = "wasm"))]
 const STACK_BYTES: usize = 128 << 20;
 
@@ -46,11 +47,21 @@ const MAX_DECLARATIONS: u32 = 16_384;
 /// of one.
 const TEMPLATE_COST: u32 = 3;
 
+/// The most characters beyond ASCII in one name or one stretch of blank space.
+/// Without optimizations, the lexer recurses for each.
+const MAX_BEYOND_ASCII: usize = 4096;
+
 /// Refuses source code that nests too deeply to compile. `declarations` is how
 /// many the other modules of the same shader count as. Returns how many they
 /// count as with this one.
 pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, String> {
-    let nesting = Nesting::of(&blank_comments(source));
+    let code = blank_comments(source);
+    if most_beyond_ascii(&code) > MAX_BEYOND_ASCII {
+        return Err(format!(
+            "a name or blank space has over {MAX_BEYOND_ASCII} characters beyond ASCII"
+        ));
+    }
+    let nesting = Nesting::of(&code);
     if nesting.operators > MAX_OPERATORS {
         return Err(format!("a statement chains over {MAX_OPERATORS} operators"));
     }
@@ -69,6 +80,15 @@ pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, Stri
         ));
     }
     Ok(declarations)
+}
+
+/// The most characters beyond ASCII without punctuation between them, which is
+/// at least as many as any name or blank space has.
+fn most_beyond_ascii(code: &str) -> usize {
+    code.split(|c: char| c.is_ascii_punctuation() && c != '_')
+        .map(|text| text.chars().filter(|c| !c.is_ascii()).count())
+        .max()
+        .unwrap_or(0)
 }
 
 /// A resolver that refuses modules by [`check_nesting`]. It counts the

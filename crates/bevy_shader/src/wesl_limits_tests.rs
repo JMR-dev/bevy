@@ -84,6 +84,19 @@ fn deeply_nested_blocks_are_refused() {
     assert_refused(&[&shader(20_000)], "over 127 blocks nested");
 }
 
+/// In a debug build the lexer recurses for each character beyond ASCII.
+#[test]
+fn long_names_and_blanks_beyond_ascii_are_refused() {
+    let name = |length: usize| format!("const {} = 1; {}", "éa".repeat(length), fragment(""));
+    let blanks = |length: usize| format!("{}{}", " \u{2028}".repeat(length), fragment(""));
+    let comment = |length: usize| format!("/* {} */ {}", "é ".repeat(length), fragment(""));
+    assert_accepted(&[&name(4_000)]);
+    assert_accepted(&[&blanks(4_000)]);
+    assert_accepted(&[&comment(100_000)]);
+    assert_refused(&[&name(100_000)], "over 4096 characters beyond ASCII");
+    assert_refused(&[&blanks(100_000)], "over 4096 characters beyond ASCII");
+}
+
 /// The compiler follows declarations that use each other by recursion.
 #[test]
 fn too_many_declarations_are_refused() {

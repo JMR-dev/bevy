@@ -179,7 +179,8 @@ impl Shader {
     ///
     /// The [`ShaderCache`](crate::ShaderCache) refuses to compile a shader that
     /// could overflow the compiler's stack. That is one that chains over 1024
-    /// operators in a statement, nests over 127 blocks, or has over 16,384
+    /// operators in a statement, nests over 127 blocks, has a name or blank
+    /// space with over 4096 characters beyond ASCII, or has over 16,384
     /// declarations with its imports, where each level of template lists in a
     /// declaration counts as three more. On the web, where the compiler has only
     /// the caller's stack, a shader within these limits can still overflow it.
