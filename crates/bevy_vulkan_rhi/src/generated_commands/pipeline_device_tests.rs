@@ -4,7 +4,9 @@
 use ash::vk;
 use ash::vk::IndirectCommandsLayoutUsageFlagsNV as Usage;
 
-use super::compute_device_tests::{compute_device, dispatch_token, layout_of};
+use super::compute_device_tests::{
+    compute_device, dispatch_token, indirect_scale, layout_of, push_token,
+};
 use super::device_tests::draw_layout;
 use super::{IndirectCommandsLayout, IndirectCommandsLayoutDesc, Token, TokenKind};
 use crate::commands::CommandError;
@@ -83,5 +85,27 @@ fn memory_requirements_need_a_pipeline_the_layout_can_run() {
     }
     drop((grouped, dispatches, draws, compute, module, layout));
     drop((graphics, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn push_tokens_need_a_pipeline_made_with_their_layout() {
+    let name = "push_tokens_need_a_pipeline_made_with_their_layout";
+    let Some(test) = compute_device(name) else {
+        return;
+    };
+    let (_layouts, layout) = scale_layout(&test);
+    let (_other_layouts, other) = scale_layout(&test);
+    let (pipeline, metadata) = indirect_scale(&test, &layout);
+    let pushing = |layout| layout_of(&test, &[push_token(layout, 0), dispatch_token(4)], 16);
+    let (own, foreign) = (pushing(&layout), pushing(&other));
+    let allowed = own.memory_requirements(Some(&pipeline), 1);
+    assert!(allowed.is_ok(), "{allowed:?}");
+    assert_refused(
+        foreign.memory_requirements(Some(&pipeline), 1),
+        CommandError::Invalid("the pipeline's layout is the one push constant tokens name"),
+    );
+    drop((own, foreign, pipeline, metadata, layout, other));
     test.finish();
 }

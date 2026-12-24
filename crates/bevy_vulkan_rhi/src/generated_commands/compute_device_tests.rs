@@ -137,7 +137,7 @@ fn expected() -> Vec<u32> {
     (0..VALUES).map(|value| value * MULTIPLIER).collect()
 }
 
-fn push_token<'a>(layout: &'a Arc<PipelineLayout>, offset: u32) -> Token<'a> {
+pub(super) fn push_token<'a>(layout: &'a Arc<PipelineLayout>, offset: u32) -> Token<'a> {
     Token {
         kind: TokenKind::PushConstant {
             layout,

@@ -29,8 +29,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// The inputs are written and hold valid tokens for every sequence,
-    /// and the state the execution will use is bound as it will be then.
+    /// - The inputs are written and hold valid tokens for every sequence,
+    ///   and the state the execution will use is bound as it will be then.
+    /// - Compute pipelines meet the duties
+    ///   [`Self::execute_generated_commands`] lists for them.
     pub unsafe fn preprocess_generated_commands(
         &mut self,
         commands: &GeneratedCommands<'_>,
@@ -58,10 +60,15 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// The commands' pipeline is the one bound, with every state its
-    /// sequences read and, for mesh draws, a mesh shader of the token's
-    /// extension, and the inputs hold valid tokens for every
-    /// sequence; anything they name by address is alive and in bounds.
+    /// - The commands' pipeline is the one bound, with every state its
+    ///   sequences read and, for mesh draws, a mesh shader of the token's
+    ///   extension.
+    /// - The inputs hold valid tokens for every sequence; anything they
+    ///   name by address is alive and in bounds.
+    /// - Each compute pipeline, bound or named by the inputs, had its
+    ///   metadata saved by [`Self::update_pipeline_indirect_buffer`], with
+    ///   that write ordered before this. Pipelines the inputs name are
+    ///   made with the layout the push constant tokens name.
     pub unsafe fn execute_generated_commands(
         &mut self,
         commands: &GeneratedCommands<'_>,

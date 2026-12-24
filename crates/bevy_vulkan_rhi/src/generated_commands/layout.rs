@@ -58,8 +58,8 @@ pub struct IndirectCommandsLayout {
     strides: Vec<u32>,
     first_kind: Kind,
     action: Kind,
-    /// Kept alive for the push constant tokens that name them.
-    _push_layouts: Vec<Arc<PipelineLayout>>,
+    /// The layouts its push constant tokens name.
+    push_layouts: Vec<Arc<PipelineLayout>>,
     device: Arc<DeviceShared>,
 }
 
@@ -99,7 +99,7 @@ impl IndirectCommandsLayout {
             strides: desc.strides.to_vec(),
             first_kind: raw_tokens[0].token_type,
             action: raw_tokens[raw_tokens.len() - 1].token_type,
-            _push_layouts: push_layouts(desc.tokens),
+            push_layouts: push_layouts(desc.tokens),
             device: device.clone(),
         });
         // SAFETY: the layout was just made on this device.
@@ -148,7 +148,7 @@ impl IndirectCommandsLayout {
 
     /// Checks `pipeline` is one this layout's sequences can run with: none
     /// if they bind pipelines themselves, else one of its bind point, with
-    /// the metadata or shader groups its tokens use.
+    /// the metadata, shader groups and pipeline layout its tokens use.
     pub(crate) fn check_pipeline(&self, pipeline: Option<&Pipeline>) -> Result<(), CommandError> {
         if self.binds_pipelines() == pipeline.is_some() {
             return Err(CommandError::Invalid(
@@ -172,6 +172,15 @@ impl IndirectCommandsLayout {
         if dispatches && pipeline.indirect_metadata().is_none() {
             return Err(CommandError::Invalid(
                 "generated dispatches need a pipeline made with metadata",
+            ));
+        }
+        let pushes_match = self
+            .push_layouts
+            .iter()
+            .all(|layout| Arc::ptr_eq(layout, pipeline.layout()));
+        if !pushes_match {
+            return Err(CommandError::Invalid(
+                "the pipeline's layout is the one push constant tokens name",
             ));
         }
         Ok(())

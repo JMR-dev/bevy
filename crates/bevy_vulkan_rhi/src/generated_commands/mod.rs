@@ -63,8 +63,8 @@ pub enum TokenKind<'a> {
     },
     /// `size` bytes of push constants at `offset` for `stages`.
     PushConstant {
-        /// The layout whose ranges hold the push; the generated commands'
-        /// pipeline uses it.
+        /// The layout whose ranges hold the push, which the generated
+        /// commands' pipeline is made with.
         layout: &'a Arc<PipelineLayout>,
         /// The stages pushed to.
         stages: vk::ShaderStageFlags,
