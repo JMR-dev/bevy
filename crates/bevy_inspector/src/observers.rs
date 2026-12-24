@@ -234,6 +234,8 @@ const ENGINE_CRATES: &[&str] = &[
     "bevy_ui_render",
     "bevy_ui_widgets",
     "bevy_utils",
+    "bevy_vulkan",
+    "bevy_vulkan_rhi",
     "bevy_window",
     "bevy_winit",
     "bevy_world_serialization",
