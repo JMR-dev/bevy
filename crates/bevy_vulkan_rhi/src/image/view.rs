@@ -4,8 +4,11 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::view_rules::{check_conversion, check_view, viewed_extent, ConvertedView};
+use super::view_rules::{
+    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView,
+};
 use super::{full_range, Image, ImageError};
+use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
 
@@ -67,6 +70,7 @@ impl ImageView {
         let device = image.device();
         let cube_arrays = device.enabled_features().is_on("imageCubeArray");
         check_view(&image.facts(), desc, cube_arrays)?;
+        check_rate_view(&image.facts(), desc, layered_rates(device))?;
         let converted = ConvertedView {
             format: desc.format,
             usage: desc.usage.unwrap_or(image.usage()),
@@ -181,6 +185,14 @@ impl ImageView {
         };
         layers.saturating_sub(self.range.base_array_layer)
     }
+}
+
+/// Whether `device`'s shading rate attachments can have several layers.
+/// Only `VK_KHR_fragment_shading_rate` limits them.
+fn layered_rates(device: &DeviceShared) -> bool {
+    let properties: Option<vk::PhysicalDeviceFragmentShadingRatePropertiesKHR<'_>> =
+        extension_properties(device, ash::khr::fragment_shading_rate::NAME);
+    properties.is_none_or(|rates| rates.layered_shading_rate_attachments == vk::TRUE)
 }
 
 /// Whether `components` reads every component as itself.

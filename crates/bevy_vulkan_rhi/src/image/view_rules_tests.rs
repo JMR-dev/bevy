@@ -4,7 +4,9 @@ use ash::vk;
 use ash::vk::{ImageAspectFlags as A, ImageCreateFlags as F, ImageType as I, ImageViewType as V};
 
 use super::range_rules::{covered, has_aspect};
-use super::view_rules::{check_conversion, check_view, viewed_extent, ConvertedView, ImageFacts};
+use super::view_rules::{
+    check_conversion, check_rate_view, check_view, viewed_extent, ConvertedView, ImageFacts,
+};
 use super::{ImageError, ImageViewDesc};
 
 const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -97,6 +99,40 @@ fn check_all(cases: &[(ImageFacts<'_>, ImageViewDesc<'_>, Option<&'static str>)]
             expected,
             "{image:?} {desc:?}"
         );
+    }
+}
+
+#[test]
+fn shading_rate_views_are_flat_with_the_layers_allowed() {
+    let rates = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
+    let image = ImageFacts {
+        usage: rates | SAMPLED,
+        ..array()
+    };
+    let one = view(V::TYPE_2D, (0, 1), (0, 1));
+    let layers = view(V::TYPE_2D_ARRAY, (0, 1), (0, 2));
+    let rest = view(V::TYPE_2D_ARRAY, (0, 1), (0, REST));
+    let cube = view(V::CUBE, (0, 1), (0, 6));
+    let mut sampled = layers;
+    sampled.usage = Some(SAMPLED);
+    let flat = Err(ImageError::Invalid(
+        "views of shading rate images are 2D or 2D arrays",
+    ));
+    let single = Err(ImageError::Invalid(
+        "the device's shading rate attachments have one layer",
+    ));
+    let cases = [
+        (image, one, false, Ok(())),
+        (image, layers, false, single),
+        (image, rest, false, single),
+        (image, layers, true, Ok(())),
+        (image, sampled, false, Ok(())),
+        (image, cube, true, flat),
+        (array(), cube, false, Ok(())),
+    ];
+    for (image, desc, layered, expected) in cases {
+        let checked = check_rate_view(&image, &desc, layered);
+        assert_eq!(checked, expected, "{image:?} {desc:?} {layered}");
     }
 }
 

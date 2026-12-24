@@ -103,6 +103,30 @@ pub(super) fn check_view(
     }
 }
 
+/// Checks a view of a shading rate image is flat, and covers one layer
+/// unless the device has `layered` shading rate attachments.
+pub(super) fn check_rate_view(
+    image: &ImageFacts<'_>,
+    desc: &ImageViewDesc<'_>,
+    layered: bool,
+) -> Result<(), ImageError> {
+    use vk::ImageViewType as V;
+    let rates = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
+    let flat = matches!(desc.view_type, V::TYPE_2D | V::TYPE_2D_ARRAY);
+    let attached = desc.usage.unwrap_or(image.usage).contains(rates);
+    let one_layer = covered_range(image, desc).is_some_and(|(_, layers)| layers == 1);
+    first_broken(&[
+        (
+            flat || !image.usage.contains(rates),
+            "views of shading rate images are 2D or 2D arrays",
+        ),
+        (
+            layered || one_layer || !attached,
+            "the device's shading rate attachments have one layer",
+        ),
+    ])
+}
+
 fn type_fits(image: &ImageFacts<'_>, view_type: vk::ImageViewType) -> bool {
     use vk::{ImageCreateFlags as F, ImageType as I, ImageViewType as V};
     let slices = F::TYPE_2D_ARRAY_COMPATIBLE;
