@@ -66,22 +66,24 @@ pub enum BarrierError {
 }
 
 /// Masks for a buffer or global memory barrier between `before` and `after`,
-/// or `None` when no barrier is needed.
+/// or `None` when no barrier is needed. Reads need one after other reads if one
+/// of them is new: a write from earlier was only made visible to the others.
 pub fn memory_masks(
     before: &[Access],
     after: &[Access],
 ) -> Result<Option<BarrierMasks>, BarrierError> {
     let before_writes = check_set(before)?;
     let after_writes = check_set(after)?;
-    if before.is_empty() || (!before_writes && !after_writes) {
+    let new_reader = !after_writes && !covers(before, after);
+    if before.is_empty() || !(before_writes || after_writes || new_reader) {
         return Ok(None);
     }
-    Ok(Some(masks(before, after, before_writes)))
+    Ok(Some(masks(before, after, before_writes || new_reader)))
 }
 
 /// Masks and layouts for an image barrier between `before` and `after`, or
-/// `None` when no barrier is needed. A layout change is itself a write, so
-/// it is made visible to `after` even when `before` only read.
+/// `None` when no barrier is needed, as for [`memory_masks`]. A layout change is
+/// itself a write, so it is made visible to `after` even when `before` only read.
 pub fn image_masks(
     before: &[Access],
     after: &[Access],
@@ -98,11 +100,12 @@ pub fn image_masks(
     if transition && new_layout == vk::ImageLayout::UNDEFINED {
         return Err(BarrierError::NoNewLayout);
     }
-    if !transition && (before.is_empty() || (!before_writes && !after_writes)) {
+    let new_reader = !after_writes && !covers(before, after);
+    if !transition && (before.is_empty() || !(before_writes || after_writes || new_reader)) {
         return Ok(None);
     }
     Ok(Some(ImageMasks {
-        masks: masks(before, after, before_writes || transition),
+        masks: masks(before, after, before_writes || transition || new_reader),
         old_layout,
         new_layout,
     }))
@@ -160,6 +163,17 @@ fn check_set(set: &[Access]) -> Result<bool, BarrierError> {
         return Err(BarrierError::WriteWithOtherAccesses);
     }
     Ok(writes)
+}
+
+/// Whether what was made visible to `before` is visible to all of `after`: each
+/// has its stages and accesses in common with one of `before`.
+fn covers(before: &[Access], after: &[Access]) -> bool {
+    after.iter().map(|access| access.info()).all(|next| {
+        before
+            .iter()
+            .map(|access| access.info())
+            .any(|last| last.stage.contains(next.stage) && last.access.contains(next.access))
+    })
 }
 
 fn masks(before: &[Access], after: &[Access], make_visible: bool) -> BarrierMasks {
