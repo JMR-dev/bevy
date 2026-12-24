@@ -26,7 +26,9 @@ struct Built {
 
 impl QueueTimeline {
     /// Binds or unbinds memory for sparse resources, signaling the returned
-    /// submission and `signals` when done.
+    /// submission and `signals` when done. The bind waits for every earlier
+    /// submission on this timeline, and the next one waits for the bind, so
+    /// that the timeline's values are signaled in order.
     ///
     /// A resource keeps every block ever bound to it until the resource is
     /// destroyed, so unbinding a block doesn't free its memory. To page data
@@ -35,9 +37,11 @@ impl QueueTimeline {
     ///
     /// # Safety
     ///
-    /// - Binds aren't ordered against other work on the queue: `waits` must
-    ///   cover earlier work on the ranges bound, and later work using them
-    ///   must wait for the returned submission.
+    /// - Order binds against other work explicitly: `waits` must cover
+    ///   earlier work on the ranges bound, and later work using them must
+    ///   wait for the returned submission.
+    /// - No earlier submission on this timeline may wait for `signals`, nor
+    ///   `waits` for a later one: neither would ever finish.
     /// - Each block must come from [`SparseMemory::allocate`] on a resource
     ///   with the same memory requirements as the one it binds to.
     /// - A resource made without residency must be bound whole before use.
@@ -99,7 +103,8 @@ impl QueueTimeline {
 }
 
 /// Issues `vkQueueBindSparse`, signaling `submission` on the timeline
-/// besides the caller's `signals`.
+/// besides the caller's `signals`. Vulkan has a bind's signal wait only for
+/// the bind itself, so the bind waits for the timeline's previous value.
 ///
 /// # Safety
 ///
@@ -118,8 +123,10 @@ unsafe fn queue_bind(
         Submission,
     ),
 ) -> Result<(), VulkanError> {
-    let wait_semaphores: Vec<_> = waits.iter().map(|wait| wait.semaphore).collect();
-    let wait_values: Vec<_> = waits.iter().map(|wait| wait.value).collect();
+    let mut wait_semaphores: Vec<_> = waits.iter().map(|wait| wait.semaphore).collect();
+    let mut wait_values: Vec<_> = waits.iter().map(|wait| wait.value).collect();
+    wait_semaphores.push(timeline.semaphore());
+    wait_values.push(submission.value() - 1);
     let mut signal_semaphores: Vec<_> = signals.iter().map(|signal| signal.semaphore).collect();
     let mut signal_values: Vec<_> = signals.iter().map(|signal| signal.value).collect();
     signal_semaphores.push(timeline.semaphore());

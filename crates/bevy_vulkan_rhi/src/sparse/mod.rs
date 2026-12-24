@@ -8,6 +8,9 @@ mod bind_desc;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "binds and uses sparse resources")]
 mod device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "submits and binds with nothing to synchronize")]
+mod order_tests;
 #[expect(unsafe_code, reason = "creates sparse buffers and images")]
 mod resource;
 mod rules;

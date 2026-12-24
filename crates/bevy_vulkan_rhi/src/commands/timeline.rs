@@ -71,6 +71,9 @@ pub struct QueueTimeline {
 
 struct State {
     last_submitted: u64,
+    /// Whether [`QueueTimeline::submit_operation`] made the last submission.
+    /// Vulkan doesn't order its signal before a later submission's.
+    after_operation: bool,
     /// In submission order, so in value order.
     pending: VecDeque<Pending>,
     /// Submissions taken from `pending` whose resources are still being
@@ -108,6 +111,7 @@ impl QueueTimeline {
             labels: LabelDepth::default(),
             state: Mutex::new(State {
                 last_submitted: 0,
+                after_operation: false,
                 pending: VecDeque::new(),
                 releasing: 0,
             }),
@@ -158,6 +162,9 @@ impl QueueTimeline {
     /// [`MemoryError::AlreadyMapped`] while the host has a buffer the lists
     /// use mapped.
     ///
+    /// Directly after a [`Self::bind_sparse`], it also waits for that bind,
+    /// so that the timeline's values are signaled in order.
+    ///
     /// # Safety
     /// The semaphores must be valid to wait on and signal: each binary wait
     /// must have a signal submitted before it, and no binary semaphore may be
@@ -191,14 +198,12 @@ impl QueueTimeline {
             value,
         };
         self.claim_buffers(&mut lists, submission)?;
-        let waits: Vec<_> = waits.iter().map(unchained).collect();
+        let mut waits: Vec<_> = waits.iter().map(unchained).collect();
+        if state.after_operation {
+            waits.push(self.at_value(state.last_submitted));
+        }
         let mut signals: Vec<_> = signals.iter().map(unchained).collect();
-        signals.push(
-            vk::SemaphoreSubmitInfo::default()
-                .semaphore(self.semaphore())
-                .value(value)
-                .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS),
-        );
+        signals.push(self.at_value(value));
         let buffers: Vec<_> = lists
             .iter()
             .map(|list| vk::CommandBufferSubmitInfo::default().command_buffer(list.raw()))
@@ -225,6 +230,7 @@ impl QueueTimeline {
             self.noted(error)
         })?;
         state.last_submitted = value;
+        state.after_operation = false;
         for list in &lists {
             list.mark_in_flight(&self.completion, submission);
         }
@@ -234,6 +240,15 @@ impl QueueTimeline {
             _retained: Vec::new(),
         });
         Ok(submission)
+    }
+
+    /// This timeline's semaphore at `value`, for a submission to wait for
+    /// or signal around all its commands.
+    fn at_value(&self, value: u64) -> vk::SemaphoreSubmitInfo<'static> {
+        vk::SemaphoreSubmitInfo::default()
+            .semaphore(self.semaphore())
+            .value(value)
+            .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
     }
 
     /// Refuses this timeline's own semaphore among a caller's `signals`: its
@@ -270,8 +285,8 @@ impl QueueTimeline {
 
     /// Runs a queue operation other than a submission, such as a sparse
     /// bind. `operation` gets the locked queue and the submission it must
-    /// signal; on success the timeline keeps `retained` until that
-    /// submission finishes.
+    /// signal, once the timeline reaches the value before; on success the
+    /// timeline keeps `retained` until that submission finishes.
     pub(crate) fn submit_operation(
         &self,
         retained: Vec<Arc<dyn Any + Send + Sync>>,
@@ -289,6 +304,7 @@ impl QueueTimeline {
         // `noted` locks the queue again, so the lock must be gone by now.
         done.map_err(|error| self.noted(error))?;
         state.last_submitted = submission.value;
+        state.after_operation = true;
         state.pending.push_back(Pending {
             value: submission.value,
             _lists: Vec::new(),
