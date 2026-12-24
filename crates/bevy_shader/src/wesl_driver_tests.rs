@@ -1,7 +1,12 @@
-//! Tests that names which modules import from each other don't make compiling
-//! go on forever.
+//! Tests that modules are put together as wesl does it, and that names they
+//! import from each other don't make compiling go on forever.
 
-use crate::wesl_limits_tests::{assert_accepted, assert_refused};
+use wesl::resolver::VirtualResolver;
+use wesl::syntax::TranslationUnit;
+use wesl::CompileOptions;
+
+use crate::wesl_limits_tests::{assert_accepted, assert_refused, compile_with};
+use crate::{wesl_driver, ShaderDefVal};
 
 const MAIN: &str = "@fragment fn main() -> @location(0) f32 { return x; }";
 
@@ -73,6 +78,84 @@ fn names_passed_on_by_modules_compile() {
 fn imports_used_only_in_dropped_blocks_compile() {
     let main = "import package::shaders::m1::y; { const z = y; } const x = 1.0;";
     assert_accepted(&[&format!("{main} {MAIN}"), "const y = 1.0;"]);
+}
+
+#[test]
+fn names_passed_on_between_libraries_compile() {
+    let main = format!("import bevy_a::values::x; {MAIN}");
+    let shaders = [
+        ("shaders/main.wesl", main.as_str()),
+        ("embedded://bevy_a/values.wesl", "import bevy_b::values::x;"),
+        ("embedded://bevy_b/values.wesl", "const x = 7.0;"),
+    ];
+    let wgsl = compile_with(
+        &shaders.map(|(path, source)| (path.to_string(), source)),
+        &[],
+    );
+    assert!(wgsl.unwrap().contains("= 7.0;"));
+}
+
+#[test]
+fn shader_defs_choose_what_compiles() {
+    let main = format!("@if(CHOSEN) const x = 1.0; @else const x = 2.0; {MAIN}");
+    let shaders = [("shaders/main.wesl".to_string(), main.as_str())];
+    for (def, value) in [
+        (ShaderDefVal::Bool("CHOSEN".into(), true), "= 1.0;"),
+        (ShaderDefVal::Bool("CHOSEN".into(), false), "= 2.0;"),
+        (ShaderDefVal::Int("CHOSEN".into(), 3), "= 1.0;"),
+        (ShaderDefVal::UInt("CHOSEN".into(), 3), "= 1.0;"),
+    ] {
+        let wgsl = compile_with(&shaders, &[def]).unwrap();
+        assert!(wgsl.contains(value), "{wgsl}");
+    }
+}
+
+/// The modules use the same names for different things, pass names on, and hold
+/// declarations that nothing uses.
+#[test]
+fn shaders_compile_to_what_wesl_makes_of_them() {
+    let modules = [
+        "import package::m1::{a, T as U}; import package::m2::again;
+         const helper = 1.0; const unused = 2.0;
+         fn dead() -> f32 { return package::nowhere::x; }
+         const_assert helper < 2.0;
+         @fragment fn main() -> @location(0) f32 {
+             var u: U;
+             return a() + package::m1::b(helper) + again + u.x;
+         }",
+        "import package::m2::deep; import super::m2::limit;
+         struct T { x: f32 }
+         const helper = 3.0; const unused = 4.0;
+         const_assert limit < 10.0;
+         fn a() -> f32 { return helper + deep; }
+         fn b(helper: f32) -> f32 { return helper; }",
+        "import package::m3::c as again; const deep = 5.0; const limit = 6.0;
+         const helper = 7.0;",
+        "const c = helper; const helper = 8.0;",
+    ];
+    let mut resolver = VirtualResolver::new();
+    for (index, source) in modules.into_iter().enumerate() {
+        let path = format!("package::m{index}").parse().unwrap();
+        resolver.add_module(path, source.into());
+    }
+    let main = "package::m0".parse().unwrap();
+    let options = CompileOptions {
+        visibility: false,
+        ..Default::default()
+    };
+    let ours = wesl_driver::compile(&main, &options.features, &resolver).unwrap();
+    let theirs = wesl::compile(&main, &options, &resolver).unwrap();
+    // Modules are in a random order.
+    let sorted = |shader: &TranslationUnit| {
+        let mut declarations: Vec<_> = shader
+            .global_declarations
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        declarations.sort();
+        declarations
+    };
+    assert_eq!(sorted(&ours.syntax), sorted(&theirs.syntax));
 }
 
 /// Two modules may import from each other, if no name ends up where it began.

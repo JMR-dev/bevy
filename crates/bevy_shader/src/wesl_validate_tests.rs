@@ -48,6 +48,8 @@ fn declarations_that_use_themselves_are_refused() {
     ] {
         assert_refused(&[&shader(declarations, "1.0")], "is cyclic via");
     }
+    let named = shader("const a = b; const b = a;", "1.0");
+    assert_refused(&[&named], "declaration of `a` is cyclic via `b`");
     // These share what they use, and a local name hides that of a declaration.
     let shared = "const a = b + c; const b = d; const c = d; const d = 1.0;";
     assert_accepted(&[&shader(shared, "a + b")]);
@@ -110,6 +112,12 @@ fn calls_are_checked() {
         let body = format!("{declarations} fn f() {{ let a = {call}; }}");
         assert_refused(&[&shader(&body, "1.0 + f32(f())")], reason);
     }
+    // The call is shown.
+    let shown = format!("{declarations} fn f() {{ let a = one(); }}");
+    assert_refused(
+        &[&shader(&shown, "1.0 + f32(f())")],
+        "^^^^^ incorrect number",
+    );
     let local = format!("{declarations} fn f() {{ let g = 1.0; let h = g(); }}");
     assert_refused(&[&shader(&local, "1.0 + f32(f())")], "`g` is not callable");
 

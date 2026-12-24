@@ -609,6 +609,7 @@ pub enum ShaderCacheError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wesl_limits::MAX_DECLARATIONS;
     use crate::wesl_limits_tests::TOO_MUCH_STACK;
 
     fn test_cache() -> ShaderCache<String, ()> {
@@ -739,6 +740,23 @@ fn fragment() -> @location(0) vec4<f32> {
         }
         let error = cache.get(0, root_id, &[]).unwrap_err();
         assert!(matches!(error, ShaderCacheError::ProcessShaderError(_)));
+    }
+
+    /// Each declaration is followed from the one before it, on the stack. A
+    /// quarter of the most that may be is quicker to compile than all of them.
+    #[test]
+    fn the_longest_chain_of_declarations_fits_the_stack() {
+        let count = MAX_DECLARATIONS / 4;
+        let chain: String = (1..count)
+            .map(|i| format!("const c{}=c{i};", i - 1))
+            .collect();
+        let main = "@fragment fn main() -> @location(0) f32 { return c0; }";
+        let source = format!("{chain} const c{}=1.0; {main}", count - 1);
+        let mut cache = test_cache();
+        cache.stack_bytes = STACK_BYTES / 4;
+        let (_, _, id) = test_ids();
+        cache.set_shader(id, Shader::from_wesl(source, "chain.wesl"));
+        cache.get(0, id, &[]).unwrap();
     }
 
     #[test]

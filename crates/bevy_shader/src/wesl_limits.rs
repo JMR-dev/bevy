@@ -44,7 +44,7 @@ const MAX_LOOPS: u32 = 12;
 
 /// The most declarations in a shader and all modules it uses. A declaration
 /// counts as [`TEMPLATE_COST`] more for each level of template lists in it.
-const MAX_DECLARATIONS: u32 = 16_384;
+pub(crate) const MAX_DECLARATIONS: u32 = 16_384;
 
 /// How many declarations take as much stack as a template list around the use
 /// of one.

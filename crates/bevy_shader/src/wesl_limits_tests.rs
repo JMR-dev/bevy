@@ -4,11 +4,22 @@
 use bevy_asset::{uuid::Uuid, AssetId};
 
 use crate::wesl_limits::STACK_BYTES;
-use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderImport};
+use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ShaderImport};
 
 /// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
 /// on, and returns the WGSL of the first.
 fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
+    let paths = (0..sources.len()).map(|index| format!("shaders/m{index}.wesl"));
+    let shaders: Vec<_> = paths.zip(sources.iter().copied()).collect();
+    compile_with(&shaders, &[])
+}
+
+/// Compiles shaders of these paths and sources, and returns the WGSL of the
+/// first with `defs`.
+pub(crate) fn compile_with(
+    shaders: &[(String, &str)],
+    defs: &[ShaderDefVal],
+) -> Result<String, ShaderCacheError> {
     let mut cache = ShaderCache::new((), |(), source, _| match source {
         ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
         ShaderCacheSource::SpirV(_) => panic!("expected WGSL"),
@@ -16,11 +27,10 @@ fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
     let id = |index: usize| AssetId::Uuid {
         uuid: Uuid::from_u128(index as u128),
     };
-    for (index, source) in sources.iter().enumerate() {
-        let shader = Shader::from_wesl(source.to_string(), format!("shaders/m{index}.wesl"));
-        cache.set_shader(id(index), shader);
+    for (index, (path, source)) in shaders.iter().enumerate() {
+        cache.set_shader(id(index), Shader::from_wesl(source.to_string(), path));
     }
-    cache.get(0, id(0), &[]).map(|wgsl| wgsl.to_string())
+    cache.get(0, id(0), defs).map(|wgsl| wgsl.to_string())
 }
 
 fn fragment(body: &str) -> String {
@@ -244,6 +254,97 @@ fn imports_are_not_lost_when_no_thread_can_start() {
     shader.read_imports(STACK_BYTES).unwrap();
     let colors = ShaderImport::AssetPath("/shaders/colors".to_string());
     assert!(shader.imports.contains(&colors));
+}
+
+#[test]
+fn chains_of_each_operator_are_refused() {
+    for operator in [
+        "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<=", ">=", "&&", "||",
+    ] {
+        let chain = format!("{operator} x ").repeat(20_000);
+        assert_refused(
+            &[&fragment(&format!("_ = x {chain};"))],
+            "chains over 1024 operators",
+        );
+    }
+}
+
+#[test]
+fn chains_in_nested_brackets_add_up() {
+    let more = "+x".repeat(500);
+    for (open, close) in [
+        ("(", format!("{more})")),
+        ("max(", format!("{more}, 1.0)")),
+        ("max(1.0, ", format!("{more})")),
+        ("x[", format!("{more}]")),
+    ] {
+        let nested = format!("{}x{}", open.repeat(60), close.repeat(60));
+        assert_refused(
+            &[&fragment(&format!("_ = {nested};"))],
+            "chains over 1024 operators",
+        );
+    }
+}
+
+/// Neither `<<` nor `<=` can start a template list.
+#[test]
+fn many_shifts_and_comparisons_compile() {
+    for item in ["1u << 2u, ", "x <= 2.0, "] {
+        let list = item.repeat(40);
+        assert_accepted(&[&fragment(&format!("_ = array({list});"))]);
+    }
+}
+
+/// The comments hold a `;`, which would end the chain.
+#[test]
+fn chains_after_each_kind_of_line_end_are_refused() {
+    for end in [
+        "\n", "\u{b}", "\u{c}", "\r", "\u{85}", "\u{2028}", "\u{2029}",
+    ] {
+        let chain = format!("+ // ;{end} x ").repeat(20_000);
+        assert_refused(
+            &[&fragment(&format!("_ = x {chain};"))],
+            "chains over 1024 operators",
+        );
+    }
+}
+
+#[test]
+fn declarations_in_blocks_after_functions_count() {
+    let constants: String = (0..17_000).map(|i| format!("const c{i} = 1;")).collect();
+    for before in ["fn f() {}", "struct S { a: f32 }"] {
+        let shader = format!("{before} @if(true) {{ {constants} }} {}", fragment(""));
+        assert_refused(&[&shader], "over 16384 declarations");
+    }
+}
+
+#[test]
+fn limits_are_where_they_say() {
+    // The `=` counts, too.
+    let operators = |links: usize| fragment(&format!("_ = x{};", "+x".repeat(links)));
+    assert_accepted(&[&operators(1_023)]);
+    assert_refused(&[&operators(1_024)], "chains over 1024 operators");
+
+    let loops = |levels: usize| {
+        let (open, close) = ("\u{200e}loop {".repeat(levels), "}".repeat(levels));
+        fragment(&format!("{open}{close}"))
+    };
+    assert_accepted(&[&loops(12)]);
+    assert_refused(&[&loops(13)], "over 12 loops nested");
+
+    let name = |length: usize| format!("const {} = 1; {}", "é".repeat(length), fragment(""));
+    assert_accepted(&[&name(4_096)]);
+    assert_refused(&[&name(4_097)], "over 4096 characters beyond ASCII");
+
+    // Each of these counts as four declarations, and `main` is one more.
+    let lists = |count: usize| {
+        let lists: String = (0..count)
+            .map(|i| format!("alias a{i}=vec2<f32>;"))
+            .collect();
+        format!("{lists} {}", fragment(""))
+    };
+    assert_accepted(&[&lists(4_095)]);
+    assert_refused(&[&lists(4_096)], "over 16384 declarations");
 }
 
 #[test]
