@@ -177,6 +177,8 @@ fn unindexed_attachments_stay_in_the_micromap() {
     assert_eq!(check_unindexed(3, 1, 4), Ok(()));
     assert_eq!(check_unindexed(0, 5, 4), past);
     assert_eq!(check_unindexed(4, 1, 4), past);
+    // No triangles use none of the micromap's.
+    assert_eq!(check_unindexed(9, 0, 4), Ok(()));
     assert_eq!(check_unindexed(u32::MAX, u32::MAX, 4), past);
 }
 
