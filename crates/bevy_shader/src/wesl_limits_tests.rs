@@ -126,12 +126,15 @@ fn declarations_using_each_other_in_templates_are_refused() {
 
 #[test]
 fn declarations_in_conditional_blocks_count() {
-    let shader = |count: usize| {
-        let constants: String = (0..count).map(|i| format!("const c{i} = 1;")).collect();
-        format!("@if(true) {{ {constants} }} {}", fragment(""))
-    };
-    assert_accepted(&[&shader(100)]);
-    assert_refused(&[&shader(17_000)], "over 16384 declarations");
+    // The compiler ignores the module, so `fn::a` is the flag `a`.
+    for condition in ["true", "!fn::a", "!struct::a"] {
+        let shader = |count: usize| {
+            let constants: String = (0..count).map(|i| format!("const c{i} = 1;")).collect();
+            format!("@if({condition}) {{ {constants} }} {}", fragment(""))
+        };
+        assert_accepted(&[&shader(100)]);
+        assert_refused(&[&shader(17_000)], "over 16384 declarations");
+    }
 }
 
 #[test]

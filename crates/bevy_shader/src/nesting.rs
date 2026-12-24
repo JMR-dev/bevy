@@ -118,6 +118,8 @@ struct Braces {
     has_body: bool,
     /// Whether the next word names an attribute.
     after_at: bool,
+    /// How many brackets are open. A keyword in them can only name a module.
+    brackets: u32,
 }
 
 impl Braces {
@@ -127,9 +129,11 @@ impl Braces {
             Token::At => self.after_at = true,
             Token::Word => self.after_at = false,
             Token::BodyKeyword => {
-                self.has_body |= !self.after_at;
+                self.has_body |= !self.after_at && self.brackets == 0;
                 self.after_at = false;
             }
+            Token::Open => self.brackets += 1,
+            Token::Close => self.brackets = self.brackets.saturating_sub(1),
             Token::BlockStart => self.open(),
             Token::BlockEnd => self.close(),
             _ => {}
@@ -343,6 +347,9 @@ mod tests {
         // These are attributes, not functions or structs.
         assert_eq!(declarations("@fn { ; ; } @ struct { ; ; }"), 6);
         assert_eq!(declarations("@a(b) @fn_ { ; ; } @if(struct_) { ; ; }"), 6);
+        // These are names of modules.
+        assert_eq!(declarations("@if(!fn::a) { ; ; }"), 3);
+        assert_eq!(declarations("@a((b), c[struct::d]) { ; ; }"), 3);
     }
 
     #[test]
