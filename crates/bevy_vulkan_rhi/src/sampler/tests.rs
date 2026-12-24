@@ -154,6 +154,38 @@ fn makes_cubic_samplers_with_their_extension() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn caches_share_the_devices_sampler_limit() {
+    const TEST: &str = "caches_share_the_devices_sampler_limit";
+    /// More samplers than this take too long to make.
+    const MOST: u32 = 8192;
+    let Some(test) = test_device(TEST) else {
+        return;
+    };
+    let limit = test.device.limits().max_sampler_allocation_count;
+    if limit > MOST {
+        skip(TEST, &format_args!("the device allows {limit} samplers"));
+        return test.finish();
+    }
+    let nth = |index: u32| SamplerDesc {
+        max_lod: index as f32,
+        ..SamplerDesc::linear()
+    };
+    let first = SamplerCache::new(&test.device);
+    let second = SamplerCache::new(&test.device);
+    let held: Vec<_> = (0..limit - 1)
+        .map(|index| first.get(&nth(index)).unwrap())
+        .collect();
+    drop(first);
+    let last = second.get(&nth(0)).unwrap();
+    assert_refused(second.get(&nth(1)), SamplerError::LimitReached(limit));
+    drop(held);
+    drop(second.get(&nth(1)).unwrap());
+    drop((last, second));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn makes_samplers_that_need_features() {
     const TEST: &str = "makes_samplers_that_need_features";
     let mut request = DeviceRequest {

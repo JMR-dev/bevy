@@ -50,18 +50,26 @@ impl Drop for Sampler {
     fn drop(&mut self) {
         // SAFETY: the last `Arc` is gone, so no list or descriptor uses it.
         unsafe { self.device.raw().destroy_sampler(self.raw, None) };
+        self.device.samplers.remove(self.custom_border);
     }
 }
 
+/// The samplers one cache holds, by what they were made from.
+type Entries = HashMap<SamplerKey, Arc<Sampler>>;
+
 /// Shares one sampler per description. The device limits how many samplers
-/// exist at once, so when full the cache drops the samplers only it holds,
-/// then fails with [`SamplerError::LimitReached`] if it is still full. It
-/// assumes it makes all of the device's samplers.
+/// exist at once, so when it or the cache is full, the cache drops the
+/// samplers only it holds, then fails with [`SamplerError::LimitReached`] if
+/// that made no room. Every cache's samplers count toward the device's
+/// limit until they are destroyed; samplers made without a cache don't.
 #[derive(Debug)]
 pub struct SamplerCache {
-    entries: Mutex<HashMap<SamplerKey, Arc<Sampler>>>,
+    entries: Mutex<Entries>,
     limits: SamplerLimits,
+    /// How many samplers the device allows.
     counts: SamplerCounts,
+    /// How many samplers this cache holds at most.
+    capacity: u32,
     device: Arc<DeviceShared>,
 }
 
@@ -74,12 +82,12 @@ impl SamplerCache {
     /// A cache holding at most `capacity` samplers, or the device's limit if
     /// that is lower.
     pub fn with_capacity(device: &Arc<DeviceShared>, capacity: u32) -> Self {
-        let (limits, mut counts) = query(device);
-        counts.samplers = counts.samplers.min(capacity);
+        let (limits, counts) = query(device);
         Self {
             entries: Mutex::new(HashMap::new()),
             limits,
             counts,
+            capacity: capacity.min(counts.samplers),
             device: device.clone(),
         }
     }
@@ -127,41 +135,34 @@ impl SamplerCache {
             return Ok(sampler.clone());
         }
         let custom = desc.border.format().is_some();
-        self.make_room(&mut entries, custom)?;
-        let sampler = Arc::new(create(&self.device, desc, ycbcr)?);
+        self.count_new(&mut entries, custom)?;
+        let made = create(&self.device, desc, ycbcr);
+        let sampler = Arc::new(made.inspect_err(|_| self.device.samplers.remove(custom))?);
         entries.insert(key, sampler.clone());
         Ok(sampler)
     }
 
-    fn make_room(
-        &self,
-        entries: &mut HashMap<SamplerKey, Arc<Sampler>>,
-        custom: bool,
-    ) -> Result<(), SamplerError> {
-        let full = |entries: &HashMap<SamplerKey, Arc<Sampler>>| {
-            let customs = entries.values().filter(|s| s.custom_border).count();
-            entries.len() >= self.counts.samplers as usize
-                || (custom && customs >= self.counts.custom_border as usize)
+    /// Counts a sampler about to be made, dropping the samplers only the
+    /// cache holds if there is no room for it otherwise.
+    fn count_new(&self, entries: &mut Entries, custom: bool) -> Result<(), SamplerError> {
+        let count = |entries: &Entries| {
+            if entries.len() >= self.capacity as usize {
+                return Err(SamplerError::LimitReached(self.capacity));
+            }
+            self.device.samplers.add(self.counts, custom)
         };
-        if full(entries) {
+        count(entries).or_else(|_| {
             entries.retain(|_, sampler| Arc::strong_count(sampler) > 1);
-        }
-        if full(entries) {
-            let limit = if custom {
-                self.counts.custom_border
-            } else {
-                self.counts.samplers
-            };
-            return Err(SamplerError::LimitReached(limit));
-        }
-        Ok(())
+            count(entries)
+        })
     }
 
-    fn entries(&self) -> MutexGuard<'_, HashMap<SamplerKey, Arc<Sampler>>> {
+    fn entries(&self) -> MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
+/// Makes a sampler the caller has counted, whose drop uncounts it.
 fn create(
     device: &Arc<DeviceShared>,
     desc: &SamplerDesc,

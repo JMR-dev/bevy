@@ -40,6 +40,7 @@ use crate::device_request::ValidatedRequest;
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
 use crate::queue_selection::QueueRole;
+use crate::sampler::LiveSamplers;
 use crate::surface::WindowSurface;
 
 /// Owns the logical device and its queues.
@@ -60,6 +61,8 @@ pub struct DeviceShared {
     max_buffer_size: u64,
     /// Every queue timeline made for this device, for [`Self::maintain`].
     timelines: maintain::TimelineRegistry,
+    /// How many samplers exist, which the device limits.
+    pub(crate) samplers: LiveSamplers,
     /// Set once a call reports `VK_ERROR_DEVICE_LOST`.
     lost: AtomicBool,
     /// Device name, for logs.
