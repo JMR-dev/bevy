@@ -224,7 +224,7 @@ fn check_switchable(
 
 /// One more image than the most any mode needs, within every mode's
 /// limit, so presenting never waits on the driver for a free image.
-pub fn choose_image_count_for(capabilities: &[vk::SurfaceCapabilitiesKHR]) -> u32 {
+pub fn choose_image_count(capabilities: &[vk::SurfaceCapabilitiesKHR]) -> u32 {
     let needed = capabilities
         .iter()
         .map(|caps| caps.min_image_count)
