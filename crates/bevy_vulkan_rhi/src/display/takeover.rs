@@ -5,9 +5,15 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ash::vk;
+#[cfg(unix)]
+use tracing::error;
 
+#[cfg(unix)]
+use super::cards::driver_closes_cards;
 use super::fns::needs;
 use super::query::Displays;
+#[cfg(unix)]
+use crate::device::driver_properties;
 use crate::error::{VkResultExt, VulkanError};
 
 impl Displays {
@@ -30,19 +36,41 @@ impl Displays {
 
     /// Takes `display` over through `drm`, which must be the DRM master of
     /// the card, until [`Self::release_display`].
+    ///
+    /// The driver uses the file for as long, so it gets a copy of `drm` that
+    /// stays open, and may keep the card's DRM master, until then. Dropping
+    /// this value doesn't give the display back: another one of the same
+    /// instance still can, and destroying the instance ends the takeover.
     #[cfg(unix)]
     pub fn acquire_drm_display(
         &self,
         drm: std::os::fd::BorrowedFd<'_>,
         display: vk::DisplayKHR,
     ) -> Result<(), VulkanError> {
-        use std::os::fd::AsRawFd;
+        use std::os::fd::{AsRawFd, IntoRawFd, RawFd};
         let fns = needs(self.fns.drm.as_ref(), "VK_EXT_acquire_drm_display")?;
         self.check_display(display)?;
-        // SAFETY: `drm` is open for the call's length; `display` belongs to
-        // this physical device.
-        unsafe { fns.acquire_drm_display(self.physical(), drm.as_raw_fd(), display) }
-            .during("vkAcquireDrmDisplayEXT")
+        let driver = driver_properties(&self.device);
+        let driver_closes = driver.driver_info_as_c_str().is_ok_and(driver_closes_cards);
+        let card = drm.try_clone_to_owned().map_err(|error| {
+            error!("can't copy the DRM file: {error}");
+            VulkanError::Call {
+                call: "copying the DRM file",
+                result: vk::Result::ERROR_TOO_MANY_OBJECTS,
+            }
+        })?;
+        let mut held = self.device.instance.held_cards();
+        // SAFETY: `card` is open, and stays open until the display is given
+        // back; `display` belongs to this physical device.
+        unsafe { fns.acquire_drm_display(self.physical(), card.as_raw_fd(), display) }
+            .during("vkAcquireDrmDisplayEXT")?;
+        if driver_closes {
+            // The descriptor now belongs to the driver.
+            let _taken: RawFd = card.into_raw_fd();
+        } else {
+            held.hold((self.physical(), display), card);
+        }
+        Ok(())
     }
 
     /// The display on `RandR` output `output` of the X server `xlib` is
@@ -77,7 +105,9 @@ impl Displays {
     ///
     /// # Safety
     ///
-    /// `xlib` must be an open Xlib `Display` connection.
+    /// `xlib` must be an open Xlib `Display` connection, and stay open
+    /// until [`Self::release_display`] gives `display` back or the
+    /// instance is destroyed. Dropping this value does neither.
     pub unsafe fn acquire_xlib_display(
         &self,
         xlib: NonNull<c_void>,
@@ -96,10 +126,15 @@ impl Displays {
     pub fn release_display(&self, display: vk::DisplayKHR) -> Result<(), VulkanError> {
         let fns = needs(self.fns.direct_mode.as_ref(), "VK_EXT_direct_mode_display")?;
         self.check_display(display)?;
+        #[cfg(unix)]
+        let mut held = self.device.instance.held_cards();
         // SAFETY: `display` belongs to this physical device.
         unsafe { (fns.fp().release_display_ext)(self.physical(), display) }
             .result()
-            .during("vkReleaseDisplayEXT")
+            .during("vkReleaseDisplayEXT")?;
+        #[cfg(unix)]
+        held.let_go((self.physical(), display));
+        Ok(())
     }
 }
 

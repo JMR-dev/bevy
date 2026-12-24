@@ -39,6 +39,14 @@ where
     extended
 }
 
+/// Which driver the device runs on, in the driver's own words.
+#[cfg(unix)]
+pub(crate) fn driver_properties(
+    device: &DeviceShared,
+) -> vk::PhysicalDeviceDriverProperties<'static> {
+    read_properties(device)
+}
+
 /// The device's Vulkan 1.1 properties.
 pub(crate) fn vulkan_1_1_properties(
     device: &DeviceShared,

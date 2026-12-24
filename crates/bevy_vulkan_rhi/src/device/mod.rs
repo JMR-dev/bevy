@@ -30,6 +30,8 @@ use tracing::error;
 pub use self::extension_fns::ExtensionFns;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
+#[cfg(unix)]
+pub(crate) use self::properties::driver_properties;
 pub(crate) use self::properties::{extension_properties, vulkan_1_1_properties};
 pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};

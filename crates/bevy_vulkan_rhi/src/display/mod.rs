@@ -2,6 +2,8 @@
 //! show images on a plane, taking displays over from DRM or X11, and
 //! display power and events.
 
+#[cfg(unix)]
+mod cards;
 #[expect(
     unsafe_code,
     reason = "registers display events and reads their fences"
@@ -27,6 +29,8 @@ mod randr_test_support;
 #[cfg(test)]
 mod rules_tests;
 
+#[cfg(unix)]
+pub(crate) use self::cards::HeldCards;
 pub use self::control::EventFence;
 pub use self::fns::DISPLAY_EXTENSIONS;
 pub use self::query::{DisplayInfo, Displays, PlaneInfo};
