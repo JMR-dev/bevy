@@ -1,0 +1,16 @@
+#version 450
+// Reads each texel of a 2x2 image through a nearest sampler into a buffer.
+
+layout(local_size_x = 4) in;
+
+layout(set = 0, binding = 0) uniform sampler nearest;
+layout(set = 1, binding = 0) uniform texture2D image;
+layout(set = 1, binding = 1, std430) writeonly buffer Texels {
+    vec4 texels[];
+};
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    vec2 uv = (vec2(i % 2u, i / 2u) + 0.5) / 2.0;
+    texels[i] = textureLod(sampler2D(image, nearest), uv, 0.0);
+}
