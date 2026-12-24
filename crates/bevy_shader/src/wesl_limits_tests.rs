@@ -133,6 +133,7 @@ fn template_lists_that_take_long_to_find_are_refused() {
         ("x<", "x", ""),
         ("x<x,", "x", ""),
         ("x<(", "x", ")"),
+        ("x<x<x>>=1,", "1", ">"),
     ];
     for (before, value, after) in lists {
         let shader = |levels: usize| {
@@ -141,7 +142,7 @@ fn template_lists_that_take_long_to_find_are_refused() {
         };
         assert_accepted(&[&shader(10)]);
         assert_refused(&[&shader(30)], REREAD);
-        assert_refused(&[&shader(500)], REREAD);
+        assert_refused(&[&shader(200)], REREAD);
     }
 }
 

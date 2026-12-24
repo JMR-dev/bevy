@@ -87,6 +87,8 @@ fn next_token(code: &str) -> (Token, usize) {
         [b'&', b'&', ..] | [b'|', b'|', ..] => (Token::Logical, 2),
         [b'<', b'<' | b'=', ..] => (Token::Operator, 2),
         [b'<', ..] => (Token::Less, 1),
+        // Closes at most one template list. The rest is a `>=` then.
+        [b'>', b'>', b'=', ..] => (Token::Greater, 3),
         [b'>', ..] => (Token::Greater, 1),
         [b'(' | b'[', ..] => (Token::Open, 1),
         [b')' | b']', ..] => (Token::Close, 1),
@@ -428,6 +430,8 @@ mod tests {
         assert_eq!(reread("a<b;  cd ef"), 2 + 1 + 4);
         assert_eq!(reread("a<b> \u{2028} c d"), 3 + 6);
         assert_eq!(reread("a<b; /* never ends"), 2 + 1 + 14);
+        // This closes one list, and compares with `>=`.
+        assert_eq!(reread("a<b<c>>=1"), 2 + 6 * 3);
         assert_eq!(reread(&"a<".repeat(1_000)), u32::MAX);
     }
 
