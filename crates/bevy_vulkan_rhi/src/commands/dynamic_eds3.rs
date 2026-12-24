@@ -1,6 +1,6 @@
 //! Setting rasterization and multisample state from
 //! `VK_EXT_extended_dynamic_state3`. Each setter needs its own EDS3
-//! feature, plus any feature or limit its value calls for.
+//! feature or `shaderObject`, plus any feature or limit its value calls for.
 
 use ash::ext::extended_dynamic_state3::Device as Eds3;
 use ash::vk;
@@ -217,10 +217,11 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// The EDS3 table, once `feature` is checked to be on.
+    /// The EDS3 table, once the setter with the feature `feature` is
+    /// checked to be allowed.
     pub(super) fn eds3(&self, feature: &'static str) -> Result<&Eds3, CommandError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature(feature)?;
+        self.require_setter(feature)?;
         self.device_shared()
             .extension_fns
             .extended_dynamic_state3

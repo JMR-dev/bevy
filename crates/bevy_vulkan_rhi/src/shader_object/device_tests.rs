@@ -24,16 +24,8 @@ use crate::test_support::{support_for, test_device, test_device_with, TestDevice
 const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
 const FRAGMENT: &[u8] = include_bytes!("../test_shaders/triangle.frag.spv");
 
-/// The EDS3 features a draw with shader objects sets state through.
-const EDS3_FEATURES: [&str; 6] = [
-    "extendedDynamicState3PolygonMode",
-    "extendedDynamicState3RasterizationSamples",
-    "extendedDynamicState3SampleMask",
-    "extendedDynamicState3AlphaToCoverageEnable",
-    "extendedDynamicState3ColorBlendEnable",
-    "extendedDynamicState3ColorWriteMask",
-];
-
+/// A device with `shaderObject` and none of the dynamic state extensions,
+/// whose setters it brings along.
 pub(super) fn shader_object_device(test_name: &'static str) -> Option<TestDevice> {
     shader_object_device_with(test_name, &[])
 }
@@ -43,35 +35,14 @@ fn shader_object_device_with(
     test_name: &'static str,
     more: &[&'static CStr],
 ) -> Option<TestDevice> {
-    let mut extensions = vec![
-        ash::ext::shader_object::NAME,
-        ash::ext::extended_dynamic_state3::NAME,
-        ash::ext::vertex_input_dynamic_state::NAME,
-    ];
+    let mut extensions = vec![ash::ext::shader_object::NAME];
     extensions.extend(more);
-    let mut features = Vec::from(EDS3_FEATURES);
-    features.extend(["shaderObject", "vertexInputDynamicState"]);
-    support_for(test_name, &extensions, &features)?;
+    support_for(test_name, &extensions, &["shaderObject"])?;
     let mut request = DeviceRequest::default();
     request.extensions.extend(extensions);
     request
         .features
         .enable(|f: vk::PhysicalDeviceShaderObjectFeaturesEXT| f.shader_object(true));
-    request
-        .features
-        .enable(|f: vk::PhysicalDeviceVertexInputDynamicStateFeaturesEXT| {
-            f.vertex_input_dynamic_state(true)
-        });
-    request
-        .features
-        .enable(|f: vk::PhysicalDeviceExtendedDynamicState3FeaturesEXT| {
-            f.extended_dynamic_state3_polygon_mode(true)
-                .extended_dynamic_state3_rasterization_samples(true)
-                .extended_dynamic_state3_sample_mask(true)
-                .extended_dynamic_state3_alpha_to_coverage_enable(true)
-                .extended_dynamic_state3_color_blend_enable(true)
-                .extended_dynamic_state3_color_write_mask(true)
-        });
     test_device_with(test_name, &request)
 }
 
@@ -298,8 +269,8 @@ fn refuses_draws_missing_state_or_stages() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
-fn refuses_draws_missing_state_an_extension_adds() {
-    let name = "refuses_draws_missing_state_an_extension_adds";
+fn draws_need_state_an_extension_adds() {
+    let name = "draws_need_state_an_extension_adds";
     let added = [ash::ext::provoking_vertex::NAME];
     let Some(test) = shader_object_device_with(name, &added) else {
         return;
@@ -312,7 +283,8 @@ fn refuses_draws_missing_state_an_extension_adds() {
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "added state").unwrap();
     let mut recorder = pool.begin().unwrap();
-    // SAFETY: the target is fresh; nothing is drawn.
+    // SAFETY: the target is fresh, and every state the shaders read is set
+    // before the draw that isn't refused.
     unsafe {
         scene.begin(&mut recorder);
         recorder
@@ -326,8 +298,22 @@ fn refuses_draws_missing_state_an_extension_adds() {
             recorder.draw(3, 1, 0, 0),
             CommandError::DynamicStateUnset(S::PROVOKING_VERTEX_MODE_EXT),
         );
+        recorder
+            .set_provoking_vertex_mode(vk::ProvokingVertexModeEXT::FIRST_VERTEX)
+            .unwrap();
+        recorder
+            .bind_vertex_buffers(0, &[(&scene.vertices, 0)])
+            .unwrap();
+        recorder.draw(3, 1, 0, 0).unwrap();
         recorder.end_rendering();
     }
+    recorder.set_logic_op(vk::LogicOp::COPY).unwrap();
+    recorder.set_patch_control_points(3).unwrap();
+    // Without its extension, the driver needn't have this setter.
+    assert_refused(
+        recorder.set_viewport_w_scaling_enable(false),
+        CommandError::NeedsExtension("VK_NV_clip_space_w_scaling"),
+    );
     recorder.finish().unwrap();
     test.finish();
 }

@@ -149,6 +149,9 @@ impl ExtensionFns {
         enabled: &[&'static CStr],
     ) -> Self {
         let is_enabled = |name: &CStr| enabled.contains(&name);
+        // Shader objects bring these extensions' setters along.
+        let brings_setters =
+            |name: &CStr| is_enabled(name) || is_enabled(ash::ext::shader_object::NAME);
         Self {
             swapchain: is_enabled(ash::khr::swapchain::NAME)
                 .then(|| ash::khr::swapchain::Device::new(&instance.instance, device)),
@@ -177,16 +180,16 @@ impl ExtensionFns {
             checkpoints: is_enabled(ash::nv::device_diagnostic_checkpoints::NAME).then(|| {
                 ash::nv::device_diagnostic_checkpoints::Device::new(&instance.instance, device)
             }),
-            extended_dynamic_state2: is_enabled(ash::ext::extended_dynamic_state2::NAME).then(
+            extended_dynamic_state2: brings_setters(ash::ext::extended_dynamic_state2::NAME).then(
                 || ash::ext::extended_dynamic_state2::Device::new(&instance.instance, device),
             ),
-            vertex_input_dynamic_state: is_enabled(ash::ext::vertex_input_dynamic_state::NAME)
+            vertex_input_dynamic_state: brings_setters(ash::ext::vertex_input_dynamic_state::NAME)
                 .then(|| {
                     ash::ext::vertex_input_dynamic_state::Device::new(&instance.instance, device)
                 }),
             color_write_enable: is_enabled(ash::ext::color_write_enable::NAME)
                 .then(|| ash::ext::color_write_enable::Device::new(&instance.instance, device)),
-            extended_dynamic_state3: is_enabled(ash::ext::extended_dynamic_state3::NAME).then(
+            extended_dynamic_state3: brings_setters(ash::ext::extended_dynamic_state3::NAME).then(
                 || ash::ext::extended_dynamic_state3::Device::new(&instance.instance, device),
             ),
             line_stipple: LineStippleFns::load(instance, device, enabled),

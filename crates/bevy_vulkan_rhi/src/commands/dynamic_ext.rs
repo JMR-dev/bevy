@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::dynamic_support::check_setter;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
@@ -16,10 +17,11 @@ use crate::image::all_features;
 use crate::pipeline::{check_attribute_formats, check_vertex_input, GraphicsLimits, VertexInput};
 
 impl CommandRecorder<'_> {
-    /// Sets the logic op. Needs `extendedDynamicState2LogicOp`.
+    /// Sets the logic op. Needs `extendedDynamicState2LogicOp` or
+    /// `shaderObject`.
     pub fn set_logic_op(&mut self, op: vk::LogicOp) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("extendedDynamicState2LogicOp")?;
+        self.require_setter("extendedDynamicState2LogicOp")?;
         let functions = self.eds2()?;
         // SAFETY: the extension and feature are on.
         unsafe { functions.cmd_set_logic_op(self.raw(), op) };
@@ -29,10 +31,10 @@ impl CommandRecorder<'_> {
 
     /// Sets how many control points make a patch, up to the device's
     /// `maxTessellationPatchSize`. Needs
-    /// `extendedDynamicState2PatchControlPoints`.
+    /// `extendedDynamicState2PatchControlPoints` or `shaderObject`.
     pub fn set_patch_control_points(&mut self, points: u32) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("extendedDynamicState2PatchControlPoints")?;
+        self.require_setter("extendedDynamicState2PatchControlPoints")?;
         let device = self.device_shared();
         let max = device.limits().max_tessellation_patch_size;
         if points == 0 || points > max {
@@ -52,10 +54,11 @@ impl CommandRecorder<'_> {
 
     /// Sets the vertex bindings and attributes, checked as a pipeline's
     /// would be. Every binding advances once per vertex or instance; step
-    /// divisors aren't wrapped yet. Also sets the binding strides.
+    /// divisors aren't wrapped yet. Also sets the binding strides. Needs
+    /// `vertexInputDynamicState` or `shaderObject`.
     pub fn set_vertex_input(&mut self, input: &VertexInput<'_>) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("vertexInputDynamicState")?;
+        self.require_setter("vertexInputDynamicState")?;
         let device = self.device_shared();
         check_vertex_input(input, &GraphicsLimits::of(device))?;
         check_attribute_formats(input.attributes, |format| all_features(device, format))?;
@@ -133,6 +136,12 @@ impl CommandRecorder<'_> {
         } else {
             Err(CommandError::FeatureNotEnabled(name))
         }
+    }
+
+    /// Checks the setter whose own feature is `feature` may be called.
+    pub(super) fn require_setter(&self, feature: &'static str) -> Result<(), CommandError> {
+        let device = self.device_shared();
+        check_setter(feature, |name| device.has_enabled(name))
     }
 
     fn eds2(&self) -> Result<&ash::ext::extended_dynamic_state2::Device, CommandError> {

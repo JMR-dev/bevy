@@ -70,6 +70,9 @@ mod dynamic_eds3_tests;
 mod dynamic_ext;
 #[expect(unsafe_code, reason = "sets sample and attachment locations")]
 mod dynamic_locations;
+mod dynamic_support;
+#[cfg(test)]
+mod dynamic_support_tests;
 mod dynamic_tracker;
 #[cfg(test)]
 mod dynamic_tracker_tests;
