@@ -282,13 +282,11 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
     for binding in &sorted {
         check_binding(binding, features)?;
     }
-    if let Some(variable) = desc.variable_binding() {
-        let last = sorted.last().map(|b| b.binding);
-        if last != Some(variable.binding) {
-            return Err(DescriptorError::Invalid(
-                "only the highest binding can have a variable count",
-            ));
-        }
+    let mut below_highest = sorted.iter().rev().skip(1);
+    if below_highest.any(|b| b.has(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT)) {
+        return Err(DescriptorError::Invalid(
+            "only the highest binding can have a variable count",
+        ));
     }
     if desc.updates_after_bind() && desc.bindings.iter().any(BindingDesc::is_dynamic) {
         return Err(DescriptorError::Invalid(

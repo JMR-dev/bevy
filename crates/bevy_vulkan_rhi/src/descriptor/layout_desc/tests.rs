@@ -106,15 +106,24 @@ fn bindless_layouts_update_after_bind() {
 
 #[test]
 fn only_the_last_binding_has_a_variable_count() {
-    let variable = BindingDesc {
-        flags: vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
-        ..binding(0, vk::DescriptorType::SAMPLED_IMAGE, 64)
+    let variable = |number| {
+        binding(number, vk::DescriptorType::SAMPLED_IMAGE, 64)
+            .with_flags(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT)
     };
-    let desc = layout(vec![variable, binding(1, vk::DescriptorType::SAMPLER, 1)]);
-    assert!(matches!(
-        check(&desc, &bindless_features()),
-        Err(DescriptorError::Invalid(_))
+    let fixed = binding(1, vk::DescriptorType::SAMPLER, 1);
+    let refused = Err(DescriptorError::Invalid(
+        "only the highest binding can have a variable count",
     ));
+    let cases = [
+        (vec![variable(2), fixed.clone()], Ok(())),
+        (vec![variable(0), fixed], refused.clone()),
+        (vec![variable(0), variable(1)], refused.clone()),
+        (vec![variable(1), variable(0)], refused),
+    ];
+    for (bindings, expected) in cases {
+        let desc = layout(bindings);
+        assert_eq!(check(&desc, &bindless_features()), expected, "{desc:?}");
+    }
 }
 
 #[test]
