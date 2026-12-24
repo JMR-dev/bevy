@@ -23,6 +23,9 @@ mod host_copy_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "copies between host memory and images")]
 mod host_copy_tests;
+mod image_region_rules;
+#[cfg(test)]
+mod image_region_rules_tests;
 #[expect(unsafe_code, reason = "queries image view handles and addresses")]
 mod nvx_handle;
 #[cfg(test)]

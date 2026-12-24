@@ -34,6 +34,20 @@ impl Axis {
         self.count > 0 && self.end().is_some_and(|end| end <= self.size)
     }
 
+    /// The same axis for a copy from blocks of `taken` texels: as many blocks of
+    /// its own, where the last one can stick out of the level.
+    fn counting_blocks_of(self, taken: u32) -> Self {
+        if taken == self.block {
+            return self;
+        }
+        let whole = |texels: u32, block: u32| texels.div_ceil(block).saturating_mul(self.block);
+        Self {
+            count: whole(self.count, taken),
+            size: whole(self.size, self.block),
+            ..self
+        }
+    }
+
     fn starts_on_a_block(self) -> bool {
         let start = self.start();
         start.is_some_and(|start| start.is_multiple_of(self.block))
@@ -96,6 +110,39 @@ pub(super) fn check_box(
     ])
 }
 
+/// Checks as [`check_box`] does, for writing an `extent` that counts texels of
+/// another image, in the format `taken`.
+pub(super) fn check_written_box(
+    image: &ImageFacts<'_>,
+    place: vk::ImageSubresourceLayers,
+    offset: vk::Offset3D,
+    extent: vk::Extent3D,
+    taken: vk::Format,
+) -> Result<(), ImageError> {
+    let taken = block_extent(taken);
+    let [x, y, z] = axes(
+        offset,
+        extent,
+        level_size(image, place),
+        block_extent(image.format),
+    );
+    let axes = [
+        x.counting_blocks_of(taken.width),
+        y.counting_blocks_of(taken.height),
+        z.counting_blocks_of(taken.depth),
+    ];
+    first_broken(&[
+        (
+            axes.iter().all(|axis| axis.is_inside()),
+            "the region is empty or runs outside its mip level",
+        ),
+        (
+            axes.iter().all(|axis| axis.starts_on_a_block()),
+            "the region doesn't start and end on whole blocks",
+        ),
+    ])
+}
+
 fn axes(
     offset: vk::Offset3D,
     extent: vk::Extent3D,
@@ -142,7 +189,10 @@ pub(super) fn block_extent(format: vk::Format) -> vk::Extent3D {
 
 /// The size of the level and plane of `image` that `place` names. The chroma
 /// planes of 4:2:0 and 4:2:2 formats are smaller than the image.
-fn level_size(image: &ImageFacts<'_>, place: vk::ImageSubresourceLayers) -> vk::Extent3D {
+pub(super) fn level_size(
+    image: &ImageFacts<'_>,
+    place: vk::ImageSubresourceLayers,
+) -> vk::Extent3D {
     let level = mip_extent(image.extent, place.mip_level);
     let chroma = vk::ImageAspectFlags::PLANE_1 | vk::ImageAspectFlags::PLANE_2;
     if !place.aspect_mask.intersects(chroma) {

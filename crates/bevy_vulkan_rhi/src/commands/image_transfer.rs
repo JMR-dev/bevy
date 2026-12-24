@@ -105,11 +105,10 @@ impl CommandRecorder<'_> {
     /// without graphics, only single-sampled.
     ///
     /// # Safety
-    /// Layouts must be current and valid for transfers; regions must lie in
-    /// both images, on whole blocks of compressed formats and on the queue
-    /// family's image transfer granularity, and not overlap; barriers must
-    /// order the copy. Each region's `p_next` must be null or a valid chain
-    /// of what Vulkan lets the region have.
+    /// Layouts must be current and valid for transfers; regions must lie on
+    /// the queue family's image transfer granularity and not overlap;
+    /// barriers must order the copy. Each region's `p_next` must be null or a
+    /// valid chain of what Vulkan lets the region have.
     pub unsafe fn copy_image(
         &mut self,
         src: &Arc<Image>,
@@ -128,14 +127,15 @@ impl CommandRecorder<'_> {
         check_regions(regions)?;
         check_image_regions(self.queue_flags(), src.samples(), regions)?;
         check_copy(src.format(), dst.format(), regions)?;
+        src.check_copies_to(dst, regions, self.names_all_left())?;
         let info = vk::CopyImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages, sample counts and formats checked; the caller
-        // vouches for the rest.
+        // SAFETY: usages, sample counts, formats and regions checked; the
+        // caller vouches for the rest.
         unsafe { self.device().cmd_copy_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
@@ -146,9 +146,9 @@ impl CommandRecorder<'_> {
     /// signed as they are, and depth and stencil only to the same format.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`], and both sides of a region must name
-    /// the same aspects. A cubic `filter` needs `VK_EXT_filter_cubic` and a
-    /// 2D `src` whose format can be filtered with it.
+    /// As for [`Self::copy_image`]. A cubic `filter` needs
+    /// `VK_EXT_filter_cubic` and a 2D `src` whose format can be filtered with
+    /// it.
     pub unsafe fn blit_image(
         &mut self,
         src: &Arc<Image>,
@@ -173,6 +173,7 @@ impl CommandRecorder<'_> {
             require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
         }
         check_regions(regions)?;
+        src.check_blits_to(dst, regions, self.names_all_left())?;
         let info = vk::BlitImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
@@ -180,8 +181,8 @@ impl CommandRecorder<'_> {
             .dst_image_layout(dst_layout)
             .regions(regions)
             .filter(filter);
-        // SAFETY: usages, sample counts and format features checked; the
-        // caller vouches for the rest.
+        // SAFETY: usages, sample counts, format features and regions checked;
+        // the caller vouches for the rest.
         unsafe { self.device().cmd_blit_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())
@@ -191,7 +192,7 @@ impl CommandRecorder<'_> {
     /// of one color format that can be rendered to with `dst`'s tiling.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`], and regions must name the color aspect.
+    /// As for [`Self::copy_image`].
     pub unsafe fn resolve_image(
         &mut self,
         src: &Arc<Image>,
@@ -212,14 +213,15 @@ impl CommandRecorder<'_> {
         check_resolve(src.format(), dst.format())?;
         let attachment = vk::FormatFeatureFlags2::COLOR_ATTACHMENT;
         require_format_feature(dst, attachment, "COLOR_ATTACHMENT")?;
+        src.check_resolves_to(dst, regions, self.names_all_left())?;
         let info = vk::ResolveImageInfo2::default()
             .src_image(src.raw())
             .src_image_layout(src_layout)
             .dst_image(dst.raw())
             .dst_image_layout(dst_layout)
             .regions(regions);
-        // SAFETY: usages, sample counts and formats checked; the caller
-        // vouches for the rest.
+        // SAFETY: usages, sample counts, formats and regions checked; the
+        // caller vouches for the rest.
         unsafe { self.device().cmd_resolve_image2(self.raw(), &info) };
         self.retain_pair(src, dst);
         Ok(())

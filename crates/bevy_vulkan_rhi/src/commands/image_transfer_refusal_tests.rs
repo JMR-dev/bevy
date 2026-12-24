@@ -156,3 +156,58 @@ fn buffer_copies_refuse_regions_outside_either_side() {
     drop((image, buffer, pool, fixture));
     test.finish();
 }
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn image_transfers_refuse_regions_outside_either_image() {
+    let Some(test) = test_device("image_transfers_refuse_regions_outside_either_image") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let many = transfer_image(&fixture, vk::SampleCountFlags::TYPE_4);
+    let mut pool = CommandPool::new(&fixture.timeline, "outside").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let size = image.extent();
+    let end = vk::Offset3D {
+        x: size.width.cast_signed(),
+        y: size.height.cast_signed(),
+        z: 1,
+    };
+    let past = vk::Offset3D { x: 1, y: 0, z: 0 };
+    let copies = [vk::ImageCopy2::default()
+        .src_subresource(color())
+        .dst_subresource(color())
+        .dst_offset(past)
+        .extent(size)];
+    let blits = [vk::ImageBlit2::default()
+        .src_subresource(color())
+        .src_offsets([vk::Offset3D::default(), end])
+        .dst_subresource(color())
+        .dst_offsets([
+            past,
+            vk::Offset3D {
+                x: end.x + 1,
+                ..end
+            },
+        ])];
+    let resolves = [vk::ImageResolve2::default()
+        .src_subresource(color())
+        .src_offset(past)
+        .dst_subresource(color())
+        .extent(size)];
+    let outside = "the region is empty or runs outside its mip level";
+    let nearest = vk::Filter::NEAREST;
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    unsafe {
+        let copied = recorder.copy_image(&image, LAYOUT, &image, LAYOUT, &copies);
+        assert_refused(copied, outside);
+        let blitted = recorder.blit_image(&image, LAYOUT, &image, LAYOUT, &blits, nearest);
+        assert_refused(blitted, "a blitted region runs outside its mip level");
+        let resolved = recorder.resolve_image(&many, LAYOUT, &image, LAYOUT, &resolves);
+        assert_refused(resolved, outside);
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, many, pool, fixture));
+    test.finish();
+}
