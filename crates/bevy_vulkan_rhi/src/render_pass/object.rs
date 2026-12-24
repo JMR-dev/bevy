@@ -259,5 +259,8 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
         multiview: device.enabled_features().is_on("multiview"),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
         mixing: SampleMixing::of(|name| device.has_enabled(name)),
+        mixed_colors: device
+            .enabled_features()
+            .is_on("multisampledRenderToSingleSampled"),
     }
 }
