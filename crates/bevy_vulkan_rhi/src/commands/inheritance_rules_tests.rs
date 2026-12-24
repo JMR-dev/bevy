@@ -78,11 +78,17 @@ fn attachments_refuse_other_formats() {
 
 #[test]
 fn rendering_has_one_sample_count() {
-    for samples in [Samples::empty(), Samples::TYPE_1 | Samples::TYPE_4] {
-        let case = Inherited {
-            samples,
-            ..inherited(&[COLOR], NONE, NONE)
-        };
-        assert_invalid(&case, "inherited rendering has exactly one sample count");
+    let with = |samples| Inherited {
+        samples,
+        ..inherited(&[COLOR], NONE, NONE)
+    };
+    assert!(check_inherited(&with(Samples::TYPE_64), features).is_ok());
+    for samples in [
+        Samples::empty(),
+        Samples::TYPE_1 | Samples::TYPE_4,
+        Samples::from_raw(0x80),
+    ] {
+        let reason = "inherited rendering has exactly one sample count";
+        assert_invalid(&with(samples), reason);
     }
 }

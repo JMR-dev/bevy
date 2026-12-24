@@ -6,6 +6,7 @@ use ash::ext::extended_dynamic_state3::Device as Eds3;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
+use super::inheritance_rules::is_one_sample_count;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
@@ -238,11 +239,10 @@ impl CommandRecorder<'_> {
 
 /// How many 32-bit sample mask words `samples`, one count, needs.
 pub(super) fn sample_words(samples: vk::SampleCountFlags) -> Result<usize, CommandError> {
-    let bits = samples.as_raw();
-    if bits.count_ones() != 1 || bits > vk::SampleCountFlags::TYPE_64.as_raw() {
+    if !is_one_sample_count(samples) {
         return Err(CommandError::Invalid("name one sample count"));
     }
-    Ok(bits.div_ceil(32) as usize)
+    Ok(samples.as_raw().div_ceil(32) as usize)
 }
 
 /// The feature a line rasterization mode needs, if any.
