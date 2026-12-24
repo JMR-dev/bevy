@@ -1,5 +1,5 @@
 use super::ShaderDefVal;
-use crate::wesl_limits::{check_nesting, on_own_stack, Total, STACK_BYTES};
+use crate::wesl_limits::{check_nesting, on_own_stack, Stack, Total, STACKS};
 use alloc::borrow::Cow;
 use bevy_asset::{io::Reader, Asset, AssetLoader, AssetPath, Handle, LoadContext};
 use bevy_ecs::error::ErrorChain;
@@ -191,11 +191,14 @@ impl Shader {
     /// template lists, imports included. Each `<` that is still open doubles
     /// that, and comments in between count.
     ///
+    /// If the system can't provide the compiler's usual stack of 128 MiB, it gets
+    /// one of 32 MiB, and the limits on nesting are a quarter of these.
+    ///
     /// Reading the imports takes a thread. If none can start, this logs an error
     /// and the shader has no `imports`. The [`ShaderLoader`] fails instead.
     pub fn from_wesl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
         let mut shader = Self::with_unread_imports(source, path);
-        if let Err(error) = shader.read_imports(STACK_BYTES) {
+        if let Err(error) = shader.read_imports(STACKS) {
             tracing::error!(
                 "Can't start a thread to read the imports of `{}`: {error}",
                 shader.path
@@ -247,15 +250,19 @@ impl Shader {
         }
     }
 
-    /// Finds what a WESL shader imports, on a thread with `stack_bytes` of
-    /// stack. Fails if the thread can't start.
-    pub(crate) fn read_imports(&mut self, stack_bytes: usize) -> std::io::Result<()> {
+    /// Finds what a WESL shader imports, on a thread with one of `stacks`. Fails
+    /// if none can start, or only one whose stack is too small for the shader.
+    pub(crate) fn read_imports(&mut self, stacks: &[Stack]) -> std::io::Result<()> {
         let source = self.source.as_str();
         // Compiling the shader reports why it was refused.
-        if check_nesting(source, Total::default()).is_ok()
+        if check_nesting(source, Total::default(), 1).is_ok()
             && let Some(module_path) = crate::shader_cache::wesl_module_path(&self.import_path)
         {
-            self.imports = on_own_stack(stack_bytes, || scan_wesl_imports(source, &module_path))?;
+            let imports = on_own_stack(stacks, |divisor| {
+                check_nesting(source, Total::default(), divisor)
+                    .map(|_| scan_wesl_imports(source, &module_path))
+            })?;
+            self.imports = imports.map_err(std::io::Error::other)?;
         }
         Ok(())
     }
@@ -346,7 +353,7 @@ impl AssetLoader for ShaderLoader {
             "wesl" => {
                 let mut shader = Shader::with_unread_imports(String::from_utf8(bytes)?, path);
                 shader
-                    .read_imports(STACK_BYTES)
+                    .read_imports(STACKS)
                     .map_err(ShaderLoaderError::CompilerUnavailable)?;
                 shader.shader_defs = settings.shader_defs.clone();
                 shader

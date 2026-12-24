@@ -1,6 +1,6 @@
 use crate::shader::*;
 use crate::wesl_driver;
-use crate::wesl_limits::{on_own_stack, LimitedResolver, STACK_BYTES};
+use crate::wesl_limits::{on_own_stack, LimitedResolver, Stack, STACKS};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use bevy_asset::AssetId;
@@ -65,24 +65,31 @@ struct CompiledWesl {
 /// Why a WESL shader didn't compile, in words.
 enum WeslError {
     MissingImport(String),
+    /// Only a smaller stack than usual could be had, and the shader needs more.
+    NeedsLargerStack(String),
     Other(String),
 }
 
 /// Compiles the module at `path`. Nesting makes this recurse, so it must run
-/// [`on_own_stack`]. That includes dropping the syntax tree, which happens here.
+/// [`on_own_stack`], with the `divisor` that gives. That includes dropping the
+/// syntax tree, which happens here.
 fn compile_wesl(
     path: &wesl::syntax::ModulePath,
     features: &wesl::Features,
     resolver: &ShaderResolver,
+    divisor: u32,
 ) -> Result<CompiledWesl, WeslError> {
+    let resolver_with_limits = LimitedResolver::new(resolver, divisor);
     let compiled =
-        wesl_driver::compile(path, features, &LimitedResolver::new(resolver)).map_err(|error| {
+        wesl_driver::compile(path, features, &resolver_with_limits).map_err(|error| {
             let is_missing_import = is_module_not_found(&error);
             // We use render_plain to avoid rendering ANSI codes
             // Workaround for: https://github.com/tokio-rs/tracing/issues/3378
             let message = error.diagnostic().render_plain();
             if is_missing_import {
                 WeslError::MissingImport(message)
+            } else if resolver_with_limits.needs_larger_stack() {
+                WeslError::NeedsLargerStack(message)
             } else {
                 WeslError::Other(message)
             }
@@ -160,8 +167,8 @@ pub struct ShaderCache<ShaderModule, RenderDevice> {
     import_path_shaders: HashMap<ShaderImport, AssetId<Shader>>,
     waiting_on_import: HashMap<ShaderImport, Vec<AssetId<Shader>>>,
     missing_import_logged: HashSet<AssetId<Shader>>,
-    /// The stack that WESL is compiled on, in bytes.
-    stack_bytes: usize,
+    /// The stacks to try compiling WESL on.
+    stacks: &'static [Stack],
     failed_starts: FailedStarts,
 }
 
@@ -219,7 +226,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
             import_path_shaders: Default::default(),
             waiting_on_import: Default::default(),
             missing_import_logged: Default::default(),
-            stack_bytes: STACK_BYTES,
+            stacks: STACKS,
             failed_starts: Default::default(),
         }
     }
@@ -343,8 +350,8 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 &constants_source,
                             );
 
-                            let compiled = on_own_stack(self.stack_bytes, || {
-                                compile_wesl(&module_path, &features, &shader_resolver)
+                            let compiled = on_own_stack(self.stacks, |divisor| {
+                                compile_wesl(&module_path, &features, &shader_resolver, divisor)
                             })
                             .map_err(|error| {
                                 ShaderCacheError::CompilerUnavailable(error.to_string())
@@ -358,6 +365,11 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                         );
                                     }
                                     ShaderCacheError::ShaderImportNotYetAvailable
+                                }
+                                WeslError::NeedsLargerStack(message) => {
+                                    ShaderCacheError::CompilerUnavailable(format!(
+                                        "it needs a larger stack than there is room for:\n{message}"
+                                    ))
                                 }
                                 WeslError::Other(message) => {
                                     ShaderCacheError::ProcessShaderError(message)

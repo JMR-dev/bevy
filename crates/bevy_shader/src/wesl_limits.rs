@@ -2,9 +2,9 @@
 //! none overflows the stack. An overflow ends the process, and can't be caught.
 //!
 //! The WESL compiler follows nesting by recursion, without a limit. So it runs
-//! on a thread with [`STACK_BYTES`] of stack, and what this module accepts
-//! needs less than half of that. This is the most stack wesl 0.6 was seen to
-//! use for each level on 64-bit Linux, in bytes:
+//! on a thread with one of [`STACKS`], and what this module accepts needs less
+//! than half of that. This is the most stack wesl 0.6 was seen to use for each
+//! level on 64-bit Linux, in bytes:
 //!
 //! | Nesting                           | Debug  | Optimized |
 //! | --------------------------------- | ------ | --------- |
@@ -25,11 +25,31 @@ use wesl::Resolver;
 
 use crate::nesting::{blank_comments, Nesting};
 
-/// The stack WESL is compiled on. Only what is used takes up memory.
+/// A stack to compile WESL on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stack {
+    pub(crate) bytes: usize,
+    /// What the limits on nesting are divided by, so that the stack holds what
+    /// they allow.
+    pub(crate) divisor: u32,
+}
+
+/// The stacks WESL is compiled on, each if no thread can start with the one
+/// before. Only what is used takes up memory, but all of it counts against
+/// limits on address space or committed memory.
 ///
 /// The limits here allow 11 MiB of operators, 5 MiB of blocks, 38 MiB of
 /// declarations and 25 MiB for a token in a debug build.
-pub(crate) const STACK_BYTES: usize = 128 << 20;
+pub(crate) const STACKS: &[Stack] = &[
+    Stack {
+        bytes: 128 << 20,
+        divisor: 1,
+    },
+    Stack {
+        bytes: 32 << 20,
+        divisor: 4,
+    },
+];
 
 /// The most operators, brackets and members that can depend on each other in
 /// one statement.
@@ -66,21 +86,26 @@ pub(crate) struct Total {
     reread: u32,
 }
 
-/// Refuses source code that nests too deeply to compile. `others` is the total
-/// of the other modules of the same shader. Returns the total with this one.
-pub(crate) fn check_nesting(source: &str, others: Total) -> Result<Total, String> {
+/// Refuses source code that nests too deeply to compile on a stack with this
+/// `divisor`. `others` is the total of the other modules of the same shader.
+/// Returns the total with this one.
+pub(crate) fn check_nesting(source: &str, others: Total, divisor: u32) -> Result<Total, String> {
+    let max_beyond_ascii = MAX_BEYOND_ASCII / divisor as usize;
+    let max_operators = MAX_OPERATORS / divisor;
+    let max_blocks = MAX_BLOCKS / divisor;
+    let max_declarations = MAX_DECLARATIONS / divisor;
     let code = blank_comments(source);
-    if most_beyond_ascii(&code) > MAX_BEYOND_ASCII {
+    if most_beyond_ascii(&code) > max_beyond_ascii {
         return Err(format!(
-            "a name or blank space has over {MAX_BEYOND_ASCII} characters beyond ASCII"
+            "a name or blank space has over {max_beyond_ascii} characters beyond ASCII"
         ));
     }
     let nesting = Nesting::of(&code);
-    if nesting.operators > MAX_OPERATORS {
-        return Err(format!("a statement chains over {MAX_OPERATORS} operators"));
+    if nesting.operators > max_operators {
+        return Err(format!("a statement chains over {max_operators} operators"));
     }
-    if nesting.blocks > MAX_BLOCKS {
-        return Err(format!("the shader has over {MAX_BLOCKS} blocks nested"));
+    if nesting.blocks > max_blocks {
+        return Err(format!("the shader has over {max_blocks} blocks nested"));
     }
     if nesting.loops > MAX_LOOPS {
         return Err(format!("the shader has over {MAX_LOOPS} loops nested"));
@@ -90,9 +115,9 @@ pub(crate) fn check_nesting(source: &str, others: Total) -> Result<Total, String
         .saturating_mul(TEMPLATE_COST)
         .saturating_add(nesting.declarations)
         .saturating_add(others.declarations);
-    if declarations > MAX_DECLARATIONS {
+    if declarations > max_declarations {
         return Err(format!(
-            "the shader and its imports have over {MAX_DECLARATIONS} declarations, \
+            "the shader and its imports have over {max_declarations} declarations, \
              counting {TEMPLATE_COST} more for each level of template lists"
         ));
     }
@@ -122,25 +147,42 @@ fn most_beyond_ascii(code: &str) -> usize {
 /// resolves, so each shader compiled needs a new one.
 pub(crate) struct LimitedResolver<R> {
     resolver: R,
+    divisor: u32,
     total: Cell<Total>,
+    needs_larger_stack: Cell<bool>,
 }
 
 impl<R> LimitedResolver<R> {
-    pub(crate) fn new(resolver: R) -> Self {
+    /// A resolver for compiling on a stack with this `divisor`.
+    pub(crate) fn new(resolver: R, divisor: u32) -> Self {
         Self {
             resolver,
+            divisor,
             total: Cell::default(),
+            needs_larger_stack: Cell::default(),
         }
+    }
+
+    /// Whether it refused a module that the largest stack has room for.
+    pub(crate) fn needs_larger_stack(&self) -> bool {
+        self.needs_larger_stack.get()
     }
 }
 
 impl<R: Resolver> Resolver for LimitedResolver<R> {
     fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
         let source = self.resolver.resolve_source(path)?;
-        let total = check_nesting(&source, self.total.get()).map_err(|reason| {
-            Diagnostic::from(Error::Custom(reason))
-                .with_module_path(path.clone(), self.display_name(path))
-        })?;
+        let check = |divisor| {
+            check_nesting(&source, self.total.get(), divisor).map_err(|reason| {
+                Diagnostic::from(Error::Custom(reason))
+                    .with_module_path(path.clone(), self.display_name(path))
+            })
+        };
+        let total = check(1)?;
+        if let Err(refusal) = check(self.divisor) {
+            self.needs_larger_stack.set(true);
+            return Err(refusal.into());
+        }
         self.total.set(total);
         Ok(source)
     }
@@ -154,30 +196,38 @@ impl<R: Resolver> Resolver for LimitedResolver<R> {
     }
 }
 
-/// Runs `compile` on a thread with `stack_bytes` of stack, which should be
-/// [`STACK_BYTES`]. Fails if the thread can't start.
+/// Runs `compile` on a thread with the first of `stacks` that one can start
+/// with, and gives it that stack's divisor. `stacks` should be [`STACKS`]. Fails
+/// if no thread can start.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn on_own_stack<T: Send>(
-    stack_bytes: usize,
-    compile: impl FnOnce() -> T + Send,
+    stacks: &[Stack],
+    compile: impl Fn(u32) -> T + Sync,
 ) -> std::io::Result<T> {
-    std::thread::scope(|scope| {
-        let thread = std::thread::Builder::new()
-            .name("WESL compiler".to_string())
-            .stack_size(stack_bytes)
-            .spawn_scoped(scope, compile)?;
-        Ok(thread
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
-    })
+    let mut result = Err(std::io::Error::other("there is no stack to try"));
+    for stack in stacks {
+        result = std::thread::scope(|scope| {
+            let thread = std::thread::Builder::new()
+                .name("WESL compiler".to_string())
+                .stack_size(stack.bytes)
+                .spawn_scoped(scope, || compile(stack.divisor))?;
+            Ok(thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+        });
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
 }
 
 /// Runs `compile` on the caller's stack, since the web has no threads to give
 /// it another. A shader within the limits can still overflow that one.
 #[cfg(target_family = "wasm")]
 pub(crate) fn on_own_stack<T: Send>(
-    _stack_bytes: usize,
-    compile: impl FnOnce() -> T + Send,
+    _stacks: &[Stack],
+    compile: impl Fn(u32) -> T + Sync,
 ) -> std::io::Result<T> {
-    Ok(compile())
+    Ok(compile(1))
 }

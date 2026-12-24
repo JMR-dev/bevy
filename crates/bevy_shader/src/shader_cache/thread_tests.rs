@@ -6,7 +6,7 @@ use bevy_asset::uuid::Uuid;
 use super::failed_starts::MAX_FAILED_STARTS;
 use super::*;
 use crate::wesl_limits::MAX_DECLARATIONS;
-use crate::wesl_limits_tests::TOO_MUCH_STACK;
+use crate::wesl_limits_tests::{ONLY_SMALLER, TOO_LARGE};
 
 const ID: AssetId<Shader> = AssetId::Uuid {
     uuid: Uuid::from_u128(1),
@@ -53,18 +53,18 @@ fn assert_given_up<T: core::fmt::Debug>(cache: &mut ShaderCache<T, ()>) {
 fn shaders_are_retried_while_no_thread_can_start() {
     let source = format!("const c0 = 1.0; {MAIN}");
     let mut cache = cache_with(source.clone());
-    cache.stack_bytes = TOO_MUCH_STACK;
+    cache.stacks = &[TOO_LARGE];
     assert_retried(&mut cache, 0, MAX_FAILED_STARTS - 1);
     // Each pipeline has its own count.
     assert_retried(&mut cache, 1, 1);
 
     // Success starts the count anew.
-    cache.stack_bytes = STACK_BYTES;
+    cache.stacks = STACKS;
     cache.get(0, ID, &[]).unwrap();
     cache.set_shader(ID, Shader::from_wesl(source, "main.wesl"));
 
     // So does giving up, since the renderer asks again once the shader changes.
-    cache.stack_bytes = TOO_MUCH_STACK;
+    cache.stacks = &[TOO_LARGE];
     for _ in 0..2 {
         assert_retried(&mut cache, 0, MAX_FAILED_STARTS - 1);
         assert_given_up(&mut cache);
@@ -78,9 +78,9 @@ fn any_other_result_starts_the_count_anew() {
     let source = format!("const c0 = 1.0; {MAIN}");
     let mut cache = cache_with(source.clone());
     for ends_the_row in ["another pipeline", "a mistake"] {
-        cache.stack_bytes = TOO_MUCH_STACK;
+        cache.stacks = &[TOO_LARGE];
         assert_retried(&mut cache, 0, MAX_FAILED_STARTS - 1);
-        cache.stack_bytes = STACK_BYTES;
+        cache.stacks = STACKS;
         if ends_the_row == "a mistake" {
             cache.set_shader(ID, Shader::from_wesl("const c0 = ;", "main.wesl"));
             cache.get(0, ID, &[]).unwrap_err();
@@ -89,9 +89,9 @@ fn any_other_result_starts_the_count_anew() {
             cache.get(0, ID, &[]).unwrap();
         }
         cache.set_shader(ID, Shader::from_wesl(source.clone(), "main.wesl"));
-        cache.stack_bytes = TOO_MUCH_STACK;
+        cache.stacks = &[TOO_LARGE];
         assert_retried(&mut cache, 0, 1);
-        cache.stack_bytes = STACK_BYTES;
+        cache.stacks = STACKS;
         cache.get(0, ID, &[]).unwrap();
         cache.set_shader(ID, Shader::from_wesl(source.clone(), "main.wesl"));
     }
@@ -103,7 +103,7 @@ fn any_other_result_starts_the_count_anew() {
 fn a_compiled_shader_does_not_keep_another_retrying() {
     let mut cache = cache_with(format!("const c0 = 1.0; {MAIN}"));
     cache.get(0, ID, &[]).unwrap();
-    cache.stack_bytes = TOO_MUCH_STACK;
+    cache.stacks = &[TOO_LARGE];
     let fragment = [ShaderDefVal::from("FRAGMENT")];
     for _ in 1..MAX_FAILED_STARTS {
         cache.get(0, ID, &[]).unwrap();
@@ -125,16 +125,57 @@ fn module_loading_is_retried_while_no_thread_can_start() {
     assert_given_up(&mut cache);
 }
 
-/// Each declaration is followed from the one before it, on the stack. A quarter
-/// of the most that may be is quicker to compile than all of them, and should
-/// need less than half of a quarter of the stack.
+#[test]
+fn shaders_compile_on_a_smaller_stack_unless_they_need_more() {
+    let chain = |links: usize| format!("const c0 = 1.0{}; {MAIN}", "+1.0".repeat(links));
+    let mut cache = cache_with(chain(100));
+    cache.stacks = ONLY_SMALLER;
+    cache.get(0, ID, &[]).unwrap();
+
+    // The usual stack has room for this one, so it may work later.
+    cache.set_shader(ID, Shader::from_wesl(chain(500), "main.wesl"));
+    let error = cache.get(0, ID, &[]).unwrap_err();
+    assert!(
+        matches!(&error, ShaderCacheError::CompilerUnavailable(reason)
+            if reason.contains("over 256 operators")),
+        "{error}"
+    );
+    cache.stacks = STACKS;
+    cache.get(0, ID, &[]).unwrap();
+
+    // No stack has room for this one.
+    cache.stacks = ONLY_SMALLER;
+    cache.set_shader(ID, Shader::from_wesl(chain(2_000), "main.wesl"));
+    let error = cache.get(0, ID, &[]).unwrap_err();
+    assert!(
+        matches!(&error, ShaderCacheError::ProcessShaderError(reason)
+            if reason.contains("over 1024 operators")),
+        "{error}"
+    );
+}
+
+/// Each declaration is followed from the one before it, on the stack. The most
+/// that the smaller stack may get should need less than half of it. The larger
+/// one has room for the same share, and would take much longer to test.
 #[test]
 fn the_longest_chain_of_declarations_fits_the_stack() {
-    let count = MAX_DECLARATIONS / 4;
+    const SMALLER: Stack = STACKS[1];
+    const HALF: Stack = Stack {
+        bytes: SMALLER.bytes / 2,
+        ..SMALLER
+    };
+    for stack in STACKS {
+        assert_eq!(
+            stack.bytes * stack.divisor as usize,
+            SMALLER.bytes * SMALLER.divisor as usize
+        );
+    }
+    // `main` is one more.
+    let count = MAX_DECLARATIONS / SMALLER.divisor - 1;
     let chain: String = (1..count)
         .map(|i| format!("const c{}=c{i};", i - 1))
         .collect();
     let mut cache = cache_with(format!("{chain} const c{}=1.0; {MAIN}", count - 1));
-    cache.stack_bytes = STACK_BYTES / 4 / 2;
+    cache.stacks = &[HALF];
     cache.get(0, ID, &[]).unwrap();
 }

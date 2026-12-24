@@ -5,8 +5,8 @@ use bevy_shader::{nesting::blank_comments, ShaderCacheError, ValidateShader};
 use bevy_vulkan_rhi::device_request::baseline_features;
 
 use crate::adapter::ShaderSupport;
-use crate::shader_limits::MAX_SOURCE_BYTES;
-use crate::shader_translation::{translate_spirv, wgsl_to_spirv, Translated};
+use crate::shader_limits::{Stack, MAX_SOURCE_BYTES, STACKS};
+use crate::shader_translation::{translate_spirv, translate_spirv_on, wgsl_to_spirv, Translated};
 
 const NESTED_BLOCKS: &str = "over 255 blocks nested";
 
@@ -271,9 +271,9 @@ fn deeply_nested_spirv_types_are_refused() {
     assert_refused(result, "over 255 types nested");
 }
 
-/// A compute shader of [`MAX_SOURCE_BYTES`] with an atomic load through one
-/// long access chain, which takes 4 bytes a step.
-fn longest_access_chain() -> Vec<u8> {
+/// A compute shader of `size` bytes with an atomic load through one long access
+/// chain, which takes 4 bytes a step.
+fn longest_access_chain(size: usize) -> Vec<u8> {
     // An instruction has at most 65,535 words, and 4 of these aren't steps.
     const MOST_STEPS: usize = 0xffff - 4;
     let mut words = atomic_spirv_start(100);
@@ -287,7 +287,7 @@ fn longest_access_chain() -> Vec<u8> {
     push(&mut words, 248, &[8]); // OpLabel
     let end = atomic_spirv_end(Vec::new(), 0).len();
     let mut pointer = 41;
-    while let Some(steps) = steps_left(&words, end) {
+    while let Some(steps) = steps_left(&words, size - end) {
         let mut operands = vec![40, pointer + 1, pointer];
         operands.resize(3 + steps.min(MOST_STEPS), 7);
         push(&mut words, 65, &operands); // OpAccessChain
@@ -296,20 +296,26 @@ fn longest_access_chain() -> Vec<u8> {
     atomic_spirv_end(words, pointer)
 }
 
-/// How many steps an access chain after `words` can have, if any, with `end`
-/// bytes to follow it.
-fn steps_left(words: &[u32], end: usize) -> Option<usize> {
-    let left = (MAX_SOURCE_BYTES - end) / 4 - words.len();
+/// How many steps an access chain after `words` can have, if any, for both to
+/// take `size` bytes.
+fn steps_left(words: &[u32], size: usize) -> Option<usize> {
+    let left = size / 4 - words.len();
     left.checked_sub(4).filter(|steps| *steps > 0)
 }
 
 /// naga follows the chain by recursion while it reads the file. No file nests
-/// anything deeper, so this is what the stack must hold.
+/// anything deeper, so this is what each stack must hold, twice over.
 #[test]
 fn the_longest_access_chain_fits_the_stack() {
     let support = ShaderSupport::new(&baseline_features());
-    let bytes = longest_access_chain();
-    assert_eq!(bytes.len(), MAX_SOURCE_BYTES);
-    let result = translate_spirv(&bytes, &ValidateShader::Enabled, &support);
-    assert_refused(result, "only work for arrays");
+    for stack in STACKS {
+        let half = Stack {
+            bytes: stack.bytes / 2,
+            ..*stack
+        };
+        let bytes = longest_access_chain(MAX_SOURCE_BYTES / stack.divisor);
+        assert_eq!(bytes.len(), MAX_SOURCE_BYTES / stack.divisor);
+        let result = translate_spirv_on(&[half], &bytes, &ValidateShader::Enabled, &support);
+        assert_refused(result, "only work for arrays");
+    }
 }

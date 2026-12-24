@@ -3,7 +3,7 @@
 
 use bevy_asset::{uuid::Uuid, AssetId};
 
-use crate::wesl_limits::STACK_BYTES;
+use crate::wesl_limits::{Stack, STACKS};
 use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ShaderImport};
 
 /// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
@@ -244,16 +244,28 @@ fn imports_of_a_refused_shader_are_not_read() {
 }
 
 /// More stack than there are addresses, so that no thread can have it.
-pub(crate) const TOO_MUCH_STACK: usize = usize::MAX / 4;
+pub(crate) const TOO_LARGE: Stack = Stack {
+    bytes: usize::MAX / 4,
+    divisor: 1,
+};
+
+/// The stacks to try when there is only room for the smaller one.
+pub(crate) const ONLY_SMALLER: &[Stack] = &[TOO_LARGE, STACKS[1]];
 
 #[test]
 fn imports_are_not_lost_when_no_thread_can_start() {
     let source = format!("import package::shaders::colors::red; {}", fragment(""));
     let mut shader = Shader::with_unread_imports(source, "shaders/root.wesl");
-    assert!(shader.read_imports(TOO_MUCH_STACK).is_err());
-    shader.read_imports(STACK_BYTES).unwrap();
+    assert!(shader.read_imports(&[TOO_LARGE]).is_err());
+    // A smaller stack does, if the shader doesn't need more.
+    shader.read_imports(ONLY_SMALLER).unwrap();
     let colors = ShaderImport::AssetPath("/shaders/colors".to_string());
     assert!(shader.imports.contains(&colors));
+
+    let nested = fragment(&format!("_ = x{};", "+x".repeat(500)));
+    let mut shader = Shader::with_unread_imports(nested, "shaders/root.wesl");
+    assert!(shader.read_imports(ONLY_SMALLER).is_err());
+    shader.read_imports(STACKS).unwrap();
 }
 
 #[test]
