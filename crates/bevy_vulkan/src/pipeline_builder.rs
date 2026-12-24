@@ -116,8 +116,10 @@ impl PipelineBuilder {
         stage.entry = &entry.name;
         check_compute(&entry.interface, layout.shared(), self.device.limits())?;
         let desc = ComputePipelineDesc::new(name, &layout.layout, stage);
-        // SAFETY: naga validated the module, set its constants and has the
-        // entry point, and the shader was just checked to fit the layout.
+        // SAFETY: naga validated the module and has the entry point, and the
+        // shader was just checked to fit the layout. There are no
+        // specialization constants: naga writes none, and `compile` refuses
+        // descriptors that set any.
         Ok(unsafe { Pipeline::compute(&desc) }?)
     }
 
