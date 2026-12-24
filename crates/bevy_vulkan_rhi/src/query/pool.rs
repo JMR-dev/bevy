@@ -7,11 +7,11 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::kind::{
-    check_kind, check_range, check_status_families, decode, decode_status, widen_status_words,
-    QueryFeatures, QueryKind, TimestampClock,
+    check_kind, check_range, check_status_families, check_stream_support, decode, decode_status,
+    widen_status_words, QueryFeatures, QueryKind, TimestampClock,
 };
 use super::QueryError;
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::video::capabilities::{check_codec, family_videos};
 use crate::video::profile::{codec_infos, profile_infos};
@@ -36,6 +36,7 @@ impl QueryPool {
         size: u32,
     ) -> Result<Arc<Self>, VulkanError> {
         check_kind(kind, &query_features(device))?;
+        check_stream_support(kind, has_stream_queries(device))?;
         check_video_kind(kind, device)?;
         if size == 0 {
             return Err(QueryError::Invalid("a pool holds at least one query").into());
@@ -185,6 +186,14 @@ impl Drop for QueryPool {
         // SAFETY: the last `Arc` is gone, so no list or submission uses it.
         unsafe { self.device.raw().destroy_query_pool(self.raw, None) };
     }
+}
+
+/// Whether `device` has transform feedback stream queries, which not every
+/// device with the feature does.
+fn has_stream_queries(device: &DeviceShared) -> bool {
+    let properties: Option<vk::PhysicalDeviceTransformFeedbackPropertiesEXT<'_>> =
+        extension_properties(device, ash::ext::transform_feedback::NAME);
+    properties.is_some_and(|feedback| feedback.transform_feedback_queries == vk::TRUE)
 }
 
 /// Checks a video kind's profile is well formed with its codec enabled,
