@@ -120,8 +120,9 @@ pub(crate) fn buffer_ownership_masks(
     Ok(masks(before, after, true))
 }
 
-/// Masks and layouts for moving an image between queue families. These always
-/// exist, as for [`buffer_ownership_masks`].
+/// Masks and layouts for moving an image between queue families. Unlike
+/// [`image_masks`], these always exist: the release and acquire barriers are
+/// needed even between reads.
 pub fn ownership_masks(
     before: &[Access],
     after: &[Access],
