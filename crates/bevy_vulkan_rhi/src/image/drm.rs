@@ -71,7 +71,7 @@ pub(crate) fn modifier_support(
     handle: vk::ExternalMemoryHandleTypeFlags,
 ) -> Result<Option<ExternalSupport>, VulkanError> {
     check_whole(device, desc)?;
-    check_usage(device, desc.usage)?;
+    check_usage(device, desc)?;
     let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
     if mutable && desc.view_formats.is_empty() {
         return Err(ImageError::Invalid(

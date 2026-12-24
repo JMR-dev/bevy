@@ -1,8 +1,40 @@
 //! Tests for the image usages that need a feature.
 
-use ash::vk::ImageUsageFlags as U;
+use ash::vk::{Format, ImageCreateFlags as F, ImageUsageFlags as U};
 
-use super::usage_rules::unmet_usage;
+use super::usage_rules::{check_usage_fits, unmet_usage};
+use super::{ImageDesc, ImageError};
+
+#[test]
+fn transient_images_are_only_attachments_and_not_sparse() {
+    let transient = U::TRANSIENT_ATTACHMENT;
+    let color = transient | U::COLOR_ATTACHMENT;
+    let depth = transient | U::DEPTH_STENCIL_ATTACHMENT;
+    let sparse = F::SPARSE_BINDING;
+    let invalid = |reason| Err(ImageError::Invalid(reason));
+    let attached = invalid("a transient image is an attachment and nothing else");
+    let cases = [
+        (U::SAMPLED, F::empty(), Ok(())),
+        (U::SAMPLED, sparse, Ok(())),
+        (color, F::empty(), Ok(())),
+        (depth | U::INPUT_ATTACHMENT, F::empty(), Ok(())),
+        (transient, F::empty(), attached),
+        (color | U::STORAGE, F::empty(), attached),
+        (color, sparse, invalid("a transient image isn't sparse")),
+        (
+            U::empty(),
+            F::empty(),
+            invalid("an image has at least one usage"),
+        ),
+    ];
+    for (usage, flags, expected) in cases {
+        let desc = ImageDesc {
+            flags,
+            ..ImageDesc::new("image", Format::R8G8B8A8_UNORM, usage)
+        };
+        assert_eq!(check_usage_fits(&desc), expected, "{usage:?} {flags:?}");
+    }
+}
 
 #[test]
 fn some_usages_need_one_of_their_features() {
