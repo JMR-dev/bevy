@@ -42,9 +42,13 @@ impl CommandRecorder<'_> {
     ///   checks here go by that.
     /// - An attached micromap's indices, with its base triangle added,
     ///   must name its triangles or be special values. Without indices,
-    ///   a deserialized micromap must hold a triangle for each of the
-    ///   geometry's from the base triangle on. The usage counts must be
-    ///   those of the micromap triangles the geometry uses.
+    ///   a micromap that was deserialized, or copied from one that was,
+    ///   must hold a triangle for each of the geometry's from the base
+    ///   triangle on. The usage counts must be those of the micromap
+    ///   triangles the geometry uses.
+    /// - The structure and its copies go on reading the micromaps it
+    ///   attaches. Once one is written again, each must be rebuilt, or
+    ///   updated if its flags allow such a change, before any other use.
     /// - An update's indices must be the ones its source was last built
     ///   with, and it must keep active primitives active and inactive
     ///   ones inactive.

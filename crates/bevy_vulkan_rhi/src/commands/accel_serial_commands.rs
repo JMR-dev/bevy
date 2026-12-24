@@ -62,6 +62,9 @@ impl CommandRecorder<'_> {
     ///   [`AccelerationStructure::is_compatible`] accepts, and
     ///   `destination` must be at least its deserialized size.
     /// - A top level's bottom-level handles must name `bottom_levels`.
+    /// - If the original attached micromaps, each must be deserialized from
+    ///   its own serialized data before rays are traced through the
+    ///   destination, and be kept, unchanged, for as long as they are.
     /// - Barriers must order writes of the memory before this, and this
     ///   before any use of the destination.
     pub unsafe fn deserialize_acceleration_structure(
