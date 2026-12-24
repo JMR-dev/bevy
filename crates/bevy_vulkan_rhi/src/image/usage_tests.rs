@@ -41,6 +41,42 @@ fn multisampled_storage_images_need_their_feature() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn sliceable_volumes_need_their_extension() {
+    const TEST: &str = "sliceable_volumes_need_their_extension";
+    let volume = ImageDesc {
+        image_type: vk::ImageType::TYPE_3D,
+        flags: vk::ImageCreateFlags::TYPE_2D_VIEW_COMPATIBLE_EXT,
+        ..ImageDesc::new("volume", RGBA8, U::SAMPLED)
+    };
+    let image = |test: &TestDevice, desc| {
+        let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+        Image::new(&allocator, desc)
+    };
+    let Some(without) = test_device(TEST) else {
+        return;
+    };
+    let off = "the device isn't opened for one of the image's flags";
+    assert_refused(image(&without, &volume), ImageError::Invalid(off));
+    without.finish();
+    let request = DeviceRequest {
+        extensions: vec![ash::ext::image_2d_view_of_3d::NAME],
+        ..DeviceRequest::default()
+    };
+    let Some(with) = test_device_offering(TEST, &request) else {
+        return;
+    };
+    drop(image(&with, &volume).unwrap());
+    let flat = ImageDesc {
+        image_type: vk::ImageType::TYPE_2D,
+        ..volume
+    };
+    let sliced = "a 2D view compatible image is 3D and not sparse";
+    assert_refused(image(&with, &flat), ImageError::Invalid(sliced));
+    with.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn transient_images_are_attachments_and_nothing_else() {
     let test_name = "transient_images_are_attachments_and_nothing_else";
     let Some(test) = test_device(test_name) else {

@@ -6,6 +6,9 @@ mod drm;
 mod drm_rules;
 #[cfg(test)]
 mod drm_rules_tests;
+mod flag_rules;
+#[cfg(test)]
+mod flag_rules_tests;
 #[expect(unsafe_code, reason = "queries what the device's formats support")]
 pub mod format;
 mod format_class;
@@ -55,6 +58,7 @@ pub(crate) use self::drm::{modifier_support, offered};
 #[cfg(unix)]
 pub(crate) use self::drm_rules::check_planes;
 pub use self::drm_rules::{DrmModifier, PlaneError};
+use self::flag_rules::check_enabled;
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
@@ -383,9 +387,15 @@ pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result
     check_whole_flags(desc.flags, protected_memory)
 }
 
-/// Checks `desc`'s usages fit it, and `device` has the features they need.
+/// Checks `desc`'s usages fit it, and `device` has on what they and its flags
+/// need.
 fn check_usage(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
-    let is_on = |name: &str| device.enabled_features().is_on(name);
+    let is_on = |name: &str| {
+        let mut extensions = device.enabled_extensions().iter();
+        device.enabled_features().is_on(name)
+            || extensions.any(|extension| extension.to_bytes() == name.as_bytes())
+    };
+    check_enabled(desc.flags, is_on)?;
     match unmet_usage(desc.usage, is_on) {
         Some(gated) => Err(ImageError::Invalid(gated.reason)),
         None => check_usage_fits(desc, is_on("shaderStorageImageMultisample")),

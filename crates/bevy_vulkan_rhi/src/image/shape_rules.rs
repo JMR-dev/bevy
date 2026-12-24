@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use super::flag_rules::check_extension_flags;
 use super::format::{chroma_divisor, is_compressed};
 use super::format_class::{plane_formats, viewable_as};
 use super::{ImageDesc, ImageError};
@@ -58,6 +59,7 @@ pub(super) fn check_shape(desc: &ImageDesc<'_>) -> Result<(), ImageError> {
     ];
     first_broken(&rules)?;
     check_flags(desc)?;
+    check_extension_flags(desc)?;
     check_chroma(desc)
 }
 
