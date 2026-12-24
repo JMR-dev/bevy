@@ -111,9 +111,10 @@ impl WindowSurface {
         let info = vk::PhysicalDeviceSurfaceInfo2KHR::default()
             .surface(self.surface)
             .push_next(&mut present_mode);
+        let _shared = self.shared();
         // SAFETY: `mode_support` checked the physical device can present to
-        // the surface, which offers `mode`, and the chained outputs live
-        // through the call.
+        // the surface, which offers `mode`; no call has the surface to
+        // itself, and the chained outputs live through the call.
         unsafe {
             query.get_physical_device_surface_capabilities2(physical_device, &info, capabilities)
         }

@@ -83,6 +83,20 @@ impl FeatureSet {
         self.merge_struct(T::STRUCTURE_TYPE, &enabled);
     }
 
+    /// Turns on the member `needed` of each held struct whose member
+    /// `feature` is on.
+    pub(crate) fn enable_beside(&mut self, feature: &str, needed: &str) {
+        for (s_type, bools) in &mut self.structs {
+            let members = info_for(*s_type).members;
+            let place = |name: &str| members.iter().position(|member| *member == name);
+            if let (Some(feature), Some(needed)) = (place(feature), place(needed))
+                && bools[feature] == vk::TRUE
+            {
+                bools[needed] = vk::TRUE;
+            }
+        }
+    }
+
     /// Turns on everything `other` enables.
     pub fn union_with(&mut self, other: &FeatureSet) {
         merge(&mut self.core, &other.core);

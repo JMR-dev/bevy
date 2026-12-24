@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::CommandError;
+use crate::device::is_one_sample_count;
 use crate::image::aspects;
 
 /// The rendering a secondary list says it runs inside.
@@ -55,12 +56,6 @@ pub(super) fn check_inherited(
         Some(&(_, broken)) => Err(CommandError::Invalid(broken)),
         None => Ok(()),
     }
-}
-
-/// Whether `samples` is exactly one of the counts Vulkan has, 1 to 64.
-pub(super) fn is_one_sample_count(samples: vk::SampleCountFlags) -> bool {
-    let bits = samples.as_raw();
-    bits.count_ones() == 1 && bits <= vk::SampleCountFlags::TYPE_64.as_raw()
 }
 
 fn is_unset(format: vk::Format) -> bool {

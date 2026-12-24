@@ -118,9 +118,10 @@ pub(super) const TABLE: &[ExtensionInfo] = &[
         ash::ext::image_compression_control_swapchain::NAME,
         ash::ext::image_compression_control_swapchain::SPEC_VERSION,
     )
-    .depends(Depends::Extension(
-        ash::ext::image_compression_control::NAME,
-    )),
+    .depends(Depends::All(&[
+        Depends::Extension(ash::ext::image_compression_control::NAME),
+        Depends::Extension(ash::khr::swapchain::NAME),
+    ])),
     ExtensionInfo::device(
         ash::ext::image_drm_format_modifier::NAME,
         ash::ext::image_drm_format_modifier::SPEC_VERSION,

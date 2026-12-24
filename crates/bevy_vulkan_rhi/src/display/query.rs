@@ -109,8 +109,10 @@ impl Displays {
         display: vk::DisplayKHR,
     ) -> Result<Vec<vk::DisplayModePropertiesKHR>, VulkanError> {
         let physical = self.physical();
+        let _shared = self.device.instance.shared_displays();
         let Some(properties2) = &self.fns.properties2 else {
-            // SAFETY: `display` belongs to `physical`.
+            // SAFETY: `display` belongs to `physical`, and no call has it to
+            // itself.
             return unsafe {
                 self.fns
                     .display

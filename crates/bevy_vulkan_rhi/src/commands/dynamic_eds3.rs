@@ -6,11 +6,10 @@ use ash::ext::extended_dynamic_state3::Device as Eds3;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
-use super::inheritance_rules::is_one_sample_count;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
-use crate::device::extension_properties;
+use crate::device::{extension_properties, is_one_sample_count};
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {

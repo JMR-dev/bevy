@@ -3,12 +3,13 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::any::Any;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{RwLockReadGuard, RwLockWriteGuard};
 
 use ash::vk;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use tracing::info;
 
+use crate::call_lock::CallLock;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::InstanceShared;
@@ -21,8 +22,8 @@ pub type WindowOwner = Box<dyn Any + Send + Sync>;
 pub struct WindowSurface {
     pub(crate) instance: Arc<InstanceShared>,
     pub(crate) surface: vk::SurfaceKHR,
-    /// Held during calls that need the surface to themselves.
-    exclusive: Mutex<()>,
+    /// Held during calls that take the surface.
+    calls: CallLock,
     /// Keeps the underlying window alive until the surface is destroyed.
     _window: WindowOwner,
 }
@@ -78,7 +79,7 @@ impl WindowSurface {
         Self {
             instance: instance.clone(),
             surface,
-            exclusive: Mutex::new(()),
+            calls: CallLock::default(),
             _window: owner,
         }
     }
@@ -97,12 +98,15 @@ impl WindowSurface {
         }
     }
 
-    /// Keeps other calls that need the surface to themselves out until the
-    /// guard drops.
-    pub(crate) fn exclusive(&self) -> MutexGuard<'_, ()> {
-        self.exclusive
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Keeps other calls that take the surface out until the guard drops.
+    pub(crate) fn exclusive(&self) -> RwLockWriteGuard<'_, ()> {
+        self.calls.exclusive()
+    }
+
+    /// Keeps calls that need the surface to themselves out until the guard
+    /// drops.
+    pub(crate) fn shared(&self) -> RwLockReadGuard<'_, ()> {
+        self.calls.shared()
     }
 
     /// The surface handle.
@@ -116,7 +120,9 @@ impl WindowSurface {
         device.ensure_can_present_to(self)?;
         let physical_device = device.physical_device;
         let surface_fn = &self.instance.surface_fn;
-        // SAFETY: the physical device can present to the surface.
+        let _shared = self.shared();
+        // SAFETY: the physical device can present to the surface, and no
+        // call has it to itself.
         unsafe {
             Ok(SurfaceSupport {
                 capabilities: surface_fn

@@ -77,7 +77,8 @@ pub enum DeviceRequestError {
     /// Version structs chained with structs their version absorbed.
     #[error("conflicting feature structs: {0:?}")]
     FeatureConflicts(Vec<FeatureConflict>),
-    /// Two extensions or features Vulkan doesn't allow on one device.
+    /// Two extensions or features Vulkan doesn't allow on one device, or an
+    /// extension and a version that replaced it.
     #[error("{0} and {1} can't be enabled together")]
     Exclusive(&'static str, &'static str),
     /// A queue role no family serves.
@@ -121,7 +122,7 @@ pub fn validate_request(
     let extensions = resolve(context)?;
     let mut features = baseline_features();
     features.union_with(&context.request.features);
-    enable_needed_features(&mut features, &extensions.enabled);
+    enable_needed_features(&mut features, &extensions);
     check_structs_enabled(&features, support.api_version, &extensions.enabled)?;
     let missing = features.missing_from(&support.features);
     if !missing.is_empty() {
@@ -330,20 +331,70 @@ mod tests {
         let name = ash::khr::draw_indirect_count::NAME;
         let mut request = DeviceRequest::default();
         request.extensions.push(name);
-        let mut device = support(vk::API_VERSION_1_3, &[name]);
-        let error = validate(&request, &device, Presentation::NotNeeded).unwrap_err();
+        // Vulkan 1.3 stands in for the extension where it isn't listed.
+        for listed in [&[name] as &[_], &[]] {
+            let mut device = support(vk::API_VERSION_1_3, listed);
+            assert_eq!(
+                validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+                DeviceRequestError::MissingFeatures(vec![MissingFeature {
+                    structure: "VkPhysicalDeviceVulkan12Features",
+                    member: "drawIndirectCount",
+                }])
+            );
+            device
+                .features
+                .enable(|f: vk::PhysicalDeviceVulkan12Features| f.draw_indirect_count(true));
+            let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
+            assert!(validated.features.is_on("drawIndirectCount"));
+            assert_eq!(validated.extensions.enabled, listed);
+        }
+    }
+
+    #[test]
+    fn draw_parameters_without_their_extension_need_the_feature() {
+        let mut request = DeviceRequest::default();
+        request
+            .extensions
+            .push(ash::khr::shader_draw_parameters::NAME);
+        let mut device = support(vk::API_VERSION_1_3, &[]);
         assert_eq!(
-            error,
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
             DeviceRequestError::MissingFeatures(vec![MissingFeature {
-                structure: "VkPhysicalDeviceVulkan12Features",
-                member: "drawIndirectCount",
+                structure: "VkPhysicalDeviceShaderDrawParametersFeatures",
+                member: "shaderDrawParameters",
             }])
         );
         device
             .features
-            .enable(|f: vk::PhysicalDeviceVulkan12Features| f.draw_indirect_count(true));
+            .enable(|f: vk::PhysicalDeviceShaderDrawParametersFeatures| {
+                f.shader_draw_parameters(true)
+            });
         let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
-        assert!(validated.features.is_on("drawIndirectCount"));
+        assert!(validated.features.is_on("shaderDrawParameters"));
+    }
+
+    #[test]
+    fn a_feature_needs_the_one_it_turns_on_supported() {
+        let name = ash::ext::robustness2::NAME;
+        let robust =
+            |f: vk::PhysicalDeviceRobustness2FeaturesEXT<'static>| f.robust_buffer_access2(true);
+        let mut request = DeviceRequest::default();
+        request.extensions.push(name);
+        request.features.enable(robust);
+        let mut device = support(vk::API_VERSION_1_3, &[name]);
+        device.features.enable(robust);
+        assert_eq!(
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+            DeviceRequestError::MissingFeatures(vec![MissingFeature {
+                structure: "VkPhysicalDeviceFeatures",
+                member: "robustBufferAccess",
+            }])
+        );
+        device
+            .features
+            .enable_core(|f| f.robust_buffer_access(true));
+        let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
+        assert!(validated.features.is_on("robustBufferAccess"));
     }
 
     #[test]
@@ -363,6 +414,18 @@ mod tests {
                 "VK_KHR_buffer_device_address",
                 "VK_EXT_buffer_device_address"
             )
+        );
+    }
+
+    #[test]
+    fn refuses_an_extension_vulkan_1_1_replaced() {
+        let name = ash::amd::negative_viewport_height::NAME;
+        let mut request = DeviceRequest::default();
+        request.extensions.push(name);
+        let device = support(vk::API_VERSION_1_3, &[name]);
+        assert_eq!(
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+            DeviceRequestError::Exclusive("VK_AMD_negative_viewport_height", "Vulkan 1.1")
         );
     }
 

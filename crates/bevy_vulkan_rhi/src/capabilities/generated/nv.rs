@@ -228,9 +228,12 @@ pub(super) const TABLE: &[ExtensionInfo] = &[
         ash::nv::low_latency2::NAME,
         ash::nv::low_latency2::SPEC_VERSION,
     )
-    .depends(Depends::Any(&[
-        Depends::Version(vk::API_VERSION_1_2),
-        Depends::Extension(ash::khr::timeline_semaphore::NAME),
+    .depends(Depends::All(&[
+        Depends::Any(&[
+            Depends::Version(vk::API_VERSION_1_2),
+            Depends::Extension(ash::khr::timeline_semaphore::NAME),
+        ]),
+        Depends::Extension(ash::khr::present_id::NAME),
     ])),
     ExtensionInfo::device(
         ash::nv::memory_decompression::NAME,

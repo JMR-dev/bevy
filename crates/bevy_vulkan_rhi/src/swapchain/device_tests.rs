@@ -19,8 +19,8 @@ use crate::frame::FrameSync;
 use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
 use crate::test_support::{
-    another_instances_surface, cannot_present, headless_surface, skip, support_for,
-    test_device_with, windowless_surface, TestDevice,
+    another_instances_surface, assert_waits_for, cannot_present, headless_surface, skip,
+    support_for, test_device_with, windowless_surface, TestDevice,
 };
 
 const SIZE: (u32, u32) = (64, 64);
@@ -261,6 +261,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
     let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
+    assert!(swapchain.views.iter().all(Option::is_none));
     // A struct Vulkan doesn't allow here; validation reports it if it is
     // passed on.
     let extra = vk::PresentIdKHR::default();
@@ -282,6 +283,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
             mode: Some(mode),
             ..PresentOptions::default()
         };
+        assert_eq!(swapchain.views[image.index as usize], Some(image.view));
         // SAFETY: `draw_frame` made the image ready.
         unsafe { swapchain.present_with(&image, &options) }.unwrap();
     }
@@ -377,6 +379,27 @@ fn refuses_what_the_surface_or_device_lacks() {
         Err(VulkanError::Swapchain(SwapchainError::FeatureNotEnabled(_)))
     ));
     drop(swapchain);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn surface_queries_wait_for_calls_that_need_it_alone() {
+    let test_name = "surface_queries_wait_for_calls_that_need_it_alone";
+    let extra = [ash::ext::swapchain_maintenance1::NAME];
+    let Some((test, surface)) = presenting(test_name, &extra, true) else {
+        return;
+    };
+    let device = &test.device;
+    let fifo = vk::PresentModeKHR::FIFO;
+    assert_waits_for(surface.exclusive(), || {
+        device.ensure_can_present_to(&surface).is_ok()
+    });
+    assert_waits_for(surface.exclusive(), || surface.support(device).is_ok());
+    assert_waits_for(surface.exclusive(), || {
+        surface.mode_support(device, fifo).is_ok()
+    });
+    drop(surface);
     test.finish();
 }
 

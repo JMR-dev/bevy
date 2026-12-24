@@ -28,6 +28,7 @@ pub mod buffer_view;
 mod buffer_view_rules;
 #[cfg(test)]
 mod buffer_view_tests;
+mod call_lock;
 pub mod capabilities;
 pub mod commands;
 pub mod cooperative_matrix;

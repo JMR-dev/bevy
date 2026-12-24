@@ -91,15 +91,15 @@ pub fn is_device_lost(error: &VulkanError) -> bool {
     )
 }
 
-/// The fault report of `device`, which must be lost. Needs
-/// `VK_EXT_device_fault` with its `deviceFault` feature.
+/// The fault report of `device`, which one of this crate's calls must have
+/// found lost. Needs `VK_EXT_device_fault` with its `deviceFault` feature.
 pub fn fault_report(device: &DeviceShared) -> Result<FaultReport, VulkanError> {
     let functions = device
         .extension_fns
         .device_fault
         .as_ref()
         .ok_or(DiagnosticsError::NeedsExtension("VK_EXT_device_fault"))?;
-    if !device.is_lost() {
+    if !device.is_loss_confirmed() {
         return Err(DiagnosticsError::Invalid("the device isn't lost").into());
     }
     let get = functions.fp().get_device_fault_info_ext;
@@ -135,8 +135,9 @@ pub fn fault_report(device: &DeviceShared) -> Result<FaultReport, VulkanError> {
     })
 }
 
-/// The last checkpoints `timeline`'s queue reached, once its device is
-/// lost. Needs `VK_NV_device_diagnostic_checkpoints`.
+/// The last checkpoints `timeline`'s queue reached, once one of this crate's
+/// calls has found its device lost. Needs
+/// `VK_NV_device_diagnostic_checkpoints`.
 pub fn queue_checkpoints(timeline: &QueueTimeline) -> Result<Vec<Checkpoint>, VulkanError> {
     let device = timeline.device();
     let functions =
@@ -147,7 +148,7 @@ pub fn queue_checkpoints(timeline: &QueueTimeline) -> Result<Vec<Checkpoint>, Vu
             .ok_or(DiagnosticsError::NeedsExtension(
                 "VK_NV_device_diagnostic_checkpoints",
             ))?;
-    if !device.is_lost() {
+    if !device.is_loss_confirmed() {
         return Err(DiagnosticsError::Invalid("the device isn't lost").into());
     }
     let queue = timeline.queue().lock();

@@ -1,11 +1,12 @@
 //! Per-window Vulkan state in the sub-app: surface, swapchain, frame sync and pipeline.
 
 use alloc::boxed::Box;
+use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 
 use ash::vk;
 use bevy_ecs::prelude::*;
-use bevy_log::{error, info};
+use bevy_log::{error, info, warn};
 use bevy_window::RawHandleWrapper;
 
 use crate::open_device::open_device;
@@ -13,6 +14,7 @@ use crate::pipeline::TrianglePipeline;
 use crate::present_timing::{low_latency_enabled, PresentTiming, PresentTimingRequested};
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
+use crate::surface_loss::is_surface_lost;
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::frame::FrameSync;
@@ -36,7 +38,8 @@ pub struct ExtractedVulkanWindow {
     pub physical_size: (u32, u32),
 }
 
-/// Marks a window whose Vulkan setup failed, so it is not retried every frame.
+/// Marks a window whose Vulkan setup failed, or that kept losing its surface,
+/// so it is not retried every frame.
 #[derive(Component)]
 pub struct VulkanWindowFailed;
 
@@ -76,6 +79,13 @@ pub struct VulkanWindowState {
     built_for_size: (u32, u32),
     /// Why the swapchain must be rebuilt, if it must; set by setup, acquire or present.
     pub(crate) rebuild_reason: Option<&'static str>,
+    /// What the last failed build reported, so that retries that fail the
+    /// same way aren't logged every frame.
+    build_failure: Option<String>,
+    /// Whether a call reported the surface lost, so everything here must go.
+    pub(crate) surface_lost: bool,
+    /// Whether the surface ever took a frame.
+    pub(crate) has_presented: bool,
     /// Present IDs, waits and low latency, when asked for and offered.
     pub(crate) timing: Option<PresentTiming>,
     surface: Arc<WindowSurface>,
@@ -95,6 +105,9 @@ impl VulkanWindowState {
             swapchain: None,
             built_for_size: (0, 0),
             rebuild_reason: Some("new window"),
+            build_failure: None,
+            surface_lost: false,
+            has_presented: false,
             timing: PresentTiming::new(&device)?,
             surface,
             device,
@@ -221,12 +234,22 @@ pub fn prepare_swapchains(
             Ok(swapchain) => {
                 state.swapchain = swapchain;
                 state.built_for_size = window.physical_size;
+                state.build_failure = None;
             }
             // `report_device_loss` logs it, once for all its windows.
             Err(_) if device.is_lost() => {}
-            Err(_) if reason == LAST_BUILD_FAILED => {}
-            Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
+            Err(error) => note_failed_build(entity, &mut state, &error),
         }
+    }
+}
+
+/// Logs why a build failed, unless the last one failed the same way.
+fn note_failed_build(entity: Entity, state: &mut VulkanWindowState, error: &VulkanError) {
+    state.surface_lost = is_surface_lost(error);
+    let failure = Some(error.to_string());
+    if state.build_failure != failure {
+        error!("Swapchain rebuild failed for window {entity}: {error}");
+        state.build_failure = failure;
     }
 }
 
@@ -265,9 +288,10 @@ fn rebuild_reason(
             Some("surface extent changed")
         }
         Ok(_) => None,
+        // The build queries the surface too, and handles what is wrong with it.
         Err(error) => {
-            error!("Surface query failed: {error}");
-            None
+            warn!("Surface query failed: {error}");
+            Some("surface query failed")
         }
     }
 }

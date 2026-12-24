@@ -216,6 +216,54 @@ fn draws_with_feedback_loops_sample_locations_and_local_read() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn sample_locations_are_for_one_sample_count() {
+    let name = "sample_locations_are_for_one_sample_count";
+    let extension = ash::ext::sample_locations::NAME;
+    if support_for(name, &[extension], &[]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let two = vk::SampleCountFlags::TYPE_2 | vk::SampleCountFlags::TYPE_4;
+    let undefined = vk::SampleCountFlags::from_raw(1 << 7);
+    for samples in [vk::SampleCountFlags::empty(), two, undefined] {
+        let grid = sample_location_grid(&test.device, samples);
+        assert_eq!(grid, None, "{samples:?}");
+    }
+    assert!(sample_location_grid(&test.device, vk::SampleCountFlags::TYPE_4).is_some());
+
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "sample counts").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    for per_pixel in [vk::SampleCountFlags::empty(), two] {
+        let refused = recorder.set_sample_locations(&SampleLocations {
+            per_pixel,
+            grid: vk::Extent2D {
+                width: 1,
+                height: 1,
+            },
+            locations: &[],
+        });
+        assert!(
+            matches!(
+                refused,
+                Err(VulkanError::Command(CommandError::SampleCount(
+                    "name one sample count"
+                )))
+            ),
+            "{refused:?}"
+        );
+    }
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn lists_the_sample_count_mixes_the_device_supports() {
     let name = "lists_the_sample_count_mixes_the_device_supports";
     let extension = ash::nv::coverage_reduction_mode::NAME;

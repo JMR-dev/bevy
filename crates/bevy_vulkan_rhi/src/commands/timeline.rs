@@ -406,7 +406,7 @@ impl QueueTimeline {
     /// Passes `error` through the device, logging this queue's checkpoints
     /// once the device is lost.
     fn noted(&self, error: VulkanError) -> VulkanError {
-        let error = self.device.note_error(error);
+        let error = self.device.note_own_error(error);
         if is_device_lost(&error) {
             match queue_checkpoints(self) {
                 Ok(points) => error!("{:?}: checkpoints reached: {points:?}", self.queue().slot()),

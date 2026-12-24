@@ -32,7 +32,7 @@ const SPIRV_ALWAYS: [Capability; 9] = [
 
 /// SPIR-V capabilities that need a Vulkan feature, and the feature. One
 /// listed twice needs either.
-const SPIRV_BY_FEATURE: [(Capability, &str); 19] = [
+const SPIRV_BY_FEATURE: [(Capability, &str); 20] = [
     (Capability::SampledCubeArray, "imageCubeArray"),
     (Capability::ImageCubeArray, "imageCubeArray"),
     (Capability::SampleRateShading, "sampleRateShading"),
@@ -44,6 +44,7 @@ const SPIRV_BY_FEATURE: [(Capability, &str); 19] = [
     (Capability::Int64, "shaderInt64"),
     (Capability::Int64Atomics, "shaderBufferInt64Atomics"),
     (Capability::Int64Atomics, "shaderSharedInt64Atomics"),
+    (Capability::StoragePushConstant16, "storagePushConstant16"),
     (Capability::Float16, "shaderFloat16"),
     (Capability::Float64, "shaderFloat64"),
     (Capability::ClipDistance, "shaderClipDistance"),

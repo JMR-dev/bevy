@@ -8,11 +8,10 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::DynamicState as S;
 
-use super::inheritance_rules::is_one_sample_count;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
-use crate::device::{extension_properties, sample_location_grid};
+use crate::device::{extension_properties, is_one_sample_count, sample_location_grid};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 

@@ -100,6 +100,8 @@ impl ExternalSemaphore {
     ///   `temporary`.
     /// - Every submission that waits on or signals this semaphore must have
     ///   finished.
+    /// - No other thread may use the semaphore during the call, through this
+    ///   value or its handle.
     pub unsafe fn import_fd(
         &self,
         handle: vk::ExternalSemaphoreHandleTypeFlags,
@@ -126,7 +128,8 @@ impl ExternalSemaphore {
             .handle_type(handle)
             .fd(fd.raw());
         // SAFETY: the driver can import `handle`, and the caller vouches for
-        // `fd` and for no pending work. A success takes the descriptor.
+        // `fd` and for no pending work or other use. A success takes the
+        // descriptor.
         unsafe { self.fns()?.import_semaphore_fd(&info) }.during("vkImportSemaphoreFdKHR")?;
         fd.hand_over();
         Ok(())

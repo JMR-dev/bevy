@@ -29,12 +29,12 @@ pub(super) const TABLE: &[ExtensionInfo] = &[
         ash::khr::present_id::NAME,
         ash::khr::present_id::SPEC_VERSION,
     )
-    .depends(Depends::Any(&[
-        Depends::All(&[
-            Depends::Extension(ash::khr::swapchain::NAME),
+    .depends(Depends::All(&[
+        Depends::Extension(ash::khr::swapchain::NAME),
+        Depends::Any(&[
             Depends::Extension(ash::khr::get_physical_device_properties2::NAME),
+            Depends::Version(vk::API_VERSION_1_1),
         ]),
-        Depends::Version(vk::API_VERSION_1_1),
     ])),
     ExtensionInfo::device(
         ash::khr::present_wait::NAME,

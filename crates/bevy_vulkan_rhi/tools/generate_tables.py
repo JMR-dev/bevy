@@ -39,6 +39,24 @@ RUSTFMT_CONFIG = CRATE_DIR.parent.parent / "rustfmt.toml"
 MAX_FILE_LINES = 480
 DOWNLOAD_TIMEOUT_SECONDS = 60
 
+# Dependencies the pinned registry gets wrong: its text, then what the
+# registry says since (as of header version 363). VK_KHR_present_id2, which
+# would do for VK_NV_low_latency2 too, isn't in the pinned registry.
+CORRECTED_DEPENDS = {
+    "VK_KHR_present_id": (
+        "VK_KHR_swapchain+VK_KHR_get_physical_device_properties2,VK_VERSION_1_1",
+        "VK_KHR_swapchain+(VK_KHR_get_physical_device_properties2,VK_VERSION_1_1)",
+    ),
+    "VK_EXT_image_compression_control_swapchain": (
+        "VK_EXT_image_compression_control",
+        "VK_EXT_image_compression_control+VK_KHR_swapchain",
+    ),
+    "VK_NV_low_latency2": (
+        "VK_VERSION_1_2,VK_KHR_timeline_semaphore",
+        "(VK_VERSION_1_2,VK_KHR_timeline_semaphore)+VK_KHR_present_id",
+    ),
+}
+
 PLATFORMS = {
     "android": "Android",
     "directfb": "DirectFb",
@@ -109,6 +127,16 @@ def is_vulkan(element: ET.Element) -> bool:
     return "vulkan" in element.get("supported", "").split(",")
 
 
+def corrected_depends(name: str, depends: str | None) -> str | None:
+    """`depends`, the registry's text for extension `name`, or its correction."""
+    if name not in CORRECTED_DEPENDS:
+        return depends
+    expected, corrected = CORRECTED_DEPENDS[name]
+    if depends != expected:
+        sys.exit(f"{name} now depends on {depends!r}; review its correction")
+    return corrected
+
+
 def read_extensions(root: ET.Element) -> list[Extension]:
     extensions = []
     for element in root.iter("extension"):
@@ -118,7 +146,7 @@ def read_extensions(root: ET.Element) -> list[Extension]:
             Extension(
                 name=element.get("name"),
                 kind=element.get("type"),
-                depends=element.get("depends"),
+                depends=corrected_depends(element.get("name"), element.get("depends")),
                 promoted_to=element.get("promotedto"),
                 deprecated_by=element.get("deprecatedby"),
                 obsoleted_by=element.get("obsoletedby"),
@@ -288,9 +316,10 @@ def tokenize(expression: str) -> list[str]:
 def parse_depends(expression: str, known: set[str]) -> str:
     """Turns a vk.xml depends expression into a Depends constant.
 
-    `+` (all of) and `,` (any of) have equal precedence and fold left to right,
-    as in Khronos' scripts/parse_dependency.py: `a+b,c` is `(a+b),c`. Depth is
-    bounded by the parentheses in one attribute.
+    `+` (all of) and `,` (any of) have equal precedence, so `a+b,c` would mean
+    `(a+b),c`. An expression that mixes them without parentheses is refused:
+    the only one so far meant something else. Depth is bounded by the
+    parentheses in one attribute.
     """
     tokens = tokenize(expression)
     rust, position = parse_group(tokens, 0, known, expression)
@@ -307,7 +336,7 @@ def combine(operator: str | None, operands: list[str]) -> str:
 
 
 def parse_group(tokens, position, known, expression):
-    """Parses up to the closing parenthesis, folding operators left to right."""
+    """Parses up to the closing parenthesis, which ends a run of one operator."""
     operator, operands = None, []
     while position < len(tokens):
         token = tokens[position]
@@ -320,7 +349,7 @@ def parse_group(tokens, position, known, expression):
             break
         elif token in "+,":
             if operator is not None and token != operator:
-                operands = [combine(operator, operands)]
+                sys.exit(f"{expression!r} mixes + and , without parentheses")
             operator = token
         else:
             operands.append(reference(token, known))

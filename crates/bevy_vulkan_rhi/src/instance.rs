@@ -4,12 +4,15 @@ use alloc::ffi::CString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::{c_void, CStr};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
 
 use ash::vk;
 use raw_window_handle::RawDisplayHandle;
 use tracing::{debug, error, info, trace, warn};
 
+use crate::call_lock::CallLock;
+#[cfg(unix)]
+use crate::display::HeldCards;
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance_extensions::{choose_instance_extensions, InstanceExtensionInput};
 use crate::validation::{layer_bool_settings, ValidationExtras, ValidationLog};
@@ -46,9 +49,13 @@ pub struct InstanceShared {
     debug: Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)>,
     validation_layer: bool,
     enabled_extensions: Vec<&'static CStr>,
-    /// Held by calls that need a display or a display mode to themselves.
-    /// Every user of the instance may get the same handles.
-    display_calls: Mutex<()>,
+    /// Held by calls that take a display or a display mode. Every user of
+    /// the instance may get the same handles.
+    display_calls: CallLock,
+    /// Displays are taken over by the instance, so the files they were
+    /// taken through close only after `Drop` destroys it.
+    #[cfg(unix)]
+    held_cards: Mutex<HeldCards>,
     /// The messenger callback holds a raw pointer to this log, so it must outlive
     /// the messenger and the instance; `Drop` destroys both before fields drop.
     validation_log: Arc<ValidationLog>,
@@ -98,15 +105,29 @@ impl InstanceShared {
             debug,
             validation_layer: debug_setup.validation_layer,
             enabled_extensions: extensions,
-            display_calls: Mutex::new(()),
+            display_calls: CallLock::default(),
+            #[cfg(unix)]
+            held_cards: Mutex::default(),
             validation_log: log,
         }))
     }
 
-    /// Keeps other calls that need a display or a display mode to themselves
-    /// out until the guard drops.
-    pub(crate) fn exclusive_displays(&self) -> MutexGuard<'_, ()> {
-        self.display_calls
+    /// Keeps other calls that take a display or a display mode out until the
+    /// guard drops.
+    pub(crate) fn exclusive_displays(&self) -> RwLockWriteGuard<'_, ()> {
+        self.display_calls.exclusive()
+    }
+
+    /// Keeps calls that need a display or a display mode to themselves out
+    /// until the guard drops.
+    pub(crate) fn shared_displays(&self) -> RwLockReadGuard<'_, ()> {
+        self.display_calls.shared()
+    }
+
+    /// The DRM files held for displays taken over through them.
+    #[cfg(unix)]
+    pub(crate) fn held_cards(&self) -> MutexGuard<'_, HeldCards> {
+        self.held_cards
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }

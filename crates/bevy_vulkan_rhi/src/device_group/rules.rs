@@ -13,9 +13,9 @@ pub enum DeviceGroupError {
         /// The devices in the logical device's group.
         devices: u32,
     },
-    /// A dispatch's base workgroup plus its count must stay within
-    /// `maxComputeWorkGroupCount`.
-    #[error("workgroups from {base} for {count} pass maxComputeWorkGroupCount {max}")]
+    /// A dispatch's base workgroup must be below `maxComputeWorkGroupCount`,
+    /// and the base plus the count within it.
+    #[error("{count} workgroups from {base} don't fit maxComputeWorkGroupCount {max}")]
     DispatchBase {
         /// The first workgroup, in the dimension that overflows.
         base: u32,
@@ -38,13 +38,15 @@ pub(crate) fn check_device_mask(mask: u32, devices: u32) -> Result<(), DeviceGro
 }
 
 /// Checks a dispatch of `count` workgroups from `base` stays within `max`.
+/// The base must be below it even for no workgroups
+/// (VUID-vkCmdDispatchBase-baseGroupX-00421 to -00423).
 pub(crate) fn check_dispatch_base(
     base: [u32; 3],
     count: [u32; 3],
     max: [u32; 3],
 ) -> Result<(), DeviceGroupError> {
     for ((base, count), max) in base.into_iter().zip(count).zip(max) {
-        let within = base.checked_add(count).is_some_and(|end| end <= max);
+        let within = base < max && count <= max - base;
         if !within {
             return Err(DeviceGroupError::DispatchBase { base, count, max });
         }

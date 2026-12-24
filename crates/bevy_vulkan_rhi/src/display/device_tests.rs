@@ -3,15 +3,14 @@
 //! by DRM connector and `RandR` output, but never take a display from the
 //! compositor. Only drivers with `VK_KHR_display` run them.
 
-use core::time::Duration;
-use std::sync::mpsc;
-
 use ash::vk;
 
 use super::{DisplayError, Displays, PlaneSurfaceDesc, DISPLAY_EXTENSIONS};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::test_support::{skip, support_for, test_device, test_device_on, TestDevice};
+use crate::test_support::{
+    assert_waits_for, skip, support_for, test_device, test_device_on, TestDevice,
+};
 
 /// A device on an instance with `extensions`, and its displays; `None` with
 /// a skip line when the loader or driver lacks them.
@@ -358,22 +357,21 @@ mod linux {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
-fn a_mode_query_waits_for_other_display_calls() {
-    let test_name = "a_mode_query_waits_for_other_display_calls";
+fn mode_queries_wait_for_calls_that_need_a_display_alone() {
+    let test_name = "mode_queries_wait_for_calls_that_need_a_display_alone";
     let request = DeviceRequest::default();
     let Some((test, displays)) = displays_on(test_name, &DISPLAY_EXTENSIONS, &request) else {
         return;
     };
-    let (_, mode, plane) = display_mode_plane(&displays);
-    let query = || displays.plane_capabilities(mode.display_mode, plane);
-    let (answer, answered) = mpsc::channel();
-    std::thread::scope(|scope| {
-        let other_call = test.device.instance.exclusive_displays();
-        scope.spawn(move || answer.send(query().is_ok()).unwrap());
-        let early = answered.recv_timeout(Duration::from_secs(1));
-        drop(other_call);
-        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
-        assert_eq!(answered.recv_timeout(Duration::from_secs(10)), Ok(true));
+    let (display, mode, plane) = display_mode_plane(&displays);
+    let instance = &test.device.instance;
+    assert_waits_for(instance.exclusive_displays(), || {
+        displays
+            .plane_capabilities(mode.display_mode, plane)
+            .is_ok()
+    });
+    assert_waits_for(instance.exclusive_displays(), || {
+        displays.modes(display).is_ok()
     });
     drop(displays);
     test.finish();

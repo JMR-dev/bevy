@@ -130,10 +130,21 @@ pub fn check_desc(
         return Err(SwapchainError::Unsupported("composite alpha"));
     }
     check_switchable(desc.switchable_modes, mode, offer.compatible_modes)?;
-    if desc.scaling.as_raw().count_ones() > 1 || !offer.scaling.contains(desc.scaling) {
-        return Err(SwapchainError::Unsupported("present scaling"));
+    check_scaling(desc.scaling, [offer.scaling])
+}
+
+/// Checks that `scaling` is one behavior at most, and part of what each of
+/// several present modes `offered`.
+pub fn check_scaling(
+    scaling: vk::PresentScalingFlagsEXT,
+    offered: impl IntoIterator<Item = vk::PresentScalingFlagsEXT>,
+) -> Result<(), SwapchainError> {
+    let one_at_most = scaling.as_raw().count_ones() <= 1;
+    if one_at_most && offered.into_iter().all(|offer| offer.contains(scaling)) {
+        Ok(())
+    } else {
+        Err(SwapchainError::Unsupported("present scaling"))
     }
-    Ok(())
 }
 
 /// Checks that every feature `usage` needs `is_on`: a surface may offer
@@ -228,6 +239,12 @@ pub fn choose_image_count_for(capabilities: &[vk::SurfaceCapabilitiesKHR]) -> u3
     limit.map_or(desired, |limit| desired.min(limit).max(needed))
 }
 
+/// Whether the work that was `waited` for no longer uses anything, so that
+/// what it used may be destroyed. Nothing runs on a lost device.
+pub fn is_over<E>(waited: &Result<(), E>, device_lost: bool) -> bool {
+    waited.is_ok() || device_lost
+}
+
 /// Which of a swapchain's images are acquired.
 #[derive(Debug)]
 pub struct AcquiredImages {
@@ -259,11 +276,18 @@ impl AcquiredImages {
         Ok(())
     }
 
-    /// Checks image `index` may be presented, and records it given back.
-    pub fn present(&mut self, index: u32) -> Result<(), SwapchainError> {
+    /// Checks image `index` may be presented, runs `prepare`, the last step
+    /// before the present that can fail, and records the image given back.
+    /// It stays acquired if `prepare` fails.
+    pub fn present<T, E: From<SwapchainError>>(
+        &mut self,
+        index: u32,
+        prepare: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         self.check_acquired(index)?;
+        let prepared = prepare()?;
         self.acquired[index as usize] = false;
-        Ok(())
+        Ok(prepared)
     }
 
     /// Checks every image in `indices` may be released, then records them
@@ -274,12 +298,14 @@ impl AcquiredImages {
                 "a release names at least one image",
             ));
         }
+        let mut left = self.acquired.clone();
         for &index in indices {
             self.check_acquired(index)?;
+            if !core::mem::replace(&mut left[index as usize], false) {
+                return Err(SwapchainError::Invalid("a release names each image once"));
+            }
         }
-        for &index in indices {
-            self.acquired[index as usize] = false;
-        }
+        self.acquired = left;
         Ok(())
     }
 

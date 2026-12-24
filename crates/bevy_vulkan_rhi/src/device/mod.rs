@@ -28,8 +28,11 @@ use ash::vk;
 use tracing::error;
 
 pub use self::extension_fns::ExtensionFns;
+pub(crate) use self::multisample::is_one_sample_count;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
+#[cfg(unix)]
+pub(crate) use self::properties::driver_properties;
 pub(crate) use self::properties::{extension_properties, vulkan_1_1_properties};
 pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
@@ -63,8 +66,10 @@ pub struct DeviceShared {
     timelines: maintain::TimelineRegistry,
     /// How many samplers exist, which the device limits.
     pub(crate) samplers: LiveSamplers,
-    /// Set once a call reports `VK_ERROR_DEVICE_LOST`.
+    /// Set once a call reports `VK_ERROR_DEVICE_LOST`, or a caller says so.
     lost: AtomicBool,
+    /// Set once one of this crate's own calls reports it.
+    loss_confirmed: AtomicBool,
     /// Device name, for logs.
     pub name: String,
 }
@@ -90,34 +95,51 @@ impl DeviceShared {
         self.lost.load(Ordering::Acquire)
     }
 
-    /// Passes `error` through, marking the device lost if it says so. The
-    /// first loss logs the device's fault report, when it has one.
+    /// Whether one of this crate's own calls has reported
+    /// `VK_ERROR_DEVICE_LOST`, so that the driver may be asked about it.
+    pub(crate) fn is_loss_confirmed(&self) -> bool {
+        self.loss_confirmed.load(Ordering::Acquire)
+    }
+
+    /// Passes `error` through, marking the device lost if it says so.
     ///
     /// This crate's own calls already do this. Pass the errors of calls
     /// made through [`Self::raw`] here, so that [`Self::is_lost`] sees them.
+    /// The driver's fault report and checkpoints stay out of reach until one
+    /// of this crate's calls, such as [`Self::wait_idle`], reports the loss
+    /// too, since Vulkan allows asking for them only on a lost device.
     pub fn note_error(&self, error: VulkanError) -> VulkanError {
-        let first_loss =
-            crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel);
+        if crate::diagnostics::is_device_lost(&error) && !self.lost.swap(true, Ordering::AcqRel) {
+            error!("{}: device lost: {error}", self.name);
+        }
+        error
+    }
+
+    /// [`Self::note_error`] for the error of a call this crate made. The
+    /// first loss logs the device's fault report, when it has one.
+    pub(crate) fn note_own_error(&self, error: VulkanError) -> VulkanError {
+        let error = self.note_error(error);
+        let first_loss = crate::diagnostics::is_device_lost(&error)
+            && !self.loss_confirmed.swap(true, Ordering::AcqRel);
         if first_loss {
             match crate::diagnostics::fault_report(self) {
-                Ok(report) => error!("{}: device lost: {error}: {report:?}", self.name),
-                Err(reason) => error!(
-                    "{}: device lost: {error}; no fault report: {reason}",
-                    self.name
-                ),
+                Ok(report) => error!("{}: fault report: {report:?}", self.name),
+                Err(reason) => error!("{}: no fault report: {reason}", self.name),
             }
         }
         error
     }
 
     /// Like [`VkResultExt::during`], also passing the error through
-    /// [`Self::note_error`].
+    /// [`Self::note_own_error`].
     pub(crate) fn noted<T>(
         &self,
         result: Result<T, vk::Result>,
         call: &'static str,
     ) -> Result<T, VulkanError> {
-        result.during(call).map_err(|error| self.note_error(error))
+        result
+            .during(call)
+            .map_err(|error| self.note_own_error(error))
     }
 
     /// What the physical device offers: API version, extensions and features.
@@ -280,7 +302,9 @@ impl DeviceShared {
     #[expect(unsafe_code, reason = "queries surface support")]
     pub fn ensure_can_present_to(&self, surface: &WindowSurface) -> Result<(), VulkanError> {
         surface.check_instance(&self.instance)?;
-        // SAFETY: the surface and this device's physical device share one instance.
+        let _shared = surface.shared();
+        // SAFETY: the surface and this device's physical device share one
+        // instance, and no call has the surface to itself.
         let supported = unsafe {
             self.instance
                 .surface_fn
@@ -420,6 +444,33 @@ mod tests {
             return;
         };
         assert_eq!(test.device.enabled_extensions(), request.extensions);
+        test.finish();
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device"]
+    fn opens_with_features_that_need_others() {
+        let mut request = DeviceRequest::default();
+        request.extensions.push(ash::ext::robustness2::NAME);
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceRobustness2FeaturesEXT| f.robust_buffer_access2(true));
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceVulkan11Features| {
+                f.multiview_geometry_shader(true).variable_pointers(true)
+            });
+        let test_name = "opens_with_features_that_need_others";
+        let Some(test) = test_device_offering(test_name, &request) else {
+            return;
+        };
+        for needed in [
+            "robustBufferAccess",
+            "multiview",
+            "variablePointersStorageBuffer",
+        ] {
+            assert!(test.device.has_enabled(needed), "{needed}");
+        }
         test.finish();
     }
 

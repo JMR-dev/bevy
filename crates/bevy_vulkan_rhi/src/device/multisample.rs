@@ -21,18 +21,27 @@ pub struct MixedSamples {
     pub color_samples: vk::SampleCountFlags,
 }
 
-/// The largest sample location grid for `samples`, or `None` unless
-/// `VK_EXT_sample_locations` is enabled.
+/// Whether `samples` is exactly one of the sample counts Vulkan defines.
+pub(crate) fn is_one_sample_count(samples: vk::SampleCountFlags) -> bool {
+    let largest = vk::SampleCountFlags::TYPE_64;
+    samples.as_raw().is_power_of_two() && samples.as_raw() <= largest.as_raw()
+}
+
+/// The largest sample location grid for `samples`, or `None` unless that is
+/// one sample count and `VK_EXT_sample_locations` is enabled.
 pub fn sample_location_grid(
     device: &DeviceShared,
     samples: vk::SampleCountFlags,
 ) -> Option<vk::Extent2D> {
     device.extension_fns.sample_locations.as_ref()?;
+    if !is_one_sample_count(samples) {
+        return None;
+    }
     let instance = &device.instance;
     let functions = ash::ext::sample_locations::Instance::new(&instance.entry, &instance.instance);
     let mut properties = vk::MultisamplePropertiesEXT::default();
     // SAFETY: the physical device belongs to the instance the table came
-    // from, and the extension is enabled.
+    // from, the extension is enabled and `samples` is one sample count.
     unsafe {
         functions.get_physical_device_multisample_properties(
             device.physical_device,
@@ -81,6 +90,26 @@ impl MixedSamples {
             rasterization_samples: raw.rasterization_samples,
             depth_stencil_samples: raw.depth_stencil_samples,
             color_samples: raw.color_samples,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_count_is_one_defined_bit() {
+        for shift in 0..7 {
+            let samples = vk::SampleCountFlags::from_raw(1 << shift);
+            assert!(is_one_sample_count(samples), "{samples:?}");
+        }
+        for samples in [
+            vk::SampleCountFlags::empty(),
+            vk::SampleCountFlags::TYPE_1 | vk::SampleCountFlags::TYPE_4,
+            vk::SampleCountFlags::from_raw(1 << 7),
+        ] {
+            assert!(!is_one_sample_count(samples), "{samples:?}");
         }
     }
 }

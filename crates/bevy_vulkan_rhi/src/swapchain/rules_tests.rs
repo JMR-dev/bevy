@@ -4,8 +4,8 @@
 use ash::vk;
 
 use super::rules::{
-    check_desc, check_image_limits, check_present_modes, check_usage_features,
-    choose_image_count_for, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
+    check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
+    choose_image_count_for, is_over, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
@@ -165,6 +165,33 @@ fn switchable_modes_include_the_chosen_one() {
 }
 
 #[test]
+fn every_switchable_mode_offers_the_scaling() {
+    let stretch = vk::PresentScalingFlagsEXT::STRETCH;
+    let one_to_one = vk::PresentScalingFlagsEXT::ONE_TO_ONE;
+    let none = vk::PresentScalingFlagsEXT::empty();
+    for (scaling, offered) in [
+        (none, [none, none]),
+        (stretch, [stretch, stretch | one_to_one]),
+    ] {
+        assert!(check_scaling(scaling, offered).is_ok(), "{scaling:?}");
+    }
+    let both = stretch | one_to_one;
+    for (scaling, offered) in [
+        (stretch, [both, one_to_one]),
+        (stretch, [one_to_one, both]),
+        (both, [both, both]),
+    ] {
+        assert!(
+            matches!(
+                check_scaling(scaling, offered),
+                Err(SwapchainError::Unsupported("present scaling"))
+            ),
+            "{scaling:?} of {offered:?}"
+        );
+    }
+}
+
+#[test]
 fn some_present_modes_need_more_than_a_surface_that_offers_them() {
     let fifo = vk::PresentModeKHR::FIFO;
     let latest_ready = vk::PresentModeKHR::from_raw(1_000_361_000);
@@ -250,20 +277,55 @@ fn image_counts_cover_every_switchable_mode() {
 }
 
 #[test]
+fn objects_go_once_their_work_is_over_or_the_device_lost() {
+    let timed_out = Err(vk::Result::TIMEOUT);
+    assert!(is_over(&Ok::<(), vk::Result>(()), false));
+    assert!(!is_over(&timed_out, false));
+    assert!(is_over(&timed_out, true));
+}
+
+/// Presents image `index` with nothing else to do first.
+fn present(images: &mut AcquiredImages, index: u32) -> Result<(), SwapchainError> {
+    images.present(index, || Ok(()))
+}
+
+#[test]
+fn an_image_stays_acquired_when_its_present_cannot_start() {
+    let mut images = AcquiredImages::new(2);
+    let mut prepared = false;
+    let refused = images.present(1, || {
+        prepared = true;
+        Ok::<_, SwapchainError>(())
+    });
+    assert!(matches!(refused, Err(SwapchainError::NotAcquired(1))));
+    assert!(!prepared, "nothing is prepared for an image not acquired");
+
+    images.acquire(1).unwrap();
+    let failure = SwapchainError::Invalid("no memory");
+    let failed: Result<(), _> = images.present(1, || Err(failure));
+    assert!(matches!(failed, Err(SwapchainError::Invalid("no memory"))));
+    present(&mut images, 1).unwrap();
+}
+
+#[test]
 fn images_are_presented_or_released_only_while_acquired() {
     let mut images = AcquiredImages::new(3);
     assert!(matches!(
-        images.present(1),
+        present(&mut images, 1),
         Err(SwapchainError::NotAcquired(1))
     ));
     images.acquire(1).unwrap();
     images.acquire(2).unwrap();
     assert!(matches!(images.acquire(1), Err(SwapchainError::Invalid(_))));
     assert!(matches!(images.acquire(3), Err(SwapchainError::Invalid(_))));
-    images.present(1).unwrap();
+    present(&mut images, 1).unwrap();
     assert!(matches!(
         images.release(&[1, 2]),
         Err(SwapchainError::NotAcquired(1))
+    ));
+    assert!(matches!(
+        images.release(&[2, 2]),
+        Err(SwapchainError::Invalid("a release names each image once"))
     ));
     // A refused release changes nothing.
     images.release(&[2]).unwrap();

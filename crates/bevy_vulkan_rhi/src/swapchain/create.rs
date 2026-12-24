@@ -8,7 +8,7 @@ use ash::vk;
 use tracing::info;
 
 use super::rules::{
-    check_desc, check_image_limits, check_present_modes, check_usage_features,
+    check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
     choose_image_count_for, AcquiredImages, SurfaceOffer,
 };
 use super::timing_rules::PresentIds;
@@ -20,6 +20,7 @@ use crate::surface::{SurfaceSupport, WindowSurface};
 use crate::surface_config::{
     choose_extent, choose_image_count, choose_present_mode, choose_surface_format,
 };
+use crate::surface_modes::PresentModeSupport;
 
 /// The choices made for a swapchain, checked against the surface.
 struct Chosen {
@@ -84,7 +85,31 @@ impl Swapchain {
         };
         // On failure, `swapchain`'s Drop releases whatever was created so far.
         swapchain.create_per_image_objects(maintenance1(device))?;
+        if !desc.deferred_allocation {
+            for index in 0..swapchain.images.len() {
+                swapchain.view(index)?;
+            }
+        }
         Ok(Some(swapchain))
+    }
+
+    /// The view of image `index`, made if it doesn't exist yet. With deferred
+    /// allocation, the image must have been acquired.
+    pub(super) fn view(&mut self, index: usize) -> Result<vk::ImageView, VulkanError> {
+        if let Some(view) = self.views[index] {
+            return Ok(view);
+        }
+        let info = vk::ImageViewCreateInfo::default()
+            .image(self.images[index])
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(self.format.format)
+            .subresource_range(super::color_subresource_range());
+        // SAFETY: the image belongs to this swapchain, which outlives the
+        // view, and has memory.
+        let view = unsafe { self.device.device.create_image_view(&info, None) }
+            .during("vkCreateImageView")?;
+        self.views[index] = Some(view);
+        Ok(view)
     }
 
     fn create_per_image_objects(&mut self, present_fences: bool) -> Result<(), VulkanError> {
@@ -93,16 +118,8 @@ impl Swapchain {
         self.images = unsafe { self.swapchain_fn.get_swapchain_images(self.handle) }
             .during("vkGetSwapchainImagesKHR")?;
         self.acquired = AcquiredImages::new(self.images.len() as u32);
-        for &image in &self.images {
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(self.format.format)
-                .subresource_range(super::color_subresource_range());
-            // SAFETY: `image` belongs to this swapchain, which outlives the view.
-            let view = unsafe { device.create_image_view(&view_info, None) }
-                .during("vkCreateImageView")?;
-            self.views.push(view);
+        self.views = vec![None; self.images.len()];
+        for _ in &self.images {
             // SAFETY: plain object creation on a live device.
             let semaphore =
                 unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
@@ -161,15 +178,20 @@ fn choose(
         low_latency: device.extension_fns.low_latency2.is_some(),
     };
     check_desc(desc, format, mode, &offer)?;
+    let switchable = desc
+        .switchable_modes
+        .iter()
+        .map(|&mode| surface.mode_support(device, mode))
+        .collect::<Result<Vec<_>, _>>()?;
+    check_scaling(desc.scaling, switchable.iter().map(|mode| mode.scaling))?;
     check_usage_features(desc.usage, is_on)?;
     let limits = image_limits(device, format.format, desc.usage)?;
     check_image_limits(limits, extent)?;
-    let image_count = image_count(device, surface, caps, desc.switchable_modes)?;
     Ok(Some(Chosen {
         format,
         mode,
         extent,
-        image_count,
+        image_count: image_count(caps, &switchable),
         pre_transform: caps.current_transform,
     }))
 }
@@ -189,21 +211,14 @@ fn image_limits(
     image_format_properties(device, &info)
 }
 
-/// Enough images for every mode a present may switch to.
-fn image_count(
-    device: &DeviceShared,
-    surface: &WindowSurface,
-    caps: &vk::SurfaceCapabilitiesKHR,
-    switchable: &[vk::PresentModeKHR],
-) -> Result<u32, VulkanError> {
+/// Enough images for every mode a present may switch to, or for `caps` when
+/// it may not switch.
+fn image_count(caps: &vk::SurfaceCapabilitiesKHR, switchable: &[PresentModeSupport]) -> u32 {
     if switchable.is_empty() {
-        return Ok(choose_image_count(caps));
+        return choose_image_count(caps);
     }
-    let per_mode = switchable
-        .iter()
-        .map(|&mode| Ok(surface.mode_support(device, mode)?.capabilities))
-        .collect::<Result<Vec<_>, VulkanError>>()?;
-    Ok(choose_image_count_for(&per_mode))
+    let per_mode: Vec<_> = switchable.iter().map(|mode| mode.capabilities).collect();
+    choose_image_count_for(&per_mode)
 }
 
 fn create_raw(

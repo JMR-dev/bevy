@@ -6,6 +6,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use crate::capabilities::feature_set::FeatureSet;
+use crate::capabilities::resolver::ResolvedExtensions;
 
 type EnableVulkan12 =
     fn(vk::PhysicalDeviceVulkan12Features<'static>) -> vk::PhysicalDeviceVulkan12Features<'static>;
@@ -13,7 +14,7 @@ type EnableVulkan12 =
 /// Extensions Vulkan 1.2 made features of. Enabling one by name needs its
 /// feature on when `VkPhysicalDeviceVulkan12Features` is chained, as it
 /// always is (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-02831 to
-/// -02835).
+/// -02835). Where core stands in for one, only the feature provides it.
 const VULKAN_12_FEATURES: [(&CStr, EnableVulkan12); 5] = [
     (ash::khr::draw_indirect_count::NAME, |f| {
         f.draw_indirect_count(true)
@@ -33,31 +34,58 @@ const VULKAN_12_FEATURES: [(&CStr, EnableVulkan12); 5] = [
     }),
 ];
 
-/// Features that need another one, with what turns that one on
-/// (VUID-VkDeviceCreateInfo-None-04896 to -04898 and
-/// -sparseImageFloat32AtomicMinMax-04975).
-const NEEDED_FEATURES: [(&str, fn(&mut FeatureSet)); 4] = [
-    ("sparseImageInt64Atomics", |features| {
-        features.enable(|f: vk::PhysicalDeviceShaderImageAtomicInt64FeaturesEXT| {
-            f.shader_image_int64_atomics(true)
-        });
+/// Features that need another one of the same struct
+/// (VUID-VkDeviceCreateInfo-None-04896 to -04898,
+/// -sparseImageFloat32AtomicMinMax-04975,
+/// VUID-VkPhysicalDeviceMultiviewFeatures-multiviewGeometryShader-00580,
+/// -multiviewTessellationShader-00581,
+/// VUID-VkPhysicalDeviceVariablePointersFeatures-variablePointers-01431 and
+/// VUID-VkPhysicalDeviceRayTracingPipelineFeaturesKHR-rayTracingPipelineShaderGroupHandleCaptureReplayMixed-03575).
+const NEEDED_BESIDE: [(&str, &str); 8] = [
+    ("sparseImageInt64Atomics", "shaderImageInt64Atomics"),
+    ("sparseImageFloat32Atomics", "shaderImageFloat32Atomics"),
+    ("sparseImageFloat32AtomicAdd", "shaderImageFloat32AtomicAdd"),
+    (
+        "sparseImageFloat32AtomicMinMax",
+        "shaderImageFloat32AtomicMinMax",
+    ),
+    ("multiviewGeometryShader", "multiview"),
+    ("multiviewTessellationShader", "multiview"),
+    ("variablePointers", "variablePointersStorageBuffer"),
+    (
+        "rayTracingPipelineShaderGroupHandleCaptureReplayMixed",
+        "rayTracingPipelineShaderGroupHandleCaptureReplay",
+    ),
+];
+
+/// Features that need one of another struct, with what turns that one on
+/// (VUID-VkPhysicalDeviceRobustness2FeaturesKHR-robustBufferAccess2-04000,
+/// VUID-VkPhysicalDeviceMeshShaderFeaturesEXT-multiviewMeshShader-07032 and
+/// -primitiveFragmentShadingRateMeshShader-07033).
+const NEEDED_ELSEWHERE: [(&str, fn(&mut FeatureSet)); 3] = [
+    ("robustBufferAccess2", |features| {
+        features.enable_core(|f| f.robust_buffer_access(true));
     }),
-    ("sparseImageFloat32Atomics", |features| {
-        features.enable(|f: vk::PhysicalDeviceShaderAtomicFloatFeaturesEXT| {
-            f.shader_image_float32_atomics(true)
-        });
-    }),
-    ("sparseImageFloat32AtomicAdd", |features| {
-        features.enable(|f: vk::PhysicalDeviceShaderAtomicFloatFeaturesEXT| {
-            f.shader_image_float32_atomic_add(true)
-        });
-    }),
-    ("sparseImageFloat32AtomicMinMax", |features| {
-        features.enable(|f: vk::PhysicalDeviceShaderAtomicFloat2FeaturesEXT| {
-            f.shader_image_float32_atomic_min_max(true)
+    ("multiviewMeshShader", enable_multiview),
+    ("primitiveFragmentShadingRateMeshShader", |features| {
+        features.enable(|f: vk::PhysicalDeviceFragmentShadingRateFeaturesKHR| {
+            f.primitive_fragment_shading_rate(true)
         });
     }),
 ];
+
+/// Turns multiview on in the Vulkan 1.1 struct if `features` holds that, or
+/// in the feature's own, which can't be chained with it.
+fn enable_multiview(features: &mut FeatureSet) {
+    if features
+        .get::<vk::PhysicalDeviceVulkan11Features>()
+        .is_some()
+    {
+        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.multiview(true));
+    } else {
+        features.enable(|f: vk::PhysicalDeviceMultiviewFeatures| f.multiview(true));
+    }
+}
 
 /// Extensions and features that can't be enabled together
 /// (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328, -None-08095,
@@ -78,29 +106,47 @@ const EXCLUSIVE: [(&str, &str); 8] = [
 ];
 
 /// Turns on the features that `extensions` and the features already on need.
-pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &[&CStr]) {
+pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &ResolvedExtensions) {
     for (extension, enable) in VULKAN_12_FEATURES {
-        if extensions.contains(&extension) {
+        if extensions.enabled.contains(&extension) || extensions.in_core.contains(&extension) {
             features.enable(enable);
         }
     }
-    // VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-04476.
-    if extensions.contains(&ash::khr::shader_draw_parameters::NAME)
-        && features
-            .get::<vk::PhysicalDeviceVulkan11Features>()
-            .is_some()
-    {
-        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.shader_draw_parameters(true));
+    enable_draw_parameters(features, extensions);
+    for (feature, needed) in NEEDED_BESIDE {
+        features.enable_beside(feature, needed);
     }
-    for (feature, enable) in NEEDED_FEATURES {
+    for (feature, enable) in NEEDED_ELSEWHERE {
         if features.is_on(feature) {
             enable(features);
         }
     }
 }
 
-/// The first two of `features` and `extensions` that can't be enabled
-/// together, if any.
+/// Turns on `shaderDrawParameters` where `VK_KHR_shader_draw_parameters`
+/// needs it: in the Vulkan 1.1 struct if `features` holds that
+/// (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-04476), and in its own
+/// where core stands in for the extension, which has no feature itself.
+fn enable_draw_parameters(features: &mut FeatureSet, extensions: &ResolvedExtensions) {
+    let name = ash::khr::shader_draw_parameters::NAME;
+    let in_core = extensions.in_core.contains(&name);
+    if !in_core && !extensions.enabled.contains(&name) {
+        return;
+    }
+    if features
+        .get::<vk::PhysicalDeviceVulkan11Features>()
+        .is_some()
+    {
+        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.shader_draw_parameters(true));
+    } else if in_core {
+        features.enable(|f: vk::PhysicalDeviceShaderDrawParametersFeatures| {
+            f.shader_draw_parameters(true)
+        });
+    }
+}
+
+/// The first two of `features`, `extensions` and the Vulkan version that
+/// can't be enabled together, if any. Every device here has Vulkan 1.3.
 pub(crate) fn exclusive_pair(
     features: &FeatureSet,
     extensions: &[&CStr],
@@ -112,6 +158,11 @@ pub(crate) fn exclusive_pair(
         .is_some_and(|f| f.buffer_device_address == vk::TRUE);
     if core_addresses && extensions.contains(&ash::ext::buffer_device_address::NAME) {
         return Some(("bufferDeviceAddress", "VK_EXT_buffer_device_address"));
+    }
+    // VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-01840. Vulkan 1.1 has
+    // negative viewport heights of its own.
+    if extensions.contains(&ash::amd::negative_viewport_height::NAME) {
+        return Some(("VK_AMD_negative_viewport_height", "Vulkan 1.1"));
     }
     let is_on = |name: &str| {
         features.is_on(name)
@@ -149,16 +200,22 @@ pub(crate) fn unrobust_update(
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::*;
 
-    fn needed(extensions: &[&CStr], mut features: FeatureSet) -> FeatureSet {
-        enable_needed_features(&mut features, extensions);
+    fn needed(extensions: &[&'static CStr], mut features: FeatureSet) -> FeatureSet {
+        let extensions = ResolvedExtensions {
+            enabled: extensions.to_vec(),
+            in_core: Vec::new(),
+        };
+        enable_needed_features(&mut features, &extensions);
         features
     }
 
     #[test]
     fn a_promoted_extension_turns_its_feature_on() {
-        let cases: [(&CStr, &[&str]); 5] = [
+        let cases: [(&'static CStr, &[&str]); 5] = [
             (ash::khr::draw_indirect_count::NAME, &["drawIndirectCount"]),
             (
                 ash::khr::sampler_mirror_clamp_to_edge::NAME,
@@ -217,6 +274,65 @@ mod tests {
         ] {
             assert!(features.is_on(member), "{member}");
         }
+    }
+
+    #[test]
+    fn a_feature_turns_on_the_one_it_needs() {
+        let cases: [(&str, fn(&mut FeatureSet)); 7] = [
+            ("robustBufferAccess", |features| {
+                features.enable(|f: vk::PhysicalDeviceRobustness2FeaturesEXT| {
+                    f.robust_buffer_access2(true)
+                });
+            }),
+            ("multiview", |features| {
+                features.enable(|f: vk::PhysicalDeviceMultiviewFeatures| {
+                    f.multiview_geometry_shader(true)
+                });
+            }),
+            ("multiview", |features| {
+                features.enable(|f: vk::PhysicalDeviceVulkan11Features| {
+                    f.multiview_tessellation_shader(true)
+                });
+            }),
+            ("variablePointersStorageBuffer", |features| {
+                features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.variable_pointers(true));
+            }),
+            (
+                "rayTracingPipelineShaderGroupHandleCaptureReplay",
+                |features| {
+                    features.enable(|f: vk::PhysicalDeviceRayTracingPipelineFeaturesKHR| {
+                        f.ray_tracing_pipeline_shader_group_handle_capture_replay_mixed(true)
+                    });
+                },
+            ),
+            ("multiview", |features| {
+                features.enable(|f: vk::PhysicalDeviceMeshShaderFeaturesEXT| {
+                    f.multiview_mesh_shader(true)
+                });
+            }),
+            ("primitiveFragmentShadingRate", |features| {
+                features.enable(|f: vk::PhysicalDeviceMeshShaderFeaturesEXT| {
+                    f.primitive_fragment_shading_rate_mesh_shader(true)
+                });
+            }),
+        ];
+        for (member, enable) in cases {
+            let mut features = FeatureSet::default();
+            enable(&mut features);
+            let features = needed(&[], features);
+            assert!(features.is_on(member), "{member}: {features:?}");
+            assert_eq!(features.conflicts(), []);
+        }
+    }
+
+    #[test]
+    fn multiview_for_mesh_shaders_joins_the_vulkan_1_1_struct() {
+        let mut features = FeatureSet::default();
+        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.shader_draw_parameters(true));
+        features.enable(|f: vk::PhysicalDeviceMeshShaderFeaturesEXT| f.multiview_mesh_shader(true));
+        let features = needed(&[], features);
+        assert!(features.is_on("multiview"));
+        assert_eq!(features.conflicts(), []);
     }
 
     #[test]
