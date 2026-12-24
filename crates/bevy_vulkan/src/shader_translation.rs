@@ -3,12 +3,12 @@
 use core::any::Any;
 use std::thread;
 
-use bevy_shader::{ShaderCacheError, ValidateShader};
+use bevy_shader::{nesting::blank_comments, ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
-use crate::shader_limits::{blank_comments, check_chains, check_size, STACK_BYTES};
+use crate::shader_limits::{check_chains, check_size, STACK_BYTES};
 use crate::shader_nesting::check_nesting;
 use crate::short_numbers::{check_short_numbers, has_short_immediates};
 use crate::type_sizes::has_members_past_their_struct;

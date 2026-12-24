@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod nesting;
 mod shader;
 mod shader_cache;
 pub use shader::*;

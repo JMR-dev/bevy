@@ -1,11 +1,11 @@
 //! Tests that shaders too deeply nested for naga or a driver are refused
 //! before either overflows a stack, and that long ordinary ones are not.
 
-use bevy_shader::{ShaderCacheError, ValidateShader};
+use bevy_shader::{nesting::blank_comments, ShaderCacheError, ValidateShader};
 use bevy_vulkan_rhi::device_request::baseline_features;
 
 use crate::adapter::ShaderSupport;
-use crate::shader_limits::{blank_comments, MAX_SOURCE_BYTES};
+use crate::shader_limits::MAX_SOURCE_BYTES;
 use crate::shader_translation::{translate_spirv, wgsl_to_spirv, Translated};
 
 const NESTED_BLOCKS: &str = "over 255 blocks nested";
