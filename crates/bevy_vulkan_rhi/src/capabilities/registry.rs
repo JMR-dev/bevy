@@ -69,15 +69,15 @@ mod tests {
     }
 
     #[test]
-    fn folds_mixed_operators_left_to_right() {
-        // The registry writes VK_KHR_swapchain+VK_KHR_get_physical_device_properties2,VK_VERSION_1_1.
+    fn present_ids_always_need_the_swapchain() {
+        // The pinned registry leaves out the parentheses that say so.
         let present_id = extension(ash::khr::present_id::NAME).unwrap();
-        let expected = Depends::Any(&[
-            Depends::All(&[
-                Depends::Extension(ash::khr::swapchain::NAME),
+        let expected = Depends::All(&[
+            Depends::Extension(ash::khr::swapchain::NAME),
+            Depends::Any(&[
                 Depends::Extension(ash::khr::get_physical_device_properties2::NAME),
+                Depends::Version(vk::API_VERSION_1_1),
             ]),
-            Depends::Version(vk::API_VERSION_1_1),
         ]);
         assert_eq!(present_id.depends, Some(expected));
     }

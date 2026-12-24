@@ -316,6 +316,36 @@ mod tests {
     }
 
     #[test]
+    fn adds_dependencies_the_pinned_registry_left_out() {
+        let cases: [(&CStr, &[&CStr]); 3] = [
+            (ash::khr::present_id::NAME, &[ash::khr::swapchain::NAME]),
+            (
+                ash::ext::image_compression_control_swapchain::NAME,
+                &[
+                    ash::ext::image_compression_control::NAME,
+                    ash::khr::swapchain::NAME,
+                ],
+            ),
+            (
+                ash::nv::low_latency2::NAME,
+                &[ash::khr::present_id::NAME, ash::khr::swapchain::NAME],
+            ),
+        ];
+        for (name, needed) in cases {
+            let requested = [name];
+            let available = [&requested[..], needed].concat();
+            let request = device_request(&requested, &available, vk::API_VERSION_1_3);
+            let resolved = resolve_extensions(&request).unwrap();
+            assert_eq!(sorted(resolved.enabled), sorted(available));
+        }
+        let names = [ash::khr::present_id::NAME];
+        assert_eq!(
+            resolve_extensions(&device_request(&names, &names, vk::API_VERSION_1_3)),
+            Err(ResolveError::Unsatisfiable(ash::khr::present_id::NAME))
+        );
+    }
+
+    #[test]
     fn enables_each_extension_once() {
         let names = [ash::khr::swapchain::NAME, ash::khr::swapchain::NAME];
         let resolved =
