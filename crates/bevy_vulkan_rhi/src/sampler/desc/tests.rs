@@ -13,6 +13,7 @@ fn limits() -> SamplerLimits {
         custom_border_colors: true,
         border_color_without_format: true,
         mirror_clamp_to_edge: true,
+        cubic_range_clamp: true,
     }
 }
 
@@ -271,6 +272,34 @@ fn mirrored_clamping_needs_its_feature() {
             Err(SamplerError::FeatureNotEnabled("samplerMirrorClampToEdge"))
         );
     }
+}
+
+#[test]
+fn clamping_to_the_range_of_texels_needs_cubic_filters_and_its_feature() {
+    let clamping = |mag_filter, min_filter| SamplerDesc {
+        mag_filter,
+        min_filter,
+        reduction: Some(vk::SamplerReductionMode::WEIGHTED_AVERAGE_RANGECLAMP_QCOM),
+        ..SamplerDesc::linear()
+    };
+    let (linear, cubic) = (vk::Filter::LINEAR, vk::Filter::CUBIC_EXT);
+    assert_eq!(check(&clamping(cubic, cubic), &limits()), Ok(()));
+    for (mag, min) in [(linear, linear), (cubic, linear), (linear, cubic)] {
+        assert_eq!(
+            check(&clamping(mag, min), &limits()),
+            Err(SamplerError::Invalid(
+                "clamping averages to the range of the texels needs cubic filters"
+            ))
+        );
+    }
+    let without = SamplerLimits {
+        cubic_range_clamp: false,
+        ..limits()
+    };
+    assert_eq!(
+        check(&clamping(cubic, cubic), &without),
+        Err(SamplerError::FeatureNotEnabled("cubicRangeClamp"))
+    );
 }
 
 #[test]

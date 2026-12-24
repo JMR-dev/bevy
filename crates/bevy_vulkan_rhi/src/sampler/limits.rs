@@ -63,6 +63,7 @@ pub(super) fn query(device: &DeviceShared) -> (SamplerLimits, SamplerCounts) {
         border_color_without_format: border
             .is_some_and(|f| f.custom_border_color_without_format == vk::TRUE),
         mirror_clamp_to_edge: features.is_on("samplerMirrorClampToEdge"),
+        cubic_range_clamp: features.is_on("cubicRangeClamp"),
     };
     let counts = SamplerCounts {
         samplers: limits.max_sampler_allocation_count,
