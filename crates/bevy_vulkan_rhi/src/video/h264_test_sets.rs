@@ -3,7 +3,8 @@
 
 use ash::vk::native::{
     StdVideoDecodeH264PictureInfo, StdVideoDecodeH264ReferenceInfo, StdVideoEncodeH264PictureInfo,
-    StdVideoEncodeH264ReferenceInfo, StdVideoEncodeH264SliceHeader,
+    StdVideoEncodeH264ReferenceInfo, StdVideoEncodeH264ReferenceListsInfo,
+    StdVideoEncodeH264SliceHeader,
     StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 as CHROMA_420,
     StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1 as LEVEL_4_1,
     StdVideoH264PictureParameterSet,
@@ -12,6 +13,8 @@ use ash::vk::native::{
     StdVideoH264ProfileIdc_STD_VIDEO_H264_PROFILE_IDC_HIGH as HIGH,
     StdVideoH264SequenceParameterSet, StdVideoH264SliceType_STD_VIDEO_H264_SLICE_TYPE_I as SLICE_I,
 };
+
+use super::h264_slice_rules::NO_REFERENCE;
 
 /// A zeroed std-video struct.
 ///
@@ -68,6 +71,15 @@ pub(crate) fn idr_encode_reference() -> StdVideoEncodeH264ReferenceInfo {
     let mut reference: StdVideoEncodeH264ReferenceInfo = unsafe { zeroed() };
     reference.primary_pic_type = PICTURE_IDR;
     reference
+}
+
+/// Reference lists that name no picture.
+pub(crate) fn no_references() -> StdVideoEncodeH264ReferenceListsInfo {
+    // SAFETY: a std-video struct.
+    let mut lists: StdVideoEncodeH264ReferenceListsInfo = unsafe { zeroed() };
+    lists.RefPicList0 = [NO_REFERENCE; 32];
+    lists.RefPicList1 = [NO_REFERENCE; 32];
+    lists
 }
 
 /// The header of an I slice covering the whole picture.

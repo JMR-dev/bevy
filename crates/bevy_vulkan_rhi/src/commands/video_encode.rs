@@ -11,7 +11,7 @@ use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 use crate::video::capabilities::encode_fns;
-use crate::video::h264_slice_rules::check_h264_slices;
+use crate::video::h264_slice_rules::{check_h264_picture, check_h264_slices};
 use crate::video::session::PictureRole;
 use crate::video::{VideoCodec, VideoEncode, VideoEncodeCodec, VideoRateControl, VideoSession};
 
@@ -63,9 +63,10 @@ pub(super) fn encode_session(session: &VideoSession) -> Result<&VideoSession, Co
 
 impl CommandRecorder<'_> {
     /// Encodes `encode.src` into `encode.dst` with the bound session. The
-    /// picture is intra coded, and kept as a reference picture in the
-    /// setup slot its codec names, if any. An active query covers one
-    /// encode.
+    /// picture is intra coded: pictures and slices of other types are
+    /// refused, and so are reference lists that name a picture. It is kept
+    /// as a reference picture in the setup slot its codec names, if any. An
+    /// active query covers one encode.
     ///
     /// # Safety
     ///
@@ -77,8 +78,8 @@ impl CommandRecorder<'_> {
     /// has set the level or reset the session. A setup picture is in its
     /// DPB layout and was bound, with slot index -1, when the scope began.
     ///
-    /// The driver follows the raw pointers in the codec parameters: the
-    /// picture's `pRefLists`, and in what that points to,
+    /// This call and the driver follow the raw pointers in the codec
+    /// parameters: the picture's `pRefLists`, and in what that points to,
     /// `pRefList0ModOperations`, `pRefList1ModOperations` and
     /// `pRefPicMarkingOperations`; and each slice header's `pWeightTable`.
     /// Each must point to values that stay alive through this call, as
@@ -92,6 +93,11 @@ impl CommandRecorder<'_> {
             .ok_or(CommandError::NotActive("video coding"))?;
         let mode = self.video_encode.mode();
         check_encode(encode_session(&session)?, encode, mode)?;
+        let VideoEncodeCodec::H264 { picture, .. } = encode.codec;
+        // SAFETY: the caller vouches that `pRefLists` is null or points to
+        // a live value.
+        let reference_lists = unsafe { picture.pRefLists.as_ref() };
+        check_h264_picture(picture, reference_lists)?;
         self.require_usage(
             encode.dst,
             vk::BufferUsageFlags::VIDEO_ENCODE_DST_KHR,
