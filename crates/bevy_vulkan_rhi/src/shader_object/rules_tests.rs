@@ -277,6 +277,58 @@ fn enabled_features_and_tessellation_add_the_state_they_read() {
 }
 
 #[test]
+fn each_feature_or_extension_adds_the_state_it_brings() {
+    let stages = Stage::VERTEX | Stage::GEOMETRY | Stage::FRAGMENT;
+    let added = [
+        ("depthClipEnable", S::DEPTH_CLIP_ENABLE_EXT),
+        ("depthClipControl", S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT),
+        ("geometryStreams", S::RASTERIZATION_STREAM_EXT),
+        ("VK_EXT_provoking_vertex", S::PROVOKING_VERTEX_MODE_EXT),
+        (
+            "attachmentFeedbackLoopDynamicState",
+            S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
+        ),
+        (
+            "VK_EXT_conservative_rasterization",
+            S::CONSERVATIVE_RASTERIZATION_MODE_EXT,
+        ),
+        ("VK_EXT_sample_locations", S::SAMPLE_LOCATIONS_ENABLE_EXT),
+        ("VK_EXT_discard_rectangles", S::DISCARD_RECTANGLE_ENABLE_EXT),
+        ("pipelineFragmentShadingRate", S::FRAGMENT_SHADING_RATE_KHR),
+        ("exclusiveScissor", S::EXCLUSIVE_SCISSOR_ENABLE_NV),
+        (
+            "VK_NV_clip_space_w_scaling",
+            S::VIEWPORT_W_SCALING_ENABLE_NV,
+        ),
+        ("VK_NV_viewport_swizzle", S::VIEWPORT_SWIZZLE_NV),
+        (
+            "VK_NV_fragment_coverage_to_color",
+            S::COVERAGE_TO_COLOR_ENABLE_NV,
+        ),
+        (
+            "VK_NV_framebuffer_mixed_samples",
+            S::COVERAGE_MODULATION_MODE_NV,
+        ),
+        ("shadingRateImage", S::SHADING_RATE_IMAGE_ENABLE_NV),
+        (
+            "representativeFragmentTest",
+            S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
+        ),
+        ("coverageReductionMode", S::COVERAGE_REDUCTION_MODE_NV),
+    ];
+    let without = draw_states(stages, none_on);
+    for (name, state) in added {
+        let mut expected = without.clone();
+        expected.push(state);
+        assert_eq!(draw_states(stages, |on| on == name), expected, "{name}");
+    }
+    let meshes = draw_states(Stage::MESH_EXT, all_on);
+    assert!(!meshes.contains(&S::RASTERIZATION_STREAM_EXT));
+    assert!(!meshes.contains(&S::PROVOKING_VERTEX_MODE_EXT));
+    assert!(!meshes.contains(&S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT));
+}
+
+#[test]
 fn create_flags_need_exactly_the_feature_vulkan_names() {
     let needs = [
         (

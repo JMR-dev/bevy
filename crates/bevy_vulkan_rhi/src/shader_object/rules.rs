@@ -55,8 +55,9 @@ const RASTERIZATION_STATES: [S; 13] = [
     S::ALPHA_TO_COVERAGE_ENABLE_EXT,
 ];
 
-/// State a bound stage reads, and the feature that adds it, if any.
-const STAGE_STATES: [(Stage, S, Option<&str>); 12] = [
+/// State a bound stage reads, and the feature or extension that adds it,
+/// if any.
+const STAGE_STATES: [(Stage, S, Option<&str>); 29] = [
     (Stage::VERTEX, S::PRIMITIVE_TOPOLOGY, None),
     (Stage::VERTEX, S::PRIMITIVE_RESTART_ENABLE, None),
     (Stage::VERTEX, S::VERTEX_INPUT_EXT, None),
@@ -85,6 +86,91 @@ const STAGE_STATES: [(Stage, S, Option<&str>); 12] = [
     ),
     (Stage::ALL, S::DEPTH_BOUNDS_TEST_ENABLE, Some("depthBounds")),
     (Stage::ALL, S::DEPTH_CLAMP_ENABLE_EXT, Some("depthClamp")),
+    (
+        Stage::ALL,
+        S::DEPTH_CLIP_ENABLE_EXT,
+        Some("depthClipEnable"),
+    ),
+    (
+        Stage::ALL,
+        S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
+        Some("depthClipControl"),
+    ),
+    (
+        Stage::GEOMETRY,
+        S::RASTERIZATION_STREAM_EXT,
+        Some("geometryStreams"),
+    ),
+    (
+        Stage::VERTEX,
+        S::PROVOKING_VERTEX_MODE_EXT,
+        Some("VK_EXT_provoking_vertex"),
+    ),
+    (
+        Stage::FRAGMENT,
+        S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
+        Some("attachmentFeedbackLoopDynamicState"),
+    ),
+    (
+        Stage::ALL,
+        S::CONSERVATIVE_RASTERIZATION_MODE_EXT,
+        Some("VK_EXT_conservative_rasterization"),
+    ),
+    (
+        Stage::ALL,
+        S::SAMPLE_LOCATIONS_ENABLE_EXT,
+        Some("VK_EXT_sample_locations"),
+    ),
+    (
+        Stage::ALL,
+        S::DISCARD_RECTANGLE_ENABLE_EXT,
+        Some("VK_EXT_discard_rectangles"),
+    ),
+    (
+        Stage::ALL,
+        S::FRAGMENT_SHADING_RATE_KHR,
+        Some("pipelineFragmentShadingRate"),
+    ),
+    (
+        Stage::ALL,
+        S::EXCLUSIVE_SCISSOR_ENABLE_NV,
+        Some("exclusiveScissor"),
+    ),
+    (
+        Stage::ALL,
+        S::VIEWPORT_W_SCALING_ENABLE_NV,
+        Some("VK_NV_clip_space_w_scaling"),
+    ),
+    (
+        Stage::ALL,
+        S::VIEWPORT_SWIZZLE_NV,
+        Some("VK_NV_viewport_swizzle"),
+    ),
+    (
+        Stage::ALL,
+        S::COVERAGE_TO_COLOR_ENABLE_NV,
+        Some("VK_NV_fragment_coverage_to_color"),
+    ),
+    (
+        Stage::ALL,
+        S::COVERAGE_MODULATION_MODE_NV,
+        Some("VK_NV_framebuffer_mixed_samples"),
+    ),
+    (
+        Stage::ALL,
+        S::SHADING_RATE_IMAGE_ENABLE_NV,
+        Some("shadingRateImage"),
+    ),
+    (
+        Stage::ALL,
+        S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
+        Some("representativeFragmentTest"),
+    ),
+    (
+        Stage::ALL,
+        S::COVERAGE_REDUCTION_MODE_NV,
+        Some("coverageReductionMode"),
+    ),
 ];
 
 /// Stages a draw needs bound, null or not, however the device is set up.
@@ -236,9 +322,10 @@ pub(crate) fn check_bound_stages(bound: Stage, required: Stage) -> Result<(), &'
 }
 
 /// The dynamic state a draw with `shown` (non-null) stages reads, given
-/// which features are on. State Vulkan needs only for some values of
-/// other state, such as the depth compare op with depth tests on, is left
-/// to the caller.
+/// which features and extensions are on. It is the same with rasterizer
+/// discard on, when Vulkan needs less. State Vulkan needs only for some
+/// values of other state, such as the depth compare op with depth tests
+/// on, is left to the caller.
 pub(crate) fn draw_states(shown: Stage, is_on: impl Fn(&str) -> bool) -> Vec<S> {
     let mut states = RASTERIZATION_STATES.to_vec();
     let added = STAGE_STATES
