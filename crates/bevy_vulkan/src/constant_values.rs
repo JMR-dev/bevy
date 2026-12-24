@@ -88,9 +88,53 @@ enum Kind {
     Override,
 }
 
+/// A whole number, and what its type can hold. naga goes on with the lowest 32 bits
+/// of what doesn't fit, so numbers that leave the range aren't known here. A number
+/// without a type counts as an `i32`, which it can become at any point.
+#[derive(Clone, Copy, PartialEq)]
+struct Number {
+    value: i64,
+    least: i64,
+    most: i64,
+}
+
+impl Number {
+    fn signed(value: i64) -> Option<Self> {
+        Self::between(value, i32::MIN.into(), i32::MAX.into())
+    }
+
+    fn unsigned(value: i64) -> Option<Self> {
+        Self::between(value, 0, u32::MAX.into())
+    }
+
+    fn between(value: i64, least: i64, most: i64) -> Option<Self> {
+        (least..=most)
+            .contains(&value)
+            .then_some(Self { value, least, most })
+    }
+
+    /// What comes out as `value` from this number and `other`, which must fit both.
+    fn and(self, other: Self, value: i64) -> Option<Self> {
+        Self::between(
+            value,
+            self.least.max(other.least),
+            self.most.min(other.most),
+        )
+    }
+
+    /// The number as the constant of a type that isn't known here, so it has to fit
+    /// both kinds.
+    fn of_any_type(self) -> Option<Self> {
+        self.and(Self::signed(self.value)?, self.value)?
+            .and(Self::unsigned(self.value)?, self.value)
+    }
+}
+
 /// A declaration of a constant, a type or an override.
 struct Definition {
     kind: Kind,
+    /// The first token of the type it says a constant has.
+    type_at: Option<usize>,
     /// Which tokens say what it is.
     code: Range<usize>,
 }
@@ -105,7 +149,7 @@ struct Named {
     /// How many values the largest thing in it stands for that an index can pick.
     largest_element: u64,
     /// What the constant is, if it is a whole number.
-    number: Option<i64>,
+    number: Option<Number>,
     /// The largest number that a constant with this name is, if all are known. Only
     /// good for a size that is nothing else, since other constants can grow when
     /// this one shrinks.
@@ -179,15 +223,22 @@ impl<'a> Code<'a> {
             "alias" => (Kind::Type, "=", ";"),
             "struct" => (Kind::Type, "{", "}"),
             _ => {
-                let (kind, code) = (Kind::Override, name..name);
-                return Some(Definition { kind, code });
+                return Some(Definition {
+                    kind: Kind::Override,
+                    type_at: None,
+                    code: name..name,
+                });
             }
         };
         let find =
             |from: usize, wanted| (from..declaration.end).find(|at| self.token(*at) == wanted);
         let from = find(name + 1, start)? + 1;
         let code = from..find(from, end)?;
-        Some(Definition { kind, code })
+        Some(Definition {
+            kind,
+            type_at: (self.token(name + 1) == ":").then_some(name + 2),
+            code,
+        })
     }
 
     /// Which name the token at `at` is, if it refers to one. Members and what is
@@ -244,20 +295,31 @@ impl<'a> Code<'a> {
             is_override: definitions.iter().all(|other| other.kind == Kind::Override),
             ..Named::default()
         };
-        for Definition { kind, code } in definitions {
+        for definition in definitions {
+            let Definition {
+                kind,
+                type_at,
+                code,
+            } = definition;
             match kind {
                 Kind::Constant => {
                     let values = self.values(code.clone());
                     let largest = self.largest_argument(code.clone()).unwrap_or(values);
                     named.values = named.values.max(values);
                     named.largest_element = named.largest_element.max(largest);
-                    numbers.push(self.number(code));
+                    let number = self.number(code);
+                    numbers.push(match type_at.map(|at| self.token(at)) {
+                        None | Some("i32") => number,
+                        Some("u32") => number.and_then(|number| Number::unsigned(number.value)),
+                        Some(_) => number.and_then(Number::of_any_type),
+                    });
                 }
                 Kind::Type => named.elements = named.elements.max(self.elements(code, 0)),
                 Kind::Override => {}
             }
         }
-        let known: Option<Vec<i64>> = numbers.iter().copied().collect();
+        let values = numbers.iter().map(|number| Some((*number)?.value));
+        let known: Option<Vec<i64>> = values.collect();
         named.largest_number = known.and_then(|known| known.into_iter().max());
         numbers.dedup();
         if let [number] = numbers[..] {
@@ -369,13 +431,13 @@ impl<'a> Code<'a> {
         }
         let size = match self.named(code.start) {
             Some(named) if code.len() == 1 => named.largest_number,
-            _ => self.number(code),
+            _ => self.number(code).map(|number| number.value),
         };
         size.map_or(u64::MAX, |size| u64::try_from(size).unwrap_or(1))
     }
 
     /// The whole number that `code` is, if it can be told.
-    fn number(&self, code: Range<usize>) -> Option<i64> {
+    fn number(&self, code: Range<usize>) -> Option<Number> {
         let mut at = code.start;
         let number = self.sum(&mut at, code.end, 0, 0)?;
         (at == code.end).then_some(number)
@@ -384,7 +446,7 @@ impl<'a> Code<'a> {
     /// Calculates from `at` on, up to an operator that binds less than `lowest`.
     /// This recurses for operators that bind more, of which there are six levels,
     /// and `depth` counts the brackets it is in.
-    fn sum(&self, at: &mut usize, end: usize, lowest: u32, depth: u32) -> Option<i64> {
+    fn sum(&self, at: &mut usize, end: usize, lowest: u32, depth: u32) -> Option<Number> {
         let mut left = self.operand(at, end, depth)?;
         while *at < end {
             // Tokens have single `>`, since template lists end with them.
@@ -411,15 +473,19 @@ impl<'a> Code<'a> {
         Some(left)
     }
 
-    fn operand(&self, at: &mut usize, end: usize, depth: u32) -> Option<i64> {
+    fn operand(&self, at: &mut usize, end: usize, depth: u32) -> Option<Number> {
         if *at >= end || depth > MAX_DEPTH {
             return None;
         }
         let start = *at;
         *at += 1;
         match self.token(start) {
-            "-" => self.operand(at, end, depth + 1)?.checked_neg(),
-            "u32" | "i32" => self.operand(at, end, depth + 1),
+            "-" => {
+                let number = self.operand(at, end, depth + 1)?;
+                number.and(number, -number.value)
+            }
+            "u32" => Number::unsigned(self.operand(at, end, depth + 1)?.value),
+            "i32" => Number::signed(self.operand(at, end, depth + 1)?.value),
             "(" => {
                 let close = *self.closing.get(&start)?;
                 let number = self.sum(at, close, 0, depth + 1)?;
@@ -433,29 +499,43 @@ impl<'a> Code<'a> {
     }
 }
 
-fn calculate(left: i64, operator: &str, right: i64) -> Option<i64> {
-    match operator {
-        "|" => Some(left | right),
-        "^" => Some(left ^ right),
-        "&" => Some(left & right),
-        "<<" => left.checked_mul(1_i64.checked_shl(u32::try_from(right).ok()?)?),
-        ">>" => left.checked_shr(u32::try_from(right).ok()?),
-        "+" => left.checked_add(right),
-        "-" => left.checked_sub(right),
-        "*" => left.checked_mul(right),
-        "/" => left.checked_div(right),
-        _ => left.checked_rem(right),
-    }
+fn calculate(left: Number, operator: &str, right: Number) -> Option<Number> {
+    let (a, b) = (left.value, right.value);
+    let value = match operator {
+        // What shifts by is of a type of its own.
+        "<<" => {
+            let shifted = a.checked_mul(1_i64.checked_shl(u32::try_from(b).ok()?)?)?;
+            return left.and(left, shifted);
+        }
+        ">>" => {
+            let shifted = a.checked_shr(u32::try_from(b).ok()?)?;
+            return left.and(left, shifted);
+        }
+        "|" => a | b,
+        "^" => a ^ b,
+        "&" => a & b,
+        "+" => a.checked_add(b)?,
+        "-" => a.checked_sub(b)?,
+        "*" => a.checked_mul(b)?,
+        "/" => a.checked_div(b)?,
+        _ => a.checked_rem(b)?,
+    };
+    left.and(right, value)
 }
 
 /// The number that `word` spells, with or without a suffix for its type.
-fn whole_number(word: &str) -> Option<i64> {
+fn whole_number(word: &str) -> Option<Number> {
     let digits = word.trim_end_matches(['i', 'u']);
     let hexadecimal = digits
         .strip_prefix("0x")
         .or_else(|| digits.strip_prefix("0X"));
-    match hexadecimal {
-        Some(digits) => i64::from_str_radix(digits, 16).ok(),
-        None => digits.parse().ok(),
+    let value = match hexadecimal {
+        Some(digits) => i64::from_str_radix(digits, 16).ok()?,
+        None => digits.parse().ok()?,
+    };
+    if word.ends_with('u') {
+        Number::unsigned(value)
+    } else {
+        Number::signed(value)
     }
 }

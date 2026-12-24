@@ -143,6 +143,43 @@ fn functions_can_have_sizes_of_the_same_name() {
     ));
 }
 
+/// naga calculates with 32 bits, and goes on with what is left of numbers that
+/// don't fit.
+#[test]
+fn sizes_that_wrap_around_are_refused() {
+    for size in [
+        "u32(-1i) / 8u",
+        "(0u - 1u) / 8u",
+        "(ZERO - 1) / 8",
+        "(ALIASED - 1) / 8",
+        "0 - (1i << 20u) * 3072",
+        "(2147483647i + 2i) / -8i",
+        "-(i32(4294967288u) * 1000000)",
+        "(u32(-1i) & 16777215u)",
+    ] {
+        let source = format!(
+            "alias U = u32; const ZERO: u32 = 0; const ALIASED: U = 0; \
+             fn f() {{ let x = array<bool, {size}>(); }}"
+        );
+        assert!(!is_accepted(&source), "{size}");
+    }
+    for size in [
+        "u32(8i) - 1u",
+        "u32(N) + 1u",
+        "i32(8u) - 9 + 2",
+        "4294967295u / 1073741824u",
+        "SIZE * 2 - 1",
+        "10 + OFFSET",
+        "-8 / -2",
+    ] {
+        let source = format!(
+            "const N = 7; const SIZE: u32 = 8; const OFFSET: i32 = -3; \
+             fn f() {{ let x = array<bool, {size}>(); }}"
+        );
+        assert!(is_accepted(&source), "{size}");
+    }
+}
+
 #[test]
 fn ordinary_zeros_are_accepted() {
     for source in [
