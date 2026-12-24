@@ -68,6 +68,13 @@ fn names_passed_on_by_modules_compile() {
     ]);
 }
 
+/// The compiler drops blocks outside functions that have no `@if`.
+#[test]
+fn imports_used_only_in_dropped_blocks_compile() {
+    let main = "import package::shaders::m1::y; { const z = y; } const x = 1.0;";
+    assert_accepted(&[&format!("{main} {MAIN}"), "const y = 1.0;"]);
+}
+
 /// Two modules may import from each other, if no name ends up where it began.
 #[test]
 fn modules_that_import_from_each_other_compile() {

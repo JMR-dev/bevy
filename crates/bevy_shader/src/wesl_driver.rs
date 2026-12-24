@@ -158,8 +158,10 @@ fn link_imported_names(
             path,
             imports,
         } = module;
-        let is_used = |declaration: &GlobalDeclaration| {
-            declared_name(declaration).is_none_or(|name| used_items.get_ident(path, name).is_some())
+        // The others aren't linked, and what they import may not be loaded.
+        let is_used = |declaration: &GlobalDeclaration| match declared_name(declaration) {
+            Some(name) => used_items.get_ident(path, name).is_some(),
+            None => matches!(declaration, GlobalDeclaration::ConstAssert(_)),
         };
         let mut result = Ok(());
         for declaration in &mut syntax.global_declarations {
