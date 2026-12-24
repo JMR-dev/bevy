@@ -90,6 +90,7 @@ pub(crate) fn usable_modifiers(
 }
 
 /// Checks there is one layout per plane of a modifier with `plane_count`.
+#[cfg(unix)]
 pub(crate) fn check_planes(
     plane_count: u32,
     layouts: &[vk::SubresourceLayout],

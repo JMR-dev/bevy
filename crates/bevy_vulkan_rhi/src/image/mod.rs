@@ -46,8 +46,11 @@ use alloc::vec::Vec;
 use ash::vk;
 
 pub(crate) use self::create_info::{with_create_info, Tiling};
+pub(crate) use self::drm::all_features;
 pub use self::drm::drm_format_modifiers;
-pub(crate) use self::drm::{all_features, modifier_support, offered};
+#[cfg(unix)]
+pub(crate) use self::drm::{modifier_support, offered};
+#[cfg(unix)]
 pub(crate) use self::drm_rules::check_planes;
 pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
@@ -335,6 +338,7 @@ impl Image {
     }
 
     /// The bound memory, refusing a sparse image.
+    #[cfg(unix)]
     pub(crate) fn bound_memory(&self) -> Result<&MemoryBlock, VulkanError> {
         self.memory.bound()
     }

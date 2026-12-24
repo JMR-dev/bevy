@@ -161,6 +161,7 @@ impl MemoryBlock {
 
     /// The handle types the memory can be exported as, its allocation size
     /// and its memory type index; `None` unless it was made exportable.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix exports descriptors"))]
     pub(crate) fn export_info(&self) -> Option<(vk::ExternalMemoryHandleTypeFlags, u64, u32)> {
         match &self.kind {
             Kind::Raw(raw) if !raw.exportable.is_empty() => {

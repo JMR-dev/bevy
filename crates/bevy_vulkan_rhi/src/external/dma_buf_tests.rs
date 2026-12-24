@@ -8,8 +8,7 @@ use std::os::fd::{AsRawFd, IntoRawFd};
 
 use ash::vk;
 
-use super::memory_fd::hand_over_on_success;
-use super::support::{dma_buf_size, fd_type_bits};
+use super::memory_fd::{dma_buf_size, fd_type_bits, hand_over_on_success};
 use super::ExternalError;
 use crate::barrier::{Access, Contents};
 use crate::buffer::{Buffer, BufferDesc};

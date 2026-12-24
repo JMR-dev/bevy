@@ -5,10 +5,8 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::fd::{each_bit, ExternalFd};
-use super::rules::{
-    check_export, check_exportable, check_one, check_payload_import, check_support, Direction,
-    ExternalError, ExternalSupport, Payload,
-};
+use super::fd_rules::{check_export, check_exportable, check_payload_import, Payload};
+use super::rules::{check_one, check_support, Direction, ExternalError, ExternalSupport};
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 

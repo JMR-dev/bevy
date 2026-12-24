@@ -23,6 +23,7 @@ pub(super) struct DisplayFns {
     pub(super) display: ash::khr::display::Instance,
     pub(super) properties2: Option<ash::khr::get_display_properties2::Instance>,
     pub(super) direct_mode: Option<ash::ext::direct_mode_display::Instance>,
+    #[cfg(unix)]
     pub(super) drm: Option<ash::ext::acquire_drm_display::Instance>,
     pub(super) xlib: Option<ash::ext::acquire_xlib_display::Instance>,
     pub(super) surface_counter: Option<ash::ext::display_surface_counter::Instance>,
@@ -42,6 +43,7 @@ impl DisplayFns {
                 .then(|| ash::khr::get_display_properties2::Instance::new(entry, raw)),
             direct_mode: enabled(ash::ext::direct_mode_display::NAME)
                 .then(|| ash::ext::direct_mode_display::Instance::new(entry, raw)),
+            #[cfg(unix)]
             drm: enabled(ash::ext::acquire_drm_display::NAME)
                 .then(|| ash::ext::acquire_drm_display::Instance::new(entry, raw)),
             xlib: enabled(ash::ext::acquire_xlib_display::NAME)

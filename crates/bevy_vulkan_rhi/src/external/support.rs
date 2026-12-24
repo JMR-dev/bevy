@@ -1,28 +1,12 @@
-//! Checks and queries shared by every resource whose memory goes through
-//! an fd: the extension each handle type needs, and the memory types an
-//! fd can be imported into.
+//! What external memory needs and what the device supports, for every
+//! kind of handle.
 
 use core::ffi::CStr;
-use std::fs::File;
-use std::io::{Seek, SeekFrom};
-use std::os::fd::OwnedFd;
 
 use ash::vk;
 
-use super::rules::ExternalError;
+use super::rules::{ExternalError, ExternalSupport};
 use crate::device::DeviceShared;
-use crate::error::{VkResultExt, VulkanError};
-
-/// `VK_KHR_external_memory_fd`'s functions, if the device enabled it.
-pub(crate) fn memory_fd(
-    device: &DeviceShared,
-) -> Result<&ash::khr::external_memory_fd::Device, ExternalError> {
-    device
-        .extension_fns
-        .external_memory_fd
-        .as_ref()
-        .ok_or(ExternalError::NeedsExtension("VK_KHR_external_memory_fd"))
-}
 
 /// Refuses an fd handle type whose extension the device didn't enable.
 pub(crate) fn needs_extension_for(device: &DeviceShared, handle: u32) -> Result<(), ExternalError> {
@@ -45,26 +29,27 @@ pub(crate) fn needs_extension_for(device: &DeviceShared, handle: u32) -> Result<
     }
 }
 
-/// The memory types the open descriptor `fd` of `handle` may be imported
-/// into. Opaque fds can't be asked.
-pub(crate) fn fd_type_bits(
+/// What the device supports for buffers of `usage` and `handle`.
+pub(super) fn buffer_support(
     device: &DeviceShared,
-    handle: vk::ExternalMemoryHandleTypeFlags,
-    fd: i32,
-) -> Result<u32, VulkanError> {
-    let mut properties = vk::MemoryFdPropertiesKHR::default();
-    // SAFETY: the caller's `fd` is open and of this one handle type.
-    unsafe { memory_fd(device)?.get_memory_fd_properties(handle, fd, &mut properties) }
-        .during("vkGetMemoryFdPropertiesKHR")?;
-    Ok(properties.memory_type_bits)
-}
-
-/// The size of a dma-buf, which reports it as the position of its end.
-pub(crate) fn dma_buf_size(fd: &OwnedFd) -> Result<u64, ExternalError> {
-    fd.try_clone()
-        .and_then(|fd| File::from(fd).seek(SeekFrom::End(0)))
-        .map_err(|error| {
-            tracing::error!("reading a dma-buf's size failed: {error}");
-            ExternalError::Unsupported("a dma-buf that doesn't report its size")
-        })
+    usage: vk::BufferUsageFlags,
+    handle: u32,
+) -> ExternalSupport {
+    let info = vk::PhysicalDeviceExternalBufferInfo::default()
+        .usage(usage)
+        .handle_type(vk::ExternalMemoryHandleTypeFlags::from_raw(handle));
+    let mut properties = vk::ExternalBufferProperties::default();
+    // SAFETY: the physical device belongs to this instance; `handle` is one
+    // handle type.
+    unsafe {
+        device
+            .instance
+            .instance
+            .get_physical_device_external_buffer_properties(
+                device.physical_device,
+                &info,
+                &mut properties,
+            );
+    }
+    ExternalSupport::from_memory(&properties.external_memory_properties)
 }

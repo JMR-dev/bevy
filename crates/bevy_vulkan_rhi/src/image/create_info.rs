@@ -13,6 +13,7 @@ pub(crate) enum Tiling<'a> {
     /// One of these DRM format modifiers, as the driver picks.
     Modifiers(&'a [u64]),
     /// This modifier with these plane layouts, as an import names them.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix imports dma-bufs"))]
     Explicit {
         modifier: u64,
         planes: &'a [vk::SubresourceLayout],

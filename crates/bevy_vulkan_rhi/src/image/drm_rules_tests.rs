@@ -2,10 +2,9 @@
 
 use ash::vk;
 
-use super::drm_rules::{
-    check_planes, features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier,
-    PlaneError,
-};
+#[cfg(unix)]
+use super::drm_rules::{check_planes, PlaneError};
+use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
 
 fn modifier(modifier: u64, plane_count: u32, features: vk::FormatFeatureFlags2) -> DrmModifier {
     DrmModifier {
@@ -46,6 +45,7 @@ fn keeps_single_plane_modifiers_with_every_needed_feature() {
     assert_eq!(usable_modifiers(&listed, copy), vec![0, 3]);
 }
 
+#[cfg(unix)]
 #[test]
 fn plane_layouts_match_the_plane_count() {
     let layout = vk::SubresourceLayout::default();

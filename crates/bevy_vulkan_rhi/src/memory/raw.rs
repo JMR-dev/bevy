@@ -42,6 +42,7 @@ pub(crate) enum RawExternal<'a> {
     /// Memory imported from `fd`, which Vulkan owns once `taken` is set.
     /// `type_bits` limits the memory types; `size` overrides the
     /// requirement, as an opaque fd needs its exporter's size.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "only Unix imports descriptors"))]
     ImportFd {
         handle_type: vk::ExternalMemoryHandleTypeFlags,
         fd: i32,

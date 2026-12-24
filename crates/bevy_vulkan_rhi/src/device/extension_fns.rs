@@ -85,10 +85,13 @@ pub struct ExtensionFns {
     /// `VK_EXT_display_control`.
     pub(crate) display_control: Option<ash::ext::display_control::Device>,
     /// `VK_KHR_external_memory_fd`.
+    #[cfg(unix)]
     pub(crate) external_memory_fd: Option<ash::khr::external_memory_fd::Device>,
     /// `VK_KHR_external_semaphore_fd`.
+    #[cfg(unix)]
     pub(crate) external_semaphore_fd: Option<ash::khr::external_semaphore_fd::Device>,
     /// `VK_KHR_external_fence_fd`.
+    #[cfg(unix)]
     pub(crate) external_fence_fd: Option<ash::khr::external_fence_fd::Device>,
     /// `VK_EXT_external_memory_host`.
     pub(crate) external_memory_host: Option<ash::ext::external_memory_host::Device>,
@@ -239,10 +242,13 @@ impl ExtensionFns {
                 .then(|| ash::nv::low_latency2::Device::new(&instance.instance, device)),
             display_control: is_enabled(ash::ext::display_control::NAME)
                 .then(|| ash::ext::display_control::Device::new(&instance.instance, device)),
+            #[cfg(unix)]
             external_memory_fd: is_enabled(ash::khr::external_memory_fd::NAME)
                 .then(|| ash::khr::external_memory_fd::Device::new(&instance.instance, device)),
+            #[cfg(unix)]
             external_semaphore_fd: is_enabled(ash::khr::external_semaphore_fd::NAME)
                 .then(|| ash::khr::external_semaphore_fd::Device::new(&instance.instance, device)),
+            #[cfg(unix)]
             external_fence_fd: is_enabled(ash::khr::external_fence_fd::NAME)
                 .then(|| ash::khr::external_fence_fd::Device::new(&instance.instance, device)),
             external_memory_host: is_enabled(ash::ext::external_memory_host::NAME)

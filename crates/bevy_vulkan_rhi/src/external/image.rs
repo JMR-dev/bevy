@@ -7,9 +7,10 @@ use std::os::fd::{AsRawFd, OwnedFd};
 
 use ash::vk;
 
-use super::memory_fd::{export_memory_fd, hand_over_on_success};
-use super::rules::{check_import_size, check_support, Direction};
-use super::support::{dma_buf_size, fd_type_bits, needs_extension_for};
+use super::fd_rules::check_import_size;
+use super::memory_fd::{dma_buf_size, export_memory_fd, fd_type_bits, hand_over_on_success};
+use super::rules::{check_support, Direction};
+use super::support::needs_extension_for;
 use crate::error::VulkanError;
 use crate::image::{check_planes, modifier_support, offered, Image, ImageDesc, ImageError, Tiling};
 use crate::memory::{MemoryAllocator, RawExternal};
