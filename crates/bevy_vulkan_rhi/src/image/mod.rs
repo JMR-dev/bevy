@@ -1,5 +1,8 @@
 //! Images, their views, and format queries.
 
+mod buffer_region_rules;
+#[cfg(test)]
+mod buffer_region_rules_tests;
 mod create_info;
 #[expect(unsafe_code, reason = "queries DRM format modifiers and plane layouts")]
 mod drm;
@@ -25,6 +28,9 @@ mod nvx_handle;
 #[cfg(test)]
 mod nvx_handle_tests;
 mod range_rules;
+mod region_rules;
+#[cfg(test)]
+mod region_rules_tests;
 mod shape_rules;
 #[cfg(test)]
 mod shape_rules_tests;

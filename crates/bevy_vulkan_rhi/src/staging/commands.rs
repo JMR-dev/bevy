@@ -38,8 +38,7 @@ impl CommandRecorder<'_> {
     /// the list's submission finishes.
     ///
     /// # Safety
-    /// As for [`Self::copy_buffer_to_image`]; the region's texels must lie
-    /// within `src`.
+    /// As for [`Self::copy_buffer_to_image`].
     pub unsafe fn upload_to_image(
         &mut self,
         src: &StagingSlice,
@@ -55,11 +54,12 @@ impl CommandRecorder<'_> {
             }
             .into());
         }
+        dst.check_buffer_copies(src.size(), &[region], self.names_all_left())?;
         let region = vk::BufferImageCopy {
             buffer_offset: src.offset() + region.buffer_offset,
             ..region
         };
-        // SAFETY: the caller vouches for the layout, ordering and extent.
+        // SAFETY: the caller vouches for the layout and ordering.
         unsafe { self.copy_buffer_to_image(src.buffer(), dst, layout, &[region]) }?;
         self.retain(src.segment().clone());
         Ok(())

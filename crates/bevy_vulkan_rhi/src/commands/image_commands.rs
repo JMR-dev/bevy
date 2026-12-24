@@ -44,9 +44,9 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// `layout` must be `dst`'s current layout, `TRANSFER_DST_OPTIMAL` or
-    /// `GENERAL`; the regions must lie within both resources and on the
-    /// queue family's image transfer granularity; barriers must order the
-    /// copy against other accesses.
+    /// `GENERAL`; the regions must lie on the queue family's image transfer
+    /// granularity and not overlap; barriers must order the copy against
+    /// other accesses.
     pub unsafe fn copy_buffer_to_image(
         &mut self,
         src: &Arc<Buffer>,
@@ -60,7 +60,9 @@ impl CommandRecorder<'_> {
         require_one_sample(dst)?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
-        // SAFETY: usages were checked; the caller vouches for the rest.
+        dst.check_buffer_copies(src.size(), regions, self.names_all_left())?;
+        // SAFETY: usages and regions were checked; the caller vouches for the
+        // rest.
         unsafe {
             self.device().cmd_copy_buffer_to_image(
                 self.raw(),
@@ -80,9 +82,9 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     /// `layout` must be `src`'s current layout, `TRANSFER_SRC_OPTIMAL` or
-    /// `GENERAL`; the regions must lie within both resources and on the
-    /// queue family's image transfer granularity; barriers must order the
-    /// copy against other accesses.
+    /// `GENERAL`; the regions must lie on the queue family's image transfer
+    /// granularity and not overlap; barriers must order the copy against
+    /// other accesses.
     pub unsafe fn copy_image_to_buffer(
         &mut self,
         src: &Arc<Image>,
@@ -96,7 +98,9 @@ impl CommandRecorder<'_> {
         self.require_usage(dst, vk::BufferUsageFlags::TRANSFER_DST, "TRANSFER_DST")?;
         check_regions(regions)?;
         check_buffer_regions(self.queue_flags(), regions)?;
-        // SAFETY: usages were checked; the caller vouches for the rest.
+        src.check_buffer_copies(dst.size(), regions, self.names_all_left())?;
+        // SAFETY: usages and regions were checked; the caller vouches for the
+        // rest.
         unsafe {
             self.device().cmd_copy_image_to_buffer(
                 self.raw(),
@@ -109,6 +113,12 @@ impl CommandRecorder<'_> {
         self.retain(src.clone());
         self.track_buffer(dst);
         Ok(())
+    }
+
+    /// Whether regions can name all layers left with
+    /// [`vk::REMAINING_ARRAY_LAYERS`].
+    pub(crate) fn names_all_left(&self) -> bool {
+        self.device_shared().maintenance5().is_some()
     }
 }
 

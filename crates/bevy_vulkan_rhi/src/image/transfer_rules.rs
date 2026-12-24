@@ -155,7 +155,7 @@ fn check_copied_formats(
 }
 
 /// The format of the plane of `format` that `aspect` names, if it's one.
-fn plane_format(format: vk::Format, aspect: vk::ImageAspectFlags) -> Option<vk::Format> {
+pub(super) fn plane_format(format: vk::Format, aspect: vk::ImageAspectFlags) -> Option<vk::Format> {
     let plane = planes(format).iter().position(|&plane| plane == aspect)?;
     plane_formats(format).get(plane).copied()
 }

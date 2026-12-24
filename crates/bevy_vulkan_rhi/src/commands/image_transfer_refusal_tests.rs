@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::transfer_tests::transfer_image;
+use super::transfer_tests::{transfer_buffer, transfer_image};
 use super::CommandPool;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageError};
@@ -115,5 +115,44 @@ fn transfers_refuse_formats_that_do_not_fit() {
     }
     drop(recorder.finish().unwrap());
     drop((small, many, large, integers, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn buffer_copies_refuse_regions_outside_either_side() {
+    let Some(test) = test_device("buffer_copies_refuse_regions_outside_either_side") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let buffer = transfer_buffer(&fixture);
+    let region = |width, offset| {
+        [vk::BufferImageCopy::default()
+            .buffer_offset(offset)
+            .image_subresource(color())
+            .image_extent(vk::Extent3D {
+                width,
+                height: 1,
+                depth: 1,
+            })]
+    };
+    let mut pool = CommandPool::new(&fixture.timeline, "outside").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let wide = region(image.extent().width + 1, 0);
+    let past = region(1, buffer.size());
+    let outside = "the region is empty or runs outside its mip level";
+    let past_end = "the region runs past the end of the buffer";
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    unsafe {
+        for (region, reason) in [(&wide, outside), (&past, past_end)] {
+            let copied = recorder.copy_buffer_to_image(&buffer, &image, LAYOUT, region);
+            assert_refused(copied, reason);
+            let copied = recorder.copy_image_to_buffer(&image, LAYOUT, &buffer, region);
+            assert_refused(copied, reason);
+        }
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, buffer, pool, fixture));
     test.finish();
 }

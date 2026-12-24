@@ -3,12 +3,12 @@
 
 use ash::vk;
 
-use super::format::{aspects, chroma_divisor, plane_count};
+use super::format::{aspects, plane_count};
 use super::range_rules::{covered, planes};
+use super::region_rules::{check_box, named_layers, rows_are_blocks, rows_hold};
 use super::shape_rules::first_broken;
 use super::view_rules::ImageFacts;
 use super::{HostImageRegion, ImageError};
-use crate::sparse::mip_extent;
 
 /// Checks a host copy can move all of `level`'s `aspect`, in an image of
 /// `format` with `mip_levels` levels.
@@ -41,36 +41,27 @@ pub(super) fn check_region(
     region: &HostImageRegion,
 ) -> Result<(), ImageError> {
     let place = region.subresource;
-    let layers = place
-        .base_array_layer
-        .checked_add(place.layer_count)
-        .is_some_and(|end| place.layer_count > 0 && end <= image.array_layers);
-    let packed = |stride: u32, size: u32| stride == 0 || stride >= size;
-    let rules = [
+    let (length, height) = (region.row_length, region.image_height);
+    first_broken(&[(
+        image.samples == vk::SampleCountFlags::TYPE_1,
+        "host copies need a single-sampled image",
+    )])?;
+    named_layers(image, place, false)?;
+    first_broken(&[(
+        one_aspect(image.format, place.aspect_mask),
+        "a host copy moves one aspect of the image's format",
+    )])?;
+    check_box(image, place, region.offset, region.extent)?;
+    first_broken(&[
         (
-            image.samples == vk::SampleCountFlags::TYPE_1,
-            "host copies need a single-sampled image",
-        ),
-        (
-            place.mip_level < image.mip_levels,
-            "the image has no such mip level",
-        ),
-        (layers, "the region's layers aren't all in the image"),
-        (
-            one_aspect(image.format, place.aspect_mask),
-            "a host copy moves one aspect of the image's format",
-        ),
-        (
-            texels_fit(image, region),
-            "the region is empty or runs outside its mip level",
-        ),
-        (
-            packed(region.row_length, region.extent.width)
-                && packed(region.image_height, region.extent.height),
+            rows_hold(length, height, region.extent),
             "the region's rows would overlap in host memory",
         ),
-    ];
-    first_broken(&rules)
+        (
+            rows_are_blocks(length, height, image.format),
+            "the rows and images in host memory aren't whole blocks",
+        ),
+    ])
 }
 
 /// Checks `range` names levels, layers and aspects of `image`.
@@ -100,46 +91,10 @@ pub(super) fn check_transition(
 
 /// Whether `aspect` is one that a region can name in an image of `format`:
 /// a plane of a multi-planar one, or else one of the format's aspects.
-fn one_aspect(format: vk::Format, aspect: vk::ImageAspectFlags) -> bool {
+pub(super) fn one_aspect(format: vk::Format, aspect: vk::ImageAspectFlags) -> bool {
     if plane_count(format) > 1 {
         planes(format).contains(&aspect)
     } else {
         aspect.as_raw().count_ones() == 1 && aspects(format).contains(aspect)
-    }
-}
-
-/// Whether the region's texels are all in its level, or its level's plane.
-fn texels_fit(image: &ImageFacts<'_>, region: &HostImageRegion) -> bool {
-    let place = region.subresource;
-    let level = mip_extent(image.extent, place.mip_level);
-    let size = plane_extent(image.format, place.aspect_mask, level);
-    let fits = |offset: i32, count: u32, size: u32| {
-        u32::try_from(offset)
-            .ok()
-            .and_then(|offset| offset.checked_add(count))
-            .is_some_and(|end| count > 0 && end <= size)
-    };
-    let (offset, extent) = (region.offset, region.extent);
-    fits(offset.x, extent.width, size.width)
-        && fits(offset.y, extent.height, size.height)
-        && fits(offset.z, extent.depth, size.depth)
-}
-
-/// The size of `aspect`'s plane in a level of `extent`: the chroma planes of
-/// 4:2:0 and 4:2:2 formats are smaller than the image.
-fn plane_extent(
-    format: vk::Format,
-    aspect: vk::ImageAspectFlags,
-    extent: vk::Extent3D,
-) -> vk::Extent3D {
-    let chroma = vk::ImageAspectFlags::PLANE_1 | vk::ImageAspectFlags::PLANE_2;
-    if !aspect.intersects(chroma) {
-        return extent;
-    }
-    let (across, down) = chroma_divisor(format);
-    vk::Extent3D {
-        width: extent.width / across,
-        height: extent.height / down,
-        depth: extent.depth,
     }
 }
