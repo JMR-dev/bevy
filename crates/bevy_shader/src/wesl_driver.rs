@@ -3,7 +3,7 @@
 //! `wesl::compile` does the same, but wesl 0.6 never returns when modules
 //! import a name from each other in a circle. The same happens to some imports
 //! that are renamed and don't form a circle. So this looks up imported names
-//! itself.
+//! itself. It also has its own checks for mistakes, in [`crate::wesl_validate`].
 
 use core::cell::RefCell;
 
@@ -16,6 +16,8 @@ use wesl::syntax::{
     GlobalDeclaration, Ident, ModulePath, TranslationUnit, TypeExpression, Visibility,
 };
 use wesl::{Features, Resolver};
+
+use crate::wesl_validate::{declared_name, validate_module, validate_shader};
 
 /// A module and a name in it.
 type Name = (ModulePath, String);
@@ -109,7 +111,7 @@ impl CompilerDriver for Driver<'_> {
         let mut module = pass::load_module(path, self.source_mapper)?;
         pass::condcomp(&mut module, self.features)?;
         pass::retarget_idents(&mut module);
-        pass::validate_wesl(&module)?;
+        validate_module(&mut module)?;
         Ok(module)
     }
 
@@ -124,8 +126,8 @@ impl CompilerDriver for Driver<'_> {
                 pass::mangle(&mut module.syntax, &module.path, self.source_mapper);
             }
         }
-        let shader = pass::link(modules, Some(used_items));
-        pass::validate_wgsl(&shader)?;
+        let mut shader = pass::link(modules, Some(used_items));
+        validate_shader(&mut shader)?;
         Ok(shader)
     }
 }
@@ -168,17 +170,6 @@ fn link_imported_names(
         result?;
     }
     Ok(())
-}
-
-/// The name of a declaration. Assertions have none.
-fn declared_name(declaration: &GlobalDeclaration) -> Option<&Ident> {
-    match declaration {
-        GlobalDeclaration::Declaration(variable) => Some(&variable.ident),
-        GlobalDeclaration::TypeAlias(alias) => Some(&alias.ident),
-        GlobalDeclaration::Struct(structure) => Some(&structure.ident),
-        GlobalDeclaration::Function(function) => Some(&function.ident),
-        _ => None,
-    }
 }
 
 /// What each name in the modules of a shader stands for.
