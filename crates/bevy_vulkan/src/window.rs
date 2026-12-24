@@ -65,6 +65,9 @@ pub struct VulkanWindowState {
     pub(crate) pipeline: Option<TrianglePipeline>,
     /// Whether the shader changed since [`Self::pipeline`] was built.
     pub(crate) pipeline_stale: bool,
+    /// The format a pipeline couldn't be built for, because the shader is
+    /// broken. Until the shader or the format changes, trying again is no use.
+    pub(crate) refused_for: Option<vk::Format>,
     /// Frames in flight.
     pub(crate) frames: FrameSync,
     /// `None` while the window has no area.
@@ -87,6 +90,7 @@ impl VulkanWindowState {
         Ok(Self {
             pipeline: None,
             pipeline_stale: false,
+            refused_for: None,
             frames: FrameSync::new(&device)?,
             swapchain: None,
             built_for_size: (0, 0),
@@ -170,11 +174,15 @@ fn create_window_state(
 }
 
 /// Builds or rebuilds swapchains for windows that are new, resized or out of date.
+/// Skips windows whose device was lost.
 pub fn prepare_swapchains(
     present_mode: Res<RequestedPresentMode>,
     mut windows: Query<(Entity, &ExtractedVulkanWindow, &mut VulkanWindowState)>,
 ) {
     for (entity, window, mut state) in &mut windows {
+        if state.device.is_lost() {
+            continue;
+        }
         let Some(reason) = rebuild_reason(window, &state) else {
             continue;
         };
@@ -214,8 +222,8 @@ pub fn prepare_swapchains(
                 state.swapchain = swapchain;
                 state.built_for_size = window.physical_size;
             }
-            // `report_device_loss` logs it, once for all windows.
-            Err(_) if device.is_lost() => return,
+            // `report_device_loss` logs it, once for all its windows.
+            Err(_) if device.is_lost() => {}
             Err(_) if reason == LAST_BUILD_FAILED => {}
             Err(error) => error!("Swapchain rebuild failed for window {entity}: {error}"),
         }

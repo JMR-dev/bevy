@@ -112,12 +112,14 @@ impl PipelineBuilder {
             constants: &desc.constants,
         };
         let (module, entry) = compile(shaders, id, &source, naga::ShaderStage::Compute)?;
-        let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, &module.module);
+        let mut stage = ShaderStage::new(vk::ShaderStageFlags::COMPUTE, module.module());
         stage.entry = &entry.name;
         check_compute(&entry.interface, layout.shared(), self.device.limits())?;
         let desc = ComputePipelineDesc::new(name, &layout.layout, stage);
-        // SAFETY: naga validated the module, set its constants and has the
-        // entry point, and the shader was just checked to fit the layout.
+        // SAFETY: naga validated the module and has the entry point, and the
+        // shader was just checked to fit the layout. There are no
+        // specialization constants: naga writes none, and `compile` refuses
+        // descriptors that set any.
         Ok(unsafe { Pipeline::compute(&desc) }?)
     }
 
@@ -252,7 +254,7 @@ fn stage(
     flags: vk::ShaderStageFlags,
     (module, entry): &(Arc<CompiledShader>, ChosenEntry),
 ) -> ShaderStage<'_> {
-    let mut stage = ShaderStage::new(flags, &module.module);
+    let mut stage = ShaderStage::new(flags, module.module());
     stage.entry = &entry.name;
     stage
 }

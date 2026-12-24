@@ -8,6 +8,9 @@
 //! This crate is a spike: it renders a clear and a triangle into each window,
 //! beside (not instead of) the wgpu-based `bevy_render`. Do not add both
 //! `RenderPlugin` and [`VulkanPlugin`] to the same app.
+//!
+//! Don't load shaders from anyone you don't trust: a WGSL file of a few lines
+//! can use up all memory. See [`shader_translation::wgsl_to_spirv`].
 
 extern crate alloc;
 
@@ -41,14 +44,20 @@ pub mod shader;
 #[cfg(test)]
 mod shader_feature_tests;
 pub mod shader_interface;
+mod shader_limits;
+#[cfg(test)]
+mod shader_limits_tests;
+mod shader_nesting;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;
 #[cfg(test)]
 mod test_support;
 pub mod timing;
+mod type_sizes;
 #[expect(unsafe_code, reason = "creates a surface from a window's raw handles")]
 pub mod window;
+mod workgroup_memory;
 
 pub use bevy_vulkan_rhi as rhi;
 
@@ -163,16 +172,13 @@ impl Plugin for VulkanPlugin {
                 (
                     render::start_frame_timer.in_set(VulkanSystems::ExtractCommands),
                     (
-                        window::create_window_states,
+                        window::create_window_states.run_if(device_loss::device_usable),
                         window::prepare_swapchains,
                         render::prepare_pipelines,
                     )
                         .chain()
-                        .run_if(device_loss::device_usable)
                         .in_set(VulkanSystems::Prepare),
-                    render::render_windows
-                        .run_if(device_loss::device_usable)
-                        .in_set(VulkanSystems::Render),
+                    render::render_windows.in_set(VulkanSystems::Render),
                     (device_loss::report_device_loss, render::finish_frame_timer)
                         .in_set(VulkanSystems::Cleanup),
                 ),

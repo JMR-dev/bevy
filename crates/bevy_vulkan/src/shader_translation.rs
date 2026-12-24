@@ -1,13 +1,16 @@
 //! Turns `ShaderCache` output into SPIR-V words, without touching the GPU.
 
 use core::any::Any;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::thread;
 
 use bevy_shader::{ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
+use crate::shader_limits::{blank_comments, check_chains, check_size, STACK_BYTES};
+use crate::shader_nesting::check_nesting;
+use crate::type_sizes::has_members_past_their_struct;
 
 /// A shader entry point naga found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,13 +38,38 @@ pub struct Translated {
 /// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code,
 /// except for indices into a `binding_array`, which are never checked.
 /// naga's static validation always runs, whatever `validate` says.
+///
+/// A shader is refused if it is over 1 MiB, or nested so deeply that naga or a
+/// driver could overflow its stack. So is one that makes naga panic, except in
+/// builds that abort on panic.
+///
+/// # Memory use
+///
+/// Nothing limits the memory naga uses, so don't translate WGSL from anyone you
+/// don't trust. naga writes out each element of an array it evaluates, and
+/// WGSL can name a huge array in a few characters: one line with
+/// `array<bool, 2000000000>()` in a constant takes gigabytes, and can end the
+/// process, or others on the machine.
 pub fn wgsl_to_spirv(
     source: &str,
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
-    let module = naga::front::wgsl::parse_str(source)
+    check_size(source.len()).map_err(module_error)?;
+    on_own_stack(STACK_BYTES, || rewrite_wgsl(source, validate, support))
+}
+
+/// [`wgsl_to_spirv`], on a stack of [`STACK_BYTES`].
+fn rewrite_wgsl(
+    source: &str,
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    let code = blank_comments(source);
+    check_chains(&code).map_err(module_error)?;
+    let module = naga::front::wgsl::parse_str(&code)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
+    check_nesting(&module).map_err(module_error)?;
     let info = validator(support)
         .validate(&module)
         .map_err(|error| module_error(error.emit_to_string(source)))?;
@@ -53,21 +81,39 @@ pub fn wgsl_to_spirv(
 /// see the bytes given. SPIR-V that uses what naga can't express is refused,
 /// and so is loading texels from an array of textures, which it can't read.
 ///
-/// A malformed file can make naga panic. That is refused too, except in
-/// builds that abort on panic.
+/// Files over 1 MiB, deeply nested ones, and malformed ones that make naga
+/// panic are refused as there, too.
 pub fn translate_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
-    // Nothing outlives a panic: naga keeps no state between calls, and the
-    // inputs are only read.
-    let translate = AssertUnwindSafe(|| rewrite_spirv(bytes, validate, support));
-    catch_unwind(translate).unwrap_or_else(|panic| {
-        let message = panic_message(panic.as_ref());
-        Err(module_error(format!(
-            "naga panicked on the SPIR-V: {message}"
-        )))
+    check_size(bytes.len()).map_err(module_error)?;
+    on_own_stack(STACK_BYTES, || rewrite_spirv(bytes, validate, support))
+}
+
+/// Runs a translation on a thread with `stack_bytes` of stack, turning a panic
+/// into an error.
+fn on_own_stack(
+    stack_bytes: usize,
+    translate: impl FnOnce() -> Result<Translated, ShaderCacheError> + Send,
+) -> Result<Translated, ShaderCacheError> {
+    thread::scope(|scope| {
+        let translation = thread::Builder::new()
+            .name("shader translation".to_string())
+            .stack_size(stack_bytes)
+            .spawn_scoped(scope, translate)
+            .map_err(|error| {
+                module_error(format!(
+                    "can't start a thread to translate the shader: {error}"
+                ))
+            })?;
+        translation.join().unwrap_or_else(|panic| {
+            let message = panic_message(panic.as_ref());
+            Err(module_error(format!(
+                "naga panicked on the shader: {message}"
+            )))
+        })
     })
 }
 
@@ -80,7 +126,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
         .unwrap_or("no message")
 }
 
-/// [`translate_spirv`], without containing naga's panics.
+/// [`translate_spirv`], on a stack of [`STACK_BYTES`].
 fn rewrite_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
@@ -92,6 +138,7 @@ fn rewrite_spirv(
     };
     let module = naga::front::spv::parse_u8_slice(bytes, &parsing)
         .map_err(|error| module_error(format!("can't read the SPIR-V: {error}")))?;
+    check_nesting(&module).map_err(module_error)?;
     let info = validator(support)
         .validate(&module)
         .map_err(|error| module_error(format!("invalid SPIR-V: {:?}", error.as_inner())))?;
@@ -113,6 +160,11 @@ fn write_spirv(
     options: &naga::back::spv::Options<'_>,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
+    // naga's own sizes are wrong for these, unless it was built to check for
+    // overflow and refused them.
+    if has_members_past_their_struct(module) {
+        return Err(module_error("a struct's offsets overflow".to_string()));
+    }
     let unsized_arrays = has_unsized_binding_array(module);
     if unsized_arrays && !support.spirv.contains(&Capability::RuntimeDescriptorArray) {
         return Err(module_error(
@@ -391,6 +443,44 @@ mod tests {
         words[switch + 1] = undefined;
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         assert_create_module_error_mentions(translated_spirv(&bytes), "naga panicked");
+    }
+
+    /// A struct that ends past 2^32 is refused by a panic where naga checks
+    /// for overflow, and by this crate where it doesn't.
+    #[test]
+    fn spirv_offsets_past_32_bits_are_refused() {
+        const OP_MEMBER_DECORATE: u32 = 72;
+        const OFFSET: u32 = 35;
+        let source = "struct Push { value: vec4<f32> }
+            var<immediate> push: Push;
+            var<workgroup> kept: vec4<f32>;
+            @compute @workgroup_size(1) fn main() { kept = push.value; }";
+        let translated = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
+        let mut words = translated.unwrap().words;
+        let decoration = find_instruction(&words, OP_MEMBER_DECORATE);
+        assert_eq!(words[decoration + 3], OFFSET);
+        words[decoration + 4] = 0_u32.wrapping_sub(16);
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_create_module_error_mentions(translated_spirv(&bytes), "overflow");
+    }
+
+    #[test]
+    fn wgsl_that_makes_naga_panic_is_refused() {
+        let source = "enable wgpu_binding_array;
+            struct Item { x: u32 }
+            fn pick(items: binding_array<Item, 4>, i: u32) -> u32 { return items[i].x; }
+            @compute @workgroup_size(1) fn main() {}";
+        let result = wgsl_to_spirv(source, &ValidateShader::Enabled, &baseline());
+        assert_create_module_error_mentions(result, "naga panicked");
+    }
+
+    #[test]
+    fn a_thread_that_cannot_start_is_an_error() {
+        // More address space than any 64-bit system gives a process.
+        let result = on_own_stack(isize::MAX as usize / 2, || {
+            wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, &baseline())
+        });
+        assert_create_module_error_mentions(result, "can't start a thread");
     }
 
     #[test]

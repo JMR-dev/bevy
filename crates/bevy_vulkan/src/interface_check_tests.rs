@@ -13,8 +13,8 @@ use crate::adapter::ShaderSupport;
 use crate::interface_check::{
     check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
 };
-use crate::shader_interface::{EntryInterface, ShaderResource};
-use crate::shader_translation::wgsl_to_spirv;
+use crate::shader_interface::{EntryInterface, ShaderResource, Varying};
+use crate::shader_translation::{translate_spirv, wgsl_to_spirv};
 
 const NO_LAYOUT: SharedLayout<'_> = SharedLayout {
     sets: &[],
@@ -93,9 +93,10 @@ fn only_what_an_entry_point_uses_is_in_its_interface() {
             kind: vk::DescriptorType::STORAGE_BUFFER,
             count: Some(1),
         }],
-        push_constant_size: 32,
+        push_constant_size: 20,
         workgroup_size: [4, 2, 1],
-        workgroup_memory: 32,
+        // SPIR-V before 1.4 counts variables no entry point uses, too.
+        workgroup_memory: 32 + 2000,
         ..Default::default()
     };
     assert_eq!(interface(source, Compute), expected);
@@ -203,6 +204,50 @@ fn immediates_must_fit_the_layout() {
     assert_eq!(check(4), Err(refused));
 }
 
+/// Moves the member at `index` of the struct called `name` to `offset`, and
+/// sizes the struct as naga does when its additions wrap.
+fn move_member(module: &mut naga::Module, name: &str, index: usize, offset: u32) {
+    let (handle, ty) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some(name))
+        .unwrap();
+    let mut ty = ty.clone();
+    let naga::TypeInner::Struct { members, span } = &mut ty.inner else {
+        panic!("{name} isn't a struct");
+    };
+    members[index].offset = offset;
+    let size = module.types[members[index].ty].inner.size(module.to_ctx());
+    *span = offset.wrapping_add(size);
+    module.types.replace(handle, ty);
+}
+
+#[test]
+fn immediates_past_32_bits_do_not_count_as_none() {
+    let source = "struct Inner { a: vec4<u32>, b: vec4<u32> }
+        struct Push { inner: Inner }
+        var<immediate> push: Push;
+        @compute @workgroup_size(1) fn main() { _ = push.inner.a; }";
+    let mut module = naga::front::wgsl::parse_str(source).unwrap();
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::IMMEDIATES,
+    )
+    .validate(&module)
+    .unwrap();
+    // naga refuses these offsets itself where it checks for overflow.
+    move_member(&mut module, "Inner", 1, 0_u32.wrapping_sub(4096 + 16));
+    move_member(&mut module, "Push", 0, 4096);
+    let shader = EntryInterface::of(&module, &info, 0);
+    let refused = InterfaceError::Immediates {
+        stage: Compute,
+        used: u32::MAX,
+        given: 0,
+    };
+    let checked = check_compute(&shader, NO_LAYOUT, &limits());
+    assert_eq!(checked, Err(refused));
+}
+
 #[test]
 fn workgroups_must_fit_the_device() {
     let cases = [
@@ -225,6 +270,55 @@ fn workgroups_must_fit_the_device() {
         });
         assert_eq!(found, over, "{size}, {words} words");
     }
+}
+
+#[test]
+fn workgroup_memory_is_laid_out_like_a_buffer() {
+    let cases = [
+        ("var<workgroup> a: u32; var<workgroup> b: atomic<u32>;", 32),
+        ("var<workgroup> a: array<bool, 5>;", 32),
+        ("var<workgroup> a: array<vec2<bool>, 5>;", 48),
+        ("var<workgroup> a: array<vec3<f32>, 3>;", 48),
+        ("var<workgroup> a: mat2x3<f32>;", 32),
+        ("var<workgroup> a: u32; var<workgroup> b: vec3<f64>;", 64),
+        (
+            "struct S { a: vec3<f32>, b: bool, c: vec3<f32> } var<workgroup> a: array<S, 2>;",
+            64,
+        ),
+        (
+            "struct S { a: bool, @size(400) b: bool } var<workgroup> a: S;",
+            16,
+        ),
+    ];
+    for (variables, bytes) in cases {
+        let source = format!(
+            "enable wgpu_f64; {variables}
+            @compute @workgroup_size(1) fn main() {{ _ = &a; }}"
+        );
+        let memory = interface(&source, Compute).workgroup_memory;
+        assert_eq!(memory, bytes, "{variables}");
+    }
+}
+
+/// SPIR-V files can give an array in workgroup memory any stride, which
+/// drivers ignore.
+#[test]
+fn workgroup_memory_ignores_strides() {
+    const OP_DECORATE: u32 = (4 << 16) | 71;
+    const ARRAY_STRIDE: u32 = 6;
+    let source = "var<workgroup> scratch: array<u32, 1000>;
+        @compute @workgroup_size(1) fn main() { scratch[0] = 1u; }";
+    let support = ShaderSupport::new(&baseline_features());
+    let translated = wgsl_to_spirv(source, &ValidateShader::Disabled, &support);
+    let mut words = translated.unwrap().words;
+    let decoration = words
+        .windows(4)
+        .position(|words| matches!(words, [OP_DECORATE, _, ARRAY_STRIDE, 4]))
+        .unwrap();
+    words[decoration + 3] = 1;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let translated = translate_spirv(&bytes, &ValidateShader::Disabled, &support).unwrap();
+    assert_eq!(translated.entry_points[0].interface.workgroup_memory, 4000);
 }
 
 /// The state to check shaders against; no vertex buffers and a plain target
@@ -327,7 +421,8 @@ fn vertex_inputs_must_be_in_the_vertex_buffers() {
 /// fragment shader that reads a `read` at location `into`.
 fn passing(written: &str, out: u32, read: &str, into: u32) -> String {
     format!(
-        "struct Out {{
+        "enable wgpu_f64;
+        struct Out {{
             @builtin(position) position: vec4<f32>,
             @location({out}) @interpolate(flat) value: {written},
         }}
@@ -370,6 +465,11 @@ fn locations_must_be_within_the_device_limits() {
     assert_eq!(vertex, Some((Vertex, 16, problem)));
     let fragment = state.problem(&passing("f32", 8, "f32", 8));
     assert_eq!(fragment, Some((Fragment, 8, problem)));
+    // More than two 64-bit components take two locations.
+    let doubles = |ty: &str, at: u32| state.problem(&passing(ty, at, ty, at));
+    assert_eq!(doubles("vec2<f64>", 7), None);
+    assert_eq!(doubles("vec3<f64>", 6), None);
+    assert_eq!(doubles("vec3<f64>", 7), Some((Fragment, 7, problem)));
 
     for (location, expected) in [(3, None), (4, Some((Fragment, 4, problem)))] {
         let source = format!(
@@ -409,6 +509,64 @@ fn fragment_outputs_must_fit_their_targets() {
         };
         let expected = problem.map(|problem| (Fragment, 0, problem));
         assert_eq!(state.problem(&source), expected, "{ty} to {target:?}");
+    }
+}
+
+/// naga gives both blend sources one type, so this is about a shader it
+/// would refuse: only the first source's alpha gives coverage.
+#[test]
+fn the_second_blend_source_has_no_alpha_for_coverage() {
+    let vertex = interface(
+        "@vertex fn vertex() -> @builtin(position) vec4<f32> { return vec4<f32>(); }",
+        Vertex,
+    );
+    let output = |components, source| Varying {
+        location: 0,
+        scalar: naga::Scalar::F32,
+        components,
+        blend_source: Some(source),
+    };
+    let state = State {
+        alpha_to_coverage: true,
+        ..State::default()
+    };
+    let check = |first, second| {
+        let fragment = EntryInterface {
+            outputs: vec![output(first, 0), output(second, 1)],
+            ..Default::default()
+        };
+        state.check(&vertex, Some(&fragment))
+    };
+    assert_eq!(check(4, 3), Ok(()));
+    let refused = InterfaceError::Location {
+        stage: Fragment,
+        direction: "output",
+        location: 0,
+        problem: "has no alpha for alpha to coverage",
+    };
+    assert_eq!(check(3, 4), Err(refused));
+}
+
+#[test]
+fn both_render_shaders_must_fit_the_layout() {
+    let source = |vertex: &str, fragment: &str| {
+        format!(
+            "@group(0) @binding(0) var<uniform> value: vec4<f32>;
+            @vertex fn vertex() -> @builtin(position) vec4<f32> {{ {vertex} return vec4<f32>(); }}
+            @fragment fn fragment() {{ {fragment} }}"
+        )
+    };
+    let uses = "_ = value;";
+    for (stage, source) in [(Vertex, source(uses, "")), (Fragment, source("", uses))] {
+        let (vertex, fragment) = (interface(&source, Vertex), interface(&source, Fragment));
+        let refused = InterfaceError::Resource {
+            stage,
+            group: 0,
+            binding: 0,
+            problem: "isn't in the layout",
+        };
+        let checked = State::default().check(&vertex, Some(&fragment));
+        assert_eq!(checked, Err(refused));
     }
 }
 

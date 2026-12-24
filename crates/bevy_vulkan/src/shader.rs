@@ -33,14 +33,33 @@ impl ShaderContext {
 }
 
 /// A shader module, and the entry points naga found in it.
+///
+/// Pipelines are checked against the entry points and built from the module,
+/// so only this crate can pair them:
+///
+/// ```compile_fail,E0616
+/// use bevy_vulkan::shader::CompiledShader;
+///
+/// fn swap(a: &mut CompiledShader, b: &mut CompiledShader) {
+///     core::mem::swap(&mut a.module, &mut b.module);
+/// }
+/// ```
 pub struct CompiledShader {
-    /// The module.
-    pub module: Arc<ShaderModule>,
-    /// Its entry points.
+    module: Arc<ShaderModule>,
     entry_points: Vec<EntryPoint>,
 }
 
 impl CompiledShader {
+    /// The module.
+    pub fn module(&self) -> &Arc<ShaderModule> {
+        &self.module
+    }
+
+    /// Every entry point in the module.
+    pub fn entry_points(&self) -> &[EntryPoint] {
+        &self.entry_points
+    }
+
     /// The entry point for `stage`, chosen by [`choose_entry_point`].
     pub fn entry_point(
         &self,
@@ -52,6 +71,9 @@ impl CompiledShader {
 }
 
 /// Bevy's shader cache, producing Vulkan modules.
+///
+/// Don't give it shaders from anyone you don't trust: [`wgsl_to_spirv`] says
+/// why.
 #[derive(Resource)]
 pub struct VulkanShaderCache {
     /// The cache itself.
@@ -59,6 +81,7 @@ pub struct VulkanShaderCache {
     /// Set when the cache is new and must be filled from every loaded shader.
     pub needs_full_reload: bool,
     /// Set when a shader used by a pipeline changed, so pipelines must be rebuilt.
+    /// Also set when the cache is new, since it may have replaced another.
     pub pipelines_dirty: bool,
 }
 
@@ -68,7 +91,7 @@ impl VulkanShaderCache {
         Self {
             cache: ShaderCache::new(ShaderContext::new(device), load_module),
             needs_full_reload: true,
-            pipelines_dirty: false,
+            pipelines_dirty: true,
         }
     }
 

@@ -7,12 +7,15 @@ use ash::vk;
 use naga::valid::{FunctionInfo, ModuleInfo};
 use naga::{AddressSpace, ImageClass, TypeInner};
 
+use crate::type_sizes::end_of_type;
+use crate::workgroup_memory::workgroup_memory;
+
 /// What one entry point uses, takes and gives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryInterface {
     /// The descriptors it uses.
     pub resources: Vec<ShaderResource>,
-    /// Bytes of push constants it uses.
+    /// Bytes of push constants it uses: where the last one ends.
     pub push_constant_size: u32,
     /// What it reads by location.
     pub inputs: Vec<Varying>,
@@ -20,7 +23,8 @@ pub struct EntryInterface {
     pub outputs: Vec<Varying>,
     /// Its workgroup's size; zeros outside compute.
     pub workgroup_size: [u32; 3],
-    /// Bytes of workgroup memory it uses, with padding.
+    /// Bytes of workgroup memory its module declares, with padding. Variables
+    /// it doesn't use count too, in the SPIR-V 1.3 written here.
     pub workgroup_memory: u64,
 }
 
@@ -69,7 +73,7 @@ impl EntryInterface {
                 .flat_map(|output| varyings(module, output.binding.as_ref(), output.ty))
                 .collect(),
             workgroup_size: entry.workgroup_size,
-            workgroup_memory: workgroup_memory(module, uses),
+            workgroup_memory: workgroup_memory(module),
         }
     }
 }
@@ -132,28 +136,14 @@ fn descriptor_type(space: AddressSpace, ty: &TypeInner) -> vk::DescriptorType {
     }
 }
 
+/// Where push constants end; an end past 32 bits counts as the most.
 fn push_constant_size(module: &naga::Module, uses: &FunctionInfo) -> u32 {
-    used(module, uses)
+    let end = used(module, uses)
         .filter(|variable| variable.space == AddressSpace::Immediate)
-        .map(|variable| size_of_type(module, variable.ty))
+        .map(|variable| end_of_type(module, variable.ty))
         .max()
-        .unwrap_or(0)
-}
-
-/// Workgroup variables' bytes, each padded to 16 as Vulkan may count them.
-fn workgroup_memory(module: &naga::Module, uses: &FunctionInfo) -> u64 {
-    used(module, uses)
-        .filter(|variable| variable.space == AddressSpace::WorkGroup)
-        .map(|variable| u64::from(size_of_type(module, variable.ty)).next_multiple_of(16))
-        .sum()
-}
-
-/// A type's bytes; one too large for naga to size counts as the most.
-fn size_of_type(module: &naga::Module, ty: naga::Handle<naga::Type>) -> u32 {
-    module.types[ty]
-        .inner
-        .try_size(module.to_ctx())
-        .unwrap_or(u32::MAX)
+        .unwrap_or(0);
+    u32::try_from(end).unwrap_or(u32::MAX)
 }
 
 /// The values at locations in an argument or result of type `ty`: itself
