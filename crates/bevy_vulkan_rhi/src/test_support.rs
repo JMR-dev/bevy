@@ -15,6 +15,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::instance::{InstanceOptions, InstanceShared};
 use crate::surface::WindowSurface;
+use crate::swapchain::SwapchainError;
 use crate::validation::{ValidationExtras, ValidationLog, VALIDATION_EXTRA_ENV};
 
 /// Set to `1` to make a missing Vulkan device fail device tests instead of skipping them.
@@ -162,16 +163,15 @@ pub(crate) fn test_device_on(
 }
 
 /// Like [`test_device_with`], but skips the test when the device doesn't
-/// offer every extension `request` names.
+/// offer every extension and feature `request` names.
 pub(crate) fn test_device_offering(
     test_name: &'static str,
     request: &DeviceRequest,
 ) -> Option<TestDevice> {
-    for &extension in &request.extensions {
-        if !offers(test_name, extension)? {
-            skip(test_name, &format_args!("{extension:?} is unavailable"));
-            return None;
-        }
+    let support = support_for(test_name, &request.extensions, &[])?;
+    if let Some(missing) = request.features.missing_from(&support.features).first() {
+        skip(test_name, &format_args!("no {}", missing.member));
+        return None;
     }
     test_device_with(test_name, request)
 }
@@ -220,10 +220,27 @@ pub(crate) fn skip(test_name: &str, reason: &dyn core::fmt::Display) {
     println!("SKIP: {test_name}: {reason}");
 }
 
-/// A surface from an instance no test device uses.
-pub(crate) fn another_instances_surface() -> WindowSurface {
+/// A surface without a window, or `None` after a skip line when no driver
+/// offers them. Any other failure fails the test.
+pub(crate) fn windowless_surface(
+    test_name: &str,
+    instance: &Arc<InstanceShared>,
+) -> Option<WindowSurface> {
+    match WindowSurface::headless(instance) {
+        Ok(surface) => Some(surface),
+        Err(VulkanError::Swapchain(SwapchainError::NeedsExtension(extension))) => {
+            skip(test_name, &format_args!("no {extension}"));
+            None
+        }
+        Err(error) => panic!("{test_name}: {error}"),
+    }
+}
+
+/// A surface from an instance no test device uses, or `None` after a skip
+/// line.
+pub(crate) fn another_instances_surface(test_name: &str) -> Option<WindowSurface> {
     let other = InstanceShared::new(InstanceOptions::default()).unwrap();
-    WindowSurface::headless(&other).unwrap()
+    windowless_surface(test_name, &other)
 }
 
 /// A surface without a window that `test`'s device presents to, or `None`
@@ -231,7 +248,7 @@ pub(crate) fn another_instances_surface() -> WindowSurface {
 /// surfaces when any driver does, so this one may not. Any other failure
 /// fails the test.
 pub(crate) fn headless_surface(test: &TestDevice) -> Option<WindowSurface> {
-    let surface = WindowSurface::headless(&test.device.instance).unwrap();
+    let surface = windowless_surface(test.name, &test.device.instance)?;
     match test.device.ensure_can_present_to(&surface) {
         Ok(()) => Some(surface),
         Err(error) if cannot_present(&error) => {
@@ -330,7 +347,6 @@ impl TestDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::swapchain::SwapchainError;
 
     #[test]
     fn hands_out_slots_up_to_capacity() {

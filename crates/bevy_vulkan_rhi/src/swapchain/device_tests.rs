@@ -20,7 +20,7 @@ use crate::queue_selection::QueueRole;
 use crate::surface::WindowSurface;
 use crate::test_support::{
     another_instances_surface, cannot_present, headless_surface, skip, support_for,
-    test_device_with, TestDevice,
+    test_device_with, windowless_surface, TestDevice,
 };
 
 const SIZE: (u32, u32) = (64, 64);
@@ -517,7 +517,9 @@ fn refuses_to_use_another_instances_surface() {
     let Some(test) = swapchain_device(test_name) else {
         return;
     };
-    let surface = another_instances_surface();
+    let Some(surface) = another_instances_surface(test_name) else {
+        return test.finish();
+    };
     check_surface_refused(&test, surface, "the surface is from another instance");
     test.finish();
 }
@@ -529,7 +531,9 @@ fn refuses_a_surface_the_device_cannot_present_to() {
     let Some(test) = swapchain_device(test_name) else {
         return;
     };
-    let surface = WindowSurface::headless(&test.device.instance).unwrap();
+    let Some(surface) = windowless_surface(test_name, &test.device.instance) else {
+        return test.finish();
+    };
     match test.device.ensure_can_present_to(&surface) {
         Ok(()) => skip(test_name, &"the device presents to headless surfaces"),
         Err(error) => {

@@ -44,6 +44,8 @@ pub mod shader_interface;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;
+#[cfg(test)]
+mod test_support;
 pub mod timing;
 #[expect(unsafe_code, reason = "creates a surface from a window's raw handles")]
 pub mod window;

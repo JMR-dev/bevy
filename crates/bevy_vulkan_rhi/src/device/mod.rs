@@ -323,7 +323,9 @@ mod tests {
         let Some(test) = test_device(test_name) else {
             return;
         };
-        let surface = another_instances_surface();
+        let Some(surface) = another_instances_surface(test_name) else {
+            return test.finish();
+        };
         let request = DeviceRequest::default();
         let opened = DeviceShared::new(&test.device.instance, &request, Some(&surface));
         assert_eq!(
@@ -354,9 +356,10 @@ mod tests {
         let Some(test) = test_device(test_name) else {
             return;
         };
-        let refused = test
-            .device
-            .ensure_can_present_to(&another_instances_surface());
+        let Some(surface) = another_instances_surface(test_name) else {
+            return test.finish();
+        };
+        let refused = test.device.ensure_can_present_to(&surface);
         assert_eq!(
             refused.unwrap_err().to_string(),
             "the surface is from another instance"

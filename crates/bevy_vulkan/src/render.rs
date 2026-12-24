@@ -219,10 +219,10 @@ fn render_window(state: &mut VulkanWindowState) -> Result<(), VulkanError> {
 mod tests {
     use super::*;
     use crate::entry_point::EntryPointError;
+    use crate::test_support::headless_surface;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
-    use bevy_vulkan_rhi::surface::WindowSurface;
     use bevy_vulkan_rhi::swapchain::Swapchain;
 
     const FORMAT: ash::vk::Format = ash::vk::Format::B8G8R8A8_SRGB;
@@ -250,10 +250,14 @@ mod tests {
     }
 
     /// Whether a window's pipeline, made for the format `built_for` picks
-    /// given the swapchain's, is still there after a rebuild that fails.
-    fn kept_after_a_failed_rebuild(built_for: impl Fn(ash::vk::Format) -> ash::vk::Format) -> bool {
+    /// given the swapchain's, is still there after a rebuild that fails, or
+    /// `None` after a skip line.
+    fn kept_after_a_failed_rebuild(
+        built_for: impl Fn(ash::vk::Format) -> ash::vk::Format,
+    ) -> Option<bool> {
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
-        let surface = Arc::new(WindowSurface::headless(&instance).expect("surface"));
+        let test_name = "a_failed_rebuild_keeps_only_a_pipeline_that_fits";
+        let surface = headless_surface(test_name, &instance)?;
         let device = DeviceShared::new(&instance, &DeviceRequest::default(), Some(&surface))
             .expect("device");
         let swapchain = Swapchain::new(&device, &surface, (64, 64), None, None)
@@ -278,17 +282,21 @@ mod tests {
         world.run_system_once(prepare_pipelines).unwrap();
         let state = world.get::<VulkanWindowState>(window).unwrap();
         assert!(state.pipeline_stale);
-        state.pipeline.is_some()
+        Some(state.pipeline.is_some())
     }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device that presents headless"]
     fn a_failed_rebuild_keeps_only_a_pipeline_that_fits() {
-        assert!(kept_after_a_failed_rebuild(|format| format));
-        assert!(!kept_after_a_failed_rebuild(|format| match format {
+        let Some(kept) = kept_after_a_failed_rebuild(|format| format) else {
+            return;
+        };
+        assert!(kept);
+        let kept = kept_after_a_failed_rebuild(|format| match format {
             FORMAT => ash::vk::Format::R8G8B8A8_SRGB,
             _ => FORMAT,
-        }));
+        });
+        assert_eq!(kept, Some(false));
     }
 
     #[test]

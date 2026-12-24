@@ -25,7 +25,7 @@ use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
 use crate::sparse::{PageMemory, RangeBind, SparseBinds, SparseUse};
 use crate::test_fixture::{empty_framebuffer, Fixture};
-use crate::test_support::{test_device, test_device_with};
+use crate::test_support::{test_device, test_device_offering, test_device_with};
 
 const GENERAL: vk::ImageLayout = vk::ImageLayout::GENERAL;
 const COPY: [vk::BufferCopy; 1] = [vk::BufferCopy {
@@ -332,7 +332,7 @@ fn sparse_binds_refuse_another_devices_objects() {
         .features
         .enable_core(|f| f.sparse_binding(true).sparse_residency_buffer(true));
     let name = "sparse_binds_refuse_another_devices_objects";
-    let Some(test) = test_device_with(name, &request) else {
+    let Some(test) = test_device_offering(name, &request) else {
         return;
     };
     let another = test.another_device_with(&request);

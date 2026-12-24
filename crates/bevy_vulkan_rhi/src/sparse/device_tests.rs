@@ -19,7 +19,7 @@ use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryBlock, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{skip, test_device_with, TestDevice};
+use crate::test_support::{skip, test_device_offering, TestDevice};
 
 const WAIT: Duration = Duration::from_secs(10);
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -36,7 +36,7 @@ fn sparse_device(
     request
         .features
         .enable_core(|f| residency(f.sparse_binding(true)));
-    test_device_with(name, &request)
+    test_device_offering(name, &request)
 }
 
 fn host_buffer(allocator: &Arc<MemoryAllocator>, size: u64, memory: MemoryUsage) -> Arc<Buffer> {

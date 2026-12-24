@@ -228,16 +228,19 @@ fn timeline_semaphore(device: &DeviceShared) -> Result<vk::Semaphore, VulkanErro
 mod tests {
     use bevy_vulkan_rhi::device_request::DeviceRequest;
     use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
-    use bevy_vulkan_rhi::surface::WindowSurface;
 
     use super::*;
+    use crate::test_support::headless_surface;
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device that presents headless"]
     fn timing_refuses_another_devices_swapchain() {
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
         let log = instance.validation_log().clone();
-        let surface = Arc::new(WindowSurface::headless(&instance).expect("surface"));
+        let test_name = "timing_refuses_another_devices_swapchain";
+        let Some(surface) = headless_surface(test_name, &instance) else {
+            return;
+        };
         let request = DeviceRequest::default();
         let open = || DeviceShared::new(&instance, &request, Some(&surface)).expect("device");
         let (ours, theirs) = (open(), open());
