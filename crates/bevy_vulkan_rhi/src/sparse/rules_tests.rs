@@ -189,13 +189,27 @@ fn aspect(
 }
 
 #[test]
+fn metadata_binds_span_layers_without_a_gap() {
+    use vk::{ImageAspectFlags as A, SparseImageFormatFlags as F};
+    // Two pages for each of two layers, from page 4 on.
+    let adjoining = [vk::SparseImageMemoryRequirements {
+        image_mip_tail_stride: PAGE * 2,
+        ..aspect(A::METADATA, F::empty())
+    }];
+    for (offset, size, fits) in [(4, 4, true), (5, 2, true), (7, 1, true), (4, 5, false)] {
+        let checked = check_metadata(&adjoining, 2, (offset * PAGE, size * PAGE));
+        assert_eq!(checked.is_ok(), fits, "{size} pages from {offset}");
+    }
+}
+
+#[test]
 fn metadata_binds_stay_in_one_layers_metadata() {
     use vk::{ImageAspectFlags as A, SparseImageFormatFlags as F};
     let color = aspect(A::COLOR, F::empty());
     let layered = [color, aspect(A::METADATA, F::empty())];
     let single = [color, aspect(A::METADATA, F::SINGLE_MIPTAIL)];
     let outside = Err(SparseError::Invalid(
-        "a metadata bind lies in the metadata of one layer",
+        "a metadata bind lies in the image's metadata",
     ));
     let missing = Err(SparseError::Invalid("the image has no metadata to bind"));
     let cases = [
@@ -212,7 +226,8 @@ fn metadata_binds_stay_in_one_layers_metadata() {
         (&[], 0, 1, missing),
     ];
     for (aspects, offset, size, expected) in cases {
-        let checked = check_metadata(aspects, 2, (offset * PAGE, size * PAGE));
+        let bytes = (offset * PAGE, size * PAGE);
+        let checked = check_metadata(aspects, 2, bytes);
         assert_eq!(checked, expected, "{size} pages at {offset}");
     }
     assert_eq!(check_metadata(&layered, 2, (u64::MAX, PAGE)), outside);

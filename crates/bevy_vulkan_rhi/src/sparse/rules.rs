@@ -156,9 +156,9 @@ pub fn check_range(
     aligned("a bind's size", size, alignment)
 }
 
-/// Checks a metadata bind of `size` bytes at `offset` lies in the metadata
-/// of one layer of an image with `layers` layers, whose aspects need
-/// `aspects`.
+/// Checks a metadata bind of `size` bytes at `offset` lies in the metadata of
+/// an image with `layers` layers, whose aspects need `aspects`. It can span
+/// layers if there is nothing else between their metadata.
 pub(super) fn check_metadata(
     aspects: &[vk::SparseImageMemoryRequirements],
     layers: u32,
@@ -178,18 +178,25 @@ pub(super) fn check_metadata(
     } else {
         layers
     };
+    let tail = metadata.image_mip_tail_size;
+    let adjoining = metadata.image_mip_tail_stride == tail;
+    let (regions, region_size) = if adjoining {
+        (1, tail.saturating_mul(regions.into()))
+    } else {
+        (regions, tail)
+    };
     let end = offset.saturating_add(size);
     let covers = |region: u32| {
         let before = metadata.image_mip_tail_stride.saturating_mul(region.into());
         let start = metadata.image_mip_tail_offset.saturating_add(before);
-        let region_end = start.saturating_add(metadata.image_mip_tail_size);
+        let region_end = start.saturating_add(region_size);
         start <= offset && end <= region_end
     };
     if (0..regions).any(covers) {
         Ok(())
     } else {
         Err(SparseError::Invalid(
-            "a metadata bind lies in the metadata of one layer",
+            "a metadata bind lies in the image's metadata",
         ))
     }
 }
