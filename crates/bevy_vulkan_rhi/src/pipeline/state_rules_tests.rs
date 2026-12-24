@@ -96,6 +96,24 @@ fn vertex_input_libraries_assemble_beside_a_mesh_stage() {
 }
 
 #[test]
+fn vertex_input_libraries_of_patches_need_tessellation() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    state.primitive.topology = Topology::PATCH_LIST;
+    let vertex_input = Parts::VERTEX_INPUT_INTERFACE;
+    assert_eq!(
+        check_part_state(&state, &limits(), vertex_input),
+        Err(PipelineError::FeatureNotEnabled("tessellationShader"))
+    );
+    let mut tessellating = limits();
+    tessellating.features.tessellation_shader = vk::TRUE;
+    assert_eq!(
+        check_part_state(&state, &tessellating, vertex_input),
+        Ok(())
+    );
+}
+
+#[test]
 fn restarting_patches_needs_its_feature() {
     let stages = [
         empty_stage(Stage::VERTEX),

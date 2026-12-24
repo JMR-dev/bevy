@@ -120,6 +120,11 @@ fn check_assembly(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
             "geometryShader",
         ),
         (
+            topology == Topology::PATCH_LIST,
+            limits.features.tessellation_shader == vk::TRUE,
+            "tessellationShader",
+        ),
+        (
             restart && list,
             limits.list_restart,
             "primitiveTopologyListRestart",
