@@ -8,7 +8,7 @@ use ash::vk;
 use super::dynamic_tracker::DynamicTracker;
 use super::inheritance_rules::{check_inherited, Inherited};
 use super::pool::CommandPool;
-use super::queue_rules::TRANSFERS;
+use super::queue_rules::{GRAPHICS, TRANSFERS};
 use super::recorder::{CommandList, CommandRecorder};
 use super::shader_object_commands::BoundShaders;
 use super::CommandError;
@@ -67,7 +67,8 @@ impl ListKind {
 
 impl CommandPool {
     /// Starts recording a one-time-submit secondary list for `usage`, whose
-    /// formats must be ones the device renders to.
+    /// formats must be ones the device renders to. Lists for use inside
+    /// rendering need a queue with graphics.
     pub fn begin_secondary(
         &mut self,
         usage: &SecondaryUsage<'_>,
@@ -83,6 +84,7 @@ impl CommandPool {
                 stencil_format,
                 samples,
             } => {
+                self.require_queue(GRAPHICS)?;
                 let inherited = Inherited {
                     colors: color_formats,
                     depth: depth_format,
