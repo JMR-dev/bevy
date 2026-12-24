@@ -11,6 +11,9 @@ use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependen
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
+#[cfg(test)]
+mod tests;
+
 /// One subpass's attachment references, in lists by use.
 struct RawReferences<'a> {
     colors: Vec<vk::AttachmentReference2<'a>>,
