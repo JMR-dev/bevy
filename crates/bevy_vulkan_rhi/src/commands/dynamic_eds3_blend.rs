@@ -12,7 +12,13 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
-use crate::pipeline::is_basic_blend;
+use crate::pipeline::{has_blend, is_basic_blend};
+
+const OVERLAPS: [vk::BlendOverlapEXT; 3] = [
+    vk::BlendOverlapEXT::UNCORRELATED,
+    vk::BlendOverlapEXT::DISJOINT,
+    vk::BlendOverlapEXT::CONJOINT,
+];
 
 const DUAL_SOURCE: [vk::BlendFactor; 4] = [
     vk::BlendFactor::SRC1_COLOR,
@@ -91,8 +97,8 @@ impl CommandRecorder<'_> {
     }
 
     /// Sets advanced blending for attachments from `first`. Needs
-    /// `VK_EXT_blend_operation_advanced`, within the attachments and
-    /// options it supports.
+    /// `VK_EXT_blend_operation_advanced`, within the attachments, operations
+    /// and options it supports.
     pub fn set_color_blend_advanced(
         &mut self,
         first: u32,
@@ -141,7 +147,16 @@ pub(super) fn check_advanced(
         });
     }
     let supports = |flag: vk::Bool32| flag == vk::TRUE;
+    let all_operations = supports(properties.advanced_blend_all_operations);
     for blend in advanced {
+        if !has_blend(blend.advanced_blend_op, all_operations) {
+            return Err(CommandError::Invalid(
+                "the device doesn't have that blend operation",
+            ));
+        }
+        if !OVERLAPS.contains(&blend.blend_overlap) {
+            return Err(CommandError::Invalid("unknown blend overlap"));
+        }
         let unsupported = (blend.src_premultiplied == vk::FALSE
             && !supports(properties.advanced_blend_non_premultiplied_src_color))
             || (blend.dst_premultiplied == vk::FALSE

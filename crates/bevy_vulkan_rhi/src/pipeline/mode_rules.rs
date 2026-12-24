@@ -51,6 +51,12 @@ fn is_common_advanced_blend(op: Op) -> bool {
         || between(op, Op::HSL_HUE_EXT, Op::HSL_LUMINOSITY_EXT)
 }
 
+/// Whether a device with `VK_EXT_blend_operation_advanced` has `op`. It has
+/// every operation with `all_operations`, its `advancedBlendAllOperations`.
+pub(crate) fn has_blend(op: Op, all_operations: bool) -> bool {
+    is_basic_blend(op) || is_common_advanced_blend(op) || (all_operations && is_advanced_blend(op))
+}
+
 fn between(op: Op, first: Op, last: Op) -> bool {
     (first.as_raw()..=last.as_raw()).contains(&op.as_raw())
 }
@@ -131,9 +137,7 @@ fn check_advanced_ops(ops: &[TargetOps], limits: &AdvancedLimits<'_>) -> Result<
         .iter()
         .all(|&(color, alpha)| color == alpha || (is_basic_blend(color) && is_basic_blend(alpha)));
     let same = ops.windows(2).all(|pair| pair[0] == pair[1]);
-    let common = ops
-        .iter()
-        .all(|&(color, _)| is_basic_blend(color) || is_common_advanced_blend(color));
+    let all_operations = limits.advanced_blend_all_operations == vk::TRUE;
     let rules = [
         (
             paired,
@@ -144,7 +148,8 @@ fn check_advanced_ops(ops: &[TargetOps], limits: &AdvancedLimits<'_>) -> Result<
             "the device blends every target with the same advanced operation",
         ),
         (
-            common || limits.advanced_blend_all_operations == vk::TRUE,
+            ops.iter()
+                .all(|&(color, _)| has_blend(color, all_operations)),
             "the device doesn't have that advanced blend operation",
         ),
     ];

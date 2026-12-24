@@ -149,7 +149,7 @@ pub use self::graphics_desc::{
 pub use self::identifier::ShaderModuleIdentifier;
 pub use self::library::{LinkDesc, PipelineLibrary};
 pub use self::library_parts::ALL_PARTS;
-pub(crate) use self::mode_rules::{is_basic_blend, polygon_mode_need, PolygonNeed};
+pub(crate) use self::mode_rules::{has_blend, is_basic_blend, polygon_mode_need, PolygonNeed};
 pub use self::object::Pipeline;
 pub use self::ray_tracing::{Deferral, RayTracingPipelineDesc};
 pub use self::ray_tracing_library::RayTracingLibrary;

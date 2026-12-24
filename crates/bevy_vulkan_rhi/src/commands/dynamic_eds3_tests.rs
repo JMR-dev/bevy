@@ -102,3 +102,40 @@ fn advanced_blending_stays_within_what_the_device_supports() {
         ));
     }
 }
+
+#[test]
+fn advanced_blending_takes_only_operations_and_overlaps_the_device_has() {
+    let some = vk::PhysicalDeviceBlendOperationAdvancedPropertiesEXT {
+        advanced_blend_max_color_attachments: 1,
+        advanced_blend_correlated_overlap: vk::TRUE,
+        ..Default::default()
+    };
+    let all = vk::PhysicalDeviceBlendOperationAdvancedPropertiesEXT {
+        advanced_blend_all_operations: vk::TRUE,
+        ..some
+    };
+    let undefined_op = vk::BlendOp::from_raw(99);
+    let undefined_overlap = vk::BlendOverlapEXT::from_raw(99);
+    let disjoint = vk::BlendOverlapEXT::DISJOINT;
+    let cases = [
+        (vk::BlendOp::MULTIPLY_EXT, disjoint, &some, true),
+        (vk::BlendOp::PLUS_EXT, disjoint, &some, false),
+        (vk::BlendOp::PLUS_EXT, disjoint, &all, true),
+        (undefined_op, disjoint, &all, false),
+        (vk::BlendOp::MULTIPLY_EXT, undefined_overlap, &all, false),
+    ];
+    for (advanced_blend_op, blend_overlap, properties, allowed) in cases {
+        let blend = vk::ColorBlendAdvancedEXT {
+            advanced_blend_op,
+            src_premultiplied: vk::TRUE,
+            dst_premultiplied: vk::TRUE,
+            blend_overlap,
+            clamp_results: vk::FALSE,
+        };
+        assert_eq!(
+            check_advanced(0, &[blend], properties).is_ok(),
+            allowed,
+            "{advanced_blend_op:?}, {blend_overlap:?}"
+        );
+    }
+}
