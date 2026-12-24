@@ -154,6 +154,61 @@ fn links_a_library_into_a_pipeline_that_traces() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn links_ray_generation_from_a_librarys_library() {
+    let name = "links_ray_generation_from_a_librarys_library";
+    let Some(test) = test_device_with(name, &library_request()) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (bottom, top) = scene.build();
+    let bindings = bindings(&test, &scene, &top);
+    let modules = modules(&test);
+    let stages = stages(&modules);
+    let base = desc(&bindings.layout, &stages);
+    let inner = test_pipelines::ray_tracing_library(
+        &RayTracingPipelineDesc {
+            stages: &stages[..1],
+            groups: &[ShaderGroup::General(0)],
+            ..base
+        },
+        INTERFACE,
+    )
+    .unwrap();
+    assert!(inner.has_raygen());
+    // Its groups come before those of the library it links, so ray
+    // generation is group 2.
+    let outer = test_pipelines::ray_tracing_library(
+        &RayTracingPipelineDesc {
+            stages: &stages[1..],
+            groups: &LIBRARY_GROUPS,
+            libraries: &[inner],
+            ..base
+        },
+        INTERFACE,
+    )
+    .unwrap();
+    assert!(outer.has_raygen());
+    let pipeline = test_pipelines::ray_tracing(&RayTracingPipelineDesc {
+        stages: &[],
+        groups: &[],
+        libraries: &[outer],
+        interface: Some(INTERFACE),
+        ..base
+    })
+    .unwrap();
+    let groups = SbtGroups {
+        raygen: 2,
+        miss: &[0],
+        hit: &[1],
+        callable: &[],
+    };
+    ShaderBindingTable::new(&scene.allocator, "nested", &pipeline, (&groups, 0)).unwrap();
+    drop((pipeline, bindings, top, bottom, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn refuses_links_that_break_the_rules() {
     let name = "refuses_links_that_break_the_rules";
     let Some(test) = test_device_with(name, &library_request()) else {
