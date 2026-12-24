@@ -9,7 +9,7 @@ use ash::vk::ImageLayout as Layout;
 
 use super::attachment_rules::layout_aspects;
 use super::rules::references;
-use super::{AttachmentReference, RenderPassError, SubpassDesc};
+use super::{AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
 
 /// Checks each attachment `subpass` uses is in a layout for that use.
 pub(super) fn check_use_layouts(subpass: &SubpassDesc<'_>) -> Result<(), RenderPassError> {
@@ -73,6 +73,62 @@ fn names(references: &[AttachmentReference], index: u32) -> bool {
     references
         .iter()
         .any(|reference| reference.attachment == index)
+}
+
+/// Checks that each attachment of `desc` that is cleared can be written where
+/// it is first used, which is when it is cleared.
+pub(super) fn check_clears(desc: &RenderPassDesc<'_>) -> Result<(), RenderPassError> {
+    const CLEAR: vk::AttachmentLoadOp = vk::AttachmentLoadOp::CLEAR;
+    for (index, attachment) in (0..).zip(desc.attachments) {
+        let first_use = desc.subpasses.iter().find_map(|subpass| {
+            let mut uses = references(subpass);
+            Some((subpass, uses.find(|used| used.attachment == index)?.layout))
+        });
+        let Some((subpass, layout)) = first_use else {
+            continue;
+        };
+        if attachment.load_op == CLEAR && is_only_input(subpass, index) {
+            return Err(RenderPassError::Invalid(
+                "an attachment that is cleared isn't just an input at first",
+            ));
+        }
+        if attachment.load_op == CLEAR && keeps_depth(layout)
+            || attachment.stencil_load_op == CLEAR && keeps_stencil(layout)
+        {
+            return Err(RenderPassError::Invalid(
+                "an attachment that is cleared isn't in a read-only layout at first",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `subpass` reads the attachment at `index` as an input, and doesn't
+/// draw to it.
+fn is_only_input(subpass: &SubpassDesc<'_>, index: u32) -> bool {
+    names(subpass.inputs, index)
+        && !names(subpass.colors, index)
+        && !names(subpass.depth_stencil.as_slice(), index)
+}
+
+/// Whether color or depth can't be cleared in `layout`.
+fn keeps_depth(layout: Layout) -> bool {
+    matches!(
+        layout,
+        Layout::SHADER_READ_ONLY_OPTIMAL
+            | Layout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            | Layout::DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL
+    )
+}
+
+/// Whether stencil can't be cleared in `layout`.
+fn keeps_stencil(layout: Layout) -> bool {
+    matches!(
+        layout,
+        Layout::SHADER_READ_ONLY_OPTIMAL
+            | Layout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            | Layout::DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL
+    )
 }
 
 fn is_used(reference: &AttachmentReference) -> bool {

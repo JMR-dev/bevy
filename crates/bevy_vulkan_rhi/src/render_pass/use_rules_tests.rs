@@ -214,3 +214,78 @@ fn a_subpass_preserves_only_what_it_does_not_use() {
         ))
     );
 }
+
+#[test]
+fn attachments_are_cleared_where_they_can_be_written() {
+    use ash::vk::AttachmentLoadOp as Load;
+    let check = |load_op, stencil_load_op, layout| {
+        let attachment = AttachmentDesc {
+            load_op,
+            stencil_load_op,
+            ..AttachmentDesc::new(DEPTH_STENCIL, Layout::GENERAL)
+        };
+        let subpass = SubpassDesc {
+            depth_stencil: Some(AttachmentReference::new(0, layout)),
+            ..SubpassDesc::default()
+        };
+        check(&[attachment], &[subpass])
+    };
+    let (clear, any) = (Load::CLEAR, Load::DONT_CARE);
+    let read_only = Layout::DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    let depth_written = Layout::DEPTH_ATTACHMENT_STENCIL_READ_ONLY_OPTIMAL;
+    let stencil_written = Layout::DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL;
+    for (load, stencil_load, layout) in [
+        (any, any, read_only),
+        (clear, any, depth_written),
+        (any, clear, stencil_written),
+        (clear, clear, Layout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+    ] {
+        assert_eq!(check(load, stencil_load, layout), Ok(()), "{layout:?}");
+    }
+    for (load, stencil_load, layout) in [
+        (clear, any, read_only),
+        (any, clear, read_only),
+        (any, clear, depth_written),
+        (clear, any, stencil_written),
+    ] {
+        assert_eq!(
+            check(load, stencil_load, layout),
+            Err(RenderPassError::Invalid(
+                "an attachment that is cleared isn't in a read-only layout at first"
+            )),
+            "{layout:?}"
+        );
+    }
+}
+
+#[test]
+fn attachments_are_cleared_when_first_drawn_to() {
+    let cleared = [AttachmentDesc {
+        load_op: vk::AttachmentLoadOp::CLEAR,
+        ..AttachmentDesc::new(COLOR, Layout::GENERAL)
+    }];
+    let used = [input(Layout::GENERAL, Aspects::COLOR)];
+    let read_only = [input(Layout::SHADER_READ_ONLY_OPTIMAL, Aspects::COLOR)];
+    let reads = SubpassDesc {
+        inputs: &used,
+        ..SubpassDesc::default()
+    };
+    let reads_later = SubpassDesc {
+        inputs: &read_only,
+        ..SubpassDesc::default()
+    };
+    let draws = SubpassDesc::colors(&used);
+    let does_both = SubpassDesc {
+        inputs: &used,
+        ..draws
+    };
+    let refusal = Err(RenderPassError::Invalid(
+        "an attachment that is cleared isn't just an input at first",
+    ));
+    assert_eq!(check(&cleared, &[draws, reads_later]), Ok(()));
+    assert_eq!(check(&cleared, &[does_both]), Ok(()));
+    assert_eq!(check(&cleared, &[reads, draws]), refusal);
+    assert_eq!(check(&cleared, &[SubpassDesc::default(), reads]), refusal);
+    // Nothing uses this one, so nothing clears it.
+    assert_eq!(check(&cleared, &[SubpassDesc::default()]), Ok(()));
+}
