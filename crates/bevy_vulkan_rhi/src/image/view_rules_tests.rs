@@ -132,8 +132,31 @@ fn shading_rate_views_are_flat_with_the_layers_allowed() {
         (array(), cube, false, Ok(())),
     ];
     for (image, desc, layered, expected) in cases {
-        let checked = check_rate_view(&image, &desc, layered);
+        let checked = check_rate_view(&image, &desc, layered, false);
         assert_eq!(checked, expected, "{image:?} {desc:?} {layered}");
+    }
+}
+
+#[test]
+fn views_of_nvidias_shading_rate_images_have_their_format() {
+    let rates = ImageFacts {
+        usage: vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
+        ..array()
+    };
+    let one = view(V::TYPE_2D, (0, 1), (0, 1));
+    let mut indices = one;
+    indices.format = vk::Format::R8_UINT;
+    let refusal = Err(ImageError::Invalid(
+        "views of NVIDIA's shading rate images are R8_UINT",
+    ));
+    for (image, desc, nvidia, expected) in [
+        (rates, indices, true, Ok(())),
+        (rates, one, true, refusal),
+        (rates, one, false, Ok(())),
+        (array(), one, true, Ok(())),
+    ] {
+        let checked = check_rate_view(&image, &desc, true, nvidia);
+        assert_eq!(checked, expected, "{image:?} {desc:?} {nvidia}");
     }
 }
 

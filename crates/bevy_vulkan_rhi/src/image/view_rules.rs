@@ -122,11 +122,13 @@ pub(super) fn check_view_features(
 }
 
 /// Checks a view of a shading rate image is flat, and covers one layer
-/// unless the device has `layered` shading rate attachments.
+/// unless the device has `layered` shading rate attachments. Where they are
+/// `nvidia`'s, by the `shadingRateImage` feature, they have one format.
 pub(super) fn check_rate_view(
     image: &ImageFacts<'_>,
     desc: &ImageViewDesc<'_>,
     layered: bool,
+    nvidia: bool,
 ) -> Result<(), ImageError> {
     use vk::ImageViewType as V;
     let rates = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
@@ -141,6 +143,10 @@ pub(super) fn check_rate_view(
         (
             layered || one_layer || !attached,
             "the device's shading rate attachments have one layer",
+        ),
+        (
+            !nvidia || !image.usage.contains(rates) || desc.format == vk::Format::R8_UINT,
+            "views of NVIDIA's shading rate images are R8_UINT",
         ),
     ])
 }

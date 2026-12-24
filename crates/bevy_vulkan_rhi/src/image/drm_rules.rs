@@ -5,6 +5,9 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use super::shape_rules::first_broken;
+use super::{ImageDesc, ImageError};
+
 /// One modifier a format offers, from `VkDrmFormatModifierProperties2EXT`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrmModifier {
@@ -73,6 +76,21 @@ pub(crate) fn features_for_usage(usage: vk::ImageUsageFlags) -> vk::FormatFeatur
         .fold(vk::FormatFeatureFlags2::empty(), |all, (_, feature)| {
             all | *feature
         })
+}
+
+/// Checks an image like `desc` may be tiled by a DRM format modifier, on a device
+/// whose shading rate images are `nvidia`'s, by the `shadingRateImage` feature.
+pub(crate) fn check_tiled_by_modifier(
+    desc: &ImageDesc<'_>,
+    nvidia: bool,
+) -> Result<(), ImageError> {
+    let rates = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
+    let is_nvidias = nvidia && desc.usage.contains(rates);
+    let is_subsampled = desc.flags.contains(vk::ImageCreateFlags::SUBSAMPLED_EXT);
+    first_broken(&[(
+        !is_nvidias && !is_subsampled,
+        "NVIDIA's shading rate images and subsampled images are tiled optimally",
+    )])
 }
 
 /// The single-plane modifiers in `listed` with every feature in `needed`.

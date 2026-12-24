@@ -4,7 +4,10 @@ use ash::vk;
 
 #[cfg(unix)]
 use super::drm_rules::{check_planes, PlaneError};
-use super::drm_rules::{features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier};
+use super::drm_rules::{
+    check_tiled_by_modifier, features_for_usage, memory_plane_aspect, usable_modifiers, DrmModifier,
+};
+use super::{ImageDesc, ImageError};
 
 fn modifier(modifier: u64, plane_count: u32, features: vk::FormatFeatureFlags2) -> DrmModifier {
     DrmModifier {
@@ -86,4 +89,26 @@ fn memory_planes_have_their_own_aspects() {
         assert_eq!(memory_plane_aspect(plane as u32), Some(aspect));
     }
     assert_eq!(memory_plane_aspect(4), None);
+}
+
+#[test]
+fn some_images_are_only_tiled_optimally() {
+    use ash::vk::{ImageCreateFlags as F, ImageUsageFlags as U};
+    let rates = U::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
+    let refusal = Err(ImageError::Invalid(
+        "NVIDIA's shading rate images and subsampled images are tiled optimally",
+    ));
+    for (usage, flags, nvidia, expected) in [
+        (U::SAMPLED, F::empty(), true, Ok(())),
+        (rates, F::empty(), false, Ok(())),
+        (rates, F::empty(), true, refusal),
+        (U::SAMPLED, F::SUBSAMPLED_EXT, false, refusal),
+    ] {
+        let desc = ImageDesc {
+            flags,
+            ..ImageDesc::new("image", vk::Format::R8_UINT, usage)
+        };
+        let checked = check_tiled_by_modifier(&desc, nvidia);
+        assert_eq!(checked, expected, "{usage:?} {flags:?} {nvidia}");
+    }
 }

@@ -71,7 +71,8 @@ impl ImageView {
         let device = image.device();
         let cube_arrays = device.enabled_features().is_on("imageCubeArray");
         check_view(&image.facts(), desc, cube_arrays)?;
-        check_rate_view(&image.facts(), desc, layered_rates(device))?;
+        let nvidia_rates = device.enabled_features().is_on("shadingRateImage");
+        check_rate_view(&image.facts(), desc, layered_rates(device), nvidia_rates)?;
         check_features(image, desc)?;
         let converted = ConvertedView {
             format: desc.format,
