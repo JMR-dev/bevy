@@ -8,6 +8,7 @@ use super::transfer_tests::{transfer_buffer, transfer_image};
 use super::CommandPool;
 use crate::error::VulkanError;
 use crate::image::{full_range, Image, ImageDesc, ImageError};
+use crate::sampler::SamplerError;
 use crate::test_fixture::Fixture;
 use crate::test_support::test_device;
 
@@ -209,5 +210,31 @@ fn image_transfers_refuse_regions_outside_either_image() {
     }
     drop(recorder.finish().unwrap());
     drop((image, many, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn cubic_blits_need_their_extension() {
+    let Some(test) = test_device("cubic_blits_need_their_extension") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, ONE);
+    let mut pool = CommandPool::new(&fixture.timeline, "cubic").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let cubic = vk::Filter::CUBIC_EXT;
+    // SAFETY: the list is never submitted, and refusals record nothing.
+    let blitted = unsafe { recorder.blit_image(&image, LAYOUT, &image, LAYOUT, &[], cubic) };
+    let refusal = "cubic filters need VK_EXT_filter_cubic or VK_IMG_filter_cubic";
+    assert!(
+        matches!(
+            blitted,
+            Err(VulkanError::Sampler(SamplerError::Invalid(why))) if why == refusal
+        ),
+        "{blitted:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((image, pool, fixture));
     test.finish();
 }

@@ -2,8 +2,8 @@
 
 use ash::vk;
 
-use super::cubic_rules::CubicFiltering;
-use super::desc::SamplerLimits;
+use super::cubic_rules::{check_cubic, CubicFiltering};
+use super::desc::{SamplerError, SamplerLimits};
 use crate::device::DeviceShared;
 
 /// How many samplers a device allows at once.
@@ -22,6 +22,14 @@ pub(super) fn cubic_filtering(device: &DeviceShared) -> CubicFiltering {
         ext: enabled.contains(&ash::ext::filter_cubic::NAME),
         img: enabled.contains(&ash::img::filter_cubic::NAME),
     }
+}
+
+/// Checks `device` has an extension on for `filter`, if it is cubic.
+pub(crate) fn check_cubic_filter(
+    device: &DeviceShared,
+    filter: vk::Filter,
+) -> Result<(), SamplerError> {
+    check_cubic(&[filter], false, cubic_filtering(device))
 }
 
 /// Reads the limits and enabled features of `device` that samplers need.

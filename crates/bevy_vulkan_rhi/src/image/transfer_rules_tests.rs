@@ -5,7 +5,7 @@ use ash::vk::Format as F;
 use ash::vk::ImageAspectFlags as A;
 
 use super::transfer_rules::{
-    check_blit, check_color_clear, check_copy, check_depth_clear, check_resolve,
+    check_blit, check_color_clear, check_copy, check_depth_clear, check_resolve, filter_feature,
 };
 use super::view_rules::ImageFacts;
 use super::ImageError;
@@ -267,4 +267,27 @@ fn resolves_keep_the_color_format() {
             "{src:?} to {dst:?}"
         );
     }
+}
+
+#[test]
+fn filters_need_their_format_feature() {
+    let linear = "SAMPLED_IMAGE_FILTER_LINEAR";
+    let cubic = "SAMPLED_IMAGE_FILTER_CUBIC";
+    let (flat, deep) = (vk::ImageType::TYPE_2D, vk::ImageType::TYPE_3D);
+    let feature = |filter, image_type| match filter_feature(filter, image_type) {
+        Ok(needed) => Ok(needed.map(|(_, name)| name)),
+        Err(ImageError::Invalid(reason)) => Err(reason),
+        Err(other) => panic!("not refused by a rule: {other:?}"),
+    };
+    assert_eq!(feature(vk::Filter::NEAREST, deep), Ok(None));
+    assert_eq!(feature(vk::Filter::LINEAR, deep), Ok(Some(linear)));
+    assert_eq!(feature(vk::Filter::CUBIC_EXT, flat), Ok(Some(cubic)));
+    assert_eq!(
+        feature(vk::Filter::CUBIC_EXT, deep),
+        Err("cubic blits read 2D images")
+    );
+    assert_eq!(
+        feature(vk::Filter::from_raw(7), flat),
+        Err("blits filter nearest, linear or cubic")
+    );
 }

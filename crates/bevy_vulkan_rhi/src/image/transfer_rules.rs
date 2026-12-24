@@ -188,6 +188,28 @@ pub(crate) fn check_blit(
     ])
 }
 
+/// The feature the source's format needs to be blitted with `filter`, and its
+/// name, if it needs one.
+pub(crate) fn filter_feature(
+    filter: vk::Filter,
+    source: vk::ImageType,
+) -> Result<Option<(vk::FormatFeatureFlags2, &'static str)>, ImageError> {
+    use vk::FormatFeatureFlags2 as Features;
+    match filter {
+        vk::Filter::NEAREST => Ok(None),
+        vk::Filter::LINEAR => Ok(Some((
+            Features::SAMPLED_IMAGE_FILTER_LINEAR,
+            "SAMPLED_IMAGE_FILTER_LINEAR",
+        ))),
+        vk::Filter::CUBIC_EXT if source == vk::ImageType::TYPE_2D => Ok(Some((
+            Features::SAMPLED_IMAGE_FILTER_CUBIC,
+            "SAMPLED_IMAGE_FILTER_CUBIC",
+        ))),
+        vk::Filter::CUBIC_EXT => Err(ImageError::Invalid("cubic blits read 2D images")),
+        _ => Err(ImageError::Invalid("blits filter nearest, linear or cubic")),
+    }
+}
+
 /// Checks an image of `src` can be resolved into one of `dst`. Resolves of
 /// depth and stencil need `maintenance10`, which isn't wrapped.
 pub(crate) fn check_resolve(src: vk::Format, dst: vk::Format) -> Result<(), ImageError> {

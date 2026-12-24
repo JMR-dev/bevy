@@ -74,7 +74,7 @@ pub use self::host_copy::HostImageRegion;
 pub(crate) use self::range_rules::has_aspect;
 pub(crate) use self::shape_rules::SPARSE_FLAGS;
 use self::shape_rules::{check_shape, check_whole_flags};
-pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve};
+pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve, filter_feature};
 use self::usage_rules::check_usage_fits;
 pub(crate) use self::usage_rules::unmet_usage;
 pub use self::view::{ImageView, ImageViewDesc};

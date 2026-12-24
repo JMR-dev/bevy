@@ -26,5 +26,6 @@ pub use self::cache::{Sampler, SamplerCache};
 pub use self::desc::{
     check, check_ycbcr, BorderColor, SamplerDesc, SamplerError, SamplerKey, SamplerLimits,
 };
+pub(crate) use self::limits::check_cubic_filter;
 pub(crate) use self::live::LiveSamplers;
 pub use self::ycbcr::{YcbcrConversion, YcbcrConversionDesc};

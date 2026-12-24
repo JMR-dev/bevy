@@ -12,7 +12,8 @@ use super::secondary::check_inline;
 use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
-use crate::image::{check_blit, check_copy, check_resolve, Image};
+use crate::image::{check_blit, check_copy, check_resolve, filter_feature, Image};
+use crate::sampler::check_cubic_filter;
 
 impl CommandRecorder<'_> {
     /// Clears `ranges` of a color image in `layout` to `color`. Fails
@@ -143,12 +144,12 @@ impl CommandRecorder<'_> {
 
     /// Scales and converts `regions` from `src` to `dst`, both
     /// single-sampled, with `filter`. Integers blit only to integers as
-    /// signed as they are, and depth and stencil only to the same format.
+    /// signed as they are, and depth and stencil only to the same format. A
+    /// cubic `filter` needs `VK_EXT_filter_cubic` or `VK_IMG_filter_cubic` and
+    /// a 2D `src` whose format can be filtered with it.
     ///
     /// # Safety
-    /// As for [`Self::copy_image`]. A cubic `filter` needs
-    /// `VK_EXT_filter_cubic` and a 2D `src` whose format can be filtered with
-    /// it.
+    /// As for [`Self::copy_image`].
     pub unsafe fn blit_image(
         &mut self,
         src: &Arc<Image>,
@@ -165,12 +166,11 @@ impl CommandRecorder<'_> {
             return Err(CommandError::SampleCount("blits take single-sampled images").into());
         }
         check_blit(src.format(), dst.format(), filter)?;
-        let linear = filter == vk::Filter::LINEAR;
+        check_cubic_filter(self.device_shared(), filter)?;
         require_format_feature(src, vk::FormatFeatureFlags2::BLIT_SRC, "BLIT_SRC")?;
         require_format_feature(dst, vk::FormatFeatureFlags2::BLIT_DST, "BLIT_DST")?;
-        if linear {
-            let feature = vk::FormatFeatureFlags2::SAMPLED_IMAGE_FILTER_LINEAR;
-            require_format_feature(src, feature, "SAMPLED_IMAGE_FILTER_LINEAR")?;
+        if let Some((feature, name)) = filter_feature(filter, src.image_type())? {
+            require_format_feature(src, feature, name)?;
         }
         check_regions(regions)?;
         src.check_blits_to(dst, regions, self.names_all_left())?;
