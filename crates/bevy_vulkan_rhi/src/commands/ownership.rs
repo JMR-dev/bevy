@@ -10,7 +10,9 @@ use super::queue_rules::BARRIERS;
 use super::recorder::CommandRecorder;
 use super::timeline::QueueTimeline;
 use super::CommandError;
-use crate::barrier::{image_ownership_masks, ownership_masks, Access, Contents, ImageMasks};
+use crate::barrier::{
+    image_ownership_masks, ownership_masks, Access, BarrierMasks, Contents, ImageMasks,
+};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 use crate::image::Image;
@@ -58,16 +60,6 @@ impl<'a> QueueTransfer<'a> {
 enum Half {
     Release,
     Acquire,
-}
-
-/// The fields of one half's barrier.
-struct HalfBarrier {
-    src_stage: vk::PipelineStageFlags2,
-    src_access: vk::AccessFlags2,
-    dst_stage: vk::PipelineStageFlags2,
-    dst_access: vk::AccessFlags2,
-    old_layout: vk::ImageLayout,
-    new_layout: vk::ImageLayout,
 }
 
 impl CommandRecorder<'_> {
@@ -173,34 +165,28 @@ impl CommandRecorder<'_> {
         }
     }
 
-    fn half_barrier(&self, masks: &ImageMasks, half: Half) -> Result<HalfBarrier, CommandError> {
+    /// The fields of `half`'s barrier, for a transfer with `whole`'s masks and
+    /// layouts, or why it can't be recorded now.
+    fn half_barrier(&self, whole: &ImageMasks, half: Half) -> Result<ImageMasks, CommandError> {
         self.require_queue(BARRIERS)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ownership transfers"));
         }
-        let (src_stage, src_access, dst_stage, dst_access) = match half {
-            Half::Release => (
-                self.source_stage(masks.masks.src_stage),
-                masks.masks.src_access,
-                vk::PipelineStageFlags2::NONE,
-                vk::AccessFlags2::NONE,
-            ),
-            Half::Acquire => (
-                vk::PipelineStageFlags2::NONE,
-                vk::AccessFlags2::NONE,
-                masks.masks.dst_stage,
-                masks.masks.dst_access,
-            ),
+        let masks = match half {
+            Half::Release => BarrierMasks {
+                src_stage: self.source_stage(whole.masks.src_stage),
+                dst_stage: vk::PipelineStageFlags2::NONE,
+                dst_access: vk::AccessFlags2::NONE,
+                ..whole.masks
+            },
+            Half::Acquire => BarrierMasks {
+                src_stage: vk::PipelineStageFlags2::NONE,
+                src_access: vk::AccessFlags2::NONE,
+                ..whole.masks
+            },
         };
-        self.require_pipeline_stages(src_stage | dst_stage)?;
-        Ok(HalfBarrier {
-            src_stage,
-            src_access,
-            dst_stage,
-            dst_access,
-            old_layout: masks.old_layout,
-            new_layout: masks.new_layout,
-        })
+        self.require_masks(&masks)?;
+        Ok(ImageMasks { masks, ..*whole })
     }
 
     fn buffer_half(
@@ -213,10 +199,10 @@ impl CommandRecorder<'_> {
             .map_err(CommandError::from)?;
         let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::BufferMemoryBarrier2::default()
-            .src_stage_mask(fields.src_stage)
-            .src_access_mask(fields.src_access)
-            .dst_stage_mask(fields.dst_stage)
-            .dst_access_mask(fields.dst_access)
+            .src_stage_mask(fields.masks.src_stage)
+            .src_access_mask(fields.masks.src_access)
+            .dst_stage_mask(fields.masks.dst_stage)
+            .dst_access_mask(fields.masks.dst_access)
             .src_queue_family_index(transfer.src_family)
             .dst_queue_family_index(transfer.dst_family)
             .buffer(buffer.raw())
@@ -239,10 +225,10 @@ impl CommandRecorder<'_> {
             .map_err(CommandError::from)?;
         let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(fields.src_stage)
-            .src_access_mask(fields.src_access)
-            .dst_stage_mask(fields.dst_stage)
-            .dst_access_mask(fields.dst_access)
+            .src_stage_mask(fields.masks.src_stage)
+            .src_access_mask(fields.masks.src_access)
+            .dst_stage_mask(fields.masks.dst_stage)
+            .dst_access_mask(fields.masks.dst_access)
             .old_layout(fields.old_layout)
             .new_layout(fields.new_layout)
             .src_queue_family_index(transfer.src_family)

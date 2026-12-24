@@ -119,13 +119,8 @@ impl EventDependency {
 
     /// Whether either side is the host's.
     fn names_host(&self) -> bool {
-        self.stages().contains(vk::PipelineStageFlags2::HOST)
-    }
-
-    /// The stages of both sides.
-    fn stages(&self) -> vk::PipelineStageFlags2 {
-        self.masks.map_or(vk::PipelineStageFlags2::NONE, |masks| {
-            masks.src_stage | masks.dst_stage
+        self.masks.is_some_and(|masks| {
+            (masks.src_stage | masks.dst_stage).contains(vk::PipelineStageFlags2::HOST)
         })
     }
 }
@@ -153,7 +148,9 @@ impl CommandRecorder<'_> {
                 CommandError::Invalid("an event a list sets can't order host accesses").into(),
             );
         }
-        self.require_pipeline_stages(dependency.stages())?;
+        if let Some(masks) = &dependency.masks {
+            self.require_masks(masks)?;
+        }
         let barrier = self.event_barrier(dependency);
         let info = vk::DependencyInfo::default().memory_barriers(barrier.as_slice());
         // SAFETY: the event is retained below; the caller pairs the dependency.
@@ -170,8 +167,9 @@ impl CommandRecorder<'_> {
     /// then `dependency` starts from host accesses only. Inside rendering it
     /// can't start from any. The list's queue family must support graphics,
     /// compute or video coding, and run the stages `dependency`'s accesses
-    /// happen in, whose features must be on. The event must be from the
-    /// list's device.
+    /// happen in. The features those stages and accesses need must be on,
+    /// such as `rayQuery` for a compute shader that traces rays. The event
+    /// must be from the list's device.
     pub unsafe fn wait_event(&mut self, event: &Arc<Event>, dependency: &EventDependency) {
         let barrier = self.event_barrier(dependency);
         let info = [vk::DependencyInfo::default().memory_barriers(barrier.as_slice())];

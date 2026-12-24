@@ -7,6 +7,7 @@ use ash::vk::QueueFlags as Queues;
 
 use super::queue_rules::{COMPUTE, GRAPHICS, OPTICAL_FLOW, SHADERS, TRANSFERS};
 use super::{CommandError, CommandRecorder};
+use crate::barrier::{unsupported_accesses, BarrierMasks};
 
 /// Each stage with the queues that run it, any of which is enough, and the
 /// features or extensions that allow it, any of which is enough when there
@@ -90,6 +91,13 @@ impl CommandRecorder<'_> {
         let device = self.device_shared();
         check_stages(stages, self.queue_flags(), |name| device.has_enabled(name))
     }
+
+    /// Checks the list's queue family runs every stage in `masks`, and that
+    /// the features its stages and accesses need are on.
+    pub(super) fn require_masks(&self, masks: &BarrierMasks) -> Result<(), CommandError> {
+        self.require_pipeline_stages(masks.src_stage | masks.dst_stage)?;
+        check_ray_queries(masks, self.device_shared().has_enabled("rayQuery"))
+    }
 }
 
 /// Checks a queue family with `queues` runs every one of `stages`, and that
@@ -109,6 +117,23 @@ pub(super) fn check_stages(
     match missing_stage_feature(stages, is_on) {
         Some(feature) => Err(CommandError::FeatureNotEnabled(feature)),
         None => Ok(()),
+    }
+}
+
+/// Checks that only ray tracing's stages read acceleration structures in
+/// `masks`, unless `ray_query` says other shaders trace rays too.
+pub(super) fn check_ray_queries(masks: &BarrierMasks, ray_query: bool) -> Result<(), CommandError> {
+    let sides = [
+        (masks.src_stage, masks.src_access),
+        (masks.dst_stage, masks.dst_access),
+    ];
+    let supported = sides
+        .into_iter()
+        .all(|(stages, accesses)| unsupported_accesses(stages, accesses, ray_query).is_empty());
+    if supported {
+        Ok(())
+    } else {
+        Err(CommandError::FeatureNotEnabled("rayQuery"))
     }
 }
 
