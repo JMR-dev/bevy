@@ -108,28 +108,38 @@ pub fn image_masks(
     }))
 }
 
-/// Masks and layouts for moving a resource between queue families. Unlike
-/// [`image_masks`], these always exist: the release and acquire barriers are
-/// needed even between reads. Buffers ignore the layouts.
+/// Masks for moving a buffer between queue families. Unlike
+/// [`memory_masks`], these always exist: the release and acquire barriers are
+/// needed even between reads.
+pub(crate) fn buffer_ownership_masks(
+    before: &[Access],
+    after: &[Access],
+) -> Result<BarrierMasks, BarrierError> {
+    check_set(before)?;
+    check_set(after)?;
+    Ok(masks(before, after, true))
+}
+
+/// Masks and layouts for moving an image between queue families. These always
+/// exist, as for [`buffer_ownership_masks`].
 pub fn ownership_masks(
     before: &[Access],
     after: &[Access],
     contents: Contents,
 ) -> Result<ImageMasks, BarrierError> {
-    check_set(before)?;
-    check_set(after)?;
+    let masks = buffer_ownership_masks(before, after)?;
     let old_layout = match contents {
         Contents::Keep => common_layout(before)?,
         Contents::Discard => vk::ImageLayout::UNDEFINED,
     };
     Ok(ImageMasks {
-        masks: masks(before, after, true),
+        masks,
         old_layout,
         new_layout: common_layout(after)?,
     })
 }
 
-/// As [`ownership_masks`], for an image, whose move names a layout.
+/// As [`ownership_masks`], refusing a move that names no layout.
 pub(crate) fn image_ownership_masks(
     before: &[Access],
     after: &[Access],

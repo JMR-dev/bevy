@@ -345,6 +345,28 @@ fn an_image_barrier_to_no_access_has_no_layout_to_change_to() {
             "{contents:?}"
         );
     }
-    let buffer = ownership_masks(&[Access::TransferWrite], &[], Contents::Keep);
-    assert!(buffer.is_ok(), "buffers have no layout: {buffer:?}");
+}
+
+#[test]
+fn buffers_move_between_queues_whatever_layouts_images_would_need() {
+    let reads = [
+        Access::TransferRead,
+        Access::UniformRead(Shader::Fragment),
+        Access::ShaderSampledRead(Shader::Compute),
+    ];
+    let masks = buffer_ownership_masks(&[Access::TransferWrite], &reads).unwrap();
+    assert_eq!(masks.src_access, vk::AccessFlags2::TRANSFER_WRITE);
+    assert_eq!(
+        masks.dst_access,
+        vk::AccessFlags2::TRANSFER_READ
+            | vk::AccessFlags2::UNIFORM_READ
+            | vk::AccessFlags2::SHADER_SAMPLED_READ
+    );
+    // The release and the acquire are needed even between reads.
+    assert!(buffer_ownership_masks(&reads, &reads).is_ok());
+    assert!(buffer_ownership_masks(&[Access::TransferWrite], &[]).is_ok());
+    assert_eq!(
+        buffer_ownership_masks(&[Access::TransferWrite, Access::TransferRead], &[]),
+        Err(BarrierError::WriteWithOtherAccesses)
+    );
 }
