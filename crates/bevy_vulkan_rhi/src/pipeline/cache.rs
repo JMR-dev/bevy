@@ -10,6 +10,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::hash::{BuildHasher, Hasher};
 use core::ptr;
+use core::time::Duration;
 use std::fs::{self, File, OpenOptions};
 use std::hash::RandomState;
 use std::io::{self, Read, Write};
@@ -25,6 +26,11 @@ use crate::error::{VkResultExt, VulkanError};
 
 /// How many temporary names a save tries before giving up.
 const NAME_ATTEMPTS: usize = 4;
+
+/// How often a save tries to replace a file that Windows won't let go of,
+/// and the pause after each try: a second or two in all.
+const REPLACE_ATTEMPTS: usize = 100;
+const REPLACE_PAUSE: Duration = Duration::from_millis(10);
 
 /// What happened to the file when a cache was loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +194,8 @@ impl PipelineCache {
     /// is synced after the rename. On Windows, neither happens: the file
     /// takes its folder's permissions, so pick a folder private to the
     /// user, and a crash soon after may bring back the file it replaced.
+    /// While another program holds the file open there, this waits for it, a
+    /// second or two at most.
     pub fn save(&self, path: &Path) -> Result<(), VulkanError> {
         let file = envelope::wrap(&self.identity, &self.data()?);
         write_atomically(path, &file).map_err(|source| PipelineCacheError::Save {
@@ -338,7 +346,7 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let finished = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, path));
+        .and_then(|()| replace(&temporary, path));
     if let Err(error) = finished {
         if let Err(cleanup) = fs::remove_file(&temporary) {
             tracing::warn!("couldn't remove {}: {cleanup}", temporary.display());
@@ -346,6 +354,31 @@ pub(super) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(error);
     }
     sync_parent(path)
+}
+
+/// Renames `temporary` over `path`. Windows refuses that while a program,
+/// such as a virus scanner, has either open without sharing it for deletion,
+/// so there it is tried again for a while.
+fn replace(temporary: &Path, path: &Path) -> io::Result<()> {
+    for _ in 1..REPLACE_ATTEMPTS {
+        match fs::rename(temporary, path) {
+            Err(error) if is_held_open(&error) => std::thread::sleep(REPLACE_PAUSE),
+            result => return result,
+        }
+    }
+    fs::rename(temporary, path)
+}
+
+/// Whether `error` is what Windows answers for a file held open elsewhere.
+/// It gives the same answers for lasting problems, such as permissions.
+fn is_held_open(error: &io::Error) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let held = [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION];
+    cfg!(windows)
+        && error
+            .raw_os_error()
+            .is_some_and(|code| held.contains(&code))
 }
 
 /// Syncs the directory holding `path`, so the rename survives a crash. Does

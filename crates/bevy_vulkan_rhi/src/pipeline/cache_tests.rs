@@ -67,6 +67,46 @@ fn threads_save_to_one_path() {
     assert_eq!(files, 1, "no temporary file is left behind");
 }
 
+/// Virus scanners and indexers open new files for a moment, often without
+/// letting others replace them meanwhile.
+#[cfg(windows)]
+#[test]
+fn saving_waits_for_a_program_that_holds_the_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let dir = scratch("cache-held");
+    let path = dir.join("pipelines.bin");
+    fs::write(&path, b"old").unwrap();
+    let mut options = fs::OpenOptions::new();
+    options.read(true).share_mode(FILE_SHARE_READ);
+    let held = options.open(&path).unwrap();
+    let result = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        write_atomically(&path, b"new")
+    });
+    let saved = fs::read(&path).unwrap();
+    let files = fs::read_dir(&dir).unwrap().count();
+    fs::remove_dir_all(&dir).unwrap();
+    result.unwrap();
+    assert_eq!(saved, b"new");
+    assert_eq!(files, 1, "no temporary file is left behind");
+}
+
+#[test]
+fn saving_over_a_folder_fails_and_leaves_no_file() {
+    let dir = scratch("cache-folder");
+    let path = dir.join("pipelines.bin");
+    fs::create_dir(&path).unwrap();
+    let result = write_atomically(&path, b"new");
+    let entries = fs::read_dir(&dir).unwrap().count();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(result.is_err());
+    assert_eq!(entries, 1, "only the folder is left");
+}
+
 #[cfg(unix)]
 #[test]
 fn reading_a_named_pipe_is_refused_without_waiting() {
