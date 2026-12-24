@@ -122,6 +122,10 @@ impl CommandRecorder<'_> {
     /// dynamic state it reads. The sets hold what its shaders declare, and
     /// they stay in bounds, as for [`Self::dispatch`]. So do the vertices
     /// read, unless the device has `robustBufferAccess`.
+    ///
+    /// The pipeline, or [`Self::set_rasterization_samples`] when it leaves
+    /// that dynamic, rasterizes as many samples as each attachment has,
+    /// unless an enabled feature or extension lets the counts differ.
     pub unsafe fn draw(
         &mut self,
         vertex_count: u32,
