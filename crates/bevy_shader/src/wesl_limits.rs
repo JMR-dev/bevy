@@ -1,0 +1,119 @@
+//! Limits on WESL, so that no shader overflows the stack while it is compiled.
+//! An overflow ends the process, and can't be caught.
+//!
+//! The WESL compiler follows nesting by recursion, without a limit. So it runs
+//! on a thread with [`STACK_BYTES`] of stack, and what this module accepts
+//! needs less than half of that. This is the most stack wesl 0.6 was seen to
+//! use for each level on 64-bit Linux, in bytes:
+//!
+//! | Nesting                           | Debug  | Optimized |
+//! | --------------------------------- | ------ | --------- |
+//! | Operator, in an `@if`             | 6,800  | 1,200     |
+//! | Operator, elsewhere               | 2,700  | 640       |
+//! | `<` that may open a template list | 10,500 | 4,200     |
+//! | Block                             | 37,600 | 10,700    |
+//! | Declaration that uses another one | 2,400  | 920       |
+
+use alloc::borrow::Cow;
+use core::cell::Cell;
+
+use wesl::error::{Diagnostic, Error, ResolveError};
+use wesl::syntax::ModulePath;
+use wesl::Resolver;
+
+use crate::nesting::{blank_comments, Nesting};
+
+/// The stack WESL is compiled on. Only what is used takes up memory.
+///
+/// The limits here allow 11 MiB of operators, 5 MiB of blocks and 38 MiB of
+/// declarations in a debug build.
+#[cfg(not(target_family = "wasm"))]
+const STACK_BYTES: usize = 128 << 20;
+
+/// The most operators, brackets and members that can depend on each other in
+/// one statement.
+const MAX_OPERATORS: u32 = 1024;
+
+/// The most blocks inside each other. WGSL lets compilers refuse more.
+const MAX_BLOCKS: u32 = 127;
+
+/// The most declarations in a shader and all modules it uses.
+const MAX_DECLARATIONS: u32 = 16_384;
+
+/// Refuses source code that nests too deeply to compile. `declarations` is how
+/// many there are in other modules of the same shader. Returns how many there
+/// are with this one.
+pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, String> {
+    let nesting = Nesting::of(&blank_comments(source));
+    if nesting.operators > MAX_OPERATORS {
+        return Err(format!("a statement chains over {MAX_OPERATORS} operators"));
+    }
+    if nesting.blocks > MAX_BLOCKS {
+        return Err(format!("the shader has over {MAX_BLOCKS} blocks nested"));
+    }
+    let declarations = declarations.saturating_add(nesting.declarations);
+    if declarations > MAX_DECLARATIONS {
+        return Err(format!(
+            "the shader and its imports have over {MAX_DECLARATIONS} declarations"
+        ));
+    }
+    Ok(declarations)
+}
+
+/// A resolver that refuses modules by [`check_nesting`]. It counts the
+/// declarations of all it resolves, so each shader compiled needs a new one.
+pub(crate) struct LimitedResolver<R> {
+    resolver: R,
+    declarations: Cell<u32>,
+}
+
+impl<R> LimitedResolver<R> {
+    pub(crate) fn new(resolver: R) -> Self {
+        Self {
+            resolver,
+            declarations: Cell::new(0),
+        }
+    }
+}
+
+impl<R: Resolver> Resolver for LimitedResolver<R> {
+    fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
+        let source = self.resolver.resolve_source(path)?;
+        let declarations = check_nesting(&source, self.declarations.get()).map_err(|reason| {
+            Diagnostic::from(Error::Custom(reason))
+                .with_module_path(path.clone(), self.display_name(path))
+        })?;
+        self.declarations.set(declarations);
+        Ok(source)
+    }
+
+    fn display_name(&self, path: &ModulePath) -> Option<String> {
+        self.resolver.display_name(path)
+    }
+
+    fn canonical_path(&self, path: &ModulePath) -> ModulePath {
+        self.resolver.canonical_path(path)
+    }
+}
+
+/// Runs `compile` on a thread with [`STACK_BYTES`] of stack. Fails if the
+/// thread can't start.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn on_own_stack<T: Send>(compile: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("WESL compiler".to_string())
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(scope, compile)?;
+        Ok(thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    })
+}
+
+/// Runs `compile` on the caller's stack, since the web has no threads to give
+/// it another. A shader within the limits can still overflow that one.
+#[cfg(target_family = "wasm")]
+pub(crate) fn on_own_stack<T: Send>(compile: impl FnOnce() -> T + Send) -> std::io::Result<T> {
+    Ok(compile())
+}

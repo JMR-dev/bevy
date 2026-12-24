@@ -1,0 +1,136 @@
+//! Tests that WESL nested too deeply for the compiler is refused before it
+//! overflows a stack, and that long ordinary shaders are not.
+
+use bevy_asset::{uuid::Uuid, AssetId};
+
+use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderImport};
+
+/// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
+/// on, and returns the WGSL of the first.
+fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
+    let mut cache = ShaderCache::new((), |(), source, _| match source {
+        ShaderCacheSource::Wgsl(wgsl) => Ok(wgsl),
+        ShaderCacheSource::SpirV(_) => panic!("expected WGSL"),
+    });
+    let id = |index: usize| AssetId::Uuid {
+        uuid: Uuid::from_u128(index as u128),
+    };
+    for (index, source) in sources.iter().enumerate() {
+        let shader = Shader::from_wesl(source.to_string(), format!("shaders/m{index}.wesl"));
+        cache.set_shader(id(index), shader);
+    }
+    cache.get(0, id(0), &[]).map(|wgsl| wgsl.to_string())
+}
+
+fn fragment(body: &str) -> String {
+    format!("@fragment fn main() -> @location(0) f32 {{ var x = 1.0; {body} return x; }}")
+}
+
+#[track_caller]
+fn assert_refused(sources: &[&str], reason: &str) {
+    match compile(sources) {
+        Err(ShaderCacheError::ProcessShaderError(message)) => {
+            assert!(message.contains(reason), "{message:?} lacks {reason:?}");
+        }
+        other => panic!("expected {reason:?}, got {other:?}"),
+    }
+}
+
+#[track_caller]
+fn assert_accepted(sources: &[&str]) {
+    if let Err(error) = compile(sources) {
+        panic!("{error}");
+    }
+}
+
+#[test]
+fn long_operator_chains_are_refused() {
+    let chains = [
+        ("", "x", "+x"),
+        ("-(", "x", ")"),
+        ("abs(", "x", ")"),
+        ("", "vec2(x)", ".xy"),
+        ("", "x", "/* ; */ + x"),
+    ];
+    for (before, value, after) in chains {
+        let chain = |links: usize| {
+            let (before, after) = (before.repeat(links), after.repeat(links));
+            fragment(&format!("_ = {before}{value}{after};"))
+        };
+        assert_accepted(&[&chain(500)]);
+        assert_refused(&[&chain(20_000)], "chains over 1024 operators");
+    }
+}
+
+#[test]
+fn long_conditions_are_refused() {
+    // Each `||` counts as two operators.
+    let shader = |flags: usize| {
+        let condition = "||A".repeat(flags);
+        format!("@if(A{condition}) const c = 1; {}", fragment(""))
+    };
+    assert_accepted(&[&shader(500)]);
+    assert_refused(&[&shader(20_000)], "chains over 1024 operators");
+}
+
+#[test]
+fn deeply_nested_blocks_are_refused() {
+    let shader = |blocks: usize| {
+        let (open, close) = ("if x > 0.0 {".repeat(blocks), "}".repeat(blocks));
+        fragment(&format!("{open}{close}"))
+    };
+    assert_accepted(&[&shader(126)]);
+    assert_refused(&[&shader(127)], "over 127 blocks nested");
+    assert_refused(&[&shader(20_000)], "over 127 blocks nested");
+}
+
+/// The compiler follows declarations that use each other by recursion.
+#[test]
+fn too_many_declarations_are_refused() {
+    let aliases = |count: usize| -> String {
+        (0..count)
+            .rev()
+            .map(|i| format!("alias a{}=a{i};", i + 1))
+            .collect()
+    };
+    let shader = format!("{} alias a0=f32; {}", aliases(20_000), fragment(""));
+    assert_refused(&[&shader], "over 16384 declarations");
+}
+
+#[test]
+fn declarations_of_imported_modules_count() {
+    let constants = |module: usize| -> String {
+        (0..9_000)
+            .map(|i| format!("const m{module}_{i} = 1.0;"))
+            .collect()
+    };
+    let imports = "import package::shaders::m1::m1_0; import package::shaders::m2::m2_0;";
+    let root = format!("{imports} {}", fragment("x = m1_0 + m2_0;"));
+    assert_refused(
+        &[&root, &constants(1), &constants(2)],
+        "over 16384 declarations",
+    );
+}
+
+/// A module is also parsed when it is loaded, to find its imports.
+#[test]
+fn imports_of_a_refused_shader_are_not_read() {
+    let import = "import package::shaders::colors::red;";
+    let shader = |links: usize| {
+        let body = fragment(&format!("_ = x{};", "+x".repeat(links)));
+        Shader::from_wesl(format!("{import} {body}"), "shaders/root.wesl")
+    };
+    let colors = ShaderImport::AssetPath("/shaders/colors".to_string());
+    assert!(shader(500).imports.contains(&colors));
+    assert!(shader(20_000).imports.is_empty());
+}
+
+#[test]
+fn deeply_nested_imports_are_refused() {
+    let shader = |levels: usize| {
+        let (open, close) = ("a::{".repeat(levels), "}".repeat(levels));
+        format!("import {open}b{close}; {}", fragment(""))
+    };
+    assert_accepted(&[&shader(100)]);
+    assert_refused(&[&shader(20_000)], "over 127 blocks nested");
+}
