@@ -161,6 +161,10 @@ fn write_spirv(
     options: &naga::back::spv::Options<'_>,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
+    // naga would declare the Linkage capability, which Vulkan doesn't have.
+    if module.entry_points.is_empty() {
+        return Err(module_error("the shader has no entry points".to_string()));
+    }
     // naga's own sizes are wrong for these, unless it was built to check for
     // overflow and refused them.
     if has_members_past_their_struct(module) {
@@ -342,6 +346,14 @@ mod tests {
     fn parse_error_carries_naga_message() {
         let result = wgsl_to_spirv("fn broken( {", &ValidateShader::Disabled, &baseline());
         assert_create_module_error_mentions(result, "expected");
+    }
+
+    #[test]
+    fn a_shader_without_entry_points_is_refused() {
+        for source in ["", "fn double(x: f32) -> f32 { return 2.0 * x; }"] {
+            let result = wgsl_to_spirv(source, &ValidateShader::Disabled, &baseline());
+            assert_create_module_error_mentions(result, "no entry points");
+        }
     }
 
     #[test]
