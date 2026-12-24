@@ -2,6 +2,9 @@
 
 #[expect(unsafe_code, reason = "creates and destroys samplers")]
 mod cache;
+mod cubic_rules;
+#[cfg(test)]
+mod cubic_rules_tests;
 mod desc;
 #[expect(unsafe_code, reason = "queries the device's sampler limits")]
 mod limits;

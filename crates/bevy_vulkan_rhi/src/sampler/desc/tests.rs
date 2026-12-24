@@ -67,6 +67,51 @@ fn a_plain_description_passes() {
 }
 
 #[test]
+fn values_vulkan_doesnt_define_are_refused() {
+    let plain = SamplerDesc::linear();
+    let repeat = vk::SamplerAddressMode::REPEAT;
+    let descs = [
+        SamplerDesc {
+            mag_filter: vk::Filter::from_raw(99),
+            ..plain
+        },
+        SamplerDesc {
+            min_filter: vk::Filter::from_raw(-1),
+            ..plain
+        },
+        SamplerDesc {
+            mipmap_mode: vk::SamplerMipmapMode::from_raw(2),
+            ..plain
+        },
+        SamplerDesc {
+            address_modes: [repeat, repeat, vk::SamplerAddressMode::from_raw(5)],
+            ..plain
+        },
+        SamplerDesc {
+            compare: Some(vk::CompareOp::from_raw(8)),
+            ..plain
+        },
+        SamplerDesc {
+            border: BorderColor::Standard(vk::BorderColor::from_raw(6)),
+            ..plain
+        },
+        SamplerDesc {
+            reduction: Some(vk::SamplerReductionMode::from_raw(3)),
+            ..plain
+        },
+    ];
+    for desc in descs {
+        assert_eq!(
+            check(&desc, &limits()),
+            Err(SamplerError::Invalid(
+                "a filter, mode or other value isn't one samplers have"
+            )),
+            "{desc:?}"
+        );
+    }
+}
+
+#[test]
 fn anisotropy_needs_the_feature_and_a_valid_amount() {
     let desc = SamplerDesc {
         max_anisotropy: Some(8.0),

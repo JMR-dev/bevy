@@ -6,10 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
+use super::cubic_rules::check_cubic;
 use super::desc::{
     check, check_ycbcr, BorderColor, SamplerDesc, SamplerError, SamplerKey, SamplerLimits,
 };
-use super::limits::{query, SamplerCounts};
+use super::limits::{cubic_filtering, query, SamplerCounts};
 use super::ycbcr::YcbcrConversion;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -116,6 +117,9 @@ impl SamplerCache {
         ycbcr: Option<&Arc<YcbcrConversion>>,
     ) -> Result<Arc<Sampler>, VulkanError> {
         check(desc, &self.limits)?;
+        let filters = [desc.mag_filter, desc.min_filter];
+        let cubic = cubic_filtering(&self.device);
+        check_cubic(&filters, desc.takes_min_or_max(), cubic)?;
         let handle = ycbcr.map_or(vk::SamplerYcbcrConversion::null(), |c| c.raw());
         let key = SamplerKey::with_ycbcr(desc, handle);
         let mut entries = self.entries();

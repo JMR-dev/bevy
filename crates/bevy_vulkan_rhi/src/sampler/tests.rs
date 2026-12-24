@@ -12,9 +12,12 @@ use crate::error::VulkanError;
 use crate::image::format::format_features;
 use crate::image::{Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
+use crate::test_fixture::assert_refused;
 use crate::test_support::{skip, test_device, test_device_offering, test_device_with};
 
 const YCBCR_FORMAT: vk::Format = vk::Format::G8_B8R8_2PLANE_420_UNORM;
+const NO_CUBIC: SamplerError =
+    SamplerError::Invalid("cubic filters need VK_EXT_filter_cubic or VK_IMG_filter_cubic");
 
 fn clamped() -> SamplerDesc {
     SamplerDesc {
@@ -117,6 +120,38 @@ fn evicts_unused_samplers_at_its_cap() {
     test.finish();
 }
 
+fn cubic() -> SamplerDesc {
+    SamplerDesc {
+        mag_filter: vk::Filter::CUBIC_EXT,
+        ..SamplerDesc::linear()
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn cubic_filters_need_their_extension() {
+    let Some(test) = test_device("cubic_filters_need_their_extension") else {
+        return;
+    };
+    assert_refused(SamplerCache::new(&test.device).get(&cubic()), NO_CUBIC);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn makes_cubic_samplers_with_their_extension() {
+    let request = DeviceRequest {
+        extensions: vec![ash::ext::filter_cubic::NAME],
+        ..DeviceRequest::default()
+    };
+    let test_name = "makes_cubic_samplers_with_their_extension";
+    let Some(test) = test_device_offering(test_name, &request) else {
+        return;
+    };
+    drop(SamplerCache::new(&test.device).get(&cubic()).unwrap());
+    test.finish();
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn makes_samplers_that_need_features() {
@@ -201,6 +236,12 @@ fn makes_only_conversions_the_format_allows() {
         matches!(refused, Err(VulkanError::Sampler(SamplerError::Invalid(_)))),
         "{refused:?}"
     );
+
+    let cubic = YcbcrConversionDesc {
+        chroma_filter: vk::Filter::CUBIC_EXT,
+        ..YcbcrConversionDesc::new("cubic", YCBCR_FORMAT)
+    };
+    assert_refused(YcbcrConversion::new(&test.device, &cubic), NO_CUBIC);
 
     let offered = format_features(&test.device, YCBCR_FORMAT);
     let features = offered.linear | offered.optimal;

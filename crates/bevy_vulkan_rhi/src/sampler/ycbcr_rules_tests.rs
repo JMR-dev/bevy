@@ -24,6 +24,45 @@ fn nearest(format: vk::Format, x: Location, y: Location) -> YcbcrConversionDesc<
 }
 
 #[test]
+fn values_vulkan_doesnt_define_are_refused() {
+    let plain = nearest(NV12, Location::MIDPOINT, Location::MIDPOINT);
+    let mut swizzled = plain;
+    swizzled.components.a = vk::ComponentSwizzle::from_raw(7);
+    let descs = [
+        swizzled,
+        YcbcrConversionDesc {
+            model: vk::SamplerYcbcrModelConversion::from_raw(5),
+            ..plain
+        },
+        YcbcrConversionDesc {
+            range: vk::SamplerYcbcrRange::from_raw(2),
+            ..plain
+        },
+        YcbcrConversionDesc {
+            x_chroma_offset: Location::from_raw(2),
+            ..plain
+        },
+        YcbcrConversionDesc {
+            y_chroma_offset: Location::from_raw(-1),
+            ..plain
+        },
+        YcbcrConversionDesc {
+            chroma_filter: vk::Filter::from_raw(99),
+            ..plain
+        },
+    ];
+    for desc in descs {
+        assert_eq!(
+            check_conversion(&desc, MIDPOINT | COSITED),
+            Err(SamplerError::Invalid(
+                "a model, range or other value isn't one conversions have"
+            )),
+            "{desc:?}"
+        );
+    }
+}
+
+#[test]
 fn formats_are_unorm() {
     use vk::Format as F;
     let check = |format| {

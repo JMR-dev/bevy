@@ -88,9 +88,34 @@ impl Default for SamplerDesc {
 
 impl SamplerDesc {
     /// Whether it filters by taking the least or greatest texel.
-    fn takes_min_or_max(&self) -> bool {
+    pub(super) fn takes_min_or_max(&self) -> bool {
         self.reduction
             .is_some_and(|mode| mode != vk::SamplerReductionMode::WEIGHTED_AVERAGE)
+    }
+
+    /// Whether each enum holds a value samplers can have, on some device.
+    fn holds_known_values(&self) -> bool {
+        use vk::{BorderColor as Border, CompareOp, Filter, SamplerAddressMode as Address};
+        use vk::{SamplerMipmapMode as Mipmap, SamplerReductionMode as Reduction};
+        let filters = [Filter::NEAREST, Filter::LINEAR, Filter::CUBIC_EXT];
+        let addresses = Address::REPEAT..=Address::MIRROR_CLAMP_TO_EDGE;
+        let compares = CompareOp::NEVER..=CompareOp::ALWAYS;
+        let reductions = Reduction::WEIGHTED_AVERAGE..=Reduction::MAX;
+        let colors = Border::FLOAT_TRANSPARENT_BLACK..=Border::INT_OPAQUE_WHITE;
+        let known_border = match self.border {
+            BorderColor::Standard(color) => colors.contains(&color),
+            BorderColor::CustomFloat { .. } | BorderColor::CustomInt { .. } => true,
+        };
+        known_border
+            && filters.contains(&self.mag_filter)
+            && filters.contains(&self.min_filter)
+            && (Mipmap::NEAREST..=Mipmap::LINEAR).contains(&self.mipmap_mode)
+            && self
+                .address_modes
+                .iter()
+                .all(|mode| addresses.contains(mode))
+            && self.compare.is_none_or(|op| compares.contains(&op))
+            && self.reduction.is_none_or(|mode| reductions.contains(&mode))
     }
 
     /// Trilinear filtering with repeat.
@@ -192,6 +217,8 @@ pub enum SamplerError {
 }
 
 /// Checks `desc` against the spec's rules and the device's limits.
+/// [`super::SamplerCache`] also refuses cubic filters without an extension
+/// that has them.
 pub fn check(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), SamplerError> {
     check_values(desc, limits)?;
     check_features(desc, limits)?;
@@ -228,6 +255,10 @@ fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Sample
                 )
             ),
             "a custom border color needs CustomFloat or CustomInt",
+        ),
+        (
+            desc.holds_known_values(),
+            "a filter, mode or other value isn't one samplers have",
         ),
         (
             desc.compare.is_none() || !desc.takes_min_or_max(),

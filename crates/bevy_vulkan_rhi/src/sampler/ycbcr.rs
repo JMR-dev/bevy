@@ -4,7 +4,9 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::cubic_rules::check_cubic;
 use super::desc::SamplerError;
+use super::limits::cubic_filtering;
 use super::ycbcr_rules::check_conversion;
 use crate::capabilities::feature_set::FeatureSet;
 use crate::device::DeviceShared;
@@ -100,6 +102,7 @@ impl YcbcrConversion {
         if !ycbcr_enabled(device.enabled_features()) {
             return Err(SamplerError::FeatureNotEnabled("samplerYcbcrConversion").into());
         }
+        check_cubic(&[desc.chroma_filter], false, cubic_filtering(device))?;
         check_conversion(desc, all_features(device, desc.format)?)?;
         let info = vk::SamplerYcbcrConversionCreateInfo::default()
             .format(desc.format)

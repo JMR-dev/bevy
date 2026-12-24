@@ -31,6 +31,10 @@ pub(super) fn check_conversion(
     };
     let rules = [
         (
+            holds_known_values(desc),
+            "a model, range or other value isn't one conversions have",
+        ),
+        (
             is_unorm(desc.format),
             "YCbCr conversions need a UNORM format",
         ),
@@ -55,6 +59,23 @@ pub(super) fn check_conversion(
         Some((_, reason)) => Err(SamplerError::Invalid(reason)),
         None => check_swizzle(desc),
     }
+}
+
+/// Whether each enum but the format holds a value conversions can have, on
+/// some device.
+fn holds_known_values(desc: &YcbcrConversionDesc<'_>) -> bool {
+    use vk::{ChromaLocation as Location, ComponentSwizzle as Swizzle, Filter};
+    use vk::{SamplerYcbcrModelConversion as Model, SamplerYcbcrRange as Range};
+    let vk::ComponentMapping { r, g, b, a } = desc.components;
+    let swizzles = Swizzle::IDENTITY..=Swizzle::A;
+    let locations = Location::COSITED_EVEN..=Location::MIDPOINT;
+    let filters = [Filter::NEAREST, Filter::LINEAR, Filter::CUBIC_EXT];
+    [r, g, b, a].iter().all(|read| swizzles.contains(read))
+        && (Model::RGB_IDENTITY..=Model::YCBCR_2020).contains(&desc.model)
+        && (Range::ITU_FULL..=Range::ITU_NARROW).contains(&desc.range)
+        && locations.contains(&desc.x_chroma_offset)
+        && locations.contains(&desc.y_chroma_offset)
+        && filters.contains(&desc.chroma_filter)
 }
 
 /// Whether `format` is a color format of unsigned normalized values.
