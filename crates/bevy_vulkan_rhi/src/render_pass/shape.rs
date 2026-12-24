@@ -25,7 +25,7 @@ struct SubpassShape {
     resolves: Vec<Option<AttachmentShape>>,
     depth_stencil: Option<AttachmentShape>,
     /// Each with the aspects it is read through.
-    inputs: Vec<(Option<AttachmentShape>, vk::ImageAspectFlags)>,
+    inputs: Vec<Option<(AttachmentShape, vk::ImageAspectFlags)>>,
     view_mask: u32,
 }
 
@@ -61,15 +61,12 @@ impl SubpassShape {
             })
         };
         let resolved = if resolves { subpass.resolves } else { &[] };
+        let input = |reference: &AttachmentReference| Some((shape(reference)?, reference.aspects));
         Self {
             colors: without_unused_end(subpass.colors.iter().map(shape)),
             resolves: without_unused_end(resolved.iter().map(shape)),
             depth_stencil: subpass.depth_stencil.as_ref().and_then(shape),
-            inputs: subpass
-                .inputs
-                .iter()
-                .map(|input| (shape(input), input.aspects))
-                .collect(),
+            inputs: without_unused_end(subpass.inputs.iter().map(input)),
             view_mask: subpass.view_mask,
         }
     }
@@ -77,9 +74,7 @@ impl SubpassShape {
 
 /// The shapes without unused ones at the end, which is the same as listing
 /// fewer.
-fn without_unused_end(
-    shapes: impl Iterator<Item = Option<AttachmentShape>>,
-) -> Vec<Option<AttachmentShape>> {
+fn without_unused_end<T>(shapes: impl Iterator<Item = Option<T>>) -> Vec<Option<T>> {
     let mut shapes: Vec<_> = shapes.collect();
     let used = shapes.iter().rposition(Option::is_some);
     shapes.truncate(used.map_or(0, |last| last + 1));

@@ -98,3 +98,31 @@ fn resolves_matter_only_between_subpasses() {
     assert_eq!(shape(&[drawing]), shape(&[resolving]));
     assert_ne!(shape(&[drawing, drawing]), shape(&[drawing, resolving]));
 }
+
+#[test]
+fn unused_inputs_do_not_matter() {
+    let attachments = [attachment(RGBA8, vk::SampleCountFlags::TYPE_1)];
+    let input = AttachmentReference::new(0, Layout::GENERAL);
+    let depth_input = AttachmentReference {
+        aspects: vk::ImageAspectFlags::DEPTH,
+        ..input
+    };
+    let unused = AttachmentReference::UNUSED;
+    let unused_depth = AttachmentReference {
+        aspects: vk::ImageAspectFlags::DEPTH,
+        ..unused
+    };
+    let shape = |inputs: &[_]| {
+        let subpass = SubpassDesc {
+            inputs,
+            ..SubpassDesc::default()
+        };
+        PassShape::of(&desc(&attachments, &[subpass]))
+    };
+    assert_eq!(shape(&[input]), shape(&[input, unused]));
+    assert_eq!(shape(&[]), shape(&[unused, unused_depth]));
+    assert_eq!(shape(&[unused, input]), shape(&[unused_depth, input]));
+    // The place of an input does, and what is read of it.
+    assert_ne!(shape(&[input]), shape(&[unused, input]));
+    assert_ne!(shape(&[input]), shape(&[depth_input]));
+}
