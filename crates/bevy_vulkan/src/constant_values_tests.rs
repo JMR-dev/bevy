@@ -1,6 +1,8 @@
 //! Tests that shaders whose constants stand for too many values are refused, and
 //! that ordinary ones with many constants aren't.
 
+use std::time::Instant;
+
 use bevy_shader::nesting::blank_comments;
 
 use crate::constant_values::check_constants;
@@ -139,6 +141,11 @@ fn nonsense_does_not_stop_the_check() {
         .map(|i| format!("const c{i} = c{};", i + 1))
         .collect();
     let one_name = "fn f() { const b = b; }".repeat(40_000);
+    let without_end = "const a ".repeat(130_000);
+    let in_each_other = format!("{};", "const a = ".repeat(100_000));
+    let open_structs = "struct a { ".repeat(90_000);
+    let sizes = format!("{}1{}", "array<bool, ".repeat(60_000), ">()".repeat(60_000));
+    let start = Instant::now();
     for source in [
         "const a = a; const b = c + b; const c = b;",
         "const",
@@ -154,7 +161,14 @@ fn nonsense_does_not_stop_the_check() {
         &minuses,
         &one_name,
         &chain,
+        &without_end,
+        &in_each_other,
+        &open_structs,
+        &sizes,
     ] {
         let _ = check_constants(source);
     }
+    // All of them take a few seconds without optimizations.
+    let seconds = start.elapsed().as_secs();
+    assert!(seconds < 40, "took {seconds} seconds");
 }

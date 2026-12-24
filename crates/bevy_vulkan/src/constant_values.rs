@@ -15,6 +15,9 @@ use crate::shader_limits::MAX_VALUES;
 /// How deep types and sizes may nest here. naga stops at 200 brackets.
 const MAX_DEPTH: u32 = 200;
 
+/// The most words and symbols in the size of an array that is worked out here.
+const MAX_SIZE_TOKENS: usize = 1000;
+
 /// Refuses WGSL whose constants stand for too many values. `code` must be free of
 /// comments, by [`bevy_shader::nesting::blank_comments`].
 pub(crate) fn check_constants(code: &str) -> Result<(), String> {
@@ -125,8 +128,10 @@ impl<'a> Code<'a> {
             names: Vec::new(),
             indices: HashMap::new(),
         };
-        for at in 0..code.tokens.len() {
-            let Some(definition) = code.definition(at) else {
+        let starts = code.declarations();
+        for (count, &at) in starts.iter().enumerate() {
+            let end = starts.get(count + 1).copied();
+            let Some(definition) = code.definition(at..end.unwrap_or(code.tokens.len())) else {
                 continue;
             };
             let next = code.names.len();
@@ -146,28 +151,38 @@ impl<'a> Code<'a> {
         self.tokens.get(at).copied().unwrap_or("")
     }
 
-    /// The definition that starts with the keyword at `at`, if one does. Its name
-    /// comes next.
-    fn definition(&self, at: usize) -> Option<Definition> {
-        if at > 0 && self.token(at - 1) == "@" {
+    /// Where the keywords are that start a declaration of a constant, a type or an
+    /// override. None of these can hold another.
+    fn declarations(&self) -> Vec<usize> {
+        let is_keyword = |at: &usize| {
+            let is_attribute = *at > 0 && self.token(at - 1) == "@";
+            let keywords = ["const", "alias", "struct", "override"];
+            !is_attribute && keywords.contains(&self.token(*at))
+        };
+        (0..self.tokens.len()).filter(is_keyword).collect()
+    }
+
+    /// The definition in `declaration`, which reaches from its keyword to the next
+    /// one. The name comes after the keyword. There is none if it isn't complete.
+    fn definition(&self, declaration: Range<usize>) -> Option<Definition> {
+        let name = declaration.start + 1;
+        if name >= declaration.end {
             return None;
         }
-        let (kind, start, end) = match self.token(at) {
+        let (kind, start, end) = match self.token(declaration.start) {
             "const" => (Kind::Constant, "=", ";"),
             "alias" => (Kind::Type, "=", ";"),
             "struct" => (Kind::Type, "{", "}"),
-            "override" => (Kind::Override, ";", ";"),
-            _ => return None,
+            _ => {
+                let (kind, code) = (Kind::Override, name..name);
+                return Some(Definition { kind, code });
+            }
         };
-        let find = |from: usize, wanted: &str| {
-            let mut tokens = self.tokens.get(from..)?.iter();
-            let found = tokens.position(|token| *token == wanted || *token == ";")?;
-            Some(from + found)
-        };
-        // This is empty if the declaration isn't complete.
-        let from = find(at + 1, start)?;
-        let code = from + 1..find(from, end)?;
-        (from > at + 1).then_some(Definition { kind, code })
+        let find =
+            |from: usize, wanted| (from..declaration.end).find(|at| self.token(*at) == wanted);
+        let from = find(name + 1, start)? + 1;
+        let code = from..find(from, end)?;
+        Some(Definition { kind, code })
     }
 
     /// Which name the token at `at` is, if it refers to one. Members and what is
@@ -334,6 +349,10 @@ impl<'a> Code<'a> {
 
     /// The size of an array. That is the most there is if it can't be told.
     fn array_size(&self, code: Range<usize>) -> u64 {
+        // Sizes can hold arrays with sizes, so reading long ones could take forever.
+        if code.len() > MAX_SIZE_TOKENS {
+            return u64::MAX;
+        }
         let is_override = |at| self.named(at).is_some_and(|named| named.is_override);
         if code.clone().any(is_override) {
             return 1;
