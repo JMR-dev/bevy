@@ -62,6 +62,13 @@ fn count_loss(before: u32, presented: bool) -> Option<u32> {
     (losses < MAX_LOSSES_IN_A_ROW).then_some(losses)
 }
 
+/// What a window that had these `losses` has lost after its setup failed too, or
+/// `None` if it should give up. The setup of a window that never lost a surface
+/// isn't tried again, since nothing suggests that it can work.
+pub(crate) fn losses_after_failure(losses: Option<&SurfaceLosses>) -> Option<SurfaceLosses> {
+    count_loss(losses?.0, false).map(SurfaceLosses)
+}
+
 #[cfg(test)]
 mod tests {
     use bevy_ecs::system::RunSystemOnce;
@@ -94,6 +101,14 @@ mod tests {
         assert_eq!(count_loss(1, false), Some(2));
         assert_eq!(count_loss(2, false), None);
         assert_eq!(count_loss(2, true), Some(1));
+    }
+
+    #[test]
+    fn only_a_replacement_surface_is_tried_again() {
+        assert_eq!(losses_after_failure(None), None);
+        let [once, twice] = [1, 2].map(SurfaceLosses);
+        assert_eq!(losses_after_failure(Some(&once)), Some(SurfaceLosses(2)));
+        assert_eq!(losses_after_failure(Some(&twice)), None);
     }
 
     /// The surfaces are only marked lost, since a test can't lose one.

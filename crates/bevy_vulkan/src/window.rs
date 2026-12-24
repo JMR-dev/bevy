@@ -14,7 +14,7 @@ use crate::pipeline::TrianglePipeline;
 use crate::present_timing::{low_latency_enabled, PresentTiming, PresentTimingRequested};
 use crate::resources::{VulkanDevice, VulkanInstance};
 use crate::shader::VulkanShaderCache;
-use crate::surface_loss::is_surface_lost;
+use crate::surface_loss::{is_surface_lost, losses_after_failure, SurfaceLosses};
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::frame::FrameSync;
@@ -116,13 +116,14 @@ impl VulkanWindowState {
 }
 
 /// Creates the surface and frame sync for new windows, opening the device on first use.
-pub fn create_window_states(
+/// Tries again next frame if replacing a lost surface fails, but not forever.
+pub(crate) fn create_window_states(
     mut commands: Commands,
     instance: Option<Res<VulkanInstance>>,
     device: Option<Res<VulkanDevice>>,
     timing: Res<PresentTimingRequested>,
     windows: Query<
-        (Entity, &ExtractedVulkanWindow),
+        (Entity, &ExtractedVulkanWindow, Option<&SurfaceLosses>),
         (Without<VulkanWindowState>, Without<VulkanWindowFailed>),
     >,
 ) {
@@ -130,7 +131,7 @@ pub fn create_window_states(
         return;
     };
     let mut device = device.map(|device| device.0.clone());
-    for (entity, window) in &windows {
+    for (entity, window, losses) in &windows {
         let created = create_window_state(
             &instance.0,
             &mut device,
@@ -143,8 +144,13 @@ pub fn create_window_states(
                 commands.entity(entity).insert(state);
             }
             Err(error) => {
-                error!("Vulkan setup failed for window {entity}: {error}");
-                commands.entity(entity).insert(VulkanWindowFailed);
+                if let Some(losses) = losses_after_failure(losses) {
+                    warn!("Replacing the surface of window {entity} failed: {error}");
+                    commands.entity(entity).insert(losses);
+                } else {
+                    error!("Vulkan setup failed for window {entity}: {error}");
+                    commands.entity(entity).insert(VulkanWindowFailed);
+                }
             }
         }
     }
