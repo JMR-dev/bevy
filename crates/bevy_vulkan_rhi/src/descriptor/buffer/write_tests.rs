@@ -15,13 +15,13 @@ use crate::descriptor::{
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+use crate::test_fixture::assert_refused;
 use crate::test_support::{test_device_offering, TestDevice};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
 
-/// A device with descriptor buffers and variable descriptor counts, and an
-/// allocator on it.
-fn device(test_name: &'static str) -> Option<(TestDevice, Arc<MemoryAllocator>)> {
+/// A request for descriptor buffers and variable descriptor counts.
+fn request() -> DeviceRequest {
     let mut request = DeviceRequest {
         extensions: vec![ash::ext::descriptor_buffer::NAME],
         ..DeviceRequest::default()
@@ -36,7 +36,12 @@ fn device(test_name: &'static str) -> Option<(TestDevice, Arc<MemoryAllocator>)>
     request
         .features
         .enable(|f: vk::PhysicalDeviceDescriptorBufferFeaturesEXT| f.descriptor_buffer(true));
-    let test = test_device_offering(test_name, &request)?;
+    request
+}
+
+/// A device that meets [`request`], and an allocator on it.
+fn device(test_name: &'static str) -> Option<(TestDevice, Arc<MemoryAllocator>)> {
+    let test = test_device_offering(test_name, &request())?;
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     Some((test, allocator))
 }
@@ -115,6 +120,33 @@ fn heap_writes_stay_inside_a_variable_count_binding() {
     );
     assert!(neighbor.iter().all(|byte| *byte == 0), "{neighbor:?}");
     drop((first, second, heap, layout, data, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn heap_writes_refuse_another_devices_buffer() {
+    let Some((test, allocator)) = device("heap_writes_refuse_another_devices_buffer") else {
+        return;
+    };
+    let another = test.another_device_with(&request());
+    let foreign = MemoryAllocator::new(&another, AllocatorConfig::default()).unwrap();
+    let theirs = buffer(&foreign, addressed_storage());
+    let binding = BindingDesc::new(0, vk::DescriptorType::STORAGE_BUFFER, 1, COMPUTE);
+    let layout = heap_layout(&test, vec![binding]);
+    let heap = resource_heap(&allocator);
+    let set = heap.allocate(&layout).unwrap();
+    // SAFETY: the set is new, so nothing reads it.
+    let written = unsafe {
+        set.write(&[DescriptorWrite::Buffers {
+            binding: 0,
+            first_element: 0,
+            buffers: &[BufferBinding::whole(&theirs)],
+        }])
+    };
+    let refusal = DescriptorError::Invalid("the buffer is from another device");
+    assert_refused(written, refusal);
+    drop((set, heap, layout, allocator, theirs, foreign, another));
     test.finish();
 }
 

@@ -40,12 +40,17 @@ pub(super) type Flags = vk::BuildMicromapFlagsEXT;
 
 pub(super) fn micromap_device(name: &'static str) -> Option<TestDevice> {
     support_for(name, &[ash::ext::opacity_micromap::NAME], &["micromap"])?;
-    let mut request: DeviceRequest = ray_request();
+    test_device_with(name, &micromap_request())
+}
+
+/// The scene's request plus micromaps.
+pub(super) fn micromap_request() -> DeviceRequest {
+    let mut request = ray_request();
     request.extensions.push(ash::ext::opacity_micromap::NAME);
     request
         .features
         .enable::<vk::PhysicalDeviceOpacityMicromapFeaturesEXT>(|f| f.micromap(true));
-    test_device_with(name, &request)
+    request
 }
 
 /// The opacity data, packed triangles and indices, each on 256 bytes.

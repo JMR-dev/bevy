@@ -26,7 +26,7 @@ use crate::test_fixture::Fixture;
 use crate::test_support::{skip, TestDevice};
 
 /// An intra-only decode session: no DPB slots.
-fn intra_desc(desc: VideoSessionDesc<'static>) -> VideoSessionDesc<'static> {
+pub(super) fn intra_desc(desc: VideoSessionDesc<'static>) -> VideoSessionDesc<'static> {
     VideoSessionDesc {
         reference_picture_format: vk::Format::UNDEFINED,
         max_dpb_slots: 0,
@@ -94,7 +94,7 @@ pub(super) fn status_pool(
 }
 
 /// A bitstream size both alignments allow.
-fn aligned_size(caps: &VideoCapabilities) -> u64 {
+pub(super) fn aligned_size(caps: &VideoCapabilities) -> u64 {
     4096_u64.next_multiple_of(caps.min_bitstream_buffer_size_alignment.max(1))
 }
 

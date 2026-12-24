@@ -19,11 +19,11 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::generated_commands::GeneratedCommands;
 use crate::image::{full_range, Image, ImageDesc};
-use crate::memory::MemoryUsage;
+use crate::memory::{MemoryBlock, MemoryUsage};
 use crate::pipeline::triangle_scene::area;
 use crate::query::{QueryKind, QueryPool};
 use crate::queue_selection::QueueRole;
-use crate::sparse::{PageMemory, RangeBind, SparseBinds, SparseUse};
+use crate::sparse::{BlockBind, PageMemory, RangeBind, SparseBinds, SparseUse};
 use crate::test_fixture::{empty_framebuffer, Fixture};
 use crate::test_support::{test_device, test_device_offering, test_device_with};
 
@@ -181,9 +181,18 @@ fn image_commands_refuse_another_devices_images() {
         accepted.check("image_barrier_on", "the image", barrier);
         let acquired = recorder.acquire_image(theirs, range, &stays);
         accepted.check("acquire_image", "the image", acquired);
+        let leaves = QueueTransfer {
+            dst_family: family + 1,
+            ..stays
+        };
+        let released = recorder.release_image(theirs, range, &leaves);
+        accepted.check("release_image", "the image", released);
         let color = vk::ClearColorValue::default();
         let cleared = recorder.clear_color_image(theirs, GENERAL, color, &[range]);
         accepted.check("clear_color_image", "the image", cleared);
+        let depth = vk::ClearDepthStencilValue::default();
+        let cleared = recorder.clear_depth_stencil_image(theirs, GENERAL, depth, &[range]);
+        accepted.check("clear_depth_stencil_image", "the image", cleared);
         let copied = recorder.copy_image(theirs, GENERAL, ours, GENERAL, &region);
         accepted.check("copy_image from", "the image", copied);
         let copied = recorder.copy_image(ours, GENERAL, theirs, GENERAL, &region);
@@ -298,6 +307,18 @@ fn acceleration_structure_commands_refuse_another_devices_objects() {
             ..build
         });
         accepted.check("build through", "the buffer", scratched);
+        let updated = recorder.build_acceleration_structure(&BuildDesc {
+            mode: BuildMode::Update {
+                source: &their_bottom,
+            },
+            ..build
+        });
+        accepted.check("update", structure, updated);
+        let placed = recorder.build_acceleration_structure(&BuildDesc {
+            bottom_levels: &[&their_bottom],
+            ..build
+        });
+        accepted.check("build over", structure, placed);
         let copied = recorder.copy_acceleration_structure(&their_bottom, &bottom, CopyMode::Clone);
         accepted.check("copy from", structure, copied);
         let copied = recorder.copy_acceleration_structure(&bottom, &their_bottom, CopyMode::Clone);
@@ -369,6 +390,64 @@ fn sparse_binds_refuse_another_devices_objects() {
     }
     accepted.assert_none();
     drop((ours, block, own, theirs, their_block, foreign, another));
+    test.finish();
+}
+
+/// A sparse image, and a page allocated for it.
+fn sparse_image(fixture: &Fixture) -> (Arc<Image>, Arc<MemoryBlock>) {
+    let usage = vk::ImageUsageFlags::TRANSFER_DST;
+    let desc = ImageDesc::new("sparse", vk::Format::R8G8B8A8_UNORM, usage);
+    let image = Image::new_sparse(&fixture.allocator, &desc, SparseUse::default()).unwrap();
+    let memory = image.sparse().unwrap();
+    let page = memory.allocate(&fixture.allocator, "page", 1).unwrap();
+    (image, page)
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn sparse_image_binds_refuse_another_devices_objects() {
+    let mut request = DeviceRequest::default();
+    request.features.enable_core(|f| f.sparse_binding(true));
+    let name = "sparse_image_binds_refuse_another_devices_objects";
+    let Some(test) = test_device_offering(name, &request) else {
+        return;
+    };
+    let another = test.another_device_with(&request);
+    let (own, foreign) = (Fixture::new(&test), Fixture::on(&another));
+    let ((ours, page), (theirs, their_page)) = (sparse_image(&own), sparse_image(&foreign));
+    let mut accepted = Accepted::default();
+    let cases = [
+        ("the image", &theirs, &page),
+        ("the memory", &ours, &their_page),
+    ];
+    for (object, image, block) in cases {
+        let memory = PageMemory { block, offset: 0 };
+        let ranges = [RangeBind::new(0, block.size(), memory)];
+        let blocks = [BlockBind {
+            subresource: vk::ImageSubresource {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                ..Default::default()
+            },
+            offset: vk::Offset3D::default(),
+            extent: image.extent(),
+            memory: Some(memory),
+        }];
+        let opaque = SparseBinds {
+            opaque: &[(image, &ranges)],
+            ..SparseBinds::default()
+        };
+        let by_block = SparseBinds {
+            images: &[(image, &blocks)],
+            ..SparseBinds::default()
+        };
+        for (command, binds) in [("bind opaquely", opaque), ("bind blocks", by_block)] {
+            // SAFETY: nothing uses the images, and there are no semaphores.
+            let bound = unsafe { own.timeline.bind_sparse(&binds, &[], &[]) };
+            accepted.check(command, object, bound);
+        }
+    }
+    accepted.assert_none();
+    drop((ours, page, own, theirs, their_page, foreign, another));
     test.finish();
 }
 

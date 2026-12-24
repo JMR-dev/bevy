@@ -161,6 +161,9 @@ mod nv_shading_rate_commands;
 mod optical_flow_commands;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records commands that are refused")]
+mod other_device_extension_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
 mod other_device_tests;
 mod own_objects;
 #[expect(unsafe_code, reason = "records queue ownership transfers")]

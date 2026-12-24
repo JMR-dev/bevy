@@ -12,6 +12,9 @@ mod device_tests;
 #[expect(unsafe_code, reason = "creates, sizes and destroys micromaps")]
 mod object;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "records commands that are refused")]
+mod other_device_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records micromap commands that are refused")]
 mod refusal_device_tests;
 mod rules;
