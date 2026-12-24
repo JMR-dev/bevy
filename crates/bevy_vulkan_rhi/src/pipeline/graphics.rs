@@ -8,7 +8,7 @@ use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
 use super::flag_rules::PipelineKind;
-use super::format_rules::check_formats;
+use super::format_rules::{check_formats, check_subpass_blends};
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
@@ -309,6 +309,9 @@ fn check_subpass(
         let limits = MultiviewLimits::of(device);
         check_multiview_stages(state.stages, targets.view_mask, &limits)?;
     }
+    check_subpass_blends(state, parts, &targets.color_formats, |format| {
+        all_features(device, format)
+    })?;
     let dynamic = state
         .dynamic_states
         .contains(&vk::DynamicState::RASTERIZATION_SAMPLES_EXT);

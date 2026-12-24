@@ -11,16 +11,32 @@ use crate::pipeline::test_modules::test_module;
 use crate::pipeline::test_pipelines;
 use crate::pipeline::triangle_scene::{TriangleScene, VERTEX};
 use crate::pipeline::{
-    GraphicsPipelineDesc, GraphicsState, Pipeline, PipelineError, ShaderStage, Subpass,
-    Tessellation,
+    Blend, BlendComponent, ColorTarget, GraphicsPipelineDesc, GraphicsState, Pipeline,
+    PipelineError, ShaderStage, Subpass, Tessellation,
 };
 use crate::test_fixture::assert_refused;
-use crate::test_support::{test_device_offering, TestDevice};
+use crate::test_support::{test_device, test_device_offering, TestDevice};
 
 const CONTROL: &[u8] = include_bytes!("../test_shaders/passthrough.tesc.spv");
 const EVALUATION: &[u8] = include_bytes!("../test_shaders/passthrough.tese.spv");
 
 const COLOR: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
+const ADD: BlendComponent = BlendComponent {
+    src: vk::BlendFactor::ONE,
+    dst: vk::BlendFactor::ONE,
+    op: vk::BlendOp::ADD,
+};
+/// One color added to what the attachment holds. A subpass pipeline takes
+/// the format from the subpass, not from here.
+const ADDED: &[ColorTarget] = &[ColorTarget {
+    format: COLOR,
+    blend: Some(Blend {
+        color: ADD,
+        alpha: ADD,
+    }),
+    write_mask: vk::ColorComponentFlags::RGBA,
+}];
 
 /// A pass with one subpass, which draws the views of `view_mask` into one
 /// color attachment of `format`.
@@ -111,5 +127,33 @@ fn multiview_subpasses_tessellate_with_the_feature_on() {
     let viewed = one_subpass(&test, COLOR, 0b11);
     drop(tessellated(&test, &viewed).unwrap());
     drop(viewed);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn subpass_pipelines_blend_into_formats_that_can() {
+    let Some(test) = test_device("subpass_pipelines_blend_into_formats_that_can") else {
+        return;
+    };
+    let scene = TriangleScene::new(&test);
+    let blended = |format| {
+        let render_pass = one_subpass(&test, format, 0);
+        let subpass = Some(Subpass {
+            render_pass: &render_pass,
+            index: 0,
+        });
+        scene.with_desc(
+            &test,
+            |state| state.targets.colors = ADDED,
+            |desc| test_pipelines::graphics(&GraphicsPipelineDesc { subpass, ..*desc }),
+        )
+    };
+    drop(blended(COLOR).unwrap());
+    assert_refused(
+        blended(vk::Format::R32G32B32A32_UINT),
+        PipelineError::Invalid("a color target's format can't be blended"),
+    );
+    drop(scene);
     test.finish();
 }

@@ -3,7 +3,7 @@
 use ash::vk;
 use ash::vk::FormatFeatureFlags2 as Features;
 
-use super::format_rules::check_formats;
+use super::format_rules::{check_formats, check_subpass_blends};
 use super::test_modules::empty_stage;
 use super::triangle_scene::{TriangleScene, ATTRIBUTES};
 use super::{Blend, BlendComponent, ColorTarget, GraphicsState, PipelineError, Targets, ALL_PARTS};
@@ -102,6 +102,45 @@ fn dynamic_blending_leaves_blends_unchecked() {
     let mut state = GraphicsState::new(&stages, targets);
     state.dynamic_states = &[vk::DynamicState::COLOR_BLEND_ENABLE_EXT];
     assert_eq!(refusal(&state, ALL_PARTS, true), None);
+    assert_eq!(subpass_refusal(&state, ALL_PARTS, &[INTEGER]), None);
+}
+
+/// Why `state` can't blend into a subpass's `formats`, if it can't.
+fn subpass_refusal(
+    state: &GraphicsState<'_>,
+    parts: Parts,
+    formats: &[vk::Format],
+) -> Option<String> {
+    check_subpass_blends(state, parts, formats, |f| Ok(features(f)))
+        .err()
+        .map(|error| error.to_string())
+}
+
+#[test]
+fn blends_go_by_the_formats_of_the_subpass() {
+    let stages = [empty_stage(vk::ShaderStageFlags::VERTEX)];
+    let blended = ColorTarget {
+        blend: ADDED,
+        ..ColorTarget::new(RGBA8)
+    };
+    let colors = [ColorTarget::new(RGBA8), blended];
+    let targets = Targets {
+        colors: &colors,
+        ..Targets::default()
+    };
+    let state = GraphicsState::new(&stages, targets);
+    let unused = vk::Format::UNDEFINED;
+    let cases = [
+        ([INTEGER, RGBA8], None),
+        ([INTEGER, unused], None),
+        ([RGBA8, INTEGER], Some(BLENDED)),
+    ];
+    for (formats, expected) in cases {
+        let refused = subpass_refusal(&state, ALL_PARTS, &formats);
+        assert_eq!(refused.as_deref(), expected, "{formats:?}");
+        let without_output = subpass_refusal(&state, Parts::FRAGMENT_SHADER, &formats);
+        assert_eq!(without_output, None, "{formats:?}");
+    }
 }
 
 #[test]

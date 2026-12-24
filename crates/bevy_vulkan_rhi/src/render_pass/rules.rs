@@ -44,10 +44,10 @@ pub(crate) struct RenderPassLimits {
 }
 
 /// What a subpass's pipelines draw into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SubpassTargets {
-    /// How many color attachments it has, unused ones included.
-    pub colors: u32,
+    /// Its color attachments' formats, `UNDEFINED` for unused ones.
+    pub color_formats: Vec<vk::Format>,
     pub samples: SubpassSamples,
     /// The views it renders; 0 without multiview.
     pub view_mask: u32,
@@ -56,8 +56,11 @@ pub(crate) struct SubpassTargets {
 impl SubpassTargets {
     /// Those `subpass` uses of `attachments`.
     pub(super) fn of(subpass: &SubpassDesc<'_>, attachments: &[AttachmentDesc]) -> Self {
+        let format = |color: &AttachmentReference| {
+            referenced(color, attachments).map_or(vk::Format::UNDEFINED, |used| used.format)
+        };
         Self {
-            colors: count(subpass.colors.len()),
+            color_formats: subpass.colors.iter().map(format).collect(),
             samples: SubpassSamples::of(subpass, attachments),
             view_mask: subpass.view_mask,
         }
@@ -138,13 +141,13 @@ pub(crate) fn check_subpass_target(
     subpass: u32,
     blended: u32,
     view_mask: u32,
-) -> Result<SubpassTargets, RenderPassError> {
-    let Some(&target) = targets.get(subpass as usize) else {
+) -> Result<&SubpassTargets, RenderPassError> {
+    let Some(target) = targets.get(subpass as usize) else {
         return Err(RenderPassError::Invalid(
             "the pipeline names no subpass of the render pass",
         ));
     };
-    if blended != target.colors {
+    if blended != count(target.color_formats.len()) {
         return Err(RenderPassError::Invalid(
             "a subpass pipeline blends exactly its subpass's color attachments",
         ));

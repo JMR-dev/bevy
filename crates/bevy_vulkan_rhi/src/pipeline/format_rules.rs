@@ -12,7 +12,8 @@ type Parts = vk::GraphicsPipelineLibraryFlagsEXT;
 
 /// Checks the formats in the `parts` of `state`, whose features `features`
 /// looks up, tiled any way or in buffers. A subpass has formats of its own,
-/// so the targets' are checked only for `dynamic_rendering`.
+/// so the targets' are checked only for `dynamic_rendering`; see
+/// [`check_subpass_blends`].
 pub(super) fn check_formats(
     state: &GraphicsState<'_>,
     parts: Parts,
@@ -27,13 +28,39 @@ pub(super) fn check_formats(
         check_attribute_formats(state.vertex_input.attributes, &features)?;
     }
     if parts.contains(Parts::FRAGMENT_OUTPUT_INTERFACE) && dynamic_rendering {
-        let blend_set = !dynamic(vk::DynamicState::COLOR_BLEND_ENABLE_EXT);
         for color in state.targets.colors {
-            check_color(color, blend_set, &features)?;
+            check_color(color, sets_blending(state), &features)?;
         }
         check_depth_stencil(&state.targets, &features)?;
     }
     Ok(())
+}
+
+/// Checks the `parts` of `state` blend only into those of a subpass's color
+/// `formats` that can. An unused attachment's is `UNDEFINED`.
+pub(super) fn check_subpass_blends(
+    state: &GraphicsState<'_>,
+    parts: Parts,
+    formats: &[vk::Format],
+    features: impl Fn(vk::Format) -> Result<Features, VulkanError>,
+) -> Result<(), VulkanError> {
+    if !parts.contains(Parts::FRAGMENT_OUTPUT_INTERFACE) || !sets_blending(state) {
+        return Ok(());
+    }
+    for (target, &format) in state.targets.colors.iter().zip(formats) {
+        if target.blend.is_some() && format != vk::Format::UNDEFINED {
+            check_blend(features(format)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `state` says which colors blend, rather than leaving it to
+/// recording.
+fn sets_blending(state: &GraphicsState<'_>) -> bool {
+    !state
+        .dynamic_states
+        .contains(&vk::DynamicState::COLOR_BLEND_ENABLE_EXT)
 }
 
 /// Checks vertex buffers can hold the formats of `attributes`, whose
@@ -65,9 +92,16 @@ fn check_color(
         features.intersects(attachable),
         "a color target's format can't be a color attachment",
     )?;
-    let blends = target.blend.is_some() && blend_set;
+    if target.blend.is_some() && blend_set {
+        check_blend(features)?;
+    }
+    Ok(())
+}
+
+/// Checks a format with `features` can be blended into.
+fn check_blend(features: Features) -> Result<(), VulkanError> {
     require(
-        !blends || features.contains(Features::COLOR_ATTACHMENT_BLEND),
+        features.contains(Features::COLOR_ATTACHMENT_BLEND),
         "a color target's format can't be blended",
     )
 }

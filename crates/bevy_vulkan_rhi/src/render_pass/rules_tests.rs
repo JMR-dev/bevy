@@ -268,7 +268,7 @@ fn subpasses_advance_one_at_a_time_and_end_on_the_last() {
 #[test]
 fn a_subpass_pipeline_blends_each_of_its_colors() {
     let targets = [1, 2].map(|colors| SubpassTargets {
-        colors,
+        color_formats: vec![vk::Format::R8G8B8A8_UNORM; colors],
         samples: SubpassSamples {
             color: Some(vk::SampleCountFlags::TYPE_1),
             depth_stencil: None,
@@ -277,7 +277,7 @@ fn a_subpass_pipeline_blends_each_of_its_colors() {
     });
     let check =
         |subpass, blended, view_mask| check_subpass_target(&targets, subpass, blended, view_mask);
-    assert_eq!(check(1, 2, 0), Ok(targets[1]));
+    assert_eq!(check(1, 2, 0), Ok(&targets[1]));
     assert!(invalid(check(2, 1, 0).map(drop)));
     assert!(invalid(check(0, 2, 0).map(drop)));
     assert!(invalid(check(0, 1, 0b1).map(drop)));
