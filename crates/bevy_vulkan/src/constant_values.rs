@@ -108,6 +108,7 @@ struct Named {
     number: Option<i64>,
     /// How many elements the type has.
     elements: u64,
+    /// Whether it is nothing but an override.
     is_override: bool,
 }
 
@@ -235,7 +236,10 @@ impl<'a> Code<'a> {
     fn evaluate(&mut self, index: usize) {
         let definitions = core::mem::take(&mut self.names[index].definitions);
         let mut numbers = Vec::new();
-        let mut named = Named::default();
+        let mut named = Named {
+            is_override: definitions.iter().all(|other| other.kind == Kind::Override),
+            ..Named::default()
+        };
         for Definition { kind, code } in definitions {
             match kind {
                 Kind::Constant => {
@@ -246,7 +250,7 @@ impl<'a> Code<'a> {
                     numbers.push(self.number(code));
                 }
                 Kind::Type => named.elements = named.elements.max(self.elements(code, 0)),
-                Kind::Override => named.is_override = true,
+                Kind::Override => {}
             }
         }
         numbers.dedup();

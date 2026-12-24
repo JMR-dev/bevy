@@ -116,6 +116,16 @@ fn zeros_of_large_arrays_are_refused() {
     }
 }
 
+/// A constant in a function can have the name of an override.
+#[test]
+fn an_override_does_not_hide_a_constant() {
+    let shader = |size: u32| {
+        format!("override N = 1; fn f() {{ const N = {size}; let x = array<bool, N>(); }}")
+    };
+    assert!(is_accepted(&shader(1_000)));
+    assert!(!is_accepted(&shader(2_000_000_000)));
+}
+
 #[test]
 fn ordinary_zeros_are_accepted() {
     for source in [
