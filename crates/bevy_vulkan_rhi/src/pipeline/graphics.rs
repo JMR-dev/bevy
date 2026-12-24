@@ -323,7 +323,7 @@ fn check_subpass(
         tests_depth_stencil: tests_depth_stencil(state),
     };
     let unattached = device.limits().framebuffer_no_attachments_sample_counts;
-    let mixing = SampleMixing::of(device);
+    let mixing = SampleMixing::of(|name| device.has_enabled(name));
     check_pipeline_samples(samples, targets.samples, mixing, unattached)?;
     Ok(())
 }

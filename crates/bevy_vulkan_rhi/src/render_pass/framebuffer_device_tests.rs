@@ -10,12 +10,12 @@ use super::{
 };
 use crate::commands::{CommandPool, QueueTimeline};
 use crate::error::VulkanError;
-use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::image::{full_range, Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::pipeline::triangle_scene::submit_and_wait;
 use crate::queue_selection::QueueRole;
 use crate::test_fixture::{assert_refused, empty_framebuffer};
-use crate::test_support::{test_device, TestDevice};
+use crate::test_support::{skip, test_device, TestDevice};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const SIZE: u32 = 16;
@@ -254,5 +254,58 @@ fn render_areas_stay_inside_their_framebuffer() {
     }
     submit_and_wait(&timeline, recorder.finish().unwrap());
     drop((pool, timeline, framebuffer));
+    test.finish();
+}
+
+/// A pass whose only attachment is a depth one of `format`.
+fn one_depth(test: &TestDevice, format: vk::Format) -> Arc<RenderPass> {
+    let layout = vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    let subpass = SubpassDesc {
+        depth_stencil: Some(AttachmentReference::new(0, layout)),
+        ..SubpassDesc::default()
+    };
+    let desc = RenderPassDesc {
+        name: "one depth",
+        attachments: &[AttachmentDesc::new(format, layout)],
+        subpasses: &[subpass],
+        dependencies: &[],
+        correlated_view_masks: &[],
+    };
+    RenderPass::new(&test.device, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn framebuffers_refuse_depth_slices_of_3d_images() {
+    let name = "framebuffers_refuse_depth_slices_of_3d_images";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let format = vk::Format::D16_UNORM;
+    let volume = ImageDesc {
+        format,
+        image_type: vk::ImageType::TYPE_3D,
+        flags: vk::ImageCreateFlags::TYPE_2D_ARRAY_COMPATIBLE,
+        usage: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+        ..drawable()
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    match Image::new(&allocator, &volume) {
+        Ok(image) => {
+            let desc = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
+            let slice = ImageView::new(&image, &desc).unwrap();
+            assert_refused(
+                framebuffer(&one_depth(&test, format), &slice),
+                RenderPassError::Invalid(
+                    "a framebuffer's depth or stencil isn't a slice of a 3D image",
+                ),
+            );
+        }
+        Err(VulkanError::Image(ImageError::Unsupported { .. })) => {
+            skip(name, &"no 3D depth images");
+        }
+        Err(error) => panic!("{error}"),
+    }
+    drop(allocator);
     test.finish();
 }

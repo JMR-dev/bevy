@@ -154,3 +154,25 @@ fn pipelines_match_the_samples_of_their_subpass() {
         assert_eq!(checked, expected, "case {index}");
     }
 }
+
+#[test]
+fn the_most_permissive_mixing_enabled_is_picked() {
+    use SampleMixing as M;
+    let (any, nvidia, amd) = (
+        "multisampledRenderToSingleSampled",
+        "VK_NV_framebuffer_mixed_samples",
+        "VK_AMD_mixed_attachment_samples",
+    );
+    let cases = [
+        (vec![], M::None),
+        (vec!["multiview"], M::None),
+        (vec![amd], M::Amd),
+        (vec![nvidia], M::Nvidia),
+        (vec![any], M::Any),
+        (vec![nvidia, any], M::Any),
+    ];
+    for (enabled, expected) in cases {
+        let picked = M::of(|name| enabled.contains(&name));
+        assert_eq!(picked, expected, "{enabled:?}");
+    }
+}

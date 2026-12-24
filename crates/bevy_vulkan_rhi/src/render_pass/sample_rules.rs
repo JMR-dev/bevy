@@ -5,7 +5,6 @@ use ash::vk::SampleCountFlags as Samples;
 
 use super::rules::referenced;
 use super::{AttachmentDesc, AttachmentReference, RenderPassError, SubpassDesc};
-use crate::device::DeviceShared;
 
 /// How far the device lets the sample counts of a subpass's attachments
 /// and pipelines differ.
@@ -24,27 +23,17 @@ pub(crate) enum SampleMixing {
 }
 
 impl SampleMixing {
-    /// What `device`'s features and extensions allow.
-    pub(crate) fn of(device: &DeviceShared) -> Self {
-        let features = device.enabled_features();
-        let extensions = device.enabled_extensions();
+    /// The freest way the device's features and extensions allow, which
+    /// `is_on` says are enabled by name.
+    pub(crate) fn of(is_on: impl Fn(&str) -> bool) -> Self {
         let ways = [
-            (
-                features.is_on("multisampledRenderToSingleSampled"),
-                Self::Any,
-            ),
-            (
-                extensions.contains(&ash::nv::framebuffer_mixed_samples::NAME),
-                Self::Nvidia,
-            ),
-            (
-                extensions.contains(&ash::amd::mixed_attachment_samples::NAME),
-                Self::Amd,
-            ),
+            ("multisampledRenderToSingleSampled", Self::Any),
+            ("VK_NV_framebuffer_mixed_samples", Self::Nvidia),
+            ("VK_AMD_mixed_attachment_samples", Self::Amd),
         ];
-        ways.iter()
-            .find(|(enabled, _)| *enabled)
-            .map_or(Self::None, |(_, way)| *way)
+        ways.into_iter()
+            .find(|(name, _)| is_on(name))
+            .map_or(Self::None, |(_, way)| way)
     }
 }
 
