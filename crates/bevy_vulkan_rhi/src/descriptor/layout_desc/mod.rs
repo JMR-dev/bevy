@@ -21,6 +21,9 @@ mod samplers;
 #[cfg(test)]
 mod tests;
 
+/// Why an inline uniform block can't have a size.
+pub(super) const BLOCK_SIZE: &str = "inline uniform block sizes are multiples of 4";
+
 /// One binding of a set layout.
 #[derive(Clone, Debug)]
 pub struct BindingDesc {
@@ -392,9 +395,7 @@ fn check_inline_block(
         return Err(DescriptorError::FeatureNotEnabled("inlineUniformBlock"));
     }
     if !binding.count.is_multiple_of(4) {
-        return Err(DescriptorError::Invalid(
-            "inline uniform block sizes are multiples of 4",
-        ));
+        return Err(DescriptorError::Invalid(BLOCK_SIZE));
     }
     if binding.count > features.max_inline_uniform_block_size {
         return Err(DescriptorError::Limit {

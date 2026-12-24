@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
+use super::layout_desc::BLOCK_SIZE;
 use super::pool_math::{next_capacity, pool_sizes};
 use super::set::DescriptorSet;
 use super::write_check::BufferLimits;
@@ -238,18 +239,29 @@ fn check_request(layout: &SetLayout, count: Option<u32>) -> Result<(), Descripto
             "only pool-backed layouts allocate sets; others are pushed or written into buffers",
         ));
     }
-    match (layout.desc().variable_binding().is_some(), count) {
-        (true, None) => Err(DescriptorError::Invalid(
+    match (layout.desc().variable_binding(), count) {
+        (Some(_), None) => Err(DescriptorError::Invalid(
             "variable-count layouts need a count",
         )),
-        (false, Some(_)) => Err(DescriptorError::Invalid(
+        (None, Some(_)) => Err(DescriptorError::Invalid(
             "only variable-count layouts take a count",
         )),
-        (true, Some(count)) if count > layout.max_variable_count() => Err(DescriptorError::Limit {
-            what: "maxVariableDescriptorCount",
-            value: count,
-            max: layout.max_variable_count(),
-        }),
+        (Some(_), Some(count)) if count > layout.max_variable_count() => {
+            Err(DescriptorError::Limit {
+                what: "maxVariableDescriptorCount",
+                value: count,
+                max: layout.max_variable_count(),
+            })
+        }
+        (Some(binding), Some(count)) if !is_whole(binding.kind, count) => {
+            Err(DescriptorError::Invalid(BLOCK_SIZE))
+        }
         _ => Ok(()),
     }
+}
+
+/// Whether a binding of `kind` can hold `count` descriptors, which are bytes
+/// for an inline uniform block.
+fn is_whole(kind: vk::DescriptorType, count: u32) -> bool {
+    kind != vk::DescriptorType::INLINE_UNIFORM_BLOCK || count.is_multiple_of(4)
 }
