@@ -36,7 +36,19 @@ pub struct Translated {
 /// [`ValidateShader::Enabled`] adds runtime bounds checks to the generated code,
 /// except for indices into a `binding_array`, which are never checked.
 /// naga's static validation always runs, whatever `validate` says.
+///
+/// A shader that makes naga panic is refused, except in builds that abort on
+/// panic.
 pub fn wgsl_to_spirv(
+    source: &str,
+    validate: &ValidateShader,
+    support: &ShaderSupport,
+) -> Result<Translated, ShaderCacheError> {
+    contain_panics(|| rewrite_wgsl(source, validate, support))
+}
+
+/// [`wgsl_to_spirv`], without containing naga's panics.
+fn rewrite_wgsl(
     source: &str,
     validate: &ValidateShader,
     support: &ShaderSupport,
@@ -54,20 +66,25 @@ pub fn wgsl_to_spirv(
 /// see the bytes given. SPIR-V that uses what naga can't express is refused,
 /// and so is loading texels from an array of textures, which it can't read.
 ///
-/// A malformed file can make naga panic. That is refused too, except in
-/// builds that abort on panic.
+/// A malformed file that makes naga panic is refused as there, too.
 pub fn translate_spirv(
     bytes: &[u8],
     validate: &ValidateShader,
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
+    contain_panics(|| rewrite_spirv(bytes, validate, support))
+}
+
+/// Runs a translation, turning a panic into an error.
+fn contain_panics(
+    translate: impl FnOnce() -> Result<Translated, ShaderCacheError>,
+) -> Result<Translated, ShaderCacheError> {
     // Nothing outlives a panic: naga keeps no state between calls, and the
     // inputs are only read.
-    let translate = AssertUnwindSafe(|| rewrite_spirv(bytes, validate, support));
-    catch_unwind(translate).unwrap_or_else(|panic| {
+    catch_unwind(AssertUnwindSafe(translate)).unwrap_or_else(|panic| {
         let message = panic_message(panic.as_ref());
         Err(module_error(format!(
-            "naga panicked on the SPIR-V: {message}"
+            "naga panicked on the shader: {message}"
         )))
     })
 }
@@ -416,6 +433,16 @@ mod tests {
         words[decoration + 4] = 0_u32.wrapping_sub(16);
         let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         assert_create_module_error_mentions(translated_spirv(&bytes), "overflow");
+    }
+
+    #[test]
+    fn wgsl_that_makes_naga_panic_is_refused() {
+        let source = "enable wgpu_binding_array;
+            struct Item { x: u32 }
+            fn pick(items: binding_array<Item, 4>, i: u32) -> u32 { return items[i].x; }
+            @compute @workgroup_size(1) fn main() {}";
+        let result = wgsl_to_spirv(source, &ValidateShader::Enabled, &baseline());
+        assert_create_module_error_mentions(result, "naga panicked");
     }
 
     #[test]
