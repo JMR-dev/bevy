@@ -69,6 +69,36 @@ fn flags_no_device_here_takes_are_refused() {
 }
 
 #[test]
+fn images_independent_of_video_profiles_hold_no_lone_reference_pictures() {
+    use vk::ImageUsageFlags as U;
+    let independent = |usage| ImageDesc {
+        usage,
+        ..image(F::VIDEO_PROFILE_INDEPENDENT_KHR)
+    };
+    let decoded = U::VIDEO_DECODE_DST_KHR;
+    for usage in [
+        decoded,
+        decoded | U::VIDEO_DECODE_DPB_KHR,
+        decoded | U::VIDEO_ENCODE_SRC_KHR,
+    ] {
+        let checked = check_extension_flags(&independent(usage));
+        assert_eq!(checked, Ok(()), "{usage:?}");
+    }
+    let refused = Err(ImageError::Invalid(
+        "an image independent of video profiles holds reference pictures only \
+         for decoding, which also outputs to it",
+    ));
+    for usage in [
+        U::VIDEO_DECODE_DPB_KHR,
+        U::VIDEO_ENCODE_DPB_KHR,
+        decoded | U::VIDEO_ENCODE_DPB_KHR,
+    ] {
+        let checked = check_extension_flags(&independent(usage));
+        assert_eq!(checked, refused, "{usage:?}");
+    }
+}
+
+#[test]
 fn extension_flags_fit_the_image() {
     let volume = |flags| ImageDesc {
         image_type: ImageType::TYPE_3D,

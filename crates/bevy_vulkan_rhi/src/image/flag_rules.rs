@@ -88,7 +88,20 @@ pub(super) fn check_extension_flags(desc: &ImageDesc<'_>) -> Result<(), ImageErr
             lacks(F::SUBSAMPLED_EXT) || (is_flat && desc.mip_levels == 1),
             "a subsampled image is 2D with one mip level, without cube views",
         ),
+        (
+            lacks(F::VIDEO_PROFILE_INDEPENDENT_KHR) || fits_any_profile(desc.usage),
+            "an image independent of video profiles holds reference pictures only \
+             for decoding, which also outputs to it",
+        ),
     ])
+}
+
+/// Whether an image with `usage` can do without a video profile.
+fn fits_any_profile(usage: vk::ImageUsageFlags) -> bool {
+    type U = vk::ImageUsageFlags;
+    let only_references =
+        usage.contains(U::VIDEO_DECODE_DPB_KHR) && !usage.contains(U::VIDEO_DECODE_DST_KHR);
+    !only_references && !usage.contains(U::VIDEO_ENCODE_DPB_KHR)
 }
 
 /// Whether `desc` can be corner sampled.

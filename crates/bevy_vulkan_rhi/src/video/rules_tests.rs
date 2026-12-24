@@ -405,7 +405,7 @@ fn video_images_have_a_profile_for_each_operation() {
     let [decode, encode] = both_profiles();
     let none = vk::ImageCreateFlags::empty();
     let independent = vk::ImageCreateFlags::VIDEO_PROFILE_INDEPENDENT_KHR;
-    let both = U::VIDEO_DECODE_DPB_KHR | U::VIDEO_ENCODE_SRC_KHR;
+    let both = U::VIDEO_DECODE_DST_KHR | U::VIDEO_ENCODE_SRC_KHR;
     for (usage, flags, profiles) in [
         (U::SAMPLED, none, &[][..]),
         (U::VIDEO_DECODE_DST_KHR, none, &[decode]),
