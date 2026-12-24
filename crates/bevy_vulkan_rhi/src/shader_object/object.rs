@@ -161,11 +161,14 @@ impl ShaderObject {
     /// without compiling.
     pub fn binary(&self) -> Result<ShaderBinary, VulkanError> {
         let fns = shader_object_fns(&self.device)?;
-        // SAFETY: the shader belongs to the device the functions were
-        // loaded for.
-        let bytes =
-            unsafe { fns.get_shader_binary_data(self.raw) }.during("vkGetShaderBinaryDataEXT")?;
-        Ok(ShaderBinary::from_bytes(&bytes))
+        let get = fns.fp().get_shader_binary_data_ext;
+        ShaderBinary::read_with(|size, data| {
+            // SAFETY: the shader belongs to the device the functions were
+            // loaded for, and `data` is null or points to `size` writable
+            // bytes on a 16-byte boundary.
+            unsafe { get(fns.device(), self.raw, size, data.cast()) }
+        })
+        .during("vkGetShaderBinaryDataEXT")
     }
 }
 

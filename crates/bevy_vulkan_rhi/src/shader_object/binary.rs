@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use crate::device::{extension_properties, DeviceShared};
+use crate::two_call::ATTEMPTS;
 
 /// Sixteen bytes, aligned to 16.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +46,29 @@ impl ShaderBinary {
             blocks,
             len: bytes.len(),
         }
+    }
+
+    /// The binary `read` gives. `read` makes the Vulkan call with a size
+    /// and either a null pointer, to get the size, or a pointer to that
+    /// many bytes to fill, which starts on a 16-byte boundary.
+    pub(super) fn read_with(
+        mut read: impl FnMut(&mut usize, *mut u8) -> vk::Result,
+    ) -> Result<Self, vk::Result> {
+        for _ in 0..ATTEMPTS {
+            let mut len = 0;
+            read(&mut len, core::ptr::null_mut()).result()?;
+            let mut blocks = alloc::vec![Block([0; 16]); len.div_ceil(16)];
+            let room = len;
+            let result = read(&mut len, blocks.as_mut_ptr().cast());
+            if result == vk::Result::INCOMPLETE {
+                continue;
+            }
+            result.result()?;
+            // `bytes` relies on the blocks holding `len`.
+            let len = len.min(room);
+            return Ok(Self { blocks, len });
+        }
+        Err(vk::Result::INCOMPLETE)
     }
 
     /// The binary's bytes, starting on a 16-byte boundary.

@@ -8,7 +8,7 @@ use ash::vk;
 use crate::error::VulkanError;
 
 /// How many times to ask when the list keeps growing between the two calls.
-const ATTEMPTS: usize = 4;
+pub(crate) const ATTEMPTS: usize = 4;
 
 /// Lists what `list` reports. `list` makes the Vulkan call with a count and
 /// either a null array, to get the count, or an array of that many entries.
