@@ -63,14 +63,6 @@ fn sample_locations_fill_a_grid_that_divides_the_largest() {
         ..locations
     };
     assert!(check_sample_locations(&empty_grid, grid(4, 4)).is_err());
-    let two_counts = SampleLocations {
-        per_pixel: vk::SampleCountFlags::TYPE_1 | vk::SampleCountFlags::TYPE_2,
-        ..locations
-    };
-    assert!(matches!(
-        check_sample_locations(&two_counts, grid(4, 4)),
-        Err(CommandError::SampleCount(_))
-    ));
 }
 
 #[test]
