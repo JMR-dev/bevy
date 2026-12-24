@@ -91,8 +91,15 @@ impl ShaderBindingTable {
         &self.pipeline
     }
 
-    /// The buffer holding it.
-    pub fn buffer(&self) -> &Arc<Buffer> {
+    /// The buffer holding it. Whoever has it can map it and overwrite the
+    /// handles, so it stays in this crate.
+    ///
+    /// ```compile_fail,E0624
+    /// # fn overwrite(table: &bevy_vulkan_rhi::ray_tracing::ShaderBindingTable) {
+    /// table.buffer().map();
+    /// # }
+    /// ```
+    pub(crate) fn buffer(&self) -> &Arc<Buffer> {
         &self.buffer
     }
 }
