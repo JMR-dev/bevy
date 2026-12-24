@@ -9,9 +9,11 @@ mod shader_cache;
 mod wesl_driver;
 #[cfg(test)]
 mod wesl_driver_tests;
+mod wesl_imports;
 mod wesl_limits;
 #[cfg(test)]
 mod wesl_limits_tests;
+mod wesl_names;
 mod wesl_usage;
 mod wesl_validate;
 #[cfg(test)]

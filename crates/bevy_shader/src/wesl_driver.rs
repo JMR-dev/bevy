@@ -3,8 +3,9 @@
 //! `wesl::compile` does the same, but wesl 0.6 never returns when modules
 //! import a name from each other in a circle. The same happens to some imports
 //! that are renamed and don't form a circle. So this looks up imported names
-//! itself. It also finds what a shader uses in [`crate::wesl_usage`], and
-//! mistakes in [`crate::wesl_validate`].
+//! itself. It also finds what names stand for in [`crate::wesl_names`], what a
+//! shader uses in [`crate::wesl_usage`], and mistakes in
+//! [`crate::wesl_validate`].
 
 use core::cell::RefCell;
 
@@ -18,6 +19,8 @@ use wesl::syntax::{
 };
 use wesl::{Features, Resolver};
 
+use crate::wesl_imports::ImportsByName;
+use crate::wesl_names::refer_to_declarations;
 use crate::wesl_usage::Declarations;
 use crate::wesl_validate::{declared_name, validate_module, validate_shader};
 
@@ -128,7 +131,7 @@ impl CompilerDriver for Driver<'_> {
     fn load_module(&mut self, path: &ModulePath) -> Result<TranslationUnit, Error> {
         let mut module = pass::load_module(path, self.source_mapper)?;
         pass::condcomp(&mut module, self.features).map_err(|error| self.in_module(path, error))?;
-        pass::retarget_idents(&mut module);
+        refer_to_declarations(&mut module);
         validate_module(&mut module).map_err(|error| self.in_module(path, error))?;
         Ok(module)
     }
@@ -168,6 +171,7 @@ fn link_imported_names(
             Some(name) => used_items.get_ident(path, name).is_some(),
             None => matches!(declaration, GlobalDeclaration::ConstAssert(_)),
         };
+        let imports_by_name = ImportsByName::new(imports.iter());
         let mut result = Ok(());
         for declaration in &mut syntax.global_declarations {
             if !is_used(declaration) {
@@ -175,7 +179,7 @@ fn link_imported_names(
             }
             let declaration: &mut GlobalDeclaration = declaration;
             Visit::<TypeExpression>::visit_rec_mut(declaration, &mut |usage| {
-                let Some((from, name)) = pass::imported_item_path(usage, path, imports) else {
+                let Some((from, name)) = imports_by_name.imported(usage, path) else {
                     return;
                 };
                 match names.declaration((resolver.canonical_path(&from), name.to_string())) {

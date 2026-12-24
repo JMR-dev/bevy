@@ -6,26 +6,31 @@
 
 use bevy_platform::collections::HashMap;
 use wesl::error::UsageError;
-use wesl::pass::{self, Module, UsedItems, Visit};
+use wesl::pass::{Module, UsedItems, Visit};
 use wesl::syntax::{GlobalDeclaration, Ident, ModulePath, TypeExpression, Visibility};
 
+use crate::wesl_imports::ImportsByName;
 use crate::wesl_validate::declared_name;
 
 /// Where the declarations of each module are, for modules seen before.
 #[derive(Default)]
 pub(crate) struct Declarations(HashMap<ModulePath, Indices>);
 
-/// Where in a module each declaration is.
+/// Where in a module each declaration is, and what its imports are.
 #[derive(Default)]
 struct Indices {
     by_name: HashMap<String, usize>,
     /// Identifiers compare by address, so local ones aren't found here.
     by_ident: HashMap<Ident, usize>,
+    imports: ImportsByName,
 }
 
 impl Indices {
     fn of(module: &Module) -> Self {
-        let mut indices = Self::default();
+        let mut indices = Self {
+            imports: ImportsByName::new(&module.imports),
+            ..Self::default()
+        };
         for (index, declaration) in module.syntax.global_declarations.iter().enumerate() {
             if let Some(name) = declared_name(declaration) {
                 indices.by_name.insert(name.to_string(), index);
@@ -51,11 +56,7 @@ impl Declarations {
             indices.find_used(module, vec![index], used, imported);
             return Ok(());
         }
-        let passed_on = module
-            .imports
-            .iter()
-            .find(|(ident, _)| *ident.name() == name);
-        let Some((_, item)) = passed_on else {
+        let Some(item) = indices.imports.get(name) else {
             return Err(UsageError::NotFound(module.path.clone(), name.to_string()));
         };
         imported.insert_ident(item.path.clone(), item.ident.clone(), Visibility::Public);
@@ -104,13 +105,14 @@ impl Indices {
             if !is_new {
                 continue;
             }
-            Visit::<TypeExpression>::visit_rec(declaration, &mut |usage| {
-                match pass::imported_item_path(usage, &module.path, &module.imports) {
-                    Some((path, name)) => {
-                        imported.insert_ident(path, name, Visibility::Public);
-                    }
-                    None => indices.extend(self.by_ident.get(&usage.ident)),
+            Visit::<TypeExpression>::visit_rec(declaration, &mut |usage| match self
+                .imports
+                .imported(usage, &module.path)
+            {
+                Some((path, name)) => {
+                    imported.insert_ident(path, name, Visibility::Public);
                 }
+                None => indices.extend(self.by_ident.get(&usage.ident)),
             });
         }
     }
