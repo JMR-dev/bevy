@@ -12,6 +12,7 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
+use crate::pipeline::is_basic_blend;
 
 const DUAL_SOURCE: [vk::BlendFactor; 4] = [
     vk::BlendFactor::SRC1_COLOR,
@@ -45,10 +46,9 @@ impl CommandRecorder<'_> {
         equations: &[vk::ColorBlendEquationEXT],
     ) -> Result<(), VulkanError> {
         self.check_attachments(first, equations.len())?;
-        let basic = |op: vk::BlendOp| op.as_raw() <= vk::BlendOp::MAX.as_raw();
         if !equations
             .iter()
-            .all(|e| basic(e.color_blend_op) && basic(e.alpha_blend_op))
+            .all(|e| is_basic_blend(e.color_blend_op) && is_basic_blend(e.alpha_blend_op))
         {
             return Err(
                 CommandError::Invalid("advanced blend ops are set as advanced blending").into(),

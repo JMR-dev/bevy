@@ -72,7 +72,8 @@ pub struct DepthBias {
 /// Rasterization state.
 #[derive(Clone, Copy, Debug)]
 pub struct Rasterization {
-    /// Fill, line or point (`fillModeNonSolid` for the last two).
+    /// Fill, line or point (`fillModeNonSolid` for the last two), or
+    /// rectangles (`VK_NV_fill_rectangle`).
     pub polygon_mode: vk::PolygonMode,
     /// Faces culled.
     pub cull_mode: vk::CullModeFlags,
@@ -179,7 +180,8 @@ pub struct BlendComponent {
     pub src: vk::BlendFactor,
     /// Factor on the attachment's value.
     pub dst: vk::BlendFactor,
-    /// How the two combine.
+    /// How the two combine. Advanced operations need
+    /// `VK_EXT_blend_operation_advanced`, and the same one for alpha.
     pub op: vk::BlendOp,
 }
 

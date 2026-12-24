@@ -199,9 +199,6 @@ fn optional_states_need_their_features() {
     let base = GraphicsState::new(&stages, targets());
     let mut cases: Vec<(&str, GraphicsState<'_>)> = Vec::new();
     let mut state = base;
-    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
-    cases.push(("fillModeNonSolid", state));
-    state = base;
     state.rasterization.depth_clamp = true;
     cases.push(("depthClamp", state));
     state = base;
@@ -244,14 +241,12 @@ fn optional_states_need_their_features() {
 fn every_feature_enabled_accepts_the_optional_states() {
     let stages = stages();
     let mut state = GraphicsState::new(&stages, targets());
-    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
     state.rasterization.line_width = 2.0;
     state.multisample.min_sample_shading = Some(0.5);
     state.viewport_count = 2;
     state.targets.view_mask = 1;
     let mut enabled = limits();
     enabled.features = vk::PhysicalDeviceFeatures::default()
-        .fill_mode_non_solid(true)
         .wide_lines(true)
         .sample_rate_shading(true)
         .multi_viewport(true);

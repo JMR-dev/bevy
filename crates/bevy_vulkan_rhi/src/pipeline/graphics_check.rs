@@ -300,11 +300,6 @@ fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
             features.geometry_shader,
             "geometryShader",
         ),
-        (
-            raster.polygon_mode != vk::PolygonMode::FILL,
-            features.fill_mode_non_solid,
-            "fillModeNonSolid",
-        ),
         (raster.depth_clamp, features.depth_clamp, "depthClamp"),
         (
             raster.depth_bias.is_some_and(|bias| bias.clamp != 0.0),

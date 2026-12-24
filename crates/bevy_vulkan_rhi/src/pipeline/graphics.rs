@@ -12,6 +12,7 @@ use super::format_rules::{check_formats, check_subpass_blends};
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
+use super::mode_rules::check_modes;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
 use super::shader_groups::{check_shader_groups, with_shader_groups, GroupBase};
 use super::shading_rate_state::{
@@ -24,7 +25,7 @@ use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
     Pipeline, PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 use crate::image::all_features;
 use crate::render_pass::{
@@ -271,6 +272,9 @@ fn check_graphics(
     let device = desc.layout.device();
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
+    let advanced = extension_properties(device, ash::ext::blend_operation_advanced::NAME);
+    let is_on = |name: &str| device.has_enabled(name);
+    check_modes(&desc.state, parts, is_on, advanced.as_ref())?;
     check_formats(&desc.state, parts, desc.subpass.is_none(), |format| {
         all_features(device, format)
     })?;
