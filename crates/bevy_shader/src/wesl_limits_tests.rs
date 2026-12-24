@@ -234,7 +234,7 @@ fn imports_of_a_refused_shader_are_not_read() {
 }
 
 /// More stack than there are addresses, so that no thread can have it.
-const TOO_MUCH_STACK: usize = 1 << 60;
+pub(crate) const TOO_MUCH_STACK: usize = usize::MAX / 4;
 
 #[test]
 fn imports_are_not_lost_when_no_thread_can_start() {

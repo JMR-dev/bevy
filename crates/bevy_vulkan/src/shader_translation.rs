@@ -116,11 +116,7 @@ fn on_own_stack(
             .name("shader translation".to_string())
             .stack_size(stack_bytes)
             .spawn_scoped(scope, translate)
-            .map_err(|error| {
-                module_error(format!(
-                    "can't start a thread to translate the shader: {error}"
-                ))
-            })?;
+            .map_err(|error| ShaderCacheError::CompilerUnavailable(error.to_string()))?;
         translation.join().unwrap_or_else(|panic| {
             let message = panic_message(panic.as_ref());
             Err(module_error(format!(
@@ -508,12 +504,15 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_cannot_start_is_an_error() {
+    fn a_thread_that_cannot_start_is_not_blamed_on_the_shader() {
         // More address space than any 64-bit system gives a process.
         let result = on_own_stack(isize::MAX as usize / 2, || {
             wgsl_to_spirv(TRIANGLE, &ValidateShader::Enabled, &baseline())
         });
-        assert_create_module_error_mentions(result, "can't start a thread");
+        assert!(matches!(
+            result,
+            Err(ShaderCacheError::CompilerUnavailable(_))
+        ));
     }
 
     #[test]

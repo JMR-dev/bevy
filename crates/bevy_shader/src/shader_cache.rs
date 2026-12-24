@@ -154,6 +154,37 @@ pub struct ShaderCache<ShaderModule, RenderDevice> {
     import_path_shaders: HashMap<ShaderImport, AssetId<Shader>>,
     waiting_on_import: HashMap<ShaderImport, Vec<AssetId<Shader>>>,
     missing_import_logged: HashSet<AssetId<Shader>>,
+    /// The stack that WESL is compiled on, in bytes.
+    stack_bytes: usize,
+    /// How often in a row no thread could start for each pipeline.
+    failed_starts: HashMap<CachedPipelineId, u32>,
+}
+
+/// How often in a row a pipeline may ask for a shader while no thread can start
+/// to compile it. The renderer takes some seconds for this many.
+const MAX_FAILED_STARTS: u32 = 120;
+
+/// Counts how often no thread could start, and returns what to tell the caller,
+/// who tries again after [`ShaderCacheError::CompilerUnavailable`].
+fn limit_failed_starts(
+    failed_starts: &mut HashMap<CachedPipelineId, u32>,
+    pipeline: CachedPipelineId,
+    error: ShaderCacheError,
+) -> ShaderCacheError {
+    if !matches!(error, ShaderCacheError::CompilerUnavailable(_)) {
+        failed_starts.remove(&pipeline);
+        return error;
+    }
+    let failures = failed_starts.entry(pipeline).or_default();
+    *failures += 1;
+    if *failures == 1 {
+        warn!("{error}. Trying again.");
+    }
+    if *failures < MAX_FAILED_STARTS {
+        return error;
+    }
+    failed_starts.remove(&pipeline);
+    ShaderCacheError::ProcessShaderError(format!("{error}, {MAX_FAILED_STARTS} times in a row"))
 }
 
 /// A compile time shader value definition to be inlined into the shader source.
@@ -210,6 +241,8 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
             import_path_shaders: Default::default(),
             waiting_on_import: Default::default(),
             missing_import_logged: Default::default(),
+            stack_bytes: STACK_BYTES,
+            failed_starts: Default::default(),
         }
     }
 
@@ -320,13 +353,15 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 &constants_source,
                             );
 
-                            let compiled = on_own_stack(STACK_BYTES, || {
+                            let compiled = on_own_stack(self.stack_bytes, || {
                                 compile_wesl(&module_path, &features, &shader_resolver)
                             })
                             .map_err(|error| {
-                                ShaderCacheError::ProcessShaderError(format!(
-                                    "Can't start a thread to compile the shader: {error}"
-                                ))
+                                limit_failed_starts(
+                                    &mut self.failed_starts,
+                                    pipeline,
+                                    ShaderCacheError::CompilerUnavailable(error.to_string()),
+                                )
                             })?
                             .map_err(|error| match error {
                                 WeslError::MissingImport(message) => {
@@ -357,7 +392,11 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                 };
 
                 let shader_module =
-                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)?;
+                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)
+                        .map_err(|error| {
+                            limit_failed_starts(&mut self.failed_starts, pipeline, error)
+                        })?;
+                self.failed_starts.remove(&pipeline);
 
                 entry.insert_with_key(shader_defs.into(), Arc::new(shader_module))
             }
@@ -560,11 +599,17 @@ pub enum ShaderCacheError {
     ShaderImportNotYetAvailable,
     #[error("Could not create shader module: {0}")]
     CreateShaderModule(String),
+    /// Nothing is wrong with the shader, so asking for it again can help. After
+    /// many failures in a row, [`ShaderCache::get`] returns
+    /// [`Self::ProcessShaderError`] instead.
+    #[error("Can't start a thread to compile the shader: {0}")]
+    CompilerUnavailable(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wesl_limits_tests::TOO_MUCH_STACK;
 
     fn test_cache() -> ShaderCache<String, ()> {
         ShaderCache::new((), |_, source, _| match source {
@@ -644,6 +689,56 @@ fn fragment() -> @location(0) vec4<f32> {
             panic!("expected ProcessShaderError, got: {error:?}");
         };
         assert!(message.contains("embedded://bevy_pbr/render/lighting.wesl"));
+    }
+
+    #[test]
+    fn shaders_are_retried_while_no_thread_can_start() {
+        let mut cache = test_cache();
+        let (_, _, root_id) = set_test_shaders(&mut cache);
+        let fail = |cache: &mut ShaderCache<String, ()>, pipeline, times| {
+            cache.stack_bytes = TOO_MUCH_STACK;
+            for _ in 0..times {
+                let error = cache.get(pipeline, root_id, &[]).unwrap_err();
+                assert!(
+                    matches!(error, ShaderCacheError::CompilerUnavailable(_)),
+                    "{error}"
+                );
+            }
+        };
+
+        // Success starts the count anew, and each pipeline has its own.
+        fail(&mut cache, 0, MAX_FAILED_STARTS - 1);
+        fail(&mut cache, 1, 1);
+        cache.stack_bytes = STACK_BYTES;
+        cache.get(0, root_id, &[]).unwrap();
+        let (_, lighting, _) = test_shaders();
+        cache.set_shader(test_ids().1, lighting);
+
+        // After too many, the error isn't one to retry. A change of the shader
+        // makes the renderer ask again, and then the count starts anew.
+        for _ in 0..2 {
+            fail(&mut cache, 0, MAX_FAILED_STARTS - 1);
+            let error = cache.get(0, root_id, &[]).unwrap_err();
+            assert!(
+                matches!(error, ShaderCacheError::ProcessShaderError(_)),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_loading_is_retried_while_no_thread_can_start() {
+        let mut cache = ShaderCache::<(), ()>::new((), |(), _, _| {
+            Err(ShaderCacheError::CompilerUnavailable("busy".to_string()))
+        });
+        let (_, _, root_id) = test_ids();
+        cache.set_shader(root_id, Shader::from_wgsl("", "root.wgsl"));
+        for _ in 1..MAX_FAILED_STARTS {
+            let error = cache.get(0, root_id, &[]).unwrap_err();
+            assert!(matches!(error, ShaderCacheError::CompilerUnavailable(_)));
+        }
+        let error = cache.get(0, root_id, &[]).unwrap_err();
+        assert!(matches!(error, ShaderCacheError::ProcessShaderError(_)));
     }
 
     #[test]

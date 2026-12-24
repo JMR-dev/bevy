@@ -131,7 +131,9 @@ fn still_stale<T>(built: &Result<T, BuildError>) -> bool {
 fn still_loading(error: &ShaderCacheError) -> bool {
     matches!(
         error,
-        ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::ShaderImportNotYetAvailable
+        ShaderCacheError::ShaderNotLoaded(_)
+            | ShaderCacheError::ShaderImportNotYetAvailable
+            | ShaderCacheError::CompilerUnavailable(_)
     )
 }
 
@@ -477,13 +479,17 @@ mod tests {
             result: ash::vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
         };
         let missing = EntryPointError::Ambiguous(naga::ShaderStage::Vertex);
-        let cases: [(Result<(), BuildError>, bool); 6] = [
+        let cases: [(Result<(), BuildError>, bool); 7] = [
             (Ok(()), false),
             (
                 shader(ShaderCacheError::ShaderNotLoaded(AssetId::default())),
                 true,
             ),
             (shader(ShaderCacheError::ShaderImportNotYetAvailable), true),
+            (
+                shader(ShaderCacheError::CompilerUnavailable("busy".into())),
+                true,
+            ),
             (
                 shader(ShaderCacheError::CreateShaderModule("broken".into())),
                 false,
