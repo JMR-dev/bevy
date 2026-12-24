@@ -97,7 +97,8 @@ fn usage_of(index: u32, subpasses: &[SubpassDesc<'_>]) -> Usage {
 }
 
 /// Checks a framebuffer of `size` is within `limits`, and gives the render
-/// pass one of `views` per attachment, each like it and large enough.
+/// pass one of `views` per attachment, each like it and large enough. With
+/// multiview, the views' layers are drawn into by view, not by layer.
 pub(crate) fn check_framebuffer(
     pass: &PassTargets,
     views: &[ViewFacts],
@@ -110,6 +111,11 @@ pub(crate) fn check_framebuffer(
         ));
     }
     check_size(size, limits)?;
+    if pass.layers_viewed > 0 && size.layers != 1 {
+        return Err(RenderPassError::Invalid(
+            "a multiview framebuffer has one layer",
+        ));
+    }
     let layers = size.layers.max(pass.layers_viewed);
     for (view, attachment) in views.iter().zip(&pass.attachments) {
         check_view(view, attachment)?;

@@ -96,6 +96,15 @@ fn framebuffers_fit_inside_their_views() {
 }
 
 #[test]
+fn multiview_framebuffers_have_one_layer() {
+    let view = view(size(64, 64, 2));
+    let one = RenderPassError::Invalid("a multiview framebuffer has one layer");
+    assert_eq!(check_one(&[view], size(64, 64, 2), 0), Ok(()));
+    assert_eq!(check_one(&[view], size(64, 64, 1), 2), Ok(()));
+    assert_eq!(check_one(&[view], size(64, 64, 2), 2), Err(one));
+}
+
+#[test]
 fn slices_of_a_3d_image_hold_color_only() {
     let target = |format, usage| PassTargets {
         attachments: vec![AttachmentTarget {
