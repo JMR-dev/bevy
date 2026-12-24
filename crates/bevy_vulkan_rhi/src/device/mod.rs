@@ -28,6 +28,7 @@ use ash::vk;
 use tracing::error;
 
 pub use self::extension_fns::ExtensionFns;
+pub(crate) use self::multisample::is_one_sample_count;
 pub use self::multisample::{mixed_samples, sample_location_grid, MixedSamples};
 pub use self::open::ADAPTER_NAME_ENV;
 #[cfg(unix)]

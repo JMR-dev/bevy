@@ -11,7 +11,7 @@ use ash::vk::DynamicState as S;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
-use crate::device::{extension_properties, sample_location_grid};
+use crate::device::{extension_properties, is_one_sample_count, sample_location_grid};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
 
@@ -53,6 +53,7 @@ impl CommandRecorder<'_> {
         )
         .ok_or(CommandError::NeedsExtension("VK_EXT_sample_locations"))?
         .sample_location_sample_counts;
+        check_one_count(locations.per_pixel)?;
         if !supported.contains(locations.per_pixel) {
             return Err(CommandError::SampleCount("sample locations at that count").into());
         }
@@ -167,6 +168,15 @@ impl CommandRecorder<'_> {
     }
 }
 
+/// Refuses `samples` unless it is one sample count.
+fn check_one_count(samples: vk::SampleCountFlags) -> Result<(), CommandError> {
+    if is_one_sample_count(samples) {
+        Ok(())
+    } else {
+        Err(CommandError::SampleCount("name one sample count"))
+    }
+}
+
 /// Checks the grid divides `max_grid` and there is a location for each
 /// sample of each grid pixel.
 pub(super) fn check_sample_locations(
@@ -180,11 +190,9 @@ pub(super) fn check_sample_locations(
             "the sample location grid divides the device's largest grid",
         ));
     }
-    let per_pixel = locations.per_pixel.as_raw();
-    if per_pixel.count_ones() != 1 {
-        return Err(CommandError::SampleCount("name one sample count"));
-    }
-    let expected = u64::from(per_pixel) * u64::from(grid.width) * u64::from(grid.height);
+    check_one_count(locations.per_pixel)?;
+    let per_pixel = u64::from(locations.per_pixel.as_raw());
+    let expected = per_pixel * u64::from(grid.width) * u64::from(grid.height);
     if u64::try_from(locations.locations.len()).ok() != Some(expected) {
         return Err(CommandError::Invalid(
             "there is a location for each sample of each grid pixel",
