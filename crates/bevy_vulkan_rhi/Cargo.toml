@@ -13,7 +13,10 @@ publish = false
 ash = "0.38"
 ash-window = "0.13"
 blake3 = { version = "1.8", default-features = false }
-gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
+gpu-allocator = { version = "0.28", default-features = false, features = [
+  "std",
+  "vulkan",
+] }
 raw-window-handle = { version = "0.6", features = ["std"] }
 thiserror = { version = "2", default-features = false, features = ["std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
