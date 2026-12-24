@@ -14,6 +14,9 @@ pub struct Nesting {
     pub blocks: u32,
     /// How many declarations, directives and imports there are.
     pub declarations: u32,
+    /// The most template lists inside each other in each declaration, added
+    /// up. A `<` that nothing closes counts as one.
+    pub templates: u32,
 }
 
 impl Nesting {
@@ -22,11 +25,14 @@ impl Nesting {
         let mut nesting = Self::default();
         let mut chain = Chain::default();
         let mut open_blocks: u32 = 0;
+        // The most template lists inside each other in this declaration.
+        let mut templates: u32 = 0;
         let mut rest = code;
         while !rest.is_empty() {
             let (token, length) = next_token(rest);
             chain.read(token);
             nesting.operators = nesting.operators.max(chain.current.height);
+            templates = templates.max(chain.current.templates());
             match token {
                 Token::BlockStart => open_blocks += 1,
                 Token::BlockEnd => open_blocks = open_blocks.saturating_sub(1),
@@ -35,9 +41,12 @@ impl Nesting {
             nesting.blocks = nesting.blocks.max(open_blocks);
             if open_blocks == 0 && matches!(token, Token::BlockEnd | Token::Semicolon) {
                 nesting.declarations += 1;
+                nesting.templates = nesting.templates.saturating_add(templates);
+                templates = 0;
             }
             rest = &rest[length..];
         }
+        nesting.templates = nesting.templates.saturating_add(templates);
         nesting
     }
 }
@@ -95,6 +104,8 @@ struct Level {
     /// How many `<` have no `>` yet. Any could have opened a template list,
     /// whose commas are inside an expression.
     unclosed: u32,
+    /// How many there are in the levels around this one.
+    unclosed_outside: u32,
 }
 
 impl Chain {
@@ -123,6 +134,7 @@ impl Chain {
         self.current = Level {
             start: self.current.height,
             height: self.current.height,
+            unclosed_outside: self.current.templates(),
             ..Level::default()
         };
     }
@@ -136,6 +148,11 @@ impl Chain {
 }
 
 impl Level {
+    /// How many template lists the code being read may be in.
+    fn templates(&self) -> u32 {
+        self.unclosed_outside + self.unclosed
+    }
+
     fn next_item(&mut self) {
         if self.unclosed == 0 {
             self.tallest = self.tallest.max(self.height);
@@ -217,12 +234,10 @@ mod tests {
 
     #[track_caller]
     fn assert_nesting(code: &str, operators: u32, blocks: u32, declarations: u32) {
-        let expected = Nesting {
-            operators,
-            blocks,
-            declarations,
-        };
-        assert_eq!(Nesting::of(code), expected, "{code}");
+        let found = Nesting::of(code);
+        assert_eq!(found.operators, operators, "{code}");
+        assert_eq!(found.blocks, blocks, "{code}");
+        assert_eq!(found.declarations, declarations, "{code}");
     }
 
     #[test]
@@ -242,6 +257,21 @@ mod tests {
         assert_nesting("fn a() { { ; } { { } } } fn b() {}", 1, 3, 2);
         assert_nesting("import a::{b, c::{d}}; enable f16;", 0, 2, 3);
         assert_nesting("} } { }", 0, 1, 3);
+    }
+
+    #[test]
+    fn the_deepest_template_list_of_each_declaration_counts() {
+        let templates = |code| Nesting::of(code).templates;
+        assert_eq!(templates("alias a = f32;"), 0);
+        assert_eq!(
+            templates("var a: array<vec2<f32>, 2>; var b: vec2<f32>;"),
+            3
+        );
+        assert_eq!(templates("const a = b<(c<d>(1))>(2)"), 2);
+        assert_eq!(
+            templates("fn a() { let b = vec2<f32>(); let c = vec2<f32>(); }"),
+            1
+        );
     }
 
     #[test]

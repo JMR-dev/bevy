@@ -97,6 +97,20 @@ fn too_many_declarations_are_refused() {
     assert_refused(&[&shader], "over 16384 declarations");
 }
 
+/// Each template list around the name of a declaration takes more stack.
+#[test]
+fn declarations_using_each_other_in_templates_are_refused() {
+    let shader = |count: usize| {
+        let aliases: String = (0..count)
+            .rev()
+            .map(|i| format!("alias a{}=array<array<array<array<a{i}>>>>;", i + 1))
+            .collect();
+        format!("{aliases} alias a0=f32; {}", fragment(""))
+    };
+    assert_accepted(&[&shader(100)]);
+    assert_refused(&[&shader(6_000)], "over 16384 declarations");
+}
+
 #[test]
 fn declarations_of_imported_modules_count() {
     let constants = |module: usize| -> String {

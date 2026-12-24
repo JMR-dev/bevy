@@ -13,6 +13,7 @@
 //! | `<` that may open a template list | 10,500 | 4,200     |
 //! | Block                             | 37,600 | 10,700    |
 //! | Declaration that uses another one | 2,400  | 920       |
+//! | Template list around such a use   | 6,400  | 440       |
 
 use alloc::borrow::Cow;
 use core::cell::Cell;
@@ -37,12 +38,17 @@ const MAX_OPERATORS: u32 = 1024;
 /// The most blocks inside each other. WGSL lets compilers refuse more.
 const MAX_BLOCKS: u32 = 127;
 
-/// The most declarations in a shader and all modules it uses.
+/// The most declarations in a shader and all modules it uses. A declaration
+/// counts as [`TEMPLATE_COST`] more for each level of template lists in it.
 const MAX_DECLARATIONS: u32 = 16_384;
 
+/// How many declarations take as much stack as a template list around the use
+/// of one.
+const TEMPLATE_COST: u32 = 3;
+
 /// Refuses source code that nests too deeply to compile. `declarations` is how
-/// many there are in other modules of the same shader. Returns how many there
-/// are with this one.
+/// many the other modules of the same shader count as. Returns how many they
+/// count as with this one.
 pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, String> {
     let nesting = Nesting::of(&blank_comments(source));
     if nesting.operators > MAX_OPERATORS {
@@ -51,10 +57,15 @@ pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, Stri
     if nesting.blocks > MAX_BLOCKS {
         return Err(format!("the shader has over {MAX_BLOCKS} blocks nested"));
     }
-    let declarations = declarations.saturating_add(nesting.declarations);
+    let declarations = nesting
+        .templates
+        .saturating_mul(TEMPLATE_COST)
+        .saturating_add(nesting.declarations)
+        .saturating_add(declarations);
     if declarations > MAX_DECLARATIONS {
         return Err(format!(
-            "the shader and its imports have over {MAX_DECLARATIONS} declarations"
+            "the shader and its imports have over {MAX_DECLARATIONS} declarations, \
+             counting {TEMPLATE_COST} more for each level of template lists"
         ));
     }
     Ok(declarations)
