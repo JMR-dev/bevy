@@ -1,0 +1,160 @@
+//! Tests that shaders whose constants stand for too many values are refused, and
+//! that ordinary ones with many constants aren't.
+
+use bevy_shader::nesting::blank_comments;
+
+use crate::constant_values::check_constants;
+use crate::shader_limits::MAX_VALUES;
+
+fn is_accepted(source: &str) -> bool {
+    check_constants(&blank_comments(source)).is_ok()
+}
+
+/// `levels` constants, each an array of `copies` of the one before.
+pub(crate) fn nested(copies: usize, levels: usize) -> String {
+    let array = |of: &str| format!("array({})", vec![of; copies].join(", "));
+    let mut source = format!("const a1 = {};", array("1"));
+    for level in 2..=levels {
+        let copy = format!("a{}", level - 1);
+        source += &format!("const a{level} = {};", array(&copy));
+    }
+    source
+}
+
+#[test]
+fn constants_that_hold_copies_of_others_multiply() {
+    // 24^4 is 331,776.
+    assert!(is_accepted(&nested(24, 4)));
+    assert!(!is_accepted(&nested(24, 5)));
+    assert!(!is_accepted(&nested(100, 30)));
+    // The order doesn't matter.
+    let constants = nested(24, 5);
+    let reversed: Vec<&str> = constants.split_inclusive(';').rev().collect();
+    assert!(!is_accepted(&reversed.concat()));
+}
+
+/// Functions can have constants with the same name. The largest counts, whatever
+/// the order is.
+#[test]
+fn constants_that_share_a_name_all_count() {
+    let large = format!("fn f() {{ {} const b = a4; }}", nested(24, 4));
+    let small = "fn g() { const b = c; } const c = 1;";
+    let uses = "fn h() { let x = array(b, b, b); }";
+    for order in [
+        [&large, small, uses],
+        [small, &large, uses],
+        [uses, small, &large],
+    ] {
+        assert!(!is_accepted(&order.concat()));
+    }
+    // `b` uses `a`, and what else is called `b` is found first.
+    let circle = "fn f() { const b = 1; } fn g() { const b = a4; } const d = array(b, b, b, b);";
+    assert!(!is_accepted(&format!("{circle} {}", nested(24, 4))));
+}
+
+#[test]
+fn each_use_of_a_constant_counts() {
+    let uses = |count: usize| {
+        let values = vec!["1"; 1_000].join(",");
+        let uses = "let b: array<f32, 1000> = a;".repeat(count);
+        format!("const a = array({values}); fn f() {{ {uses} }}")
+    };
+    assert!(is_accepted(&uses(500)));
+    assert!(!is_accepted(&uses(1_500)));
+}
+
+/// Tables are often read in many places. That copies only what is read.
+#[test]
+fn an_index_uses_one_element() {
+    let row = format!("vec4({})", ["1.0"; 4].join(","));
+    let rows = vec![row.as_str(); 1_000].join(",");
+    let table = format!("const table = array<vec4<f32>, 1000>({rows});");
+    let reads = "x += table[i].y;".repeat(10_000);
+    assert!(is_accepted(&format!(
+        "{table} fn f(i: u32) {{ var x = 0.0; {reads} }}"
+    )));
+    // An element can itself be too large.
+    let copies = "const b = array(a4[0], a4[1]);".repeat(10);
+    assert!(is_accepted(&format!("{} {copies}", nested(24, 4))));
+    let copies = "const b = array(a4[0], a4[1]);".repeat(30);
+    assert!(!is_accepted(&format!("{} {copies}", nested(24, 4))));
+}
+
+#[test]
+fn zeros_of_large_arrays_are_refused() {
+    let too_many = MAX_VALUES + 1;
+    for type_of in [
+        format!("array<bool, {too_many}>"),
+        format!("array<bool, {too_many}u>"),
+        format!("array\u{200e}<bool, {too_many}>"),
+        "array<bool, 0xffffffff>".to_string(),
+        "array<vec3<f32>, 1 << 30>".to_string(),
+        "array<bool, 2 * (1000 + 2000) * 1000>".to_string(),
+        "array<bool, -(-3000000)>".to_string(),
+        "array<bool, u32(LARGE) / 2>".to_string(),
+        "array<array<bool, 2000>, 2000>".to_string(),
+        "array<Alias, 2000>".to_string(),
+        "Alias2".to_string(),
+        "Struct".to_string(),
+        // How large these are can't be told here.
+        "array<bool, max(1, 2)>".to_string(),
+        "array<bool, vec2(1, 2).x>".to_string(),
+    ] {
+        let source = |value: &str| {
+            format!(
+                "const LARGE = 10000000; alias Alias = array<bool, 2000>; \
+                 alias Alias2 = array<Alias, 2000>; \
+                 struct Struct {{ @size(16) a: f32, b: Alias2 }} \
+                 fn f() {{ var x: {type_of}; {value} }}"
+            )
+        };
+        assert!(is_accepted(&source("")), "{type_of}");
+        let zero = format!("let y = {type_of}();");
+        assert!(!is_accepted(&source(&zero)), "{type_of}");
+    }
+}
+
+#[test]
+fn ordinary_zeros_are_accepted() {
+    for source in [
+        "var<private> a = array<vec4<f32>, 4096>();",
+        "const N = 16u; const M = N * 4 - 1; var<private> a = array<f32, M>();",
+        "override N = 16; var<workgroup> a: array<f32, N * 100000000>;",
+        "struct S { a: array<f32, 8>, b: vec2<f32> } fn f() { let s = S(); let t = S().a; }",
+        "struct Big { a: array<u32, 100000000> } @group(0) @binding(0) var<storage> b: Big;",
+        "fn f() { let a = b < c; let d = array(a, b < c, d > e)[0]; }",
+    ] {
+        assert!(is_accepted(source), "{source}");
+    }
+}
+
+/// naga refuses these. This only has to come to an end, and quickly.
+#[test]
+fn nonsense_does_not_stop_the_check() {
+    let nested_arrays = "array<".repeat(150_000);
+    let closed_arrays = format!("{nested_arrays}{}()", ">".repeat(150_000));
+    let brackets = format!("const a = {};", "(".repeat(300_000));
+    let minuses = format!("const a = array<f32, {}1>();", "-".repeat(300_000));
+    let chain: String = (0..30_000)
+        .map(|i| format!("const c{i} = c{};", i + 1))
+        .collect();
+    let one_name = "fn f() { const b = b; }".repeat(40_000);
+    for source in [
+        "const a = a; const b = c + b; const c = b;",
+        "const",
+        "const a",
+        "const a =",
+        "const = ; alias ; struct } override",
+        "array<",
+        "const a = array<f32, >(); const b = array<>();",
+        "struct A { a: A } const a = A();",
+        &nested_arrays,
+        &closed_arrays,
+        &brackets,
+        &minuses,
+        &one_name,
+        &chain,
+    ] {
+        let _ = check_constants(source);
+    }
+}

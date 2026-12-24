@@ -7,6 +7,7 @@ use bevy_shader::{nesting::blank_comments, ShaderCacheError, ValidateShader};
 use naga::back::spv::Capability;
 
 use crate::adapter::ShaderSupport;
+use crate::constant_values::check_constants;
 use crate::shader_interface::EntryInterface;
 use crate::shader_limits::{check_chains, check_size, Stack, STACKS};
 use crate::shader_nesting::check_nesting;
@@ -49,11 +50,13 @@ pub struct Translated {
 ///
 /// # Memory use
 ///
-/// Nothing limits the memory naga uses, so don't translate WGSL from anyone you
-/// don't trust. naga writes out each element of an array it evaluates, and
-/// WGSL can name a huge array in a few characters: one line with
-/// `array<bool, 2000000000>()` in a constant takes gigabytes, and can end the
-/// process, or others on the machine.
+/// naga writes out each value of a constant it evaluates, and a line of WGSL can
+/// stand for billions. So a shader is refused if its constants stand for over two
+/// million values, counting each use of one. An array's zero, as in
+/// `array<f32, SIZE>()`, counts with all elements, and `SIZE` must be a whole
+/// number made of others with operators, `u32` or `i32`. At the limit, naga takes
+/// a few hundred megabytes. There may be other ways to make it use a lot, so it is
+/// still best not to translate WGSL from anyone you don't trust.
 pub fn wgsl_to_spirv(
     source: &str,
     validate: &ValidateShader,
@@ -72,6 +75,7 @@ pub(crate) fn wgsl_to_spirv_on(
     check_size(source.len(), 1).map_err(module_error)?;
     let code = blank_comments(source);
     check_chains(&code, 1).map_err(module_error)?;
+    check_constants(&code).map_err(module_error)?;
     on_own_stack(stacks, |divisor| {
         check_size(source.len(), divisor).map_err(needs_larger_stack)?;
         check_chains(&code, divisor).map_err(needs_larger_stack)?;

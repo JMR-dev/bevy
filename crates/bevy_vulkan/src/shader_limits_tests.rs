@@ -36,6 +36,22 @@ fn assert_accepted(source: &str) {
     }
 }
 
+/// Without a limit, each of these takes naga a few hundred megabytes, and a bit
+/// more text takes all there is.
+#[test]
+fn constants_that_stand_for_many_values_are_refused() {
+    const REASON: &str = "constants stand for over";
+    let entry = compute("");
+    let converted = |levels: usize| {
+        let constants = crate::constant_values_tests::nested(128, levels);
+        format!("{constants} var<private> v = a{levels}; {entry}")
+    };
+    assert_accepted(&converted(2));
+    assert_refused(translate(&converted(3)), REASON);
+    let zeros = |count: u32| format!("fn f() {{ _ = all(array<bool, {count}>()); }} {entry}");
+    assert_refused(translate(&zeros(3_000_000)), REASON);
+}
+
 #[test]
 fn long_operator_chains_are_refused() {
     const REASON: &str = "a statement chains over 1024 operators";
