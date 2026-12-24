@@ -296,6 +296,39 @@ mod tests {
     }
 
     #[test]
+    fn a_family_without_queues_serves_no_role() {
+        let families = [
+            family(GCTS, 1, true),
+            family(TS | vk::QueueFlags::VIDEO_DECODE_KHR, 0, false),
+        ];
+        let roles = [QueueRole::Graphics, QueueRole::VideoDecode];
+        assert_eq!(
+            select_queues(&families, &roles, Presentation::NotNeeded),
+            Err(QueueSelectionError::NoFamilyFor(QueueRole::VideoDecode))
+        );
+        let roles = [QueueRole::Graphics, QueueRole::Transfer];
+        let assigned = select_queues(&families, &roles, Presentation::NotNeeded).unwrap();
+        assert_eq!(assigned.slot(QueueRole::Transfer), Some(slot(0, 0)));
+    }
+
+    #[test]
+    fn one_queue_that_names_no_transfers_serves_every_role() {
+        let general = vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE;
+        let families = [family(general, 1, true)];
+        let roles = [
+            QueueRole::Graphics,
+            QueueRole::AsyncCompute,
+            QueueRole::Transfer,
+        ];
+        let assigned = select_queues(&families, &roles, Presentation::Required).unwrap();
+        for role in roles {
+            assert_eq!(assigned.slot(role), Some(slot(0, 0)), "{role:?}");
+        }
+        assert_eq!(assigned.queue_counts(), vec![(0, 1)]);
+        assert_eq!(assigned.slots(), vec![slot(0, 0)]);
+    }
+
+    #[test]
     fn reports_a_role_no_family_supports() {
         let roles = [QueueRole::Graphics, QueueRole::VideoDecode];
         assert_eq!(
