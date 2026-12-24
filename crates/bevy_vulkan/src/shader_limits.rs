@@ -26,7 +26,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The stack translation runs on, over twice what the limits here allow a
-/// shader to use. Only what is used takes up memory.
+/// shader to use. Only what is used takes up memory, but all of it counts
+/// against a limit on address space or committed memory. Where it doesn't fit,
+/// every shader is refused with an error.
 ///
 /// The worst case is a SPIR-V file of [`MAX_SOURCE_BYTES`] that is one long
 /// access chain, used atomically. Each step takes 4 bytes, the least anything
