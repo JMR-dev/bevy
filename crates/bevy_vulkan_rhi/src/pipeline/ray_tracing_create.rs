@@ -9,6 +9,7 @@ use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::flag_rules::PipelineKind;
+use super::library_parts::{stage_flags, ALL_PARTS};
 use super::object::{check_flags, take_one, PipelineTraits};
 use super::ray_tracing_library::require_pipeline_library;
 use super::stage::{any_by_identifier, check_identifier_libraries, RawStages, StageSupport};
@@ -37,6 +38,9 @@ pub(super) unsafe fn create_ray_tracing(
     let device = desc.layout.device();
     let fns = functions(device)?;
     let group_count = check_desc(device, desc, building_library)?;
+    // Libraries share the layout, so their stages were checked before.
+    desc.layout
+        .require_resources_for(stage_flags(desc.stages, ALL_PARTS), 0)?;
     let library_flag = if building_library {
         F::LIBRARY
     } else {

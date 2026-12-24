@@ -5,7 +5,8 @@ use ash::vk::DescriptorType as T;
 use ash::vk::ShaderStageFlags as S;
 
 use super::layout_limits::{
-    acceleration_structure_limits, check_limits, core_limits, inline_block_limits, Limit,
+    acceleration_structure_limits, check_limits, check_resources, core_limits, inline_block_limits,
+    resource_limit, Limit,
 };
 use super::{BindingDesc, DescriptorError, SetBacking, SetLayoutDesc};
 
@@ -145,6 +146,52 @@ fn sets_that_update_after_bind_have_higher_limits() {
             over("maxDescriptorSetUpdateAfterBindStorageBuffers", 11, 10),
         ),
     ]);
+}
+
+/// Every kind counts, except for samplers, inline blocks and acceleration
+/// structures.
+#[test]
+fn the_resources_a_stage_reads_are_counted_together() {
+    let core = vk::PhysicalDeviceLimits {
+        max_per_stage_resources: 4,
+        ..vk::PhysicalDeviceLimits::default()
+    };
+    let v12 = vk::PhysicalDeviceVulkan12Properties::default()
+        .max_per_stage_update_after_bind_resources(8);
+    let limit = resource_limit(&core, &v12);
+    let mixed = set(&[
+        (T::COMBINED_IMAGE_SAMPLER, 1, S::FRAGMENT),
+        (T::STORAGE_BUFFER_DYNAMIC, 2, S::VERTEX | S::FRAGMENT),
+        (T::INPUT_ATTACHMENT, 1, S::FRAGMENT),
+        (T::SAMPLER, 9, S::FRAGMENT),
+        (T::INLINE_UNIFORM_BLOCK, 9, S::FRAGMENT),
+        (T::ACCELERATION_STRUCTURE_KHR, 9, S::FRAGMENT),
+    ]);
+    let one_more = set(&[(T::UNIFORM_BUFFER, 1, S::FRAGMENT)]);
+    let later = updated(4, S::FRAGMENT);
+    let both = S::VERTEX | S::FRAGMENT;
+    let ordinary = |value| over("maxPerStageResources", value, 4);
+    let after_bind = |value| over("maxPerStageUpdateAfterBindResources", value, 8);
+    let cases: [(&[&SetLayoutDesc], S, u32, Result<(), DescriptorError>); 8] = [
+        (&[], both, 4, Ok(())),
+        (&[&mixed], both, 0, Ok(())),
+        (&[&mixed, &one_more], both, 0, ordinary(5)),
+        // Only the stages the pipeline has count.
+        (&[&mixed, &one_more], S::VERTEX, 0, Ok(())),
+        // The fragment shader's color attachments are resources, too.
+        (&[&mixed], both, 1, ordinary(5)),
+        (&[&mixed, &one_more], S::VERTEX, 9, Ok(())),
+        // Sets that update after bind have a limit together with the others.
+        (&[&mixed, &later], both, 0, Ok(())),
+        (&[&later, &later], both, 1, after_bind(9)),
+    ];
+    for (sets, stages, colors, expected) in cases {
+        let found = check_resources(sets, &limit, stages, colors);
+        assert_eq!(
+            found, expected,
+            "{sets:?} for {stages:?} and {colors} colors"
+        );
+    }
 }
 
 #[test]

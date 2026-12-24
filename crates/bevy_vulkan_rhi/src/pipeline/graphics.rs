@@ -10,7 +10,7 @@ use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 use super::flag_rules::PipelineKind;
 use super::format_rules::{check_formats, check_subpass_colors};
 use super::graphics_check::{check_part_state, GraphicsLimits};
-use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
+use super::library_parts::{keep_dynamic_states, stage_flags, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
 use super::mode_rules::check_modes;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
@@ -214,11 +214,7 @@ pub(super) unsafe fn create_graphics(
     }
     let mut traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
     traits.by_identifier = any_by_identifier(&stages);
-    traits.stages = stages
-        .iter()
-        .fold(vk::ShaderStageFlags::empty(), |all, stage| {
-            all | stage.stage
-        });
+    traits.stages = stage_flags(&stages, parts);
     let base = GroupBase {
         stages: &stage_infos,
         vertex_input: (!has_mesh_stage(&stages)).then_some(&fixed.vertex_input),
@@ -290,6 +286,15 @@ fn check_graphics(
         None => (PipelineKind::Graphics, vk::PipelineCreateFlags2KHR::empty()),
     };
     let group_flag = check_shader_groups(device, &desc.state, library.is_some())?;
+    let stages = desc
+        .state
+        .shader_groups
+        .iter()
+        .fold(stage_flags(desc.state.stages, parts), |all, group| {
+            all | stage_flags(group, parts)
+        });
+    desc.layout
+        .require_resources_for(stages, desc.color_count(parts))?;
     let added = library_flag | group_flag;
     Ok(check_flags(desc.layout, kind, desc.flags, added)?)
 }

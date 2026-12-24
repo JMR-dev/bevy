@@ -8,7 +8,7 @@ use ash::vk;
 use ash::vk::DynamicState as S;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as P;
 
-use super::PipelineError;
+use super::{PipelineError, ShaderStage};
 
 /// All four parts: what a complete pipeline holds.
 pub const ALL_PARTS: P = P::from_raw(
@@ -26,6 +26,15 @@ pub fn stage_parts(stage: vk::ShaderStageFlags) -> P {
     } else {
         P::PRE_RASTERIZATION_SHADERS
     }
+}
+
+/// The `stages` that belong to `parts`.
+pub fn stage_flags(stages: &[ShaderStage<'_>], parts: P) -> vk::ShaderStageFlags {
+    stages
+        .iter()
+        .map(|stage| stage.stage)
+        .filter(|&stage| parts.intersects(stage_parts(stage)))
+        .fold(vk::ShaderStageFlags::empty(), |all, stage| all | stage)
 }
 
 /// The parts whose state a dynamic state replaces. Multisample states

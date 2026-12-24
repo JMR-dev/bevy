@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::check_pipeline_backings;
-use super::features::layout_limits;
-use super::layout_limits::check_limits;
+use super::features::{layout_limits, stage_resource_limit};
+use super::layout_limits::{check_limits, check_resources, Limit};
 use super::push_constants::check_ranges;
 use super::write_check::BufferLimits;
 use super::{DescriptorError, SetLayout};
@@ -21,6 +21,7 @@ pub struct PipelineLayout {
     set_layouts: Vec<Arc<SetLayout>>,
     push_constant_ranges: Vec<vk::PushConstantRange>,
     limits: BufferLimits,
+    resources: Limit,
     device: Arc<DeviceShared>,
 }
 
@@ -47,6 +48,7 @@ impl PipelineLayout {
             set_layouts: set_layouts.to_vec(),
             push_constant_ranges: ranges.to_vec(),
             limits: BufferLimits::new(device.limits()),
+            resources: stage_resource_limit(device),
             device: device.clone(),
         };
         // SAFETY: the handle was just made on this device.
@@ -68,6 +70,22 @@ impl PipelineLayout {
     pub(crate) fn require_on(&self, device: &DeviceShared) -> Result<(), DescriptorError> {
         let refusal = DescriptorError::Invalid("the pipeline layout is from another device");
         device.require_same(&self.device, refusal)
+    }
+
+    /// Refuses the layout for a pipeline with `stages` that draws to `colors`
+    /// color attachments, if one of the stages could read more resources than
+    /// the device allows.
+    pub(crate) fn require_resources_for(
+        &self,
+        stages: vk::ShaderStageFlags,
+        colors: u32,
+    ) -> Result<(), DescriptorError> {
+        let descs: Vec<_> = self
+            .set_layouts
+            .iter()
+            .map(|layout| layout.desc())
+            .collect();
+        check_resources(&descs, &self.resources, stages, colors)
     }
 
     /// The set layouts, by set number.
