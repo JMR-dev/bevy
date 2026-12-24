@@ -58,6 +58,9 @@ pub fn prepare_pipelines(
     mut windows: Query<&mut VulkanWindowState>,
     mut logged_error: Local<bool>,
 ) {
+    for mut state in &mut windows {
+        drop_misfit_pipeline(&mut state);
+    }
     let Some(mut shader_cache) = shader_cache else {
         return;
     };
@@ -78,11 +81,6 @@ pub fn prepare_pipelines(
         if built_for == Some(format) && !state.pipeline_stale {
             continue;
         }
-        if built_for.is_some_and(|built_for| built_for != format) {
-            // It can't draw to the new images, so without a new one the
-            // window skips its frames.
-            state.pipeline = None;
-        }
         let built = build_pipeline(&state.device, &mut shader_cache, shader.0, format);
         state.pipeline_stale = still_stale(&built);
         match built {
@@ -97,6 +95,16 @@ pub fn prepare_pipelines(
             }
             Err(_) => {}
         }
+    }
+}
+
+/// Drops a pipeline that can't draw to the swapchain's images, since they
+/// have another format. Without a new one, the window skips its frames.
+fn drop_misfit_pipeline(state: &mut VulkanWindowState) {
+    if let (Some(pipeline), Some(swapchain)) = (&state.pipeline, &state.swapchain)
+        && pipeline.color_format() != swapchain.format().format
+    {
+        state.pipeline = None;
     }
 }
 
@@ -250,10 +258,11 @@ mod tests {
     }
 
     /// Whether a window's pipeline, made for the format `built_for` picks
-    /// given the swapchain's, is still there after a rebuild that fails, or
-    /// `None` after a skip line.
+    /// given the swapchain's, is still there after a rebuild that fails, for
+    /// want of the shader or of the whole cache. `None` after a skip line.
     fn kept_after_a_failed_rebuild(
-        built_for: impl Fn(ash::vk::Format) -> ash::vk::Format,
+        built_for: fn(ash::vk::Format) -> ash::vk::Format,
+        with_cache: bool,
     ) -> Option<bool> {
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
         let test_name = "a_failed_rebuild_keeps_only_a_pipeline_that_fits";
@@ -276,7 +285,9 @@ mod tests {
 
         let mut world = World::new();
         cache.remove_shader(id);
-        world.insert_resource(cache);
+        if with_cache {
+            world.insert_resource(cache);
+        }
         world.insert_resource(TriangleShaderId(id));
         let window = world.spawn(state).id();
         world.run_system_once(prepare_pipelines).unwrap();
@@ -288,15 +299,18 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan 1.3 device that presents headless"]
     fn a_failed_rebuild_keeps_only_a_pipeline_that_fits() {
-        let Some(kept) = kept_after_a_failed_rebuild(|format| format) else {
-            return;
-        };
-        assert!(kept);
-        let kept = kept_after_a_failed_rebuild(|format| match format {
-            FORMAT => ash::vk::Format::R8G8B8A8_SRGB,
-            _ => FORMAT,
-        });
-        assert_eq!(kept, Some(false));
+        for with_cache in [true, false] {
+            let Some(kept) = kept_after_a_failed_rebuild(|format| format, with_cache) else {
+                return;
+            };
+            assert!(kept, "with a cache: {with_cache}");
+            let another = |format| match format {
+                FORMAT => ash::vk::Format::R8G8B8A8_SRGB,
+                _ => FORMAT,
+            };
+            let kept = kept_after_a_failed_rebuild(another, with_cache);
+            assert_eq!(kept, Some(false), "with a cache: {with_cache}");
+        }
     }
 
     #[test]
