@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use ash::vk::DynamicState;
+use ash::vk::{DynamicState, PrimitiveTopology};
 
 use super::CommandError;
 
@@ -32,12 +32,17 @@ pub struct DynamicTracker {
     /// Counts set with the viewport and scissor counts.
     viewports: Option<u32>,
     scissors: Option<u32>,
+    /// The topology set last.
+    topology: Option<PrimitiveTopology>,
+    /// The topology of the bound pipeline, if a dynamic one must be of its class.
+    topology_limit: Option<PrimitiveTopology>,
 }
 
 impl DynamicTracker {
     /// Graphics shader objects that read `needed` states are bound.
     pub fn bind_shaders(&mut self, needed: &[DynamicState]) {
         self.since_bind.clear();
+        self.topology_limit = None;
         self.bound = Some(Bound::Shaders(needed.to_vec()));
     }
 
@@ -45,7 +50,20 @@ impl DynamicTracker {
     pub fn bind(&mut self, dynamic: &[DynamicState]) {
         self.valid.retain(|state| dynamic.contains(state));
         self.since_bind.clear();
+        self.topology_limit = None;
         self.bound = Some(Bound::Pipeline(dynamic.to_vec()));
+    }
+
+    /// The pipeline just bound takes only dynamic topologies of the class of
+    /// `limit`, or any if there is none.
+    pub fn limit_topology(&mut self, limit: Option<PrimitiveTopology>) {
+        self.topology_limit = limit;
+    }
+
+    /// The primitive topology is set.
+    pub fn set_topology(&mut self, topology: PrimitiveTopology) {
+        self.set(DynamicState::PRIMITIVE_TOPOLOGY);
+        self.topology = Some(topology);
     }
 
     /// `state` is set. Setting the vertex input also gives the binding
@@ -105,6 +123,33 @@ impl DynamicTracker {
                 "as many scissors as viewports are set",
             ));
         }
-        Ok(())
+        let is_dynamic = needed.contains(&DynamicState::PRIMITIVE_TOPOLOGY);
+        match (self.topology, self.topology_limit) {
+            (Some(set), Some(limit)) if is_dynamic && class_of(set) != class_of(limit) => {
+                Err(CommandError::Invalid(
+                    "a dynamic topology draws points, lines, triangles or patches, as the \
+                     pipeline's does",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The first topology of the class of `topology`, which stands for it.
+fn class_of(topology: PrimitiveTopology) -> PrimitiveTopology {
+    use PrimitiveTopology as T;
+    match topology {
+        T::LINE_LIST
+        | T::LINE_STRIP
+        | T::LINE_LIST_WITH_ADJACENCY
+        | T::LINE_STRIP_WITH_ADJACENCY => T::LINE_LIST,
+        T::TRIANGLE_LIST
+        | T::TRIANGLE_STRIP
+        | T::TRIANGLE_FAN
+        | T::TRIANGLE_LIST_WITH_ADJACENCY
+        | T::TRIANGLE_STRIP_WITH_ADJACENCY => T::TRIANGLE_LIST,
+        // Points and patches have one each.
+        other => other,
     }
 }

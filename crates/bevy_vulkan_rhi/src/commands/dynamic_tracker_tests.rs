@@ -2,6 +2,7 @@
 //! graphics pipeline.
 
 use ash::vk::DynamicState as S;
+use ash::vk::PrimitiveTopology as Topology;
 
 use super::dynamic_tracker::DynamicTracker;
 use super::CommandError;
@@ -122,4 +123,43 @@ fn a_pipeline_bound_after_shader_objects_forgets_its_static_state() {
         tracker.check_draw(),
         Err(CommandError::DynamicStateStatic(S::CULL_MODE))
     ));
+}
+
+#[test]
+fn dynamic_topologies_are_of_the_pipelines_class() {
+    let dynamic = [S::PRIMITIVE_TOPOLOGY];
+    let mut tracker = DynamicTracker::default();
+    tracker.bind(&dynamic);
+    tracker.limit_topology(Some(Topology::TRIANGLE_LIST));
+    for (topology, fits) in [
+        (Topology::TRIANGLE_STRIP, true),
+        (Topology::TRIANGLE_FAN, true),
+        (Topology::TRIANGLE_LIST_WITH_ADJACENCY, true),
+        (Topology::LINE_LIST, false),
+        (Topology::POINT_LIST, false),
+        (Topology::PATCH_LIST, false),
+    ] {
+        tracker.set_topology(topology);
+        let drawn = tracker.check_draw();
+        assert_eq!(drawn.is_ok(), fits, "{topology:?}: {drawn:?}");
+    }
+    // The value lasts until a pipeline of its class is bound.
+    tracker.set_topology(Topology::LINE_STRIP);
+    tracker.bind(&dynamic);
+    tracker.limit_topology(Some(Topology::LINE_LIST_WITH_ADJACENCY));
+    tracker.check_draw().unwrap();
+    // Some devices take any class, and shader objects have none.
+    tracker.bind(&dynamic);
+    tracker.limit_topology(None);
+    tracker.set_topology(Topology::PATCH_LIST);
+    tracker.check_draw().unwrap();
+    tracker.limit_topology(Some(Topology::POINT_LIST));
+    tracker.bind_shaders(&dynamic);
+    tracker.check_draw().unwrap();
+    // A pipeline's own topology isn't replaced.
+    let mut fixed = DynamicTracker::default();
+    fixed.set_topology(Topology::LINE_LIST);
+    fixed.bind(&[]);
+    fixed.limit_topology(Some(Topology::TRIANGLE_LIST));
+    fixed.check_draw().unwrap();
 }

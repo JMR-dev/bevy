@@ -33,6 +33,9 @@ pub struct Pipeline {
     ray_tracing_groups: Vec<MadeGroup>,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
+    /// What it assembles primitives from, if a dynamic topology must be of the
+    /// same class; `None` for other pipelines and mesh shaders.
+    topology: Option<vk::PrimitiveTopology>,
     /// Whether any of its own stages was named by identifier; always false
     /// for compute pipelines, which nothing links.
     by_identifier: bool,
@@ -91,6 +94,11 @@ impl Pipeline {
         self.stages
     }
 
+    /// The topology that a dynamic one must be of the class of, if any.
+    pub(crate) fn topology(&self) -> Option<vk::PrimitiveTopology> {
+        self.topology
+    }
+
     /// Whether it is a library with stages named by identifier, which only
     /// pipelines that fail rather than compile may link.
     pub(super) fn by_identifier(&self) -> bool {
@@ -133,6 +141,7 @@ pub(super) struct PipelineTraits {
     pub group_count: u32,
     pub ray_tracing_groups: Vec<MadeGroup>,
     pub stages: vk::ShaderStageFlags,
+    pub topology: Option<vk::PrimitiveTopology>,
     pub by_identifier: bool,
     pub indirect_metadata: Option<Arc<Buffer>>,
 }
@@ -142,6 +151,7 @@ impl PipelineTraits {
     pub fn compute(flags: vk::PipelineCreateFlags2KHR) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::COMPUTE,
+            topology: None,
             by_identifier: false,
             dynamic_states: Vec::new(),
             flags,
@@ -162,6 +172,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::RAY_TRACING_KHR,
+            topology: None,
             by_identifier: false,
             dynamic_states,
             flags,
@@ -182,6 +193,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::GRAPHICS,
+            topology: None,
             by_identifier: false,
             dynamic_states,
             flags,
@@ -277,6 +289,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        topology,
         by_identifier,
         indirect_metadata,
     } = traits;
@@ -290,6 +303,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        topology,
         by_identifier,
         indirect_metadata,
         layout: layout.clone(),

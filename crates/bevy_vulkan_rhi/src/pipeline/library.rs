@@ -152,6 +152,13 @@ impl Pipeline {
             .fold(vk::ShaderStageFlags::empty(), |all, library| {
                 all | library.pipeline.stages()
             });
+        if !traits.stages.contains(vk::ShaderStageFlags::MESH_EXT) {
+            let topologies = desc
+                .libraries
+                .iter()
+                .map(|library| library.pipeline.topology());
+            traits.topology = topologies.flatten().next();
+        }
         let pipeline = take_one(
             device,
             result,

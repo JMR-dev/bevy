@@ -19,7 +19,8 @@ use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
 };
 use super::stage::{any_by_identifier, RawStages, StageSupport};
-use super::state_rules::check_multiview_stages;
+use super::state_rules::{any_dynamic_topology, check_multiview_stages};
+use super::tessellation::fixed_topology;
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
@@ -215,6 +216,9 @@ pub(super) unsafe fn create_graphics(
     let mut traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
     traits.by_identifier = any_by_identifier(&stages);
     traits.stages = stage_flags(&stages, parts);
+    if !has_mesh_stage(&stages) && parts.contains(Parts::VERTEX_INPUT_INTERFACE) {
+        traits.topology = fixed_topology(state, any_dynamic_topology(device));
+    }
     let base = GroupBase {
         stages: &stage_infos,
         vertex_input: (!has_mesh_stage(&stages)).then_some(&fixed.vertex_input),
