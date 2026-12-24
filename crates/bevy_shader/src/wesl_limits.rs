@@ -14,7 +14,7 @@
 //! | Block                             | 37,600 | 10,700    |
 //! | Declaration that uses another one | 2,400  | 920       |
 //! | Template list around such a use   | 6,400  | 440       |
-//! | Character beyond ASCII in a token | 2,200  | 0         |
+//! | Character beyond ASCII in a token | 6,400  | 0         |
 
 use alloc::borrow::Cow;
 use core::cell::Cell;
@@ -28,7 +28,7 @@ use crate::nesting::{blank_comments, Nesting};
 /// The stack WESL is compiled on. Only what is used takes up memory.
 ///
 /// The limits here allow 11 MiB of operators, 5 MiB of blocks, 38 MiB of
-/// declarations and 9 MiB for a token in a debug build.
+/// declarations and 25 MiB for a token in a debug build.
 #[cfg(not(target_family = "wasm"))]
 const STACK_BYTES: usize = 128 << 20;
 
