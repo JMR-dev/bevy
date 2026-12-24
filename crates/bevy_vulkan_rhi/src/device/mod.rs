@@ -329,8 +329,10 @@ impl DeviceShared {
 #[expect(unsafe_code, reason = "destroys the device")]
 impl Drop for DeviceShared {
     fn drop(&mut self) {
-        if let Err(error) = self.wait_idle() {
-            error!("before device destruction: {error}");
+        if !self.is_done_with("a device") {
+            // Vulkan wants the instance destroyed after its devices.
+            core::mem::forget(self.instance.clone());
+            return;
         }
         // SAFETY: every child object holds an `Arc` to this device, so none remain,
         // and the GPU has finished with them.
