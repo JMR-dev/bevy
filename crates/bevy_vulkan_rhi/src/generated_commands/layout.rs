@@ -146,6 +146,37 @@ impl IndirectCommandsLayout {
         [Kind::DRAW_TASKS, Kind::DRAW_MESH_TASKS].contains(&self.action)
     }
 
+    /// Checks `pipeline` is one this layout's sequences can run with: none
+    /// if they bind pipelines themselves, else one of its bind point, with
+    /// the metadata or shader groups its tokens use.
+    pub(crate) fn check_pipeline(&self, pipeline: Option<&Pipeline>) -> Result<(), CommandError> {
+        if self.binds_pipelines() == pipeline.is_some() {
+            return Err(CommandError::Invalid(
+                "only layouts that bind pipelines take no pipeline",
+            ));
+        }
+        let Some(pipeline) = pipeline else {
+            return Ok(());
+        };
+        if pipeline.bind_point() != self.bind_point {
+            return Err(CommandError::Invalid(
+                "the pipeline's bind point is the layout's",
+            ));
+        }
+        if self.binds_shader_groups() && !has_shader_groups(pipeline) {
+            return Err(CommandError::Invalid(
+                "shader group tokens need a pipeline made with shader groups",
+            ));
+        }
+        let dispatches = self.bind_point == vk::PipelineBindPoint::COMPUTE;
+        if dispatches && pipeline.indirect_metadata().is_none() {
+            return Err(CommandError::Invalid(
+                "generated dispatches need a pipeline made with metadata",
+            ));
+        }
+        Ok(())
+    }
+
     /// The preprocess memory up to `max_sequences` sequences need with
     /// `pipeline`, which is `None` for layouts that bind pipelines.
     pub fn memory_requirements(
@@ -170,12 +201,8 @@ impl IndirectCommandsLayout {
         if let Some(pipeline) = pipeline {
             pipeline.require_on(&self.device)?;
         }
+        self.check_pipeline(pipeline)?;
         let raw_pipeline = pipeline.map_or(vk::Pipeline::null(), Pipeline::raw);
-        if self.binds_pipelines() == pipeline.is_some() {
-            return Err(
-                CommandError::Invalid("only layouts that bind pipelines take no pipeline").into(),
-            );
-        }
         let info = vk::GeneratedCommandsMemoryRequirementsInfoNV::default()
             .pipeline_bind_point(self.bind_point)
             .pipeline(raw_pipeline)
@@ -209,6 +236,15 @@ impl Drop for IndirectCommandsLayout {
             }
         }
     }
+}
+
+/// Whether `pipeline` is a graphics pipeline made with shader groups.
+pub(crate) fn has_shader_groups(pipeline: &Pipeline) -> bool {
+    pipeline.bind_point() == vk::PipelineBindPoint::GRAPHICS
+        && pipeline
+            .flags()
+            .contains(vk::PipelineCreateFlags2KHR::INDIRECT_BINDABLE_NV)
+        && pipeline.group_count() > 1
 }
 
 fn check_desc(

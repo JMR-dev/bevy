@@ -247,9 +247,7 @@ fn refuses_preprocess_memory_out_of_place() {
                 pipeline: None,
                 ..good
             },
-            CommandError::Invalid(
-                "generated commands name the bound pipeline unless their layout binds pipelines",
-            ),
+            CommandError::Invalid("only layouts that bind pipelines take no pipeline"),
         ),
     ];
     draws.assert_refused(&test, cases.into());
@@ -317,7 +315,7 @@ fn refuses_pipelines_their_layout_cant_run() {
     let cases = [
         (
             commands(&binding, Some(&compute)),
-            "generated commands name the bound pipeline unless their layout binds pipelines",
+            "only layouts that bind pipelines take no pipeline",
         ),
         (
             commands(&dispatches, Some(&graphics)),

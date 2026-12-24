@@ -20,6 +20,8 @@ mod layout_device_tests;
 #[expect(unsafe_code, reason = "records generated mesh draws in device tests")]
 mod mesh_device_tests;
 #[cfg(test)]
+mod pipeline_device_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records commands that are refused")]
 mod refusal_device_tests;
 mod rules;
@@ -30,8 +32,8 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-pub(crate) use self::layout::generated_fns;
 pub use self::layout::IndirectCommandsLayout;
+pub(crate) use self::layout::{generated_fns, has_shader_groups};
 use crate::buffer::Buffer;
 use crate::descriptor::PipelineLayout;
 use crate::pipeline::Pipeline;

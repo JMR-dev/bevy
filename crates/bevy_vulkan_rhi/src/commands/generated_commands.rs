@@ -12,7 +12,9 @@ use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
-use crate::generated_commands::{generated_fns, GeneratedCommands, IndirectCommandsLayout};
+use crate::generated_commands::{
+    generated_fns, has_shader_groups, GeneratedCommands, IndirectCommandsLayout,
+};
 use crate::pipeline::Pipeline;
 
 type Properties<'a> = vk::PhysicalDeviceDeviceGeneratedCommandsPropertiesNV<'a>;
@@ -145,7 +147,9 @@ impl CommandRecorder<'_> {
                 "INDIRECT_BUFFER",
             )?;
         }
-        check_pipeline(commands)?;
+        commands
+            .layout
+            .check_pipeline(commands.pipeline.map(|pipeline| &**pipeline))?;
         check_drawn_stages(commands)?;
         check_streams(commands, &properties)?;
         check_preprocess(commands, &properties)?;
@@ -175,15 +179,6 @@ fn named_buffers<'a>(
         .chain(commands.sequence_indices.iter())
 }
 
-/// Whether `pipeline` is a graphics pipeline made with shader groups.
-fn has_shader_groups(pipeline: &Pipeline) -> bool {
-    pipeline.bind_point() == vk::PipelineBindPoint::GRAPHICS
-        && pipeline
-            .flags()
-            .contains(vk::PipelineCreateFlags2KHR::INDIRECT_BINDABLE_NV)
-        && pipeline.group_count() > 1
-}
-
 fn require_explicit(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> {
     if commands.layout.usage().contains(Usage::EXPLICIT_PREPROCESS) {
         Ok(())
@@ -192,42 +187,6 @@ fn require_explicit(commands: &GeneratedCommands<'_>) -> Result<(), CommandError
             "preprocessing needs a layout made for explicit preprocessing",
         ))
     }
-}
-
-fn check_pipeline(commands: &GeneratedCommands<'_>) -> Result<(), CommandError> {
-    let layout = commands.layout;
-    if layout.binds_pipelines() == commands.pipeline.is_some() {
-        return Err(CommandError::Invalid(
-            "generated commands name the bound pipeline unless their layout binds pipelines",
-        ));
-    }
-    let wrong_bind_point = commands
-        .pipeline
-        .is_some_and(|pipeline| pipeline.bind_point() != layout.bind_point());
-    let missing_metadata = commands.pipeline.is_some_and(|pipeline| {
-        pipeline.bind_point() == vk::PipelineBindPoint::COMPUTE
-            && pipeline.indirect_metadata().is_none()
-    });
-    let missing_groups = layout.binds_shader_groups()
-        && !commands
-            .pipeline
-            .is_some_and(|pipeline| has_shader_groups(pipeline));
-    if missing_groups {
-        return Err(CommandError::Invalid(
-            "shader group tokens need a pipeline made with shader groups",
-        ));
-    }
-    if missing_metadata {
-        return Err(CommandError::Invalid(
-            "generated dispatches need a pipeline made with metadata",
-        ));
-    }
-    if wrong_bind_point {
-        return Err(CommandError::Invalid(
-            "the pipeline's bind point is the layout's",
-        ));
-    }
-    Ok(())
 }
 
 /// Checks a graphics layout's pipeline has the shaders its action token
