@@ -195,7 +195,8 @@ impl PipelineCache {
     /// takes its folder's permissions, so pick a folder private to the
     /// user, and a crash soon after may bring back the file it replaced.
     /// While another program holds the file open there, this waits for it, a
-    /// second or two at most.
+    /// second or two at most. Windows gives the same answer when it refuses
+    /// for good, as for lack of permission, so that takes as long to fail.
     pub fn save(&self, path: &Path) -> Result<(), VulkanError> {
         let file = envelope::wrap(&self.identity, &self.data()?);
         write_atomically(path, &file).map_err(|source| PipelineCacheError::Save {
