@@ -65,6 +65,9 @@ pub struct VulkanWindowState {
     pub(crate) pipeline: Option<TrianglePipeline>,
     /// Whether the shader changed since [`Self::pipeline`] was built.
     pub(crate) pipeline_stale: bool,
+    /// The format a pipeline couldn't be built for, because the shader is
+    /// broken. Until the shader or the format changes, trying again is no use.
+    pub(crate) refused_for: Option<vk::Format>,
     /// Frames in flight.
     pub(crate) frames: FrameSync,
     /// `None` while the window has no area.
@@ -87,6 +90,7 @@ impl VulkanWindowState {
         Ok(Self {
             pipeline: None,
             pipeline_stale: false,
+            refused_for: None,
             frames: FrameSync::new(&device)?,
             swapchain: None,
             built_for_size: (0, 0),

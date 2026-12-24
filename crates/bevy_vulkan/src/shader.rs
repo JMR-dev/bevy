@@ -81,6 +81,7 @@ pub struct VulkanShaderCache {
     /// Set when the cache is new and must be filled from every loaded shader.
     pub needs_full_reload: bool,
     /// Set when a shader used by a pipeline changed, so pipelines must be rebuilt.
+    /// Also set when the cache is new, since it may have replaced another.
     pub pipelines_dirty: bool,
 }
 
@@ -90,7 +91,7 @@ impl VulkanShaderCache {
         Self {
             cache: ShaderCache::new(ShaderContext::new(device), load_module),
             needs_full_reload: true,
-            pipelines_dirty: false,
+            pipelines_dirty: true,
         }
     }
 

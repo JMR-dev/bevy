@@ -73,19 +73,12 @@ pub fn prepare_pipelines(
         if state.device.is_lost() {
             continue;
         }
-        let Some(format) = state
-            .swapchain
-            .as_ref()
-            .map(|swapchain| swapchain.format().format)
-        else {
+        let Some(format) = format_to_build_for(&state) else {
             continue;
         };
-        let built_for = state.pipeline.as_ref().map(TrianglePipeline::color_format);
-        if built_for == Some(format) && !state.pipeline_stale {
-            continue;
-        }
         let built = build_pipeline(&state.device, &mut shader_cache, shader.0, format);
         state.pipeline_stale = still_stale(&built);
+        state.refused_for = (built.is_err() && !state.pipeline_stale).then_some(format);
         match built {
             Ok(pipeline) => {
                 state.pipeline = Some(pipeline);
@@ -109,6 +102,18 @@ fn drop_misfit_pipeline(state: &mut VulkanWindowState) {
     {
         state.pipeline = None;
     }
+}
+
+/// The format a window needs a new pipeline for, if it needs one and
+/// building it could work.
+fn format_to_build_for(state: &VulkanWindowState) -> Option<ash::vk::Format> {
+    let format = Some(state.swapchain.as_ref()?.format().format);
+    let built_for = state.pipeline.as_ref().map(TrianglePipeline::color_format);
+    let settled = built_for == format || state.refused_for == format;
+    if settled && !state.pipeline_stale {
+        return None;
+    }
+    format
 }
 
 /// Whether a window's pipeline still has an old shader after an attempt to
@@ -399,6 +404,60 @@ mod tests {
             let kept = kept_after_a_failed_rebuild(another, with_cache);
             assert_eq!(kept, Some(false), "with a cache: {with_cache}");
         }
+    }
+
+    /// Mends a broken shader behind the cache's back, so that a pipeline shows
+    /// that the shader was translated again.
+    #[test]
+    #[ignore = "requires a Vulkan 1.3 device that presents headless"]
+    fn a_broken_shader_is_not_translated_again_until_it_changes() {
+        let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
+        let test_name = "a_broken_shader_is_not_translated_again_until_it_changes";
+        let Some((state, mut cache)) = headless_window(test_name, &instance) else {
+            return;
+        };
+        let id = AssetId::default();
+        let shader = |source: String| Shader::from_wgsl(source, "triangle.wgsl");
+        let mended = || shader(format!("{VERTEX} {FRAGMENT}"));
+        cache.set_shader(id, shader("broken".to_string()));
+        let new_cache = VulkanShaderCache::new(&state.device);
+        let mut world = World::new();
+        world.insert_resource(TriangleShaderId(id));
+        world.insert_resource(cache);
+        let window = world.spawn(state).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(prepare_pipelines);
+        let mut builds = |world: &mut World| {
+            schedule.run(world);
+            let mut state = world.get_mut::<VulkanWindowState>(window).unwrap();
+            state.pipeline.take().is_some()
+        };
+        assert!(!builds(&mut world));
+
+        let mut cache = world.resource_mut::<VulkanShaderCache>();
+        cache.cache.set_shader(id, mended());
+        assert!(!builds(&mut world), "translated again without a change");
+        world.resource_mut::<VulkanShaderCache>().pipelines_dirty = true;
+        assert!(builds(&mut world), "the shader changed");
+
+        let mut cache = world.resource_mut::<VulkanShaderCache>();
+        cache.set_shader(id, shader("broken".to_string()));
+        assert!(!builds(&mut world));
+        let mut cache = world.resource_mut::<VulkanShaderCache>();
+        cache.cache.set_shader(id, mended());
+        let mut state = world.get_mut::<VulkanWindowState>(window).unwrap();
+        assert_eq!(state.refused_for, Some(swapchain_format(&state)));
+        state.refused_for = Some(ash::vk::Format::UNDEFINED);
+        assert!(builds(&mut world), "the format changed");
+
+        let mut cache = world.resource_mut::<VulkanShaderCache>();
+        cache.set_shader(id, shader("broken".to_string()));
+        assert!(!builds(&mut world));
+        world.insert_resource(new_cache);
+        assert!(!builds(&mut world), "the shader isn't loaded");
+        let mut cache = world.resource_mut::<VulkanShaderCache>();
+        cache.set_shader(id, mended());
+        assert!(builds(&mut world), "the shader is loaded");
     }
 
     #[test]
