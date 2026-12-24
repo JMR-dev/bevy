@@ -5,7 +5,7 @@ use wesl::resolver::VirtualResolver;
 use wesl::syntax::TranslationUnit;
 use wesl::CompileOptions;
 
-use crate::wesl_limits_tests::{assert_accepted, assert_refused, compile_with};
+use crate::wesl_limits_tests::{assert_accepted, assert_refused, compile, compile_with};
 use crate::{wesl_driver, ShaderDefVal};
 
 const MAIN: &str = "@fragment fn main() -> @location(0) f32 { return x; }";
@@ -73,6 +73,39 @@ fn names_passed_on_by_modules_compile() {
         "import package::shaders::m3::y as x;",
         "const y = 1.0;",
     ]);
+}
+
+/// The new name can be that of something else in the module the import is from.
+/// Modules are visited in a random order, which decided whether that mattered.
+#[test]
+fn renamed_imports_are_not_mistaken_for_what_has_their_new_name() {
+    let main = "import package::shaders::m1::scale; import package::shaders::m2::f; \
+        @fragment fn main() -> @location(0) f32 { return scale + f(); }";
+    let both = "const scale = 2.0; const offset = 3.0;";
+    let renamed = "import package::shaders::m1::offset as scale;";
+    let renames = format!("{renamed} fn f() -> f32 {{ return scale; }}");
+    let one_later = "import package::shaders::m3::g; fn f() -> f32 { return g(); }";
+    let renames_later = format!("{renamed} fn g() -> f32 {{ return scale; }}");
+    let passes_on = "import package::shaders::m4::offset; const scale = 2.0;";
+    let cases: [&[&str]; 3] = [
+        &[main, both, &renames],
+        &[main, both, one_later, &renames_later],
+        &[
+            main,
+            passes_on,
+            one_later,
+            &renames_later,
+            "const offset = 3.0;",
+        ],
+    ];
+    for sources in cases {
+        for _ in 0..20 {
+            let wgsl = compile(sources).unwrap();
+            for declared in ["= 2.0;", "= 3.0;"] {
+                assert!(wgsl.contains(declared), "lacks {declared:?}: {wgsl}");
+            }
+        }
+    }
 }
 
 /// The compiler drops blocks outside functions that have no `@if`.

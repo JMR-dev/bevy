@@ -11,6 +11,7 @@ mod wesl_driver_tests;
 mod wesl_limits;
 #[cfg(test)]
 mod wesl_limits_tests;
+mod wesl_usage;
 mod wesl_validate;
 #[cfg(test)]
 mod wesl_validate_tests;

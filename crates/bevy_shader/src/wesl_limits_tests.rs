@@ -8,7 +8,7 @@ use crate::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefV
 
 /// Compiles shaders of these sources, named `shaders/m0`, `shaders/m1` and so
 /// on, and returns the WGSL of the first.
-fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
+pub(crate) fn compile(sources: &[&str]) -> Result<String, ShaderCacheError> {
     let paths = (0..sources.len()).map(|index| format!("shaders/m{index}.wesl"));
     let shaders: Vec<_> = paths.zip(sources.iter().copied()).collect();
     compile_with(&shaders, &[])

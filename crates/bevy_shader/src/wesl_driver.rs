@@ -3,7 +3,8 @@
 //! `wesl::compile` does the same, but wesl 0.6 never returns when modules
 //! import a name from each other in a circle. The same happens to some imports
 //! that are renamed and don't form a circle. So this looks up imported names
-//! itself. It also has its own checks for mistakes, in [`crate::wesl_validate`].
+//! itself. It also finds what a shader uses in [`crate::wesl_usage`], and
+//! mistakes in [`crate::wesl_validate`].
 
 use core::cell::RefCell;
 
@@ -17,6 +18,7 @@ use wesl::syntax::{
 };
 use wesl::{Features, Resolver};
 
+use crate::wesl_usage::Declarations;
 use crate::wesl_validate::{declared_name, validate_module, validate_shader};
 
 /// A module and a name in it.
@@ -34,6 +36,7 @@ pub(crate) fn compile(
         features,
         source_mapper: &source_mapper,
         analyzed: RefCell::default(),
+        declarations: RefCell::default(),
     }
     .compile();
     let source_map = source_mapper.finish();
@@ -64,6 +67,7 @@ struct Driver<'a> {
     features: &'a Features,
     source_mapper: &'a SourceMapper<'a>,
     analyzed: RefCell<HashSet<Name>>,
+    declarations: RefCell<Declarations>,
 }
 
 impl Driver<'_> {
@@ -92,12 +96,12 @@ impl CompilerDriver for Driver<'_> {
         already_used: &mut UsedItems,
         to_analyze: &mut UsedItems,
     ) -> Result<(), Error> {
-        Ok(pass::module_usage_analysis(
-            module,
-            already_used,
-            to_analyze,
-            true,
-        )?)
+        let is_new = already_used.insert_module(module.path.clone(), Default::default());
+        if is_new {
+            let mut declarations = self.declarations.borrow_mut();
+            declarations.find_used_by_assertions(module, already_used, to_analyze);
+        }
+        Ok(())
     }
 
     /// Analyzes each name once. The compiler goes on until there is no name
@@ -106,7 +110,7 @@ impl CompilerDriver for Driver<'_> {
         &self,
         module: &Module,
         name: &str,
-        min_visibility: Visibility,
+        _min_visibility: Visibility,
         already_used: &mut UsedItems,
         to_analyze: &mut UsedItems,
     ) -> Result<(), Error> {
@@ -115,7 +119,8 @@ impl CompilerDriver for Driver<'_> {
             .borrow_mut()
             .insert((module.path.clone(), name.to_string()));
         if is_new {
-            pass::usage_analysis(module, name, min_visibility, already_used, to_analyze, true)?;
+            let mut declarations = self.declarations.borrow_mut();
+            declarations.find_used_by_name(module, name, already_used, to_analyze)?;
         }
         Ok(())
     }
