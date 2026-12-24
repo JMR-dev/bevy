@@ -9,7 +9,7 @@ use super::image_rules::{check_readable, check_volume_view, ViewFacts, VolumeVie
 use super::{BindingDesc, DescriptorError, ImageBinding, SetLayoutDesc};
 use crate::buffer::Buffer;
 use crate::image::ImageView;
-use crate::sampler::YcbcrConversion;
+use crate::sampler::{Sampler, YcbcrConversion};
 
 /// Which kind of resource a write carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +186,18 @@ pub fn check_buffer(
     Ok(())
 }
 
+/// Checks a sampler that is written into a set. Shaders are compiled for the
+/// conversion of a sampler, so one that has a conversion must be known from
+/// the layout.
+pub(super) fn check_written_sampler(sampler: &Sampler) -> Result<(), DescriptorError> {
+    if sampler.ycbcr().is_some() {
+        return Err(DescriptorError::Invalid(
+            "samplers with a YCbCr conversion must be immutable samplers of a layout",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks one image written to `element` of `binding`.
 pub fn check_image(
     binding: &BindingDesc,
@@ -215,6 +227,9 @@ pub fn check_image(
         return Err(DescriptorError::Invalid(
             "a sampler is given only to combined bindings without immutable samplers",
         ));
+    }
+    if let Some(sampler) = image.sampler {
+        check_written_sampler(sampler)?;
     }
     let sampled_through = binding
         .immutable_sampler(element)
