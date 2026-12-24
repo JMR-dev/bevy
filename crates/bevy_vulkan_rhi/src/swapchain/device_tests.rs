@@ -261,6 +261,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
     let mut swapchain = Swapchain::with_desc(&test.device, &surface, SIZE, &desc, None)
         .unwrap()
         .unwrap();
+    assert!(swapchain.views.iter().all(Option::is_none));
     // A struct Vulkan doesn't allow here; validation reports it if it is
     // passed on.
     let extra = vk::PresentIdKHR::default();
@@ -282,6 +283,7 @@ fn switches_modes_and_releases_images_with_maintenance1() {
             mode: Some(mode),
             ..PresentOptions::default()
         };
+        assert_eq!(swapchain.views[image.index as usize], Some(image.view));
         // SAFETY: `draw_frame` made the image ready.
         unsafe { swapchain.present_with(&image, &options) }.unwrap();
     }

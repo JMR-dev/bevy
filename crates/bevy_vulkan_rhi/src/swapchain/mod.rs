@@ -64,7 +64,9 @@ pub struct Swapchain {
     retired: bool,
     handle: vk::SwapchainKHR,
     images: Vec<vk::Image>,
-    views: Vec<vk::ImageView>,
+    /// One for each image. With deferred allocation, an image has no memory,
+    /// and so can't have a view, before it is first acquired.
+    views: Vec<Option<vk::ImageView>>,
     /// Indexed by image, not by frame: an image's semaphore is free again once the
     /// image is re-acquired, which a per-frame semaphore cannot guarantee.
     render_finished: Vec<vk::Semaphore>,
@@ -237,7 +239,7 @@ impl Drop for Swapchain {
         // on a semaphore. Destruction order: views, semaphores and fences,
         // then the swapchain; the surface outlives this through the `Arc`.
         unsafe {
-            for &view in &self.views {
+            for &view in self.views.iter().flatten() {
                 device.destroy_image_view(view, None);
             }
             for &semaphore in &self.render_finished {

@@ -84,7 +84,31 @@ impl Swapchain {
         };
         // On failure, `swapchain`'s Drop releases whatever was created so far.
         swapchain.create_per_image_objects(maintenance1(device))?;
+        if !desc.deferred_allocation {
+            for index in 0..swapchain.images.len() {
+                swapchain.view(index)?;
+            }
+        }
         Ok(Some(swapchain))
+    }
+
+    /// The view of image `index`, made if it doesn't exist yet. With deferred
+    /// allocation, the image must have been acquired.
+    pub(super) fn view(&mut self, index: usize) -> Result<vk::ImageView, VulkanError> {
+        if let Some(view) = self.views[index] {
+            return Ok(view);
+        }
+        let info = vk::ImageViewCreateInfo::default()
+            .image(self.images[index])
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(self.format.format)
+            .subresource_range(super::color_subresource_range());
+        // SAFETY: the image belongs to this swapchain, which outlives the
+        // view, and has memory.
+        let view = unsafe { self.device.device.create_image_view(&info, None) }
+            .during("vkCreateImageView")?;
+        self.views[index] = Some(view);
+        Ok(view)
     }
 
     fn create_per_image_objects(&mut self, present_fences: bool) -> Result<(), VulkanError> {
@@ -93,16 +117,8 @@ impl Swapchain {
         self.images = unsafe { self.swapchain_fn.get_swapchain_images(self.handle) }
             .during("vkGetSwapchainImagesKHR")?;
         self.acquired = AcquiredImages::new(self.images.len() as u32);
-        for &image in &self.images {
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(self.format.format)
-                .subresource_range(super::color_subresource_range());
-            // SAFETY: `image` belongs to this swapchain, which outlives the view.
-            let view = unsafe { device.create_image_view(&view_info, None) }
-                .during("vkCreateImageView")?;
-            self.views.push(view);
+        self.views = vec![None; self.images.len()];
+        for _ in &self.images {
             // SAFETY: plain object creation on a live device.
             let semaphore =
                 unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }

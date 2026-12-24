@@ -11,7 +11,9 @@ use crate::non_empty::non_empty;
 
 impl Swapchain {
     /// Acquires the next image, signaling `image_available` when it is
-    /// ready for rendering. Only [`Acquire::Ready`] signals it.
+    /// ready for rendering. Only [`Acquire::Ready`] signals it, and an error
+    /// may have: after one, use neither the semaphore nor this swapchain for
+    /// another acquire.
     ///
     /// # Safety
     ///
@@ -41,19 +43,20 @@ impl Swapchain {
         };
         self.acquired.acquire(index)?;
         Ok(Acquire::Ready {
-            image: self.image(index),
+            image: self.acquired_image(index)?,
             suboptimal,
         })
     }
 
-    fn image(&self, index: u32) -> AcquiredImage {
+    /// What the caller gets of image `index`, just acquired.
+    fn acquired_image(&mut self, index: u32) -> Result<AcquiredImage, VulkanError> {
         let slot = index as usize;
-        AcquiredImage {
+        Ok(AcquiredImage {
             index,
             image: self.images[slot],
-            view: self.views[slot],
+            view: self.view(slot)?,
             render_finished: self.render_finished[slot],
-        }
+        })
     }
 
     /// Presents `image`. Returns `true` when the swapchain should be rebuilt.
