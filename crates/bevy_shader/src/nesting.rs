@@ -12,7 +12,8 @@ pub struct Nesting {
     pub operators: u32,
     /// The most blocks, or other braces, inside each other.
     pub blocks: u32,
-    /// How many declarations, directives and imports there are.
+    /// How many declarations, directives and imports there are. Braces around
+    /// declarations, as in WESL's `@if(a) { … }`, count as one more.
     pub declarations: u32,
     /// The most template lists inside each other in each declaration, added
     /// up. A `<` that nothing closes counts as one.
@@ -24,7 +25,7 @@ impl Nesting {
     pub fn of(code: &str) -> Self {
         let mut nesting = Self::default();
         let mut chain = Chain::default();
-        let mut open_blocks: u32 = 0;
+        let mut braces = Braces::default();
         // The most template lists inside each other in this declaration.
         let mut templates: u32 = 0;
         let mut rest = code;
@@ -33,13 +34,9 @@ impl Nesting {
             chain.read(token);
             nesting.operators = nesting.operators.max(chain.current.height);
             templates = templates.max(chain.current.templates());
-            match token {
-                Token::BlockStart => open_blocks += 1,
-                Token::BlockEnd => open_blocks = open_blocks.saturating_sub(1),
-                _ => {}
-            }
-            nesting.blocks = nesting.blocks.max(open_blocks);
-            if open_blocks == 0 && matches!(token, Token::BlockEnd | Token::Semicolon) {
+            let ends_declaration = braces.read(token);
+            nesting.blocks = nesting.blocks.max(braces.open);
+            if ends_declaration {
                 nesting.declarations += 1;
                 nesting.templates = nesting.templates.saturating_add(templates);
                 templates = 0;
@@ -63,6 +60,12 @@ enum Token {
     Semicolon,
     BlockStart,
     BlockEnd,
+    /// Starts an attribute, whose name can be a keyword.
+    At,
+    /// `fn` or `struct`, whose braces hold no declarations.
+    BodyKeyword,
+    /// Any other word or number.
+    Word,
     Other,
 }
 
@@ -79,8 +82,76 @@ fn next_token(code: &str) -> (Token, usize) {
         [b';', ..] => (Token::Semicolon, 1),
         [b'{', ..] => (Token::BlockStart, 1),
         [b'}', ..] => (Token::BlockEnd, 1),
+        [b'@', ..] => (Token::At, 1),
         [first, ..] if b"+-*/%~!&|^=.".contains(first) => (Token::Operator, 1),
-        _ => (Token::Other, code.chars().next().map_or(1, char::len_utf8)),
+        [first, ..] if is_in_word(*first) => next_word(code),
+        _ => (Token::Other, 1),
+    }
+}
+
+/// The word `code` starts with, and its length.
+fn next_word(code: &str) -> (Token, usize) {
+    let length = code
+        .bytes()
+        .position(|byte| !is_in_word(byte))
+        .unwrap_or(code.len());
+    match &code[..length] {
+        "fn" | "struct" => (Token::BodyKeyword, length),
+        _ => (Token::Word, length),
+    }
+}
+
+/// Whether words can hold `byte`. All of Unicode past ASCII counts, even blank
+/// space. That can only hide a keyword, which makes [`Braces`] count more.
+fn is_in_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+}
+
+/// Tells the braces around declarations from those of functions and structs.
+#[derive(Default)]
+struct Braces {
+    /// How many are open.
+    open: u32,
+    /// How many of the open ones are around declarations. They are the outer ones.
+    around_declarations: u32,
+    /// Whether the declaration being read is a function or a struct.
+    has_body: bool,
+    /// Whether the next word names an attribute.
+    after_at: bool,
+}
+
+impl Braces {
+    /// Reads a token, and returns whether it ends a declaration.
+    fn read(&mut self, token: Token) -> bool {
+        match token {
+            Token::At => self.after_at = true,
+            Token::Word => self.after_at = false,
+            Token::BodyKeyword => {
+                self.has_body |= !self.after_at;
+                self.after_at = false;
+            }
+            Token::BlockStart => self.open(),
+            Token::BlockEnd => self.close(),
+            _ => {}
+        }
+        let ends_declaration = matches!(token, Token::BlockEnd | Token::Semicolon)
+            && self.open == self.around_declarations;
+        if ends_declaration {
+            self.has_body = false;
+        }
+        ends_declaration
+    }
+
+    fn open(&mut self) {
+        if self.open == self.around_declarations && !self.has_body {
+            self.around_declarations += 1;
+        }
+        self.open += 1;
+    }
+
+    fn close(&mut self) {
+        self.open = self.open.saturating_sub(1);
+        self.around_declarations = self.around_declarations.min(self.open);
     }
 }
 
@@ -124,7 +195,7 @@ impl Chain {
                 self.current.unclosed = self.current.unclosed.saturating_sub(1);
             }
             Token::Semicolon | Token::BlockStart | Token::BlockEnd => *self = Self::default(),
-            Token::Other => {}
+            Token::At | Token::BodyKeyword | Token::Word | Token::Other => {}
         }
     }
 
@@ -255,8 +326,23 @@ mod tests {
     #[test]
     fn blocks_and_declarations_are_counted() {
         assert_nesting("fn a() { { ; } { { } } } fn b() {}", 1, 3, 2);
-        assert_nesting("import a::{b, c::{d}}; enable f16;", 0, 2, 3);
+        assert_nesting("import a::{b, c::{d}}; enable f16;", 0, 2, 4);
         assert_nesting("} } { }", 0, 1, 3);
+    }
+
+    #[test]
+    fn declarations_in_braces_are_counted() {
+        let declarations = |code| Nesting::of(code).declarations;
+        // The braces count as one more.
+        assert_eq!(declarations("@if(a) { alias b = f32; const c = 1; }"), 3);
+        assert_eq!(declarations("@if(a) { @else { alias b = f32; } }"), 3);
+        assert_eq!(declarations("{ fn a() { ; ; } struct b { c: d } }"), 3);
+        // What functions and structs hold isn't declarations.
+        assert_eq!(declarations("@if(a) fn b() { ; { ; } }"), 1);
+        assert_eq!(declarations("@if(a) struct b { @c d: e }"), 1);
+        // These are attributes, not functions or structs.
+        assert_eq!(declarations("@fn { ; ; } @ struct { ; ; }"), 6);
+        assert_eq!(declarations("@a(b) @fn_ { ; ; } @if(struct_) { ; ; }"), 6);
     }
 
     #[test]

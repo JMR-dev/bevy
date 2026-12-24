@@ -112,6 +112,16 @@ fn declarations_using_each_other_in_templates_are_refused() {
 }
 
 #[test]
+fn declarations_in_conditional_blocks_count() {
+    let shader = |count: usize| {
+        let constants: String = (0..count).map(|i| format!("const c{i} = 1;")).collect();
+        format!("@if(true) {{ {constants} }} {}", fragment(""))
+    };
+    assert_accepted(&[&shader(100)]);
+    assert_refused(&[&shader(17_000)], "over 16384 declarations");
+}
+
+#[test]
 fn declarations_of_imported_modules_count() {
     let constants = |module: usize| -> String {
         (0..9_000)
