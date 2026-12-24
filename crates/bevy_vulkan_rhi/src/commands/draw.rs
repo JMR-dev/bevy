@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::queue_rules::GRAPHICS;
 use super::recorder::{check_range, CommandRecorder};
+use super::secondary::check_inline_draws;
 use super::CommandError;
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
@@ -182,9 +183,7 @@ impl CommandRecorder<'_> {
     /// bound to the stages a draw needs.
     pub(super) fn require_rendering(&self) -> Result<(), CommandError> {
         self.require_queue(GRAPHICS)?;
-        if self.rendering.is_none() {
-            return Err(CommandError::OutsideRendering("draws"));
-        }
+        check_inline_draws(self.rendering)?;
         self.check_shader_stages()?;
         self.dynamic.check_draw()
     }

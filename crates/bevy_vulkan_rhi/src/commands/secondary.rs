@@ -115,6 +115,23 @@ impl CommandPool {
     }
 }
 
+/// Checks a list may draw now: it is inside `rendering`, begun with these
+/// flags, which don't leave every draw to secondary lists.
+pub(super) fn check_inline_draws(
+    rendering: Option<vk::RenderingFlags>,
+) -> Result<(), CommandError> {
+    let Some(flags) = rendering else {
+        return Err(CommandError::OutsideRendering("draws"));
+    };
+    let secondary = flags.contains(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    if secondary && !flags.contains(vk::RenderingFlags::CONTENTS_INLINE_EXT) {
+        return Err(CommandError::SecondaryContext(
+            "rendering begun with CONTENTS_SECONDARY_COMMAND_BUFFERS takes its draws from secondary lists",
+        ));
+    }
+    Ok(())
+}
+
 impl CommandRecorder<'_> {
     /// Executes secondary `lists` in order, keeping them and their resources
     /// alive until this list's submission finishes. Afterwards nothing this

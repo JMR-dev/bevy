@@ -177,14 +177,25 @@ fn mesh_queries_count_primitives_and_invocations() {
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut commands = CommandPool::new(&timeline, "mesh queries").unwrap();
     let mut recorder = commands.begin().unwrap();
+    let for_secondary_lists = vk::RenderingInfo::default()
+        .flags(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS)
+        .render_area(area())
+        .layer_count(1);
     // SAFETY: only this list uses the queries and the fresh target; the
-    // refused draw outside rendering records nothing.
+    // draws refused outside rendering and in rendering for secondary lists
+    // record nothing.
     unsafe {
         recorder.bind_pipeline(&pipeline).unwrap();
         assert!(matches!(
             recorder.draw_mesh_tasks(ONE_GROUP),
             Err(VulkanError::Command(CommandError::OutsideRendering(_)))
         ));
+        recorder.begin_rendering(&for_secondary_lists);
+        assert!(matches!(
+            recorder.draw_mesh_tasks(ONE_GROUP),
+            Err(VulkanError::Command(CommandError::SecondaryContext(_)))
+        ));
+        recorder.end_rendering();
         recorder.reset_queries(&generated, 0, 1).unwrap();
         recorder.reset_queries(&statistics, 0, 1).unwrap();
         scene.begin(&mut recorder);
