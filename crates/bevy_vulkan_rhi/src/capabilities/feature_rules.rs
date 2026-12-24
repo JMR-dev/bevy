@@ -145,8 +145,8 @@ fn enable_draw_parameters(features: &mut FeatureSet, extensions: &ResolvedExtens
     }
 }
 
-/// The first two of `features` and `extensions` that can't be enabled
-/// together, if any.
+/// The first two of `features`, `extensions` and the Vulkan version that
+/// can't be enabled together, if any. Every device here has Vulkan 1.3.
 pub(crate) fn exclusive_pair(
     features: &FeatureSet,
     extensions: &[&CStr],
@@ -158,6 +158,11 @@ pub(crate) fn exclusive_pair(
         .is_some_and(|f| f.buffer_device_address == vk::TRUE);
     if core_addresses && extensions.contains(&ash::ext::buffer_device_address::NAME) {
         return Some(("bufferDeviceAddress", "VK_EXT_buffer_device_address"));
+    }
+    // VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-01840. Vulkan 1.1 has
+    // negative viewport heights of its own.
+    if extensions.contains(&ash::amd::negative_viewport_height::NAME) {
+        return Some(("VK_AMD_negative_viewport_height", "Vulkan 1.1"));
     }
     let is_on = |name: &str| {
         features.is_on(name)

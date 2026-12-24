@@ -77,7 +77,8 @@ pub enum DeviceRequestError {
     /// Version structs chained with structs their version absorbed.
     #[error("conflicting feature structs: {0:?}")]
     FeatureConflicts(Vec<FeatureConflict>),
-    /// Two extensions or features Vulkan doesn't allow on one device.
+    /// Two extensions or features Vulkan doesn't allow on one device, or an
+    /// extension and a version that replaced it.
     #[error("{0} and {1} can't be enabled together")]
     Exclusive(&'static str, &'static str),
     /// A queue role no family serves.
@@ -413,6 +414,18 @@ mod tests {
                 "VK_KHR_buffer_device_address",
                 "VK_EXT_buffer_device_address"
             )
+        );
+    }
+
+    #[test]
+    fn refuses_an_extension_vulkan_1_1_replaced() {
+        let name = ash::amd::negative_viewport_height::NAME;
+        let mut request = DeviceRequest::default();
+        request.extensions.push(name);
+        let device = support(vk::API_VERSION_1_3, &[name]);
+        assert_eq!(
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+            DeviceRequestError::Exclusive("VK_AMD_negative_viewport_height", "Vulkan 1.1")
         );
     }
 
