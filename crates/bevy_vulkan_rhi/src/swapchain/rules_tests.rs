@@ -323,6 +323,10 @@ fn images_are_presented_or_released_only_while_acquired() {
         images.release(&[1, 2]),
         Err(SwapchainError::NotAcquired(1))
     ));
+    assert!(matches!(
+        images.release(&[2, 2]),
+        Err(SwapchainError::Invalid("a release names each image once"))
+    ));
     // A refused release changes nothing.
     images.release(&[2]).unwrap();
     assert!(matches!(

@@ -298,12 +298,14 @@ impl AcquiredImages {
                 "a release names at least one image",
             ));
         }
+        let mut left = self.acquired.clone();
         for &index in indices {
             self.check_acquired(index)?;
+            if !core::mem::replace(&mut left[index as usize], false) {
+                return Err(SwapchainError::Invalid("a release names each image once"));
+            }
         }
-        for &index in indices {
-            self.acquired[index as usize] = false;
-        }
+        self.acquired = left;
         Ok(())
     }
 
