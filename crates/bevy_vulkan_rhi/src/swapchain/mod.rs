@@ -223,15 +223,14 @@ impl Swapchain {
             .noted(result, "vkWaitForFences (present fences)")
     }
 
-    /// Whether what `waited` for the end of some work may be destroyed. If
-    /// not, it may still be in use, so leaking it is safer; this logs that
-    /// `leaked` is.
-    fn may_destroy(&self, waited: &Result<(), VulkanError>, leaked: &str) -> bool {
+    /// Whether the work that `waited` stands for is over. If not, what it
+    /// uses can't be destroyed, and this logs that the swapchain leaks.
+    fn work_is_over(&self, waited: &Result<(), VulkanError>) -> bool {
         let over = is_over(waited, self.device.is_loss_confirmed());
         if let Err(error) = waited
             && !over
         {
-            warn!("Swapchain work never finished ({error}); leaking {leaked}");
+            warn!("Swapchain work never finished ({error}); leaking the swapchain");
         }
         over
     }
@@ -240,29 +239,26 @@ impl Swapchain {
 #[expect(unsafe_code, reason = "destroys the swapchain and what it owns")]
 impl Drop for Swapchain {
     fn drop(&mut self) {
-        if !self.may_destroy(&self.device.wait_idle(), "the swapchain") {
-            // Vulkan wants these destroyed after it.
+        let over = self.work_is_over(&self.device.wait_idle())
+            && self.work_is_over(&self.wait_for_presents());
+        if !over {
+            // Vulkan wants these destroyed after the swapchain.
             core::mem::forget((self.device.clone(), self.surface.clone()));
             return;
         }
-        let presents = self.wait_for_presents();
-        let presents_over = self.may_destroy(&presents, "its semaphores and present fences");
         let device = &self.device.device;
-        // SAFETY: the device is idle or lost, so no submitted work still uses
-        // these objects. The semaphores and fences go only if no present
-        // still uses them either. The surface outlives the swapchain through
-        // the `Arc`.
+        // SAFETY: the device is idle or lost and every present is over, so
+        // nothing still uses these objects. The surface outlives the
+        // swapchain through the `Arc`.
         unsafe {
             for &view in self.views.iter().flatten() {
                 device.destroy_image_view(view, None);
             }
-            if presents_over {
-                for &semaphore in &self.render_finished {
-                    device.destroy_semaphore(semaphore, None);
-                }
-                for &fence in &self.present_fences {
-                    device.destroy_fence(fence, None);
-                }
+            for &semaphore in &self.render_finished {
+                device.destroy_semaphore(semaphore, None);
+            }
+            for &fence in &self.present_fences {
+                device.destroy_fence(fence, None);
             }
             self.swapchain_fn.destroy_swapchain(self.handle, None);
         }

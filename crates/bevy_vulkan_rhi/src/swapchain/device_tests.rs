@@ -384,6 +384,35 @@ fn refuses_what_the_surface_or_device_lacks() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn a_swapchain_whose_presents_never_end_is_leaked_whole() {
+    let test_name = "a_swapchain_whose_presents_never_end_is_leaked_whole";
+    let extra = [ash::ext::swapchain_maintenance1::NAME];
+    let Some((test, surface)) = presenting(test_name, &extra, true) else {
+        return;
+    };
+    let mut swapchain = Swapchain::new(&test.device, &surface, SIZE, None, None)
+        .unwrap()
+        .unwrap();
+    // Nothing ever signals this one, as if a present were stuck.
+    // SAFETY: the device is alive, and the swapchain takes the fence over.
+    let stuck = unsafe {
+        let info = vk::FenceCreateInfo::default();
+        test.device.raw().create_fence(&info, None)
+    }
+    .unwrap();
+    swapchain.present_fences.push(stuck);
+    let devices = Arc::strong_count(&test.device);
+    let surfaces = Arc::strong_count(&surface);
+    drop(swapchain);
+    // Vulkan wants both destroyed after the swapchain, which stays.
+    assert_eq!(Arc::strong_count(&test.device), devices);
+    assert_eq!(Arc::strong_count(&surface), surfaces);
+    drop(surface);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn surface_queries_wait_for_calls_that_need_it_alone() {
     let test_name = "surface_queries_wait_for_calls_that_need_it_alone";
     let extra = [ash::ext::swapchain_maintenance1::NAME];
