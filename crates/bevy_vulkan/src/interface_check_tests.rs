@@ -13,7 +13,7 @@ use crate::adapter::ShaderSupport;
 use crate::interface_check::{
     check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
 };
-use crate::shader_interface::{EntryInterface, ShaderResource};
+use crate::shader_interface::{EntryInterface, ShaderResource, Varying};
 use crate::shader_translation::{translate_spirv, wgsl_to_spirv};
 
 const NO_LAYOUT: SharedLayout<'_> = SharedLayout {
@@ -421,7 +421,8 @@ fn vertex_inputs_must_be_in_the_vertex_buffers() {
 /// fragment shader that reads a `read` at location `into`.
 fn passing(written: &str, out: u32, read: &str, into: u32) -> String {
     format!(
-        "struct Out {{
+        "enable wgpu_f64;
+        struct Out {{
             @builtin(position) position: vec4<f32>,
             @location({out}) @interpolate(flat) value: {written},
         }}
@@ -464,6 +465,11 @@ fn locations_must_be_within_the_device_limits() {
     assert_eq!(vertex, Some((Vertex, 16, problem)));
     let fragment = state.problem(&passing("f32", 8, "f32", 8));
     assert_eq!(fragment, Some((Fragment, 8, problem)));
+    // More than two 64-bit components take two locations.
+    let doubles = |ty: &str, at: u32| state.problem(&passing(ty, at, ty, at));
+    assert_eq!(doubles("vec2<f64>", 7), None);
+    assert_eq!(doubles("vec3<f64>", 6), None);
+    assert_eq!(doubles("vec3<f64>", 7), Some((Fragment, 7, problem)));
 
     for (location, expected) in [(3, None), (4, Some((Fragment, 4, problem)))] {
         let source = format!(
@@ -503,6 +509,64 @@ fn fragment_outputs_must_fit_their_targets() {
         };
         let expected = problem.map(|problem| (Fragment, 0, problem));
         assert_eq!(state.problem(&source), expected, "{ty} to {target:?}");
+    }
+}
+
+/// naga gives both blend sources one type, so this is about a shader it
+/// would refuse: only the first source's alpha gives coverage.
+#[test]
+fn the_second_blend_source_has_no_alpha_for_coverage() {
+    let vertex = interface(
+        "@vertex fn vertex() -> @builtin(position) vec4<f32> { return vec4<f32>(); }",
+        Vertex,
+    );
+    let output = |components, source| Varying {
+        location: 0,
+        scalar: naga::Scalar::F32,
+        components,
+        blend_source: Some(source),
+    };
+    let state = State {
+        alpha_to_coverage: true,
+        ..State::default()
+    };
+    let check = |first, second| {
+        let fragment = EntryInterface {
+            outputs: vec![output(first, 0), output(second, 1)],
+            ..Default::default()
+        };
+        state.check(&vertex, Some(&fragment))
+    };
+    assert_eq!(check(4, 3), Ok(()));
+    let refused = InterfaceError::Location {
+        stage: Fragment,
+        direction: "output",
+        location: 0,
+        problem: "has no alpha for alpha to coverage",
+    };
+    assert_eq!(check(3, 4), Err(refused));
+}
+
+#[test]
+fn both_render_shaders_must_fit_the_layout() {
+    let source = |vertex: &str, fragment: &str| {
+        format!(
+            "@group(0) @binding(0) var<uniform> value: vec4<f32>;
+            @vertex fn vertex() -> @builtin(position) vec4<f32> {{ {vertex} return vec4<f32>(); }}
+            @fragment fn fragment() {{ {fragment} }}"
+        )
+    };
+    let uses = "_ = value;";
+    for (stage, source) in [(Vertex, source(uses, "")), (Fragment, source("", uses))] {
+        let (vertex, fragment) = (interface(&source, Vertex), interface(&source, Fragment));
+        let refused = InterfaceError::Resource {
+            stage,
+            group: 0,
+            binding: 0,
+            problem: "isn't in the layout",
+        };
+        let checked = State::default().check(&vertex, Some(&fragment));
+        assert_eq!(checked, Err(refused));
     }
 }
 

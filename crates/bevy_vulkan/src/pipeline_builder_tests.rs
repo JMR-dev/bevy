@@ -71,6 +71,10 @@ struct Setup {
 
 impl Setup {
     fn new() -> Self {
+        Self::with(&DeviceRequest::default())
+    }
+
+    fn with(request: &DeviceRequest) -> Self {
         let extras = std::env::var(VALIDATION_EXTRA_ENV).unwrap_or_default();
         let options = InstanceOptions {
             validation_extras: ValidationExtras::parse(&extras).expect(VALIDATION_EXTRA_ENV),
@@ -81,7 +85,7 @@ impl Setup {
             instance.validation_enabled(),
             "the validation layer is missing"
         );
-        let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).expect("device");
+        let device = DeviceShared::new(&instance, request, None).expect("device");
         Self {
             shaders: VulkanShaderCache::new(&device),
             builder: PipelineBuilder::new(&device),
@@ -359,6 +363,37 @@ fn a_layout_needs_no_immediates_past_the_last_member() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn fragment_shaders_read_part_of_a_vector_only_with_maintenance4() {
+    let source = "struct Out {
+            @builtin(position) position: vec4<f32>,
+            @location(0) value: vec4<f32>,
+        }
+        @vertex fn vertex(@location(0) position: vec3<f32>) -> Out {
+            return Out(vec4<f32>(position, 1.0), vec4<f32>());
+        }
+        @fragment fn fragment(@location(0) value: vec2<f32>) -> @location(0) vec4<f32> {
+            return vec4<f32>(value, 0.0, 1.0);
+        }";
+    for enabled in [false, true] {
+        let mut request = DeviceRequest::default();
+        request
+            .features
+            .enable(|f: vk::PhysicalDeviceVulkan13Features| f.maintenance4(enabled));
+        let mut setup = Setup::with(&request);
+        let shader = setup.shader(source, 8);
+        let desc = mesh_descriptor(&shader, wgt::TextureFormat::Depth32Float);
+        let built = setup.builder.render(&mut setup.shaders, 0, &desc);
+        match built {
+            Ok(_) => assert!(enabled),
+            Err(BuildError::Interface(_)) => assert!(!enabled),
+            Err(error) => panic!("{error}"),
+        }
+        setup.finish();
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn refuses_render_shaders_that_do_not_fit_their_state() {
     let mut setup = Setup::new();
     let shader = setup.shader(MESH_WGSL, 5);
@@ -371,7 +406,20 @@ fn refuses_render_shaders_that_do_not_fit_their_state() {
         blend: None,
         write_mask: wgt::ColorWrites::ALL,
     })];
-    for (id, desc) in [without_attributes, integer_target].iter().enumerate() {
+    let opaque = MESH_WGSL.replace(
+        "-> @location(0) vec4<f32> {\n        return vec4<f32>(0.0, 1.0, 0.0, 1.0)",
+        "-> @location(0) vec3<f32> {\n        return vec3<f32>(0.0, 1.0, 0.0)",
+    );
+    let opaque = setup.shader(opaque.leak(), 7);
+    let mut without_alpha = mesh_descriptor(&opaque, wgt::TextureFormat::Depth32Float);
+    let targets = &mut without_alpha.fragment.as_mut().unwrap().targets;
+    targets[0].as_mut().unwrap().blend = None;
+    let built = setup.builder.render(&mut setup.shaders, 0, &without_alpha);
+    assert!(built.is_ok(), "only coverage needs the alpha");
+    without_alpha.multisample.alpha_to_coverage_enabled = true;
+
+    let refused = [without_attributes, integer_target, without_alpha];
+    for (id, desc) in refused.iter().enumerate() {
         let built = setup.builder.render(&mut setup.shaders, id, desc);
         assert!(matches!(built, Err(BuildError::Interface(_))), "case {id}");
     }
