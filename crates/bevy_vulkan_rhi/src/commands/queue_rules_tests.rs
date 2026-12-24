@@ -10,7 +10,7 @@ use ash::vk::ShaderStageFlags as Stages;
 use super::queue_rules::{
     bind_point_queue, query_queues, stage_queues, COMPUTE, GRAPHICS, QUERIES, SHADERS,
 };
-use super::{CommandError, CommandPool, CommandRecorder, IndexType, QueueTimeline};
+use super::{CommandError, CommandPool, CommandRecorder, IndexType, QueueTimeline, SecondaryUsage};
 use crate::barrier::{Access, Shader};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -167,6 +167,27 @@ fn a_transfer_queue_refuses_graphics_and_compute_commands() {
     recorder.end_label().unwrap();
     drop(recorder.finish().unwrap());
     drop((pool, queries, pipeline, scene, timeline));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_compute_queue_records_no_lists_for_rendering() {
+    const TEST: &str = "a_compute_queue_records_no_lists_for_rendering";
+    let Some((test, timeline)) = separate_queue(TEST, QueueRole::AsyncCompute, GRAPHICS) else {
+        return;
+    };
+    let mut pool = CommandPool::new(&timeline, "compute").unwrap();
+    let usage = SecondaryUsage::InsideRendering {
+        color_formats: &[vk::Format::R8G8B8A8_UNORM],
+        depth_format: vk::Format::UNDEFINED,
+        stencil_format: vk::Format::UNDEFINED,
+        samples: vk::SampleCountFlags::TYPE_1,
+    };
+    assert_eq!(needed(pool.begin_secondary(&usage).map(drop)), GRAPHICS);
+    let standalone = pool.begin_secondary(&SecondaryUsage::Standalone).unwrap();
+    drop(standalone.finish().unwrap());
+    drop((pool, timeline));
     test.finish();
 }
 

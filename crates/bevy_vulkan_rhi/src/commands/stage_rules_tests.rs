@@ -1,14 +1,17 @@
 //! Tests of which pipeline stages a list may name.
 
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 
+use ash::vk;
 use ash::vk::PipelineStageFlags2 as Stages;
 use ash::vk::QueueFlags as Queues;
 
-use super::stage_rules::check_stages;
-use super::{CommandError, CommandPool, Event, EventDependency};
-use crate::barrier::{Access, Shader};
+use super::stage_rules::{check_ray_queries, check_stages};
+use super::{CommandError, CommandPool, CommandRecorder, Event, EventDependency, QueueTransfer};
+use crate::barrier::{memory_masks, Access, BarrierMasks, Contents, Shader};
 use crate::error::VulkanError;
+use crate::memory::MemoryUsage;
 use crate::query::{QueryKind, QueryPool};
 use crate::test_fixture::Fixture;
 use crate::test_support::test_device;
@@ -132,11 +135,71 @@ fn some_stages_go_on_any_queue() {
     }
 }
 
+/// The masks of a barrier from `before` to `after`.
+fn masks(before: Access, after: Access) -> BarrierMasks {
+    memory_masks(&[before], &[after]).unwrap().unwrap()
+}
+
+#[test]
+fn shaders_trace_rays_only_with_ray_queries_or_ray_tracing() {
+    let built = Access::AccelerationStructureWrite;
+    for shader in [Shader::Compute, Shader::Fragment, Shader::Mesh] {
+        let traced = masks(built, Access::AccelerationStructureTrace(shader));
+        let off = check_ray_queries(&traced, false);
+        assert_eq!(missing_feature(off), Some("rayQuery"), "{shader:?}");
+        check_ray_queries(&traced, true).unwrap();
+    }
+    for after in [
+        Access::AccelerationStructureTrace(Shader::RayTracing),
+        Access::AccelerationStructureRead,
+        Access::General,
+    ] {
+        check_ray_queries(&masks(built, after), false).unwrap();
+    }
+}
+
 /// What a command was refused for.
 fn refusal(result: Result<(), VulkanError>) -> String {
     match result {
         Err(VulkanError::Command(CommandError::FeatureNotEnabled(name))) => name.to_string(),
         other => panic!("not refused for a feature: {other:?}"),
+    }
+}
+
+/// Asserts every barrier and event set that lets a compute shader trace rays
+/// is refused for the ray queries that would need.
+fn assert_ray_queries_refused(
+    fixture: &Fixture,
+    recorder: &mut CommandRecorder<'_>,
+    event: &Arc<Event>,
+) {
+    let write = [Access::TransferWrite];
+    let trace = [Access::AccelerationStructureTrace(Shader::Compute)];
+    let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
+    let buffer = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
+    let dependency = EventDependency::memory(&write, &trace).unwrap();
+    let family = recorder.family();
+    let coming = QueueTransfer {
+        src_family: family + 1,
+        dst_family: family,
+        before: &write,
+        after: &trace,
+        contents: Contents::Keep,
+    };
+    // SAFETY: refused before they record anything.
+    let (set, acquire) = unsafe {
+        (
+            recorder.set_event(event, &dependency),
+            recorder.acquire_buffer(&buffer, &coming),
+        )
+    };
+    for refused in [
+        recorder.memory_barrier(&write, &trace),
+        recorder.buffer_barrier(&buffer, &write, &trace),
+        set,
+        acquire,
+    ] {
+        assert_eq!(refusal(refused), "rayQuery");
     }
 }
 
@@ -158,6 +221,7 @@ fn lists_refuse_stages_of_features_left_off() {
     // SAFETY: refused before it records anything.
     let set = unsafe { recorder.set_event(&event, &dependency) };
     assert_eq!(refusal(set), "meshShader");
+    assert_ray_queries_refused(&fixture, &mut recorder, &event);
     if recorder.pool_timestamps().is_some() {
         let times = QueryPool::new(&test.device, "times", QueryKind::Timestamp, 1).unwrap();
         // SAFETY: as above.

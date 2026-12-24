@@ -272,6 +272,18 @@ fn refuses_copies_the_rules_forbid() {
             let misaligned = recorder.copy_memory_indirect(&commands, 2, 1, COPY);
             let short_stride = recorder.copy_memory_indirect(&commands, 0, 2, 20);
             let past_end = recorder.copy_memory_indirect(&commands, 48, 1, COPY);
+            // The last multiple of 4: past the end of the address space from
+            // any buffer.
+            let huge = u64::MAX - 3;
+            let past_memory = recorder.copy_memory_indirect(&commands, huge, 1, COPY);
+            let image_past_memory = recorder.copy_memory_to_image_indirect(
+                &commands,
+                huge,
+                COPY_TO_IMAGE,
+                &image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &target,
+            );
             let reading = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
             let wrong_layout = recorder.copy_memory_to_image_indirect(
                 &commands,
@@ -287,10 +299,12 @@ fn refuses_copies_the_rules_forbid() {
                     Err(VulkanError::Command(CommandError::Misaligned(_)))
                 ));
             }
-            assert!(matches!(
-                past_end,
-                Err(VulkanError::Command(CommandError::OutOfRange { .. }))
-            ));
+            for refused in [past_end, past_memory, image_past_memory] {
+                assert!(matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::OutOfRange { .. }))
+                ));
+            }
             assert!(matches!(
                 wrong_layout,
                 Err(VulkanError::Command(CommandError::Invalid(_)))

@@ -59,11 +59,11 @@ impl CommandRecorder<'_> {
                 "INDIRECT_BUFFER",
             )?;
         }
+        check_args(offset, u64::from(REGION), commands.size())?;
+        check_args(count_offset, 4, count.size())?;
         let commands_address = commands.device_address()? + offset;
         let count_address = count.device_address()? + count_offset;
         check_indirect_regions(commands_address, count_address, stride)?;
-        check_args(offset, u64::from(REGION), commands.size())?;
-        check_args(count_offset, 4, count.size())?;
         // SAFETY: the extension is on, and the addresses checked and
         // their buffers retained; the caller vouches for the regions.
         unsafe {

@@ -149,9 +149,9 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Copies `count` queries from `first` into `buffer` at `offset`, laid
-    /// out as [`QueryPool::results`] reads them: each query's 64-bit values,
-    /// then its availability. With `wait`, the copy waits for every result.
+    /// Copies `count` queries from `first`, none of them active, into
+    /// `buffer` at `offset`, laid out as [`QueryPool::results`] reads them:
+    /// each query's 64-bit values, then its availability. With `wait`, the copy waits for every result.
     /// Recorded outside rendering and video coding. Refuses video queries,
     /// which report a status in place of availability: read those with
     /// [`QueryPool::results`].
@@ -180,6 +180,9 @@ impl CommandRecorder<'_> {
         }
         self.require_own_pool(pool)?;
         check_range(first, count, pool.size())?;
+        if self.queries.any_in(pool.raw(), first, count) {
+            return Err(QueryError::Invalid("a query being copied is still active").into());
+        }
         self.require_usage(
             buffer,
             vk::BufferUsageFlags::TRANSFER_DST,

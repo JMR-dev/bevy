@@ -4,8 +4,8 @@ use ash::vk;
 use ash::vk::FragmentShadingRateCombinerOpKHR as Op;
 
 use super::rules::{
-    attachment_rate, check_fragment_shading_rate, check_texel_size, FragmentShadingRate,
-    ShadingRateError, ShadingRateSupport, TexelLimits,
+    attachment_rate, check_fragment_shading_rate, check_rates_enabled, check_texel_size,
+    FragmentShadingRate, ShadingRateError, ShadingRateSupport, TexelLimits,
 };
 
 const EVERYTHING: ShadingRateSupport = ShadingRateSupport {
@@ -48,6 +48,30 @@ fn coarse_pipeline_rates_need_pipeline_shading_rates() {
         check_fragment_shading_rate(&FragmentShadingRate::new(2, 2), &without),
         Err(ShadingRateError::NotEnabled("pipelineFragmentShadingRate"))
     );
+}
+
+#[test]
+fn any_one_rate_feature_lets_lists_set_rates() {
+    let none = ShadingRateSupport::default();
+    let pipeline = ShadingRateSupport {
+        pipeline: true,
+        ..none
+    };
+    let primitive = ShadingRateSupport {
+        primitive: true,
+        ..none
+    };
+    let attachment = ShadingRateSupport {
+        attachment: true,
+        ..none
+    };
+    for support in [pipeline, primitive, attachment] {
+        assert_eq!(check_rates_enabled(&support), Ok(()), "{support:?}");
+    }
+    assert!(matches!(
+        check_rates_enabled(&none),
+        Err(ShadingRateError::NotEnabled(_))
+    ));
 }
 
 #[test]

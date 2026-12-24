@@ -75,13 +75,14 @@ fn check_range(range: &FeedbackRange, limits: &FeedbackLimits) -> Result<(), Com
     Ok(())
 }
 
-/// Checks `count` buffer or counter slots from `first` exist.
+/// Checks `count` buffer or counter slots from `first` exist, and `first`
+/// itself even when `count` is zero.
 pub(crate) fn check_slots(
     first: u32,
     count: usize,
     limits: &FeedbackLimits,
 ) -> Result<(), CommandError> {
-    let end = u32::try_from(count)
+    let end = u32::try_from(count.max(1))
         .ok()
         .and_then(|count| first.checked_add(count))
         .unwrap_or(u32::MAX);

@@ -8,7 +8,7 @@ use ash::vk;
 use super::dynamic_tracker::DynamicTracker;
 use super::inheritance_rules::{check_inherited, Inherited};
 use super::pool::CommandPool;
-use super::queue_rules::TRANSFERS;
+use super::queue_rules::{GRAPHICS, TRANSFERS};
 use super::recorder::{CommandList, CommandRecorder};
 use super::shader_object_commands::BoundShaders;
 use super::CommandError;
@@ -67,7 +67,8 @@ impl ListKind {
 
 impl CommandPool {
     /// Starts recording a one-time-submit secondary list for `usage`, whose
-    /// formats must be ones the device renders to.
+    /// formats must be ones the device renders to. Lists for use inside
+    /// rendering need a queue with graphics.
     pub fn begin_secondary(
         &mut self,
         usage: &SecondaryUsage<'_>,
@@ -83,6 +84,7 @@ impl CommandPool {
                 stencil_format,
                 samples,
             } => {
+                self.require_queue(GRAPHICS)?;
                 let inherited = Inherited {
                     colors: color_formats,
                     depth: depth_format,
@@ -111,6 +113,23 @@ impl CommandPool {
         let features = format_features(self.device(), format);
         features.linear | features.optimal
     }
+}
+
+/// Checks a list may draw now: it is inside `rendering`, begun with these
+/// flags, which don't leave every draw to secondary lists.
+pub(super) fn check_inline_draws(
+    rendering: Option<vk::RenderingFlags>,
+) -> Result<(), CommandError> {
+    let Some(flags) = rendering else {
+        return Err(CommandError::OutsideRendering("draws"));
+    };
+    let secondary = flags.contains(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    if secondary && !flags.contains(vk::RenderingFlags::CONTENTS_INLINE_EXT) {
+        return Err(CommandError::SecondaryContext(
+            "rendering begun with CONTENTS_SECONDARY_COMMAND_BUFFERS takes its draws from secondary lists",
+        ));
+    }
+    Ok(())
 }
 
 impl CommandRecorder<'_> {

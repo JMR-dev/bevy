@@ -72,6 +72,19 @@ pub struct CustomSampleOrder<'a> {
     pub locations: &'a [vk::CoarseSampleLocationNV],
 }
 
+/// Whether a view of this shape can be a shading rate image: one 2D
+/// `R8_UINT` layer.
+pub(crate) fn is_rate_view(
+    view_type: vk::ImageViewType,
+    format: vk::Format,
+    layer_count: u32,
+) -> bool {
+    use vk::ImageViewType as View;
+    matches!(view_type, View::TYPE_2D | View::TYPE_2D_ARRAY)
+        && format == vk::Format::R8_UINT
+        && layer_count == 1
+}
+
 /// Checks each viewport's palette holds 1 to `palette_size` known
 /// entries.
 pub fn check_palettes(
@@ -226,34 +239,36 @@ const COARSE: [Rate; 6] = [
     Rate::TYPE_1_INVOCATION_PER_4X4_PIXELS,
 ];
 
+/// Checks the rate alone. Any but one invocation per pixel needs
+/// `pipelineFragmentShadingRate`, some more besides.
 fn check_enum_value(
     rate: Rate,
     enums: &EnumRateSupport,
     support: &ShadingRateSupport,
 ) -> Result<(), ShadingRateError> {
-    if let Some(&(_, invocations)) = SUPERSAMPLE.iter().find(|(known, _)| *known == rate) {
-        if !enums.supersample {
-            return Err(ShadingRateError::NotEnabled(
-                "supersampleFragmentShadingRates",
-            ));
-        }
-        if invocations.as_raw() > enums.max_invocations.as_raw() {
-            return Err(ShadingRateError::Unsupported(
-                "maxFragmentShadingRateInvocationCount",
-            ));
-        }
-        return Ok(());
-    }
-    if rate == Rate::NO_INVOCATIONS {
-        return require(enums.no_invocations, "noInvocationFragmentShadingRates");
-    }
-    if COARSE.contains(&rate) {
-        return require(support.pipeline, "pipelineFragmentShadingRate");
-    }
     if rate == Rate::TYPE_1_INVOCATION_PER_PIXEL {
         return Ok(());
     }
-    Err(ShadingRateError::Invalid("unknown enum shading rate"))
+    let supersample = SUPERSAMPLE.iter().find(|(known, _)| *known == rate);
+    let skips = rate == Rate::NO_INVOCATIONS;
+    if supersample.is_none() && !skips && !COARSE.contains(&rate) {
+        return Err(ShadingRateError::Invalid("unknown enum shading rate"));
+    }
+    require(support.pipeline, "pipelineFragmentShadingRate")?;
+    require(
+        enums.no_invocations || !skips,
+        "noInvocationFragmentShadingRates",
+    )?;
+    let Some(&(_, invocations)) = supersample else {
+        return Ok(());
+    };
+    require(enums.supersample, "supersampleFragmentShadingRates")?;
+    if invocations.as_raw() > enums.max_invocations.as_raw() {
+        return Err(ShadingRateError::Unsupported(
+            "maxFragmentShadingRateInvocationCount",
+        ));
+    }
+    Ok(())
 }
 
 fn require(enabled: bool, feature: &'static str) -> Result<(), ShadingRateError> {

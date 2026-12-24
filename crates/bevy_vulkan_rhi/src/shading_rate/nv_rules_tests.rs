@@ -8,8 +8,8 @@ use ash::vk::ShadingRatePaletteEntryNV as Entry;
 
 use super::nv_image::{check_image_state, ShadingRateImageState};
 use super::nv_rules::{
-    check_coarse_orders, check_enum_rate, check_palettes, CustomSampleOrder, EnumRateSupport,
-    EnumShadingRate, ImageRateSupport,
+    check_coarse_orders, check_enum_rate, check_palettes, is_rate_view, CustomSampleOrder,
+    EnumRateSupport, EnumShadingRate, ImageRateSupport,
 };
 use super::{ShadingRateError, ShadingRateSupport};
 
@@ -63,6 +63,24 @@ fn palettes_hold_known_entries_up_to_the_palette_size() {
         check_palettes(&[&entries], &off),
         Err(ShadingRateError::NotEnabled("shadingRateImage"))
     );
+}
+
+#[test]
+fn rate_images_are_one_flat_r8_uint_layer() {
+    use vk::ImageViewType as View;
+    let rates = vk::Format::R8_UINT;
+    for (view_type, format, layers, expected) in [
+        (View::TYPE_2D, rates, 1, true),
+        (View::TYPE_2D_ARRAY, rates, 1, true),
+        (View::TYPE_2D_ARRAY, rates, 2, false),
+        (View::TYPE_2D, vk::Format::R8_UNORM, 1, false),
+        (View::TYPE_1D, rates, 1, false),
+        (View::TYPE_1D_ARRAY, rates, 1, false),
+        (View::TYPE_3D, rates, 1, false),
+    ] {
+        let usable = is_rate_view(view_type, format, layers);
+        assert_eq!(usable, expected, "{view_type:?} {format:?} {layers}");
+    }
 }
 
 fn location(pixel_x: u32, pixel_y: u32, sample: u32) -> vk::CoarseSampleLocationNV {
@@ -212,6 +230,27 @@ fn enum_rates_need_their_features() {
 }
 
 #[test]
+fn every_enum_rate_but_one_per_pixel_needs_pipeline_rates() {
+    let no_pipeline = ShadingRateSupport {
+        pipeline: false,
+        ..KHR
+    };
+    let one = enum_rate(Rate::TYPE_1_INVOCATION_PER_PIXEL);
+    assert_eq!(check_enum_rate(&one, &ENUMS, &no_pipeline), Ok(()));
+    for rate in [
+        Rate::TYPE_1_INVOCATION_PER_2X2_PIXELS,
+        Rate::TYPE_4_INVOCATIONS_PER_PIXEL,
+        Rate::NO_INVOCATIONS,
+    ] {
+        assert_eq!(
+            check_enum_rate(&enum_rate(rate), &ENUMS, &no_pipeline),
+            Err(ShadingRateError::NotEnabled("pipelineFragmentShadingRate")),
+            "{rate:?}"
+        );
+    }
+}
+
+#[test]
 fn enum_rates_stay_within_the_invocation_limit_and_known_values() {
     assert_eq!(
         check_enum_rate(&enum_rate(Rate::TYPE_8_INVOCATIONS_PER_PIXEL), &ENUMS, &KHR),
@@ -231,18 +270,6 @@ fn enum_rates_stay_within_the_invocation_limit_and_known_values() {
             Err(ShadingRateError::Invalid(_))
         ));
     }
-    let coarse_pipeline_off = ShadingRateSupport {
-        pipeline: false,
-        ..KHR
-    };
-    assert_eq!(
-        check_enum_rate(
-            &enum_rate(Rate::TYPE_1_INVOCATION_PER_2X2_PIXELS),
-            &ENUMS,
-            &coarse_pipeline_off
-        ),
-        Err(ShadingRateError::NotEnabled("pipelineFragmentShadingRate"))
-    );
     let replace = EnumShadingRate {
         combiner_ops: [Op::KEEP, Op::REPLACE],
         ..enum_rate(Rate::TYPE_1_INVOCATION_PER_PIXEL)

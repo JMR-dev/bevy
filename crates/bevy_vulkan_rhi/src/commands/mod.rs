@@ -295,7 +295,8 @@ pub enum CommandError {
     /// list was executed.
     #[error("only primary lists are submitted and begin render passes, and only secondary lists are executed")]
     WrongLevel,
-    /// A secondary list was executed in the wrong rendering context.
+    /// A secondary list was executed in the wrong rendering context, or a
+    /// list drew in rendering that takes its draws from secondary lists.
     #[error("{0}")]
     SecondaryContext(&'static str),
     /// The host can't read or change a device-only event.

@@ -176,12 +176,22 @@ fn refuses_regions_the_rules_forbid() {
                 short,
                 Err(VulkanError::Command(CommandError::Misaligned(_)))
             ));
-            let past_end =
-                recorder.decompress_memory_indirect_count(&commands, 4, &commands, 0, REGION);
-            assert!(matches!(
-                past_end,
-                Err(VulkanError::Command(CommandError::OutOfRange { .. }))
-            ));
+            // The last multiple of 4: past the end of the address space from
+            // any buffer.
+            let huge = u64::MAX - 3;
+            for (offset, count_offset) in [(4, 0), (huge, 0), (0, huge)] {
+                let past_end = recorder.decompress_memory_indirect_count(
+                    &commands,
+                    offset,
+                    &commands,
+                    count_offset,
+                    REGION,
+                );
+                assert!(matches!(
+                    past_end,
+                    Err(VulkanError::Command(CommandError::OutOfRange { .. }))
+                ));
+            }
         }
     });
     drop((source, target, commands, fixture));

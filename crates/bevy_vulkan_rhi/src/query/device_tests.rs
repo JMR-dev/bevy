@@ -209,6 +209,8 @@ fn refuses_unpaired_queries_and_missing_features() {
         Err(VulkanError::Query(QueryError::NeedsExtension(_)))
     ));
 
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let copied = readback(&allocator, 32);
     let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
     let mut pool = CommandPool::new(&timeline, "queries").unwrap();
     let mut recorder = pool.begin().unwrap();
@@ -235,12 +237,27 @@ fn refuses_unpaired_queries_and_missing_features() {
             "{active:?}"
         );
         recorder.reset_queries(&occlusion, 1, 1).unwrap();
+        for range in [(0, 1), (0, 2)] {
+            let active = recorder.copy_query_results(&occlusion, range, (&copied, 0), false);
+            assert!(
+                matches!(
+                    active,
+                    Err(VulkanError::Query(QueryError::Invalid(
+                        "a query being copied is still active"
+                    )))
+                ),
+                "{range:?}: {active:?}"
+            );
+        }
+        recorder
+            .copy_query_results(&occlusion, (1, 1), (&copied, 0), false)
+            .unwrap();
     }
     assert!(matches!(
         recorder.finish(),
         Err(VulkanError::Query(QueryError::StillActive(1)))
     ));
-    drop((pool, timeline, occlusion));
+    drop((pool, timeline, occlusion, copied, allocator));
     test.finish();
 }
 

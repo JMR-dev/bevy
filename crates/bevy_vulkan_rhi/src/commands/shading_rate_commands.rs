@@ -6,11 +6,15 @@ use ash::vk;
 use super::queue_rules::GRAPHICS;
 use super::{CommandError, CommandRecorder};
 use crate::error::VulkanError;
-use crate::shading_rate::{check_fragment_shading_rate, shading_rate_support, FragmentShadingRate};
+use crate::shading_rate::{
+    check_fragment_shading_rate, check_rates_enabled, shading_rate_support, FragmentShadingRate,
+};
 
 impl CommandRecorder<'_> {
     /// Sets the fragment shading rate for pipelines that leave it
-    /// dynamic. Rates the device can't use are refused before recording.
+    /// dynamic. Needs one of the pipeline, primitive and attachment shading
+    /// rate features. Rates the device can't use are refused before
+    /// recording.
     pub fn set_fragment_shading_rate(
         &mut self,
         rate: FragmentShadingRate,
@@ -22,7 +26,9 @@ impl CommandRecorder<'_> {
             .fragment_shading_rate
             .as_ref()
             .ok_or(CommandError::NeedsExtension("VK_KHR_fragment_shading_rate"))?;
-        check_fragment_shading_rate(&rate, &shading_rate_support(device))?;
+        let support = shading_rate_support(device);
+        check_rates_enabled(&support)?;
+        check_fragment_shading_rate(&rate, &support)?;
         let set = fns.fp().cmd_set_fragment_shading_rate_khr;
         // SAFETY: the extension is enabled and the rate checked against
         // the device; the pointers outlive the call.

@@ -93,6 +93,15 @@ impl CommandPool {
         &self.shared.device
     }
 
+    /// Checks the pool's queue family has one of `any_of`.
+    pub(super) fn require_queue(&self, any_of: vk::QueueFlags) -> Result<(), CommandError> {
+        if self.shared.queue_flags.intersects(any_of) {
+            Ok(())
+        } else {
+            Err(CommandError::WrongQueue(any_of))
+        }
+    }
+
     /// Starts recording a one-time-submit command list.
     pub fn begin(&mut self) -> Result<CommandRecorder<'_>, VulkanError> {
         let info = vk::CommandBufferBeginInfo::default()

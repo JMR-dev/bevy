@@ -10,13 +10,17 @@ use super::queue_rules::BARRIERS;
 use super::recorder::CommandRecorder;
 use super::timeline::QueueTimeline;
 use super::CommandError;
-use crate::barrier::{image_ownership_masks, ownership_masks, Access, Contents, ImageMasks};
+use crate::barrier::{
+    image_ownership_masks, ownership_masks, Access, BarrierMasks, Contents, ImageMasks,
+};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
 use crate::image::Image;
 
 /// One move of a resource from one queue to another. The release and the
-/// acquire must use the same value.
+/// acquire must use the same value. Between families, neither side may be a
+/// host access: order those with a barrier on the family that owns the
+/// resource, before the release or after the acquire.
 #[derive(Clone, Copy, Debug)]
 pub struct QueueTransfer<'a> {
     /// The family giving the resource up.
@@ -60,16 +64,6 @@ enum Half {
     Acquire,
 }
 
-/// The fields of one half's barrier.
-struct HalfBarrier {
-    src_stage: vk::PipelineStageFlags2,
-    src_access: vk::AccessFlags2,
-    dst_stage: vk::PipelineStageFlags2,
-    dst_access: vk::AccessFlags2,
-    old_layout: vk::ImageLayout,
-    new_layout: vk::ImageLayout,
-}
-
 impl CommandRecorder<'_> {
     /// Gives `buffer` up to the transfer's destination family.
     ///
@@ -109,11 +103,13 @@ impl CommandRecorder<'_> {
     }
 
     /// Gives `range` of `image` up to the transfer's destination family,
-    /// changing its layout as the transfer's accesses imply.
+    /// changing its layout as the transfer's accesses imply. Fails unless the
+    /// range is in the image.
     ///
     /// # Safety
     /// As for [`Self::release_buffer`], and the image's layout must be the one
-    /// `before` implies.
+    /// `before` implies. The range names both depth and stencil when the
+    /// format has both, unless `separateDepthStencilLayouts` is on.
     pub unsafe fn release_image(
         &mut self,
         image: &Arc<Image>,
@@ -121,6 +117,7 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
         self.require_own_image(image)?;
+        image.check_barrier_range(range)?;
         self.check_family(transfer, Half::Release)?;
         if transfer.same_family() {
             // SAFETY: the caller vouches for the layout.
@@ -137,10 +134,11 @@ impl CommandRecorder<'_> {
         self.image_half(image, range, transfer, Half::Release)
     }
 
-    /// Takes `range` of `image` from the transfer's source family.
+    /// Takes `range` of `image` from the transfer's source family. Fails
+    /// unless the range is in the image.
     ///
     /// # Safety
-    /// As for [`Self::acquire_buffer`].
+    /// As for [`Self::acquire_buffer`], with the same range as the release.
     pub unsafe fn acquire_image(
         &mut self,
         image: &Arc<Image>,
@@ -148,6 +146,7 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
         self.require_own_image(image)?;
+        image.check_barrier_range(range)?;
         self.check_family(transfer, Half::Acquire)?;
         if transfer.same_family() {
             self.retain(image.clone());
@@ -168,34 +167,33 @@ impl CommandRecorder<'_> {
         }
     }
 
-    fn half_barrier(&self, masks: &ImageMasks, half: Half) -> Result<HalfBarrier, CommandError> {
+    /// The fields of `half`'s barrier, for a transfer with `whole`'s masks and
+    /// layouts, or why it can't be recorded now.
+    fn half_barrier(&self, whole: &ImageMasks, half: Half) -> Result<ImageMasks, CommandError> {
         self.require_queue(BARRIERS)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ownership transfers"));
         }
-        let (src_stage, src_access, dst_stage, dst_access) = match half {
-            Half::Release => (
-                self.source_stage(masks.masks.src_stage),
-                masks.masks.src_access,
-                vk::PipelineStageFlags2::NONE,
-                vk::AccessFlags2::NONE,
-            ),
-            Half::Acquire => (
-                vk::PipelineStageFlags2::NONE,
-                vk::AccessFlags2::NONE,
-                masks.masks.dst_stage,
-                masks.masks.dst_access,
-            ),
+        let masks = match half {
+            Half::Release => BarrierMasks {
+                src_stage: self.source_stage(whole.masks.src_stage),
+                dst_stage: vk::PipelineStageFlags2::NONE,
+                dst_access: vk::AccessFlags2::NONE,
+                ..whole.masks
+            },
+            Half::Acquire => BarrierMasks {
+                src_stage: vk::PipelineStageFlags2::NONE,
+                src_access: vk::AccessFlags2::NONE,
+                ..whole.masks
+            },
         };
-        self.require_pipeline_stages(src_stage | dst_stage)?;
-        Ok(HalfBarrier {
-            src_stage,
-            src_access,
-            dst_stage,
-            dst_access,
-            old_layout: masks.old_layout,
-            new_layout: masks.new_layout,
-        })
+        if (masks.src_stage | masks.dst_stage).contains(vk::PipelineStageFlags2::HOST) {
+            return Err(CommandError::Invalid(
+                "host accesses are ordered by barriers on the family that owns the resource",
+            ));
+        }
+        self.require_masks(&masks)?;
+        Ok(ImageMasks { masks, ..*whole })
     }
 
     fn buffer_half(
@@ -208,10 +206,10 @@ impl CommandRecorder<'_> {
             .map_err(CommandError::from)?;
         let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::BufferMemoryBarrier2::default()
-            .src_stage_mask(fields.src_stage)
-            .src_access_mask(fields.src_access)
-            .dst_stage_mask(fields.dst_stage)
-            .dst_access_mask(fields.dst_access)
+            .src_stage_mask(fields.masks.src_stage)
+            .src_access_mask(fields.masks.src_access)
+            .dst_stage_mask(fields.masks.dst_stage)
+            .dst_access_mask(fields.masks.dst_access)
             .src_queue_family_index(transfer.src_family)
             .dst_queue_family_index(transfer.dst_family)
             .buffer(buffer.raw())
@@ -234,10 +232,10 @@ impl CommandRecorder<'_> {
             .map_err(CommandError::from)?;
         let fields = self.half_barrier(&masks, half)?;
         let barrier = [vk::ImageMemoryBarrier2::default()
-            .src_stage_mask(fields.src_stage)
-            .src_access_mask(fields.src_access)
-            .dst_stage_mask(fields.dst_stage)
-            .dst_access_mask(fields.dst_access)
+            .src_stage_mask(fields.masks.src_stage)
+            .src_access_mask(fields.masks.src_access)
+            .dst_stage_mask(fields.masks.dst_stage)
+            .dst_access_mask(fields.masks.dst_access)
             .old_layout(fields.old_layout)
             .new_layout(fields.new_layout)
             .src_queue_family_index(transfer.src_family)
@@ -245,8 +243,8 @@ impl CommandRecorder<'_> {
             .image(image.raw())
             .subresource_range(range)];
         let dependency = vk::DependencyInfo::default().image_memory_barriers(&barrier);
-        // SAFETY: the image is retained below; the caller pairs the halves
-        // and vouches for the layout.
+        // SAFETY: the image has the range and is retained below; the caller
+        // pairs the halves and vouches for the layout.
         unsafe { self.device().cmd_pipeline_barrier2(self.raw(), &dependency) };
         self.retain(image.clone());
         Ok(())

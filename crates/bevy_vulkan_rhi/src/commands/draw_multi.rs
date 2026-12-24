@@ -3,13 +3,14 @@
 
 use ash::vk;
 
+use super::indirect_rules::check_multi_draw_count;
 use super::{CommandError, CommandRecorder};
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {
     /// Draws each range of vertices in `draws`, `instance_count` times.
-    /// Needs `multiDraw`, and at most `maxMultiDrawCount` draws.
+    /// Needs `multiDraw`, and fewer than `maxMultiDrawCount` draws.
     ///
     /// # Safety
     ///
@@ -40,7 +41,7 @@ impl CommandRecorder<'_> {
 
     /// Draws each range of indices in `draws`, `instance_count` times,
     /// each with its own vertex offset, or with `vertex_offset` for all of
-    /// them when given.
+    /// them when given. The needs are [`Self::draw_multi`]'s.
     ///
     /// # Safety
     ///
@@ -83,14 +84,7 @@ impl CommandRecorder<'_> {
         .map(|properties| properties.max_multi_draw_count)
         .ok_or(CommandError::NeedsExtension("VK_EXT_multi_draw"))?;
         let count = u32::try_from(len).unwrap_or(u32::MAX);
-        if count > max {
-            return Err(CommandError::OverLimit {
-                what: "maxMultiDrawCount",
-                value: count,
-                max,
-            }
-            .into());
-        }
+        check_multi_draw_count(count, max)?;
         Ok(count)
     }
 

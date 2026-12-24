@@ -4,7 +4,9 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::barrier_rules::{barrier_flags, BarrierPlace, BarrierScope, LocalReads};
+use super::barrier_rules::{
+    barrier_flags, check_not_empty, BarrierPlace, BarrierScope, LocalReads,
+};
 use super::queue_rules::BARRIERS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
@@ -94,7 +96,9 @@ impl CommandRecorder<'_> {
     /// `image` must belong to this device and outlive the list's submission,
     /// and its current layout must be the one `before` implies. If it's an
     /// attachment of the rendering in progress, that layout must be
-    /// `GENERAL`.
+    /// `GENERAL`. The image must have `range`'s levels and layers, and its
+    /// format `range`'s aspects: both depth and stencil when it has both,
+    /// unless `separateDepthStencilLayouts` is on.
     pub unsafe fn image_barrier(
         &mut self,
         image: vk::Image,
@@ -104,6 +108,7 @@ impl CommandRecorder<'_> {
         contents: Contents,
     ) -> Result<(), VulkanError> {
         self.require_queue(BARRIERS)?;
+        check_not_empty(range)?;
         let Some(masks) = image_masks(before, after, contents).map_err(CommandError::from)? else {
             return Ok(());
         };
@@ -126,7 +131,7 @@ impl CommandRecorder<'_> {
             .dependency_flags(flags)
             .image_memory_barriers(&barrier);
         // SAFETY: the barrier may be recorded here; the caller vouches for
-        // the image and its layout.
+        // the image, its range and its layout.
         unsafe { self.device().cmd_pipeline_barrier2(self.raw(), &dependency) };
         Ok(())
     }
@@ -137,7 +142,7 @@ impl CommandRecorder<'_> {
         scope: BarrierScope,
         masks: &BarrierMasks,
     ) -> Result<vk::DependencyFlags, CommandError> {
-        self.require_pipeline_stages(masks.src_stage | masks.dst_stage)?;
+        self.require_masks(masks)?;
         barrier_flags(self.barrier_place(), scope, masks)
     }
 

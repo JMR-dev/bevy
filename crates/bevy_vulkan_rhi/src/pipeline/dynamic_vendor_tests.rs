@@ -174,6 +174,21 @@ fn draws_with_feedback_loops_sample_locations_and_local_read() {
         recorder
             .set_attachment_feedback_loop_enable(vk::ImageAspectFlags::empty())
             .unwrap();
+        for per_pixel in [vk::SampleCountFlags::empty(), one | counts] {
+            let refused = recorder.set_sample_locations(&SampleLocations {
+                per_pixel,
+                ..locations
+            });
+            assert!(
+                matches!(
+                    refused,
+                    Err(VulkanError::Command(CommandError::SampleCount(
+                        "name one sample count"
+                    )))
+                ),
+                "{per_pixel:?}: {refused:?}"
+            );
+        }
         if locations_at_one {
             recorder.set_sample_locations(&locations).unwrap();
         }

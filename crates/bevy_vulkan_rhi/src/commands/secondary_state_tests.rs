@@ -4,6 +4,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::secondary::check_inline_draws;
 use super::{CommandError, CommandList, CommandPool, CommandRecorder, SecondaryUsage};
 use crate::barrier::{Access, Contents};
 use crate::descriptor::buffer::{DescriptorHeap, HeapKind};
@@ -91,6 +92,69 @@ fn a_secondary_list_draws_inside_the_primarys_rendering() {
     submit_and_wait(&fixture.timeline, primary.finish().unwrap());
     assert_eq!(pixel(&scene.pixels(), SIZE / 2, SIZE / 2), INSIDE);
     drop((pool, secondary_pool, pipeline, scene, fixture));
+    test.finish();
+}
+
+/// Why a draw is refused in rendering begun for secondary lists.
+const DRAWN_ELSEWHERE: &str =
+    "rendering begun with CONTENTS_SECONDARY_COMMAND_BUFFERS takes its draws from secondary lists";
+
+#[test]
+fn draws_go_inline_unless_only_secondary_lists_draw() {
+    use vk::RenderingFlags as Flags;
+    let secondary = Flags::CONTENTS_SECONDARY_COMMAND_BUFFERS;
+    for flags in [
+        Flags::empty(),
+        Flags::SUSPENDING,
+        secondary | Flags::CONTENTS_INLINE_EXT,
+    ] {
+        check_inline_draws(Some(flags)).unwrap();
+    }
+    for flags in [secondary, secondary | Flags::SUSPENDING] {
+        let refused = check_inline_draws(Some(flags));
+        assert!(
+            matches!(refused, Err(CommandError::SecondaryContext(why)) if why == DRAWN_ELSEWHERE),
+            "{flags:?}: {refused:?}"
+        );
+    }
+    assert!(matches!(
+        check_inline_draws(None),
+        Err(CommandError::OutsideRendering("draws"))
+    ));
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn rendering_for_secondary_lists_refuses_the_primarys_draws() {
+    let Some(test) = test_device("rendering_for_secondary_lists_refuses_the_primarys_draws") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let scene = TriangleScene::new(&test);
+    let pipeline = scene.pipeline(&test, |_| {}).unwrap();
+    let info = vk::RenderingInfo::default()
+        .flags(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS)
+        .render_area(area())
+        .layer_count(1);
+    let mut pool = CommandPool::new(&fixture.timeline, "primary").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    bind_triangle(&mut recorder, &pipeline, &scene);
+    // SAFETY: the rendering has no attachments, and the draw is refused.
+    let drawn = unsafe {
+        recorder.begin_rendering(&info);
+        let drawn = recorder.draw(3, 1, 0, 0);
+        recorder.end_rendering();
+        drawn
+    };
+    assert!(
+        matches!(
+            drawn,
+            Err(VulkanError::Command(CommandError::SecondaryContext(why))) if why == DRAWN_ELSEWHERE
+        ),
+        "{drawn:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, pipeline, scene, fixture));
     test.finish();
 }
 

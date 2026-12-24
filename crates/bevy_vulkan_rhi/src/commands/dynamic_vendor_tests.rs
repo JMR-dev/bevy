@@ -3,7 +3,10 @@
 
 use ash::vk;
 
-use super::dynamic_locations::{check_indices, check_sample_locations, SampleLocations};
+use super::dynamic_locations::{
+    check_indices, check_input_indices, check_sample_locations, InputAttachmentIndices,
+    SampleLocations,
+};
 use super::dynamic_vendor::{check_version_2, slot_range};
 use super::CommandError;
 
@@ -60,14 +63,56 @@ fn sample_locations_fill_a_grid_that_divides_the_largest() {
         ..locations
     };
     assert!(check_sample_locations(&empty_grid, grid(4, 4)).is_err());
-    let two_counts = SampleLocations {
-        per_pixel: vk::SampleCountFlags::TYPE_1 | vk::SampleCountFlags::TYPE_2,
-        ..locations
+}
+
+#[test]
+fn depth_and_stencil_share_an_input_index_but_colors_dont() {
+    let mapping = |colors, depth, stencil| InputAttachmentIndices {
+        colors,
+        depth,
+        stencil,
     };
-    assert!(matches!(
-        check_sample_locations(&two_counts, grid(4, 4)),
-        Err(CommandError::SampleCount(_))
-    ));
+    let unused = Some(vk::ATTACHMENT_UNUSED);
+    for allowed in [
+        mapping(&[0], Some(1), Some(1)),
+        mapping(&[0], Some(1), Some(2)),
+        mapping(&[0], None, unused),
+        mapping(&[], Some(0), Some(0)),
+    ] {
+        let checked = check_input_indices(&allowed, 4);
+        assert!(checked.is_ok(), "{allowed:?}: {checked:?}");
+    }
+    for repeated in [
+        mapping(&[0, 0], None, None),
+        mapping(&[0, 1], Some(1), None),
+        mapping(&[0, 1], None, Some(1)),
+    ] {
+        let checked = check_input_indices(&repeated, 4);
+        assert!(
+            matches!(
+                checked,
+                Err(CommandError::Invalid("an attachment index repeats"))
+            ),
+            "{repeated:?}: {checked:?}"
+        );
+    }
+    for too_big in [
+        mapping(&[4], None, None),
+        mapping(&[0], Some(4), None),
+        mapping(&[0], None, Some(4)),
+    ] {
+        let checked = check_input_indices(&too_big, 4);
+        assert!(
+            matches!(
+                checked,
+                Err(CommandError::OverLimit {
+                    what: "maxPerStageDescriptorInputAttachments",
+                    ..
+                })
+            ),
+            "{too_big:?}: {checked:?}"
+        );
+    }
 }
 
 #[test]

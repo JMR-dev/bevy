@@ -47,7 +47,7 @@ pub(super) fn check_inherited(
             "inherited depth and stencil formats are the same when both are set",
         ),
         (
-            inherited.samples.as_raw().count_ones() == 1,
+            is_one_sample_count(inherited.samples),
             "inherited rendering has exactly one sample count",
         ),
     ];
@@ -55,6 +55,12 @@ pub(super) fn check_inherited(
         Some(&(_, broken)) => Err(CommandError::Invalid(broken)),
         None => Ok(()),
     }
+}
+
+/// Whether `samples` is exactly one of the counts Vulkan has, 1 to 64.
+pub(super) fn is_one_sample_count(samples: vk::SampleCountFlags) -> bool {
+    let bits = samples.as_raw();
+    bits.count_ones() == 1 && bits <= vk::SampleCountFlags::TYPE_64.as_raw()
 }
 
 fn is_unset(format: vk::Format) -> bool {

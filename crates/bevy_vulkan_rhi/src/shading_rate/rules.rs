@@ -84,6 +84,19 @@ pub struct TexelLimits {
     pub max_aspect_ratio: u32,
 }
 
+/// Checks a list may set a rate at all, even one fragment per pixel: that
+/// takes any one of the shading rate features.
+pub(crate) fn check_rates_enabled(support: &ShadingRateSupport) -> Result<(), ShadingRateError> {
+    if support.pipeline || support.primitive || support.attachment {
+        Ok(())
+    } else {
+        Err(ShadingRateError::NotEnabled(
+            "pipelineFragmentShadingRate, primitiveFragmentShadingRate \
+             or attachmentFragmentShadingRate",
+        ))
+    }
+}
+
 /// Checks `rate` uses only what `support` allows.
 pub fn check_fragment_shading_rate(
     rate: &FragmentShadingRate,

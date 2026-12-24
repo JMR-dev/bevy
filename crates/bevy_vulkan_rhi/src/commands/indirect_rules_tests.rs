@@ -1,7 +1,8 @@
 //! Unit tests for indirect argument layout.
 
 use super::indirect_rules::{
-    check_args, check_counted, check_draws, IndirectDraws, IndirectRules, DRAW, DRAW_INDEXED,
+    check_args, check_counted, check_draws, check_multi_draw_count, IndirectDraws, IndirectRules,
+    DRAW, DRAW_INDEXED,
 };
 use super::CommandError;
 
@@ -72,6 +73,24 @@ fn several_draws_need_a_whole_stride_the_feature_and_the_limit() {
         check_draws(draws(0, 9, 16), DRAW, 1024, RULES),
         Err(CommandError::OverLimit { max: 8, .. })
     ));
+}
+
+#[test]
+fn multi_draws_stay_below_the_devices_count() {
+    for count in 0..4 {
+        check_multi_draw_count(count, 4).unwrap();
+    }
+    for count in [4, 5, u32::MAX] {
+        let refused = check_multi_draw_count(count, 4);
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::OverLimit { what: "maxMultiDrawCount", value, max: 4 })
+                    if value == count
+            ),
+            "{count}: {refused:?}"
+        );
+    }
 }
 
 #[test]
