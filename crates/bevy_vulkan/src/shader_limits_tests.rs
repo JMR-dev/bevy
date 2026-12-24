@@ -52,6 +52,48 @@ fn constants_that_stand_for_many_values_are_refused() {
     assert_refused(translate(&zeros(3_000_000)), REASON);
 }
 
+/// Without a limit, this file of a few hundred bytes takes naga gigabytes.
+#[test]
+fn spirv_that_inserts_into_a_large_array_is_refused() {
+    const REASON: &str = "naga would list over";
+    let with_array_of = |size: u32| {
+        let source = format!(
+            "var<private> values: array<u32, {size}>;
+             @compute @workgroup_size(1) fn main() {{ let all = values; values = all; }}"
+        );
+        let mut words = translate(&source).unwrap().words;
+        insert_into_loaded(&mut words);
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let support = ShaderSupport::new(&baseline_features());
+        translate_spirv(&bytes, &ValidateShader::Enabled, &support)
+    };
+    with_array_of(100).unwrap();
+    assert_refused(with_array_of(3_000_000), REASON);
+}
+
+/// Adds an `OpCompositeInsert` after the first `OpLoad`, which puts a constant in
+/// the first element of what is loaded.
+fn insert_into_loaded(words: &mut Vec<u32>) {
+    const LOAD: u32 = 61;
+    const CONSTANT: u32 = 43;
+    const COMPOSITE_INSERT: u32 = 6 << 16 | 82;
+    let find = |words: &[u32], opcode: u32| {
+        let mut at = 5;
+        while words[at] & 0xffff != opcode {
+            at += (words[at] >> 16) as usize;
+        }
+        at
+    };
+    let constant = words[find(words, CONSTANT) + 2];
+    let load = find(words, LOAD);
+    let (array, loaded) = (words[load + 1], words[load + 2]);
+    let result = words[3];
+    words[3] += 1;
+    let end = load + (words[load] >> 16) as usize;
+    let insert = [COMPOSITE_INSERT, array, result, constant, loaded, 0];
+    words.splice(end..end, insert);
+}
+
 #[test]
 fn long_operator_chains_are_refused() {
     const REASON: &str = "a statement chains over 1024 operators";

@@ -57,6 +57,9 @@ pub mod shader_translation;
 mod short_numbers;
 #[cfg(test)]
 mod smoke_test;
+mod spirv_lists;
+#[cfg(test)]
+mod spirv_lists_tests;
 mod surface_loss;
 #[cfg(test)]
 mod test_support;

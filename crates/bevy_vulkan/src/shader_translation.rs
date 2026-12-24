@@ -12,6 +12,7 @@ use crate::shader_interface::EntryInterface;
 use crate::shader_limits::{check_chains, check_size, Stack, STACKS};
 use crate::shader_nesting::check_nesting;
 use crate::short_numbers::{check_short_numbers, has_short_immediates};
+use crate::spirv_lists::check_lists;
 use crate::type_sizes::has_members_past_their_struct;
 
 /// A shader entry point naga found.
@@ -109,11 +110,11 @@ fn rewrite_wgsl(
 ///
 /// # Memory use and time
 ///
-/// As with [`wgsl_to_spirv`], nothing limits the memory naga uses, so don't
-/// translate files from anyone you don't trust. naga writes out each element
-/// of an array that one is inserted into: a file of 240 bytes that does so with
-/// 20 million elements takes 4 GB. It also lists every constant again for every
-/// function, so a file with thousands of both takes gigabytes, too.
+/// naga writes out each element of an array that one is inserted into, and lists
+/// every constant and variable again for every function. A file is refused if that
+/// makes over two million values, which take naga a few hundred megabytes. As with
+/// [`wgsl_to_spirv`], there may be other ways, so it is still best not to
+/// translate files from anyone you don't trust.
 ///
 /// Only the file's size limits the time. naga follows an access chain again for
 /// each atomic load of it, so a file with a long chain and thousands of loads
@@ -134,6 +135,7 @@ pub(crate) fn translate_spirv_on(
     support: &ShaderSupport,
 ) -> Result<Translated, ShaderCacheError> {
     check_size(bytes.len(), 1).map_err(module_error)?;
+    check_lists(bytes).map_err(module_error)?;
     on_own_stack(stacks, |divisor| {
         check_size(bytes.len(), divisor).map_err(needs_larger_stack)?;
         rewrite_spirv(bytes, validate, support)
