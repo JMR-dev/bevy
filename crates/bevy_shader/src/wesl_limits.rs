@@ -1,5 +1,5 @@
-//! Limits on WESL, so that no shader overflows the stack while it is compiled.
-//! An overflow ends the process, and can't be caught.
+//! Limits on WESL, so that no small shader takes the compiler very long, and
+//! none overflows the stack. An overflow ends the process, and can't be caught.
 //!
 //! The WESL compiler follows nesting by recursion, without a limit. So it runs
 //! on a thread with [`STACK_BYTES`] of stack, and what this module accepts
@@ -51,10 +51,21 @@ const TEMPLATE_COST: u32 = 3;
 /// Without optimizations, the lexer recurses for each.
 const MAX_BEYOND_ASCII: usize = 4096;
 
-/// Refuses source code that nests too deeply to compile. `declarations` is how
-/// many the other modules of the same shader count as. Returns how many they
-/// count as with this one.
-pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, String> {
+/// The most bytes of a shader and all modules it uses that the compiler may
+/// read again to find template lists, by [`Nesting::reread`]. This many take up
+/// to half a second in a debug build. All of Bevy's own shaders add up to 45 KiB.
+const MAX_REREAD: u32 = 128 << 10;
+
+/// What counts against the limits on a shader together with all modules it uses.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Total {
+    declarations: u32,
+    reread: u32,
+}
+
+/// Refuses source code that nests too deeply to compile. `others` is the total
+/// of the other modules of the same shader. Returns the total with this one.
+pub(crate) fn check_nesting(source: &str, others: Total) -> Result<Total, String> {
     let code = blank_comments(source);
     if most_beyond_ascii(&code) > MAX_BEYOND_ASCII {
         return Err(format!(
@@ -72,14 +83,24 @@ pub(crate) fn check_nesting(source: &str, declarations: u32) -> Result<u32, Stri
         .templates
         .saturating_mul(TEMPLATE_COST)
         .saturating_add(nesting.declarations)
-        .saturating_add(declarations);
+        .saturating_add(others.declarations);
     if declarations > MAX_DECLARATIONS {
         return Err(format!(
             "the shader and its imports have over {MAX_DECLARATIONS} declarations, \
              counting {TEMPLATE_COST} more for each level of template lists"
         ));
     }
-    Ok(declarations)
+    let reread = nesting.reread.saturating_add(others.reread);
+    if reread > MAX_REREAD {
+        return Err(format!(
+            "the shader and its imports have too many `<` inside each other: over \
+             {MAX_REREAD} bytes would be read again to find template lists"
+        ));
+    }
+    Ok(Total {
+        declarations,
+        reread,
+    })
 }
 
 /// The most characters beyond ASCII without punctuation between them, which is
@@ -91,18 +112,18 @@ fn most_beyond_ascii(code: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// A resolver that refuses modules by [`check_nesting`]. It counts the
-/// declarations of all it resolves, so each shader compiled needs a new one.
+/// A resolver that refuses modules by [`check_nesting`]. It adds up all it
+/// resolves, so each shader compiled needs a new one.
 pub(crate) struct LimitedResolver<R> {
     resolver: R,
-    declarations: Cell<u32>,
+    total: Cell<Total>,
 }
 
 impl<R> LimitedResolver<R> {
     pub(crate) fn new(resolver: R) -> Self {
         Self {
             resolver,
-            declarations: Cell::new(0),
+            total: Cell::default(),
         }
     }
 }
@@ -110,11 +131,11 @@ impl<R> LimitedResolver<R> {
 impl<R: Resolver> Resolver for LimitedResolver<R> {
     fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
         let source = self.resolver.resolve_source(path)?;
-        let declarations = check_nesting(&source, self.declarations.get()).map_err(|reason| {
+        let total = check_nesting(&source, self.total.get()).map_err(|reason| {
             Diagnostic::from(Error::Custom(reason))
                 .with_module_path(path.clone(), self.display_name(path))
         })?;
-        self.declarations.set(declarations);
+        self.total.set(total);
         Ok(source)
     }
 

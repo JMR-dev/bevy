@@ -1,5 +1,5 @@
 use super::ShaderDefVal;
-use crate::wesl_limits::{check_nesting, on_own_stack};
+use crate::wesl_limits::{check_nesting, on_own_stack, Total};
 use alloc::borrow::Cow;
 use bevy_asset::{io::Reader, Asset, AssetLoader, AssetPath, Handle, LoadContext};
 use bevy_ecs::error::ErrorChain;
@@ -184,6 +184,10 @@ impl Shader {
     /// declarations with its imports, where each level of template lists in a
     /// declaration counts as three more. On the web, where the compiler has only
     /// the caller's stack, a shader within these limits can still overflow it.
+    ///
+    /// It also refuses one with so many `<` inside each other that the compiler
+    /// would read over 128 KiB again to find template lists, imports included.
+    /// Each `<` that is still open doubles that, and comments in between count.
     pub fn from_wesl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
         let source = source.into();
         let path = path.into();
@@ -214,7 +218,7 @@ impl Shader {
 
         // Compiling the shader reports why it was refused.
         let imports = crate::shader_cache::wesl_module_path(&import_path)
-            .filter(|_| check_nesting(&source, 0).is_ok())
+            .filter(|_| check_nesting(&source, Total::default()).is_ok())
             .map(|module_path| {
                 on_own_stack(|| scan_wesl_imports(&source, &module_path)).unwrap_or_else(|error| {
                     tracing::error!(

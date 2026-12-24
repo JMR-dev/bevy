@@ -124,6 +124,54 @@ fn declarations_using_each_other_in_templates_are_refused() {
     assert_refused(&[&shader(6_000)], "over 16384 declarations");
 }
 
+/// Each `<` makes the compiler search for the end of a template list, and
+/// repeat all searches that start inside it.
+#[test]
+fn template_lists_that_take_long_to_find_are_refused() {
+    let lists = [
+        ("array<", "f32", ">"),
+        ("x<", "x", ""),
+        ("x<x,", "x", ""),
+        ("x<(", "x", ")"),
+    ];
+    for (before, value, after) in lists {
+        let shader = |levels: usize| {
+            let (before, after) = (before.repeat(levels), after.repeat(levels));
+            fragment(&format!("_ = vec4({before}{value}{after});"))
+        };
+        assert_accepted(&[&shader(10)]);
+        assert_refused(&[&shader(30)], REREAD);
+        assert_refused(&[&shader(500)], REREAD);
+    }
+}
+
+const REREAD: &str = "to find template lists";
+
+#[test]
+fn everything_read_to_find_template_lists_counts() {
+    let nested = |after: &str| fragment(&format!("_ = {}x;{after}", "x<".repeat(10)));
+    let comment = format!("/*{}*/", " ".repeat(10_000));
+    assert_accepted(&[&nested("")]);
+    assert_refused(&[&nested(&comment)], REREAD);
+    assert_refused(&[&nested(&"\u{2028}".repeat(4_000))], REREAD);
+    assert_refused(&[&nested(&comment.replace("*/", ""))], REREAD);
+
+    // So do many lists, and those of other modules.
+    let many = |lists: usize| format!("_ = {}x;", "x<".repeat(10)).repeat(lists);
+    assert_refused(&[&fragment(&many(1_000))], REREAD);
+    let module = |name: &str| format!("fn {name}(x: f32) -> f32 {{ {} return x; }}", many(15));
+    let imports = "import package::shaders::m1::a; import package::shaders::m2::b;";
+    let main = |body: &str| format!("{imports} {}", fragment(body));
+    assert_accepted(&[&main("x = a(x);"), &module("a"), &module("b")]);
+    assert_refused(&[&main("x = a(b(x));"), &module("a"), &module("b")], REREAD);
+}
+
+#[test]
+fn long_conditions_with_comparisons_compile() {
+    let condition = "&& x < 1.0 && x <= 2.0 ".repeat(100);
+    assert_accepted(&[&fragment(&format!("if x < 0.0 {condition} {{ x = 1.0; }}"))]);
+}
+
 #[test]
 fn declarations_in_conditional_blocks_count() {
     // The compiler ignores the module, so `fn::a` is the flag `a`.

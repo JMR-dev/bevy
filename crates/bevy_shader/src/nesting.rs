@@ -18,6 +18,10 @@ pub struct Nesting {
     /// The most template lists inside each other in each declaration, added
     /// up. A `<` that nothing closes counts as one.
     pub templates: u32,
+    /// How many bytes are read again by a compiler that, at each `<`, searches
+    /// ahead for the end of a template list. It repeats the searches that start
+    /// inside another, so each list around a byte doubles this.
+    pub reread: u32,
 }
 
 impl Nesting {
@@ -26,6 +30,7 @@ impl Nesting {
         let mut nesting = Self::default();
         let mut chain = Chain::default();
         let mut braces = Braces::default();
+        let mut searches = Searches::default();
         // The most template lists inside each other in this declaration.
         let mut templates: u32 = 0;
         let mut rest = code;
@@ -34,6 +39,7 @@ impl Nesting {
             chain.read(token);
             nesting.operators = nesting.operators.max(chain.current.height);
             templates = templates.max(chain.current.templates());
+            searches.read(&rest[..length], chain.current.templates());
             let ends_declaration = braces.read(token);
             nesting.blocks = nesting.blocks.max(braces.open);
             if ends_declaration {
@@ -44,6 +50,7 @@ impl Nesting {
             rest = &rest[length..];
         }
         nesting.templates = nesting.templates.saturating_add(templates);
+        nesting.reread = searches.reread;
         nesting
     }
 }
@@ -52,6 +59,8 @@ impl Nesting {
 #[derive(Clone, Copy)]
 enum Token {
     Operator,
+    /// `&&` or `||`, which can't be in a template list outside brackets.
+    Logical,
     Open,
     Close,
     Comma,
@@ -73,6 +82,9 @@ enum Token {
 fn next_token(code: &str) -> (Token, usize) {
     match code.as_bytes() {
         [b'"', ..] => (Token::Other, string_length(code).unwrap_or(code.len())),
+        // Only a comment that never ends is left.
+        [b'/', b'*', ..] => (Token::Other, code.len()),
+        [b'&', b'&', ..] | [b'|', b'|', ..] => (Token::Logical, 2),
         [b'<', b'<' | b'=', ..] => (Token::Operator, 2),
         [b'<', ..] => (Token::Less, 1),
         [b'>', ..] => (Token::Greater, 1),
@@ -187,6 +199,10 @@ impl Chain {
     fn read(&mut self, token: Token) {
         match token {
             Token::Operator => self.current.height += 1,
+            Token::Logical => {
+                self.current.height += 2;
+                self.current.unclosed = 0;
+            }
             Token::Open => self.open(),
             Token::Close => self.close(),
             Token::Comma => self.current.next_item(),
@@ -234,6 +250,37 @@ impl Level {
             self.height = self.start;
         }
     }
+}
+
+/// Counts what is read again to find the ends of template lists.
+#[derive(Default)]
+struct Searches {
+    reread: u32,
+    /// How many searches go on after the last word or symbol.
+    open: u32,
+    /// How many read the last word or symbol. Before a search can end there, it
+    /// has read the next one, too.
+    reading: u32,
+}
+
+impl Searches {
+    /// Reads a token. `open` is how many template lists it leaves open.
+    fn read(&mut self, token: &str, open: u32) {
+        let times = 1u32
+            .checked_shl(open.max(self.reading))
+            .map_or(u32::MAX, |times| times - 1);
+        let length = u32::try_from(token.len()).unwrap_or(u32::MAX);
+        self.reread = self.reread.saturating_add(times.saturating_mul(length));
+        if !token.chars().all(is_blank) {
+            self.reading = open.max(self.open);
+            self.open = open;
+        }
+    }
+}
+
+/// Whether WGSL takes `c` for blank space.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}')
 }
 
 /// WGSL or WESL with a space for each byte of its comments, so that everything
@@ -365,6 +412,31 @@ mod tests {
             templates("fn a() { let b = vec2<f32>(); let c = vec2<f32>(); }"),
             1
         );
+    }
+
+    #[test]
+    fn each_template_list_doubles_what_is_read_in_it() {
+        let reread = |code| Nesting::of(code).reread;
+        assert_eq!(reread("a + b > c; d"), 0);
+        // One search reads from the `<` to the `>`.
+        assert_eq!(reread("a<b>"), 3);
+        // The one for `b` runs again within the one for `a`.
+        assert_eq!(reread("a<b<c>>"), 2 + 4 * 3);
+        assert_eq!(reread("a<b,b<c"), 4 + 2 * 3);
+        assert_eq!(reread("a<(b<c)"), 3 + 3 * 3);
+        // Searches also read the next word, and the blank space before it.
+        assert_eq!(reread("a<b;  cd ef"), 2 + 1 + 4);
+        assert_eq!(reread("a<b> \u{2028} c d"), 3 + 6);
+        assert_eq!(reread("a<b; /* never ends"), 2 + 1 + 14);
+        assert_eq!(reread(&"a<".repeat(1_000)), u32::MAX);
+    }
+
+    #[test]
+    fn logical_operators_end_template_lists() {
+        let reread = |code| Nesting::of(code).reread;
+        assert_eq!(reread("a<b&&c<d||e<f"), 5 + 5 + 2);
+        // These are in brackets of their own.
+        assert_eq!(reread("a<(b&&c)>"), 8);
     }
 
     #[test]
