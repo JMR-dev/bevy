@@ -147,6 +147,40 @@ fn accesses_in_one_set_must_share_a_layout() {
     );
 }
 
+/// Soft particles, for one, test against a depth image and sample it.
+#[test]
+fn a_depth_image_can_be_tested_against_and_sampled() {
+    let test = Access::DepthStencilAttachmentRead;
+    let sample = Access::ShaderSampledRead(Shader::Fragment);
+    for after in [[test, sample], [sample, test]] {
+        let image = image_masks(
+            &[Access::DepthStencilAttachmentWrite],
+            &after,
+            Contents::Keep,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            image.new_layout,
+            vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+        );
+        assert_eq!(
+            image.masks.dst_access,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags2::SHADER_SAMPLED_READ
+        );
+        // It is in that layout already after being tested against only.
+        assert_eq!(image_masks(&[test], &after, Contents::Keep), Ok(None));
+    }
+    assert_eq!(
+        image_masks(
+            &[Access::DepthStencilAttachmentWrite],
+            &[test, sample, Access::TransferRead],
+            Contents::Keep
+        ),
+        Err(BarrierError::LayoutMismatch)
+    );
+}
+
 #[test]
 fn presenting_needs_only_its_layout() {
     let image = image_masks(

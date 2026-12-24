@@ -194,16 +194,26 @@ fn masks(before: &[Access], after: &[Access], make_visible: bool) -> BarrierMask
     }
 }
 
-/// The layout every access in `set` needs; `UNDEFINED` for an empty set.
+/// The layout every access in `set` can use; `UNDEFINED` for an empty set.
 fn common_layout(set: &[Access]) -> Result<vk::ImageLayout, BarrierError> {
     let mut layouts = set.iter().map(|access| access.info().layout);
     let Some(first) = layouts.next() else {
         return Ok(vk::ImageLayout::UNDEFINED);
     };
-    if layouts.all(|layout| layout == first) {
-        Ok(first)
-    } else {
-        Err(BarrierError::LayoutMismatch)
+    layouts
+        .try_fold(first, shared_layout)
+        .ok_or(BarrierError::LayoutMismatch)
+}
+
+/// The layout for what needs `a` and what needs `b`, if there is one.
+fn shared_layout(a: vk::ImageLayout, b: vk::ImageLayout) -> Option<vk::ImageLayout> {
+    let tested = vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    let sampled = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+    match (a, b) {
+        _ if a == b => Some(a),
+        // Shaders can sample a depth image in this layout, too.
+        _ if [(tested, sampled), (sampled, tested)].contains(&(a, b)) => Some(tested),
+        _ => None,
     }
 }
 
