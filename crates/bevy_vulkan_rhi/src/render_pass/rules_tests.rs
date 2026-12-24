@@ -26,7 +26,7 @@ fn reference(index: u32) -> AttachmentReference {
     AttachmentReference::new(index, COLOR_LAYOUT)
 }
 
-fn limits() -> RenderPassLimits {
+pub(super) fn limits() -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: 8,
         multiview: false,
@@ -36,7 +36,7 @@ fn limits() -> RenderPassLimits {
     }
 }
 
-fn desc<'a>(
+pub(super) fn desc<'a>(
     attachments: &'a [AttachmentDesc],
     subpasses: &'a [SubpassDesc<'a>],
 ) -> RenderPassDesc<'a> {

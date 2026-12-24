@@ -180,7 +180,7 @@ fn check_moves(
 }
 
 /// The aspects `layout` is for, or `None` when it is for any.
-fn layout_aspects(layout: Layout) -> Option<Aspects> {
+pub(super) fn layout_aspects(layout: Layout) -> Option<Aspects> {
     match layout {
         Layout::COLOR_ATTACHMENT_OPTIMAL => Some(Aspects::COLOR),
         Layout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
