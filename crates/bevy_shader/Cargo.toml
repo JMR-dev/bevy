@@ -22,6 +22,8 @@ serde = { version = "1", features = ["derive"] }
 thiserror = { version = "2", default-features = false }
 derive_more = { version = "2", default-features = false, features = ["from"] }
 wesl = { version = "0.6.0", features = ["naga-ext"] }
+# The names WGSL builtins have. Keep the version and features the same as wesl's.
+wgsl-types = { version = "0.6.0", features = ["naga-ext"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [lints]

@@ -1,4 +1,6 @@
 use crate::shader::*;
+use crate::wesl_driver;
+use crate::wesl_limits::{on_own_stack, LimitedResolver, STACK_BYTES};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use bevy_asset::AssetId;
@@ -7,6 +9,12 @@ use core::hash::Hash;
 use thiserror::Error;
 use tracing::debug;
 use tracing::warn;
+
+mod failed_starts;
+#[cfg(test)]
+mod thread_tests;
+
+use failed_starts::FailedStarts;
 
 pub(crate) fn wesl_module_path(import_path: &ShaderImport) -> Option<wesl::syntax::ModulePath> {
     match import_path {
@@ -45,6 +53,52 @@ fn is_module_not_found(error: &wesl::Error) -> bool {
         wesl::Error::Error(diagnostic) => is_module_not_found(&diagnostic.error),
         _ => false,
     }
+}
+
+/// A compiled WESL shader.
+struct CompiledWesl {
+    wgsl: String,
+    /// The shaders whose modules it uses, itself included.
+    modules: Vec<AssetId<Shader>>,
+}
+
+/// Why a WESL shader didn't compile, in words.
+enum WeslError {
+    MissingImport(String),
+    Other(String),
+}
+
+/// Compiles the module at `path`. Nesting makes this recurse, so it must run
+/// [`on_own_stack`]. That includes dropping the syntax tree, which happens here.
+fn compile_wesl(
+    path: &wesl::syntax::ModulePath,
+    features: &wesl::Features,
+    resolver: &ShaderResolver,
+) -> Result<CompiledWesl, WeslError> {
+    let compiled =
+        wesl_driver::compile(path, features, &LimitedResolver::new(resolver)).map_err(|error| {
+            let is_missing_import = is_module_not_found(&error);
+            // We use render_plain to avoid rendering ANSI codes
+            // Workaround for: https://github.com/tokio-rs/tracing/issues/3378
+            let message = error.diagnostic().render_plain();
+            if is_missing_import {
+                WeslError::MissingImport(message)
+            } else {
+                WeslError::Other(message)
+            }
+        })?;
+    let modules = compiled
+        .modules
+        .iter()
+        .filter_map(|module| {
+            let path = wesl::Resolver::canonical_path(resolver, &module.path);
+            resolver.module_path_to_asset_id.get(&path).copied()
+        })
+        .collect();
+    Ok(CompiledWesl {
+        wgsl: compiled.syntax.to_string(),
+        modules,
+    })
 }
 
 /// Fully composed source code of a shader module, with all shader defs applied.
@@ -106,6 +160,9 @@ pub struct ShaderCache<ShaderModule, RenderDevice> {
     import_path_shaders: HashMap<ShaderImport, AssetId<Shader>>,
     waiting_on_import: HashMap<ShaderImport, Vec<AssetId<Shader>>>,
     missing_import_logged: HashSet<AssetId<Shader>>,
+    /// The stack that WESL is compiled on, in bytes.
+    stack_bytes: usize,
+    failed_starts: FailedStarts,
 }
 
 /// A compile time shader value definition to be inlined into the shader source.
@@ -162,6 +219,8 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
             import_path_shaders: Default::default(),
             waiting_on_import: Default::default(),
             missing_import_logged: Default::default(),
+            stack_bytes: STACK_BYTES,
+            failed_starts: Default::default(),
         }
     }
 
@@ -207,7 +266,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
 
         data.pipelines.insert(pipeline);
 
-        let mut wesl_dependencies: Vec<AssetId<Shader>> = Vec::new();
+        let mut wesl_dependencies = Vec::new();
 
         let module = match data.processed_shaders.entry_ref(shader_defs) {
             EntryRef::Occupied(entry) => entry.into_mut(),
@@ -220,12 +279,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                     Source::SpirV(data) => ShaderCacheSource::SpirV(data.as_ref()),
                     Source::Wesl(_) => {
                         if let Some(module_path) = wesl_module_path(&shader.import_path) {
-                            let mut compiler_options = wesl::CompileOptions {
-                                imports: true,
-                                condcomp: true,
-                                visibility: false,
-                                ..Default::default()
-                            };
+                            let mut features = wesl::Features::default();
 
                             let mut closure_defs = Vec::new();
                             let mut visited = HashSet::new();
@@ -254,23 +308,14 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                             {
                                 match shader_def {
                                     ShaderDefVal::Bool(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), (*value).into());
+                                        features.flags.insert(key.to_string(), (*value).into());
                                     }
                                     ShaderDefVal::Int(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), true.into());
+                                        features.flags.insert(key.to_string(), true.into());
                                         constants.insert(key.as_ref(), value.to_string());
                                     }
                                     ShaderDefVal::UInt(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), true.into());
+                                        features.flags.insert(key.to_string(), true.into());
                                         constants.insert(key.as_ref(), value.to_string());
                                     }
                                 }
@@ -286,48 +331,32 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                                 &constants_source,
                             );
 
-                            let compiled =
-                                wesl::compile(&module_path, &compiler_options, &shader_resolver)
-                                    .map_err(|error| {
-                                        // We use render_plain to avoid rendering ANSI codes
-                                        // Workaround for: https://github.com/tokio-rs/tracing/issues/3378
-                                        if is_module_not_found(&error) {
-                                            if self.missing_import_logged.insert(id) {
-                                                warn!(
-                                                    "Shader `{}` has an unresolved import:\n{}",
-                                                    shader.path,
-                                                    error.diagnostic().render_plain()
-                                                );
-                                            }
-                                            ShaderCacheError::ShaderImportNotYetAvailable
-                                        } else {
-                                            ShaderCacheError::ProcessShaderError(
-                                                error.diagnostic().render_plain(),
-                                            )
-                                        }
-                                    })?;
-
-                            for used in &compiled.modules {
-                                let used_path = match &used.path.origin {
-                                    wesl::syntax::PathOrigin::Package(pkg) if pkg.contains('/') => {
-                                        Cow::Owned(wesl::syntax::ModulePath {
-                                            origin: wesl::syntax::PathOrigin::Package(
-                                                pkg.rsplit('/').next().unwrap().to_string(),
-                                            ),
-                                            components: used.path.components.clone(),
-                                        })
+                            let compiled = on_own_stack(self.stack_bytes, || {
+                                compile_wesl(&module_path, &features, &shader_resolver)
+                            })
+                            .map_err(|error| {
+                                let error =
+                                    ShaderCacheError::CompilerUnavailable(error.to_string());
+                                self.failed_starts.limit(pipeline, error)
+                            })?
+                            .map_err(|error| match error {
+                                WeslError::MissingImport(message) => {
+                                    if self.missing_import_logged.insert(id) {
+                                        warn!(
+                                            "Shader `{}` has an unresolved import:\n{message}",
+                                            shader.path,
+                                        );
                                     }
-                                    _ => Cow::Borrowed(&used.path),
-                                };
-                                if let Some(dep_id) =
-                                    self.module_path_to_asset_id.get(used_path.as_ref())
-                                    && *dep_id != id
-                                {
-                                    wesl_dependencies.push(*dep_id);
+                                    ShaderCacheError::ShaderImportNotYetAvailable
                                 }
-                            }
+                                WeslError::Other(message) => {
+                                    ShaderCacheError::ProcessShaderError(message)
+                                }
+                            })?;
+                            wesl_dependencies = compiled.modules;
+                            wesl_dependencies.retain(|dep_id| *dep_id != id);
 
-                            ShaderCacheSource::Wgsl(compiled.to_string())
+                            ShaderCacheSource::Wgsl(compiled.wgsl)
                         } else {
                             return Err(ShaderCacheError::ProcessShaderError(format!(
                                 "Wesl shader `{}` has a malformed import path `{:?}`",
@@ -339,7 +368,9 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                 };
 
                 let shader_module =
-                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)?;
+                    (self.load_module)(&self.device, shader_source, &shader.validate_shader)
+                        .map_err(|error| self.failed_starts.limit(pipeline, error))?;
+                self.failed_starts.reset(pipeline);
 
                 entry.insert_with_key(shader_defs.into(), Arc::new(shader_module))
             }
@@ -542,6 +573,11 @@ pub enum ShaderCacheError {
     ShaderImportNotYetAvailable,
     #[error("Could not create shader module: {0}")]
     CreateShaderModule(String),
+    /// Nothing is wrong with the shader, so asking for it again can help. After
+    /// many failures in a row, [`ShaderCache::get`] returns
+    /// [`Self::ProcessShaderError`] instead.
+    #[error("Can't start a thread to compile the shader: {0}")]
+    CompilerUnavailable(String),
 }
 
 #[cfg(test)]
