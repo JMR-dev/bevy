@@ -112,5 +112,12 @@ fn converted_colors_come_from_the_format() {
         ),
         (swizzled(FULL_CHROMA, OWN), None),
         (swizzled(FULL_CHROMA, [C::A, C::G, C::B, C::A]), refused),
+        (
+            swizzled(
+                F::R10X6G10X6B10X6A10X6_UNORM_4PACK16,
+                [C::A, C::G, C::B, C::A],
+            ),
+            None,
+        ),
     ]);
 }

@@ -277,6 +277,11 @@ fn views_in_ycbcr_formats_are_sampled_through_a_conversion() {
         (plain(NV12), missing),
         (plain(packed), missing),
         (plain(full), missing),
+        (
+            plain(vk::Format::R12X4G12X4B12X4A12X4_UNORM_4PACK16),
+            missing,
+        ),
+        (plain(vk::Format::R10X6G10X6B10X6A10X6_UNORM_4PACK16), None),
         (swizzled(converted(NV12)), mapped),
         (elsewhere, other),
     ];

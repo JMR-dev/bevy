@@ -37,9 +37,12 @@ pub(super) struct ConvertedView {
 pub(super) fn check_conversion(view: &ConvertedView) -> Result<(), ImageError> {
     let sampled = view.usage.contains(vk::ImageUsageFlags::SAMPLED);
     let converted = view.conversion.is_some();
+    // `formatRgba10x6WithoutYCbCrSampler` lets this one be sampled plainly.
+    // Whether the feature is on isn't checked.
+    let optional = view.format == vk::Format::R10X6G10X6B10X6A10X6_UNORM_4PACK16;
     first_broken(&[
         (
-            converted || !sampled || !needs_conversion(view.format),
+            converted || !sampled || optional || !needs_conversion(view.format),
             "sampled views in a YCbCr format need a conversion",
         ),
         (

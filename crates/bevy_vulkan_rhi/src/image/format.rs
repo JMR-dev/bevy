@@ -188,10 +188,21 @@ pub(crate) fn chroma_divisor(format: vk::Format) -> (u32, u32) {
     }
 }
 
-/// Whether shaders sample `format` only through a YCbCr conversion: the
-/// multi-planar formats and those with downsampled chroma.
+/// Whether Vulkan lists `format` as needing a YCbCr conversion to sample:
+/// the multi-planar formats, those with downsampled chroma, and two that
+/// pack full chroma into one plane.
 pub(crate) fn needs_conversion(format: vk::Format) -> bool {
-    plane_count(format) > 1 || chroma_divisor(format) != (1, 1)
+    plane_count(format) > 1 || chroma_divisor(format) != (1, 1) || packs_full_chroma(format)
+}
+
+/// Whether `format` is a YCbCr one with one plane and chroma as fine as its
+/// luma. Unlike the other YCbCr formats, these have alpha.
+pub(crate) fn packs_full_chroma(format: vk::Format) -> bool {
+    use vk::Format as F;
+    matches!(
+        format,
+        F::R10X6G10X6B10X6A10X6_UNORM_4PACK16 | F::R12X4G12X4B12X4A12X4_UNORM_4PACK16
+    )
 }
 
 /// Whether `format` stores blocks of texels compressed together. Each family
@@ -211,6 +222,7 @@ mod tests {
     use ash::vk;
 
     use super::*;
+    use crate::capabilities::generated::FORMAT_TABLES;
 
     #[test]
     fn aspects_follow_the_format() {
@@ -244,6 +256,21 @@ mod tests {
         assert_eq!(plane_count(vk::Format::G8_B8R8_2PLANE_420_UNORM), 2);
         assert_eq!(plane_count(vk::Format::G8_B8_R8_3PLANE_420_UNORM), 3);
         assert_eq!(plane_count(vk::Format::G16_B16R16_2PLANE_444_UNORM), 2);
+    }
+
+    /// Vulkan's list holds 34 of the formats ash knows. Their names have
+    /// planes, 4:2:2 chroma or four components padded to 16 bits.
+    #[test]
+    fn conversions_are_needed_for_the_formats_vulkan_lists() {
+        let mut listed = 0;
+        for info in FORMAT_TABLES.iter().copied().flatten() {
+            let name = alloc::format!("{:?}", info.format);
+            let parts = ["PLANE", "_422_", "4PACK16"];
+            let expected = parts.iter().any(|part| name.contains(part));
+            assert_eq!(needs_conversion(info.format), expected, "{name}");
+            listed += usize::from(expected);
+        }
+        assert_eq!(listed, 34);
     }
 
     #[test]
