@@ -138,6 +138,13 @@ impl DeviceShared {
         &self.enabled.features
     }
 
+    /// Whether the feature or device extension `name` was enabled.
+    pub(crate) fn has_enabled(&self, name: &str) -> bool {
+        let mut extensions = self.enabled_extensions().iter();
+        self.enabled_features().is_on(name)
+            || extensions.any(|extension| extension.to_bytes() == name.as_bytes())
+    }
+
     /// The physical device this device was opened on.
     pub fn physical_device(&self) -> vk::PhysicalDevice {
         self.physical_device

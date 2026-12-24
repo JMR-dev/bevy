@@ -23,6 +23,7 @@ use crate::pipeline::triangle_scene::{
 };
 use crate::pipeline::{GraphicsPipelineDesc, Pipeline, PipelineError, Subpass};
 use crate::queue_selection::QueueRole;
+use crate::test_fixture::assert_refused;
 use crate::test_support::{skip, test_device, test_device_pair, test_device_with, TestDevice};
 
 const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
@@ -66,6 +67,56 @@ fn two_subpasses(test: &TestDevice) -> Arc<RenderPass> {
         correlated_view_masks: &[],
     };
     RenderPass::new(&test.device, &desc).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn passes_check_how_their_subpasses_wait() {
+    let Some(test) = test_device("passes_check_how_their_subpasses_wait") else {
+        return;
+    };
+    let general = vk::ImageLayout::GENERAL;
+    let used = [AttachmentReference {
+        aspects: vk::ImageAspectFlags::COLOR,
+        ..AttachmentReference::new(0, general)
+    }];
+    let subpass = SubpassDesc {
+        inputs: &used,
+        ..SubpassDesc::colors(&used)
+    };
+    let make = |dependency| {
+        let desc = RenderPassDesc {
+            name: "reads its own output",
+            attachments: &[AttachmentDesc::new(FORMAT, general)],
+            subpasses: &[subpass],
+            dependencies: &[dependency],
+            correlated_view_masks: &[],
+        };
+        RenderPass::new(&test.device, &desc)
+    };
+    let own = SubpassDependency {
+        src_stages: vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+        src_accesses: vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+        dst_stages: vk::PipelineStageFlags2::FRAGMENT_SHADER,
+        dst_accesses: vk::AccessFlags2::INPUT_ATTACHMENT_READ,
+        flags: vk::DependencyFlags::BY_REGION,
+        ..SubpassDependency::default()
+    };
+    make(own).unwrap();
+    let everywhere = SubpassDependency {
+        flags: vk::DependencyFlags::empty(),
+        ..own
+    };
+    let regions = "within a subpass, fragment shaders and attachments wait by region";
+    assert_refused(make(everywhere), RenderPassError::Invalid(regions));
+    let after_meshes = SubpassDependency {
+        src_stages: vk::PipelineStageFlags2::MESH_SHADER_EXT,
+        src_accesses: vk::AccessFlags2::NONE,
+        ..own
+    };
+    let feature = RenderPassError::FeatureNotEnabled("meshShader");
+    assert_refused(make(after_meshes), feature);
+    test.finish();
 }
 
 fn target(allocator: &Arc<MemoryAllocator>) -> (Arc<Image>, Arc<ImageView>) {

@@ -241,6 +241,7 @@ pub use self::ownership::QueueTransfer;
 pub use self::pool::CommandPool;
 pub use self::recorder::{CommandList, CommandRecorder};
 pub use self::secondary::SecondaryUsage;
+pub(crate) use self::stage_rules::missing_stage_feature;
 pub use self::timeline::{QueueTimeline, Submission};
 pub use self::transform_feedback::{FeedbackBuffer, FeedbackCounter};
 pub(crate) use self::viewport::rect_fits;

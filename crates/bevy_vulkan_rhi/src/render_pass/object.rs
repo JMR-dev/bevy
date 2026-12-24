@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::attachment_rules::check_attachment_features;
+use super::dependency_rules::check_dependencies;
 use super::framebuffer_rules::{
     check_framebuffer, FramebufferLimits, PassTargets, TargetSize, ViewFacts,
 };
@@ -35,6 +36,9 @@ impl RenderPass {
     ) -> Result<Arc<Self>, VulkanError> {
         check_render_pass(desc, &render_pass_limits(device))?;
         check_attachment_features(desc, |name| device.enabled_features().is_on(name))?;
+        check_dependencies(desc.dependencies, desc.subpasses, |name| {
+            device.has_enabled(name)
+        })?;
         for attachment in desc.attachments {
             check_samples(device, attachment)?;
         }

@@ -13,7 +13,7 @@ const MICROMAPS: S = S::MICROMAP_BUILD_EXT;
 
 /// Every access outside shaders the caller names, with the stages and
 /// accesses it stands for.
-const FIXED: [(Access, S, &[A]); 41] = [
+pub(super) const FIXED: [(Access, S, &[A]); 41] = [
     (
         Access::IndirectBuffer,
         S::DRAW_INDIRECT,
@@ -176,7 +176,7 @@ const FIXED: [(Access, S, &[A]); 41] = [
 ];
 
 /// The accesses that happen in shaders the caller names.
-const IN_SHADERS: [(fn(Shader) -> Access, A); 5] = [
+pub(super) const IN_SHADERS: [(fn(Shader) -> Access, A); 5] = [
     (Access::UniformRead, A::UNIFORM_READ),
     (Access::ShaderSampledRead, A::SHADER_SAMPLED_READ),
     (Access::ShaderStorageRead, A::SHADER_STORAGE_READ),
@@ -187,7 +187,7 @@ const IN_SHADERS: [(fn(Shader) -> Access, A); 5] = [
     ),
 ];
 
-const SHADERS: [(Shader, S); 7] = [
+pub(super) const SHADERS: [(Shader, S); 7] = [
     (Shader::Vertex, S::VERTEX_SHADER),
     (Shader::Fragment, S::FRAGMENT_SHADER),
     (Shader::Compute, S::COMPUTE_SHADER),

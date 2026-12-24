@@ -7,7 +7,7 @@ use super::attachment_rules::{
     check_attachment, check_depth_layout, check_input_aspects, check_stencil_layout,
 };
 use super::sample_rules::{check_subpass_samples, SampleMixing, SubpassSamples};
-use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDesc};
 
 /// Why a render pass, framebuffer or subpass step is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -127,7 +127,6 @@ pub(crate) fn check_render_pass(
     for subpass in desc.subpasses {
         check_subpass(subpass, desc.attachments, limits)?;
     }
-    check_dependencies(desc.dependencies, count(desc.subpasses.len()))?;
     check_view_masks(desc, limits)
 }
 
@@ -239,31 +238,6 @@ fn check_reference(
         return Err(RenderPassError::Invalid(
             "attachment references can't be UNDEFINED, PREINITIALIZED or PRESENT_SRC",
         ));
-    }
-    Ok(())
-}
-
-fn check_dependencies(
-    dependencies: &[SubpassDependency],
-    subpasses: u32,
-) -> Result<(), RenderPassError> {
-    let external = vk::SUBPASS_EXTERNAL;
-    let named = |subpass| subpass == external || subpass < subpasses;
-    for dependency in dependencies {
-        let (src, dst) = (dependency.src_subpass, dependency.dst_subpass);
-        if !named(src) || !named(dst) {
-            return Err(RenderPassError::Invalid("a dependency names no subpass"));
-        }
-        if src == external && dst == external {
-            return Err(RenderPassError::Invalid(
-                "a dependency can't be external at both ends",
-            ));
-        }
-        if src != external && dst != external && src > dst {
-            return Err(RenderPassError::Invalid(
-                "a dependency can't run from a later subpass to an earlier one",
-            ));
-        }
     }
     Ok(())
 }

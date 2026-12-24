@@ -8,6 +8,9 @@ mod attachment_device_tests;
 mod attachment_rules;
 #[cfg(test)]
 mod attachment_rules_tests;
+mod dependency_rules;
+#[cfg(test)]
+mod dependency_rules_tests;
 mod desc;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records and submits render passes")]

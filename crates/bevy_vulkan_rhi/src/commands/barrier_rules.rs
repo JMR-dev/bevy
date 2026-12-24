@@ -4,15 +4,7 @@
 use ash::vk;
 
 use super::CommandError;
-use crate::barrier::BarrierMasks;
-
-/// The stages barriers inside rendering may name.
-const FRAMEBUFFER_SPACE: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(
-    vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
-        | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS.as_raw()
-        | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS.as_raw()
-        | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT.as_raw(),
-);
+use crate::barrier::{BarrierMasks, FRAMEBUFFER_SPACE};
 
 /// The accesses barriers for tile image reads may name.
 const ATTACHMENTS: vk::AccessFlags2 = vk::AccessFlags2::from_raw(

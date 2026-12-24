@@ -8,10 +8,14 @@
 use ash::vk;
 
 pub use self::access::{Access, AccessInfo, Shader};
+pub(crate) use self::stages::{all_graphics, each_stage, unsupported_accesses, FRAMEBUFFER_SPACE};
 
 mod access;
 #[cfg(test)]
 mod access_tests;
+mod stages;
+#[cfg(test)]
+mod stages_tests;
 
 /// Stage and access masks for one barrier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

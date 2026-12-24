@@ -88,13 +88,7 @@ impl CommandRecorder<'_> {
     /// features must be on.
     pub(super) fn require_pipeline_stages(&self, stages: S) -> Result<(), CommandError> {
         let device = self.device_shared();
-        let has_extension = |name: &str| {
-            let mut enabled = device.enabled_extensions().iter();
-            enabled.any(|extension| extension.to_bytes() == name.as_bytes())
-        };
-        check_stages(stages, self.queue_flags(), |name| {
-            device.enabled_features().is_on(name) || has_extension(name)
-        })
+        check_stages(stages, self.queue_flags(), |name| device.has_enabled(name))
     }
 }
 
@@ -105,18 +99,29 @@ pub(super) fn check_stages(
     queues: vk::QueueFlags,
     is_on: impl Fn(&str) -> bool,
 ) -> Result<(), CommandError> {
-    let named = STAGE_RULES
+    let mut runners = STAGE_RULES
         .iter()
-        .filter(|(stage, ..)| stages.contains(*stage));
-    for &(_, needed, features) in named {
-        if !queues.intersects(needed) {
-            return Err(CommandError::WrongQueue(needed));
-        }
-        if let Some(feature) = features.first()
-            && !features.iter().any(|name| is_on(name))
-        {
-            return Err(CommandError::FeatureNotEnabled(feature));
-        }
+        .filter(|(stage, ..)| stages.contains(*stage))
+        .map(|&(_, runners, _)| runners);
+    if let Some(needed) = runners.find(|&needed| !queues.intersects(needed)) {
+        return Err(CommandError::WrongQueue(needed));
     }
-    Ok(())
+    match missing_stage_feature(stages, is_on) {
+        Some(feature) => Err(CommandError::FeatureNotEnabled(feature)),
+        None => Ok(()),
+    }
+}
+
+/// The first feature that one of `stages` needs and `is_on` says is off, if
+/// any.
+pub(crate) fn missing_stage_feature(
+    stages: S,
+    is_on: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    STAGE_RULES
+        .iter()
+        .filter(|(stage, ..)| stages.contains(*stage))
+        .map(|&(_, _, features)| features)
+        .filter(|features| !features.iter().any(|name| is_on(name)))
+        .find_map(|features| features.first().copied())
 }

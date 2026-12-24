@@ -8,7 +8,7 @@ use super::rules::{
     RenderPassLimits, SubpassProgress, SubpassTargets,
 };
 use super::sample_rules::{SampleMixing, SubpassSamples};
-use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
+use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDesc};
 
 const COLOR_LAYOUT: vk::ImageLayout = vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL;
 
@@ -179,36 +179,6 @@ fn input_attachments_are_read_through_aspects_they_have() {
             )),
             "{attachment} {aspects:?}"
         );
-    }
-}
-
-#[test]
-fn dependencies_name_subpasses_in_order() {
-    let attachments = [attachment()];
-    let colors = [reference(0)];
-    let subpasses = [SubpassDesc::colors(&colors), SubpassDesc::colors(&colors)];
-    let dependency = |src_subpass, dst_subpass| SubpassDependency {
-        src_subpass,
-        dst_subpass,
-        ..SubpassDependency::default()
-    };
-    let fine = [
-        dependency(vk::SUBPASS_EXTERNAL, 0),
-        dependency(0, 1),
-        dependency(1, vk::SUBPASS_EXTERNAL),
-    ];
-    let mut checked = desc(&attachments, &subpasses);
-    checked.dependencies = &fine;
-    assert_eq!(check_render_pass(&checked, &limits()), Ok(()));
-    let wrongs = [
-        [dependency(1, 0)],
-        [dependency(0, 2)],
-        [dependency(vk::SUBPASS_EXTERNAL, vk::SUBPASS_EXTERNAL)],
-    ];
-    for wrong in &wrongs {
-        let mut checked = desc(&attachments, &subpasses);
-        checked.dependencies = wrong;
-        assert!(invalid(check_render_pass(&checked, &limits())));
     }
 }
 
