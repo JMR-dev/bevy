@@ -39,8 +39,8 @@ impl CommandRecorder<'_> {
     ///   `bottom_levels`, which must be built before this runs.
     /// - An instance may set `DISABLE_OPACITY_MICROMAPS_EXT` only if its
     ///   bottom level was built with `ALLOW_DISABLE_OPACITY_MICROMAPS_EXT`.
-    ///   That flag and `FORCE_OPACITY_MICROMAP_2_STATE_EXT` need the
-    ///   `micromap` feature.
+    ///   It may set that or `FORCE_OPACITY_MICROMAP_2_STATE_EXT` only if the
+    ///   `micromap` feature is enabled.
     /// - When this runs, an update's source and each attached micromap must
     ///   hold what was last recorded into them before this, since the
     ///   checks here go by that.
@@ -59,7 +59,8 @@ impl CommandRecorder<'_> {
     ///   ones inactive.
     /// - An update must attach a micromap to each geometry that had one in
     ///   the original build, and to no other. It must be the same micromap
-    ///   unless that build's flags allow a micromap update.
+    ///   unless that build had `ALLOW_OPACITY_MICROMAP_UPDATE_EXT` or
+    ///   `ALLOW_OPACITY_MICROMAP_DATA_UPDATE_EXT`.
     /// - Barriers must order writes of the inputs before the build, and
     ///   the build before any use of the structure or the scratch memory.
     pub unsafe fn build_acceleration_structure(
