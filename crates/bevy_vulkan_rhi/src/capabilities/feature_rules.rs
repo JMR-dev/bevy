@@ -6,6 +6,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use crate::capabilities::feature_set::FeatureSet;
+use crate::capabilities::resolver::ResolvedExtensions;
 
 type EnableVulkan12 =
     fn(vk::PhysicalDeviceVulkan12Features<'static>) -> vk::PhysicalDeviceVulkan12Features<'static>;
@@ -13,7 +14,7 @@ type EnableVulkan12 =
 /// Extensions Vulkan 1.2 made features of. Enabling one by name needs its
 /// feature on when `VkPhysicalDeviceVulkan12Features` is chained, as it
 /// always is (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-02831 to
-/// -02835).
+/// -02835). Where core stands in for one, only the feature provides it.
 const VULKAN_12_FEATURES: [(&CStr, EnableVulkan12); 5] = [
     (ash::khr::draw_indirect_count::NAME, |f| {
         f.draw_indirect_count(true)
@@ -105,20 +106,13 @@ const EXCLUSIVE: [(&str, &str); 8] = [
 ];
 
 /// Turns on the features that `extensions` and the features already on need.
-pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &[&CStr]) {
+pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &ResolvedExtensions) {
     for (extension, enable) in VULKAN_12_FEATURES {
-        if extensions.contains(&extension) {
+        if extensions.enabled.contains(&extension) || extensions.in_core.contains(&extension) {
             features.enable(enable);
         }
     }
-    // VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-04476.
-    if extensions.contains(&ash::khr::shader_draw_parameters::NAME)
-        && features
-            .get::<vk::PhysicalDeviceVulkan11Features>()
-            .is_some()
-    {
-        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.shader_draw_parameters(true));
-    }
+    enable_draw_parameters(features, extensions);
     for (feature, needed) in NEEDED_BESIDE {
         features.enable_beside(feature, needed);
     }
@@ -126,6 +120,28 @@ pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &[&C
         if features.is_on(feature) {
             enable(features);
         }
+    }
+}
+
+/// Turns on `shaderDrawParameters` where `VK_KHR_shader_draw_parameters`
+/// needs it: in the Vulkan 1.1 struct if `features` holds that
+/// (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-04476), and in its own
+/// where core stands in for the extension, which has no feature itself.
+fn enable_draw_parameters(features: &mut FeatureSet, extensions: &ResolvedExtensions) {
+    let name = ash::khr::shader_draw_parameters::NAME;
+    let in_core = extensions.in_core.contains(&name);
+    if !in_core && !extensions.enabled.contains(&name) {
+        return;
+    }
+    if features
+        .get::<vk::PhysicalDeviceVulkan11Features>()
+        .is_some()
+    {
+        features.enable(|f: vk::PhysicalDeviceVulkan11Features| f.shader_draw_parameters(true));
+    } else if in_core {
+        features.enable(|f: vk::PhysicalDeviceShaderDrawParametersFeatures| {
+            f.shader_draw_parameters(true)
+        });
     }
 }
 
@@ -179,16 +195,22 @@ pub(crate) fn unrobust_update(
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::*;
 
-    fn needed(extensions: &[&CStr], mut features: FeatureSet) -> FeatureSet {
-        enable_needed_features(&mut features, extensions);
+    fn needed(extensions: &[&'static CStr], mut features: FeatureSet) -> FeatureSet {
+        let extensions = ResolvedExtensions {
+            enabled: extensions.to_vec(),
+            in_core: Vec::new(),
+        };
+        enable_needed_features(&mut features, &extensions);
         features
     }
 
     #[test]
     fn a_promoted_extension_turns_its_feature_on() {
-        let cases: [(&CStr, &[&str]); 5] = [
+        let cases: [(&'static CStr, &[&str]); 5] = [
             (ash::khr::draw_indirect_count::NAME, &["drawIndirectCount"]),
             (
                 ash::khr::sampler_mirror_clamp_to_edge::NAME,

@@ -121,7 +121,7 @@ pub fn validate_request(
     let extensions = resolve(context)?;
     let mut features = baseline_features();
     features.union_with(&context.request.features);
-    enable_needed_features(&mut features, &extensions.enabled);
+    enable_needed_features(&mut features, &extensions);
     check_structs_enabled(&features, support.api_version, &extensions.enabled)?;
     let missing = features.missing_from(&support.features);
     if !missing.is_empty() {
@@ -330,20 +330,46 @@ mod tests {
         let name = ash::khr::draw_indirect_count::NAME;
         let mut request = DeviceRequest::default();
         request.extensions.push(name);
-        let mut device = support(vk::API_VERSION_1_3, &[name]);
-        let error = validate(&request, &device, Presentation::NotNeeded).unwrap_err();
+        // Vulkan 1.3 stands in for the extension where it isn't listed.
+        for listed in [&[name] as &[_], &[]] {
+            let mut device = support(vk::API_VERSION_1_3, listed);
+            assert_eq!(
+                validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
+                DeviceRequestError::MissingFeatures(vec![MissingFeature {
+                    structure: "VkPhysicalDeviceVulkan12Features",
+                    member: "drawIndirectCount",
+                }])
+            );
+            device
+                .features
+                .enable(|f: vk::PhysicalDeviceVulkan12Features| f.draw_indirect_count(true));
+            let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
+            assert!(validated.features.is_on("drawIndirectCount"));
+            assert_eq!(validated.extensions.enabled, listed);
+        }
+    }
+
+    #[test]
+    fn draw_parameters_without_their_extension_need_the_feature() {
+        let mut request = DeviceRequest::default();
+        request
+            .extensions
+            .push(ash::khr::shader_draw_parameters::NAME);
+        let mut device = support(vk::API_VERSION_1_3, &[]);
         assert_eq!(
-            error,
+            validate(&request, &device, Presentation::NotNeeded).unwrap_err(),
             DeviceRequestError::MissingFeatures(vec![MissingFeature {
-                structure: "VkPhysicalDeviceVulkan12Features",
-                member: "drawIndirectCount",
+                structure: "VkPhysicalDeviceShaderDrawParametersFeatures",
+                member: "shaderDrawParameters",
             }])
         );
         device
             .features
-            .enable(|f: vk::PhysicalDeviceVulkan12Features| f.draw_indirect_count(true));
+            .enable(|f: vk::PhysicalDeviceShaderDrawParametersFeatures| {
+                f.shader_draw_parameters(true)
+            });
         let validated = validate(&request, &device, Presentation::NotNeeded).unwrap();
-        assert!(validated.features.is_on("drawIndirectCount"));
+        assert!(validated.features.is_on("shaderDrawParameters"));
     }
 
     #[test]
