@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::table_rules::check_table_groups;
 use super::{ray_tracing_limits, SbtGroups, SbtLayout, SbtLimits, SbtRegionKind};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::error::VulkanError;
@@ -24,7 +25,8 @@ pub struct ShaderBindingTable {
 
 impl ShaderBindingTable {
     /// A table of `groups` of `pipeline`, each record with room for
-    /// `data` bytes after its handle.
+    /// `data` bytes after its handle. Each region takes only groups of its
+    /// kind.
     pub fn new(
         allocator: &Arc<MemoryAllocator>,
         name: &str,
@@ -33,6 +35,7 @@ impl ShaderBindingTable {
     ) -> Result<Arc<Self>, VulkanError> {
         pipeline.require_on(allocator.device())?;
         let limits = ray_tracing_limits(allocator.device())?.sbt;
+        check_table_groups(groups, pipeline.ray_tracing_groups())?;
         let layout = SbtLayout::new(&limits, groups, data)?;
         let handles = pipeline.group_handles(0, pipeline.group_count())?;
         let bytes = layout.fill(groups, &handles)?;

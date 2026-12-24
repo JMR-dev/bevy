@@ -40,11 +40,12 @@ pub struct RayTracingPipelineDesc<'a> {
     /// Libraries to link, made with this recursion depth and interface.
     pub libraries: &'a [Arc<RayTracingLibrary>],
     /// What the shaders pass between them; a pipeline linking libraries
-    /// needs it.
+    /// needs it. Needs `VK_KHR_pipeline_library`.
     pub interface: Option<LibraryInterface>,
     /// Handles captured from a pipeline made with the same description,
     /// one for each of `groups`, to give its groups again. Needs the
-    /// capture replay flag.
+    /// capture replay flag, and [`Pipeline::ray_tracing`] says when a
+    /// device can replay them.
     pub replay_handles: Option<&'a [u8]>,
 }
 
@@ -68,6 +69,12 @@ impl Pipeline {
     /// other, those of the libraries included, must agree on the payloads,
     /// hit attributes and callable data they pass, and an interface, if
     /// given, must have room for them.
+    ///
+    /// Without `rayTracingPipelineShaderGroupHandleCaptureReplayMixed`, a
+    /// device that has made ray tracing pipelines or libraries takes
+    /// [`RayTracingPipelineDesc::replay_handles`] only if an earlier one had
+    /// them, so make one that replays before any that don't. No other
+    /// thread may make one without them at the same time either.
     ///
     /// ```compile_fail,E0133
     /// # use bevy_vulkan_rhi::pipeline::{Pipeline, RayTracingPipelineDesc};
@@ -123,7 +130,7 @@ impl Pipeline {
         shader: vk::ShaderGroupShaderKHR,
     ) -> Result<u64, VulkanError> {
         self.check_groups(group, 1)?;
-        if !self.ray_tracing_groups()[group as usize].has(shader) {
+        if !self.ray_tracing_groups()[group as usize].group.has(shader) {
             return Err(RayTracingError::Invalid("the group has no such shader").into());
         }
         let fns = functions(self.device())?;

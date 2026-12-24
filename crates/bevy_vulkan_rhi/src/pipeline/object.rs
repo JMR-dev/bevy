@@ -12,7 +12,7 @@ use crate::buffer::Buffer;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
-use crate::ray_tracing::ShaderGroup;
+use crate::ray_tracing::MadeGroup;
 
 /// A compute, graphics or ray tracing pipeline.
 #[derive(Debug)]
@@ -29,11 +29,13 @@ pub struct Pipeline {
     _linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
-    /// Its ray tracing groups, then each linked library's. A group's stage
-    /// indices are those of the pipeline that made it.
-    ray_tracing_groups: Vec<ShaderGroup>,
+    /// Its ray tracing groups, then each linked library's.
+    ray_tracing_groups: Vec<MadeGroup>,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
+    /// Whether any of its own stages was named by identifier; always false
+    /// for compute pipelines, which nothing links.
+    by_identifier: bool,
     /// The buffer generated compute commands bind it through, if it
     /// was made for them; kept alive with it.
     indirect_metadata: Option<Arc<Buffer>>,
@@ -79,7 +81,7 @@ impl Pipeline {
 
     /// Its ray tracing groups, linked libraries' included; empty for other
     /// pipelines.
-    pub(super) fn ray_tracing_groups(&self) -> &[ShaderGroup] {
+    pub(crate) fn ray_tracing_groups(&self) -> &[MadeGroup] {
         &self.ray_tracing_groups
     }
 
@@ -87,6 +89,12 @@ impl Pipeline {
     /// pipelines.
     pub fn stages(&self) -> vk::ShaderStageFlags {
         self.stages
+    }
+
+    /// Whether it is a library with stages named by identifier, which only
+    /// pipelines that fail rather than compile may link.
+    pub(super) fn by_identifier(&self) -> bool {
+        self.by_identifier
     }
 
     /// The buffer generated compute commands bind it through; `None`
@@ -123,8 +131,9 @@ pub(super) struct PipelineTraits {
     pub libraries: Vec<Arc<PipelineLibrary>>,
     pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
-    pub ray_tracing_groups: Vec<ShaderGroup>,
+    pub ray_tracing_groups: Vec<MadeGroup>,
     pub stages: vk::ShaderStageFlags,
+    pub by_identifier: bool,
     pub indirect_metadata: Option<Arc<Buffer>>,
 }
 
@@ -133,6 +142,7 @@ impl PipelineTraits {
     pub fn compute(flags: vk::PipelineCreateFlags2KHR) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::COMPUTE,
+            by_identifier: false,
             dynamic_states: Vec::new(),
             flags,
             libraries: Vec::new(),
@@ -152,6 +162,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::RAY_TRACING_KHR,
+            by_identifier: false,
             dynamic_states,
             flags,
             libraries: Vec::new(),
@@ -171,6 +182,7 @@ impl PipelineTraits {
     ) -> Self {
         Self {
             bind_point: vk::PipelineBindPoint::GRAPHICS,
+            by_identifier: false,
             dynamic_states,
             flags,
             libraries: Vec::new(),
@@ -265,6 +277,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        by_identifier,
         indirect_metadata,
     } = traits;
     Ok(Arc::new(Pipeline {
@@ -277,6 +290,7 @@ pub(super) fn take_one(
         group_count,
         ray_tracing_groups,
         stages,
+        by_identifier,
         indirect_metadata,
         layout: layout.clone(),
         device: device.clone(),

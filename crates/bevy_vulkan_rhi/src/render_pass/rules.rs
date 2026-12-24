@@ -39,8 +39,11 @@ pub(crate) struct RenderPassLimits {
     pub multiview: bool,
     /// `maxMultiviewViewCount`.
     pub max_views: u32,
-    /// How far sample counts can differ in a subpass.
+    /// How far a subpass's color, depth and pipeline sample counts differ.
     pub mixing: SampleMixing,
+    /// Whether `multisampledRenderToSingleSampled` is enabled, which lets
+    /// the counts of a subpass's colors differ.
+    pub mixed_colors: bool,
 }
 
 /// What a subpass's pipelines draw into.
@@ -172,6 +175,12 @@ pub(super) fn references<'a>(
         .chain(subpass.depth_stencil.as_ref())
 }
 
+/// Whether `subpass` uses or preserves the attachment at `index`.
+pub(super) fn keeps(subpass: &SubpassDesc<'_>, index: u32) -> bool {
+    references(subpass).any(|reference| reference.attachment == index)
+        || subpass.preserve.contains(&index)
+}
+
 fn check_subpass(
     subpass: &SubpassDesc<'_>,
     attachments: &[AttachmentDesc],
@@ -204,7 +213,7 @@ fn check_subpass(
             check_input_aspects(input, attachment.format)?;
         }
     }
-    check_subpass_samples(subpass, attachments, limits.mixing)?;
+    check_subpass_samples(subpass, attachments, limits.mixing, limits.mixed_colors)?;
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
     if subpass
         .preserve

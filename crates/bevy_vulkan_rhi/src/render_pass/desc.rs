@@ -125,6 +125,8 @@ pub struct SubpassDesc<'a> {
     /// Input attachments, by input index.
     pub inputs: &'a [AttachmentReference],
     /// Attachments the subpass leaves alone but whose contents it keeps.
+    /// Each needs a dependency from an earlier subpass that uses or
+    /// preserves it.
     pub preserve: &'a [u32],
     /// Views rendered with multiview, as a bit mask; 0 for none. Every
     /// subpass sets one, or none does.

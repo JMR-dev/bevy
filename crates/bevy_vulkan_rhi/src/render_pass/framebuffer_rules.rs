@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use ash::vk::ImageUsageFlags as Usage;
 
-use super::rules::layers_viewed;
+use super::rules::{keeps, layers_viewed};
 use super::{AttachmentReference, RenderPassDesc, RenderPassError, SubpassDesc};
 use crate::image::aspects;
 
@@ -36,6 +36,9 @@ pub(crate) struct AttachmentTarget {
     pub samples: vk::SampleCountFlags,
     /// The usage each subpass's use of the attachment needs.
     pub usage: Usage,
+    /// Whether any subpass uses or preserves the attachment.
+    pub kept: bool,
+    pub may_alias: bool,
 }
 
 /// The size of a framebuffer, or of one view in it.
@@ -45,9 +48,21 @@ pub(crate) struct TargetSize {
     pub layers: u32,
 }
 
+/// Which texels an image view covers, with its size.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewPlace {
+    pub image: vk::Image,
+    /// The planes it covers of a multi-planar image; none for others.
+    pub planes: vk::ImageAspectFlags,
+    pub mip_level: u32,
+    /// Its first layer, or depth slice of a 3D image.
+    pub first_layer: u32,
+}
+
 /// What an image view offers a framebuffer.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ViewFacts {
+    pub place: ViewPlace,
     pub size: TargetSize,
     pub format: vk::Format,
     pub samples: vk::SampleCountFlags,
@@ -68,6 +83,8 @@ impl PassTargets {
                     format: attachment.format,
                     samples: attachment.samples,
                     usage: usage_of(index, desc.subpasses),
+                    kept: desc.subpasses.iter().any(|subpass| keeps(subpass, index)),
+                    may_alias: attachment.may_alias,
                 })
                 .collect(),
             layers_viewed: layers_viewed(desc.subpasses),
@@ -121,7 +138,48 @@ pub(crate) fn check_framebuffer(
         check_view(view, attachment)?;
         check_view_size(view.size, size.extent, layers)?;
     }
+    check_aliasing(views, &pass.attachments)
+}
+
+/// Checks that, of the `attachments` subpasses use or preserve, those whose
+/// `views` share texels all say they may alias.
+fn check_aliasing(
+    views: &[ViewFacts],
+    attachments: &[AttachmentTarget],
+) -> Result<(), RenderPassError> {
+    let kept: Vec<_> = views
+        .iter()
+        .zip(attachments)
+        .filter(|(_, attachment)| attachment.kept)
+        .collect();
+    let unmarked = kept.iter().enumerate().any(|(index, (view, attachment))| {
+        kept[index + 1..].iter().any(|(other, target)| {
+            share_texels(view, other) && !(attachment.may_alias && target.may_alias)
+        })
+    });
+    if unmarked {
+        return Err(RenderPassError::Invalid(
+            "attachments whose views share texels are all marked may_alias",
+        ));
+    }
     Ok(())
+}
+
+/// Whether two views, each of one mip level, cover any of the same texels.
+fn share_texels(one: &ViewFacts, other: &ViewFacts) -> bool {
+    let (a, b) = (one.place, other.place);
+    let layers = |view: &ViewFacts| {
+        let first = view.place.first_layer;
+        first..first.saturating_add(view.size.layers)
+    };
+    let (a_layers, b_layers) = (layers(one), layers(other));
+    let other_planes =
+        !a.planes.is_empty() && !b.planes.is_empty() && !a.planes.intersects(b.planes);
+    a.image == b.image
+        && a.mip_level == b.mip_level
+        && !other_planes
+        && a_layers.start < b_layers.end
+        && b_layers.start < a_layers.end
 }
 
 /// Checks a framebuffer's `size` is neither empty nor over `limits`.

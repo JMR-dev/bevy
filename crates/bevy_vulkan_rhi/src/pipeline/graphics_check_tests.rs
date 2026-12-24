@@ -199,9 +199,6 @@ fn optional_states_need_their_features() {
     let base = GraphicsState::new(&stages, targets());
     let mut cases: Vec<(&str, GraphicsState<'_>)> = Vec::new();
     let mut state = base;
-    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
-    cases.push(("fillModeNonSolid", state));
-    state = base;
     state.rasterization.depth_clamp = true;
     cases.push(("depthClamp", state));
     state = base;
@@ -241,17 +238,39 @@ fn optional_states_need_their_features() {
 }
 
 #[test]
+fn several_exclusive_scissors_need_multi_viewport() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    let mut limits = limits();
+    limits.viewport_extras.exclusive_scissor = true;
+    limits.viewport_extras.max_viewports = 16;
+    state.viewport_extras.exclusive_scissors = Some(
+        &[vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: vk::Extent2D {
+                width: 1,
+                height: 1,
+            },
+        }; 2],
+    );
+    assert_eq!(
+        check_state(&state, &limits),
+        Err(PipelineError::FeatureNotEnabled("multiViewport"))
+    );
+    limits.features.multi_viewport = vk::TRUE;
+    assert_eq!(check_state(&state, &limits), Ok(()));
+}
+
+#[test]
 fn every_feature_enabled_accepts_the_optional_states() {
     let stages = stages();
     let mut state = GraphicsState::new(&stages, targets());
-    state.rasterization.polygon_mode = vk::PolygonMode::LINE;
     state.rasterization.line_width = 2.0;
     state.multisample.min_sample_shading = Some(0.5);
     state.viewport_count = 2;
     state.targets.view_mask = 1;
     let mut enabled = limits();
     enabled.features = vk::PhysicalDeviceFeatures::default()
-        .fill_mode_non_solid(true)
         .wide_lines(true)
         .sample_rate_shading(true)
         .multi_viewport(true);
@@ -349,6 +368,33 @@ fn attachment_formats_match_their_aspects() {
             ..
         }
     ));
+}
+
+#[test]
+fn libraries_of_fragment_shaders_need_a_fragment_stage() {
+    use vk::GraphicsPipelineLibraryFlagsEXT as P;
+    let vertex = [empty_stage(VERTEX)];
+    let state = GraphicsState::new(&vertex, targets());
+    let missing = PipelineError::Invalid("a library of fragment shaders needs a fragment stage");
+    let refused = [
+        P::FRAGMENT_SHADER,
+        P::FRAGMENT_SHADER | P::FRAGMENT_OUTPUT_INTERFACE,
+    ];
+    for parts in refused {
+        assert_eq!(
+            check_part_state(&state, &limits(), parts),
+            Err(missing),
+            "{parts:?}"
+        );
+    }
+    let fine = [
+        P::PRE_RASTERIZATION_SHADERS | P::FRAGMENT_SHADER,
+        P::VERTEX_INPUT_INTERFACE,
+        P::FRAGMENT_OUTPUT_INTERFACE,
+    ];
+    for parts in fine {
+        assert_eq!(check_part_state(&state, &limits(), parts), Ok(()));
+    }
 }
 
 #[test]

@@ -6,8 +6,8 @@ use ash::vk::SampleCountFlags as Samples;
 use super::rules::referenced;
 use super::{AttachmentDesc, AttachmentReference, RenderPassError, SubpassDesc};
 
-/// How far the device lets the sample counts of a subpass's attachments
-/// and pipelines differ.
+/// How far the device lets the sample counts of a subpass's colors, depth
+/// and pipelines differ from each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SampleMixing {
     /// Not at all.
@@ -18,18 +18,20 @@ pub(crate) enum SampleMixing {
     /// As `VK_AMD_mixed_attachment_samples` does: pipelines have the most
     /// samples any attachment has.
     Amd,
-    /// Freely, with `multisampledRenderToSingleSampled`.
+    /// Freely, with `multisampledRenderToSingleSampled` and neither
+    /// extension.
     Any,
 }
 
 impl SampleMixing {
-    /// The freest way the device's features and extensions allow, which
-    /// `is_on` says are enabled by name.
+    /// The way of the features and extensions `is_on` says are enabled by
+    /// name. An extension's rules hold whatever else is on, and AMD's
+    /// include NVIDIA's.
     pub(crate) fn of(is_on: impl Fn(&str) -> bool) -> Self {
         let ways = [
-            ("multisampledRenderToSingleSampled", Self::Any),
-            ("VK_NV_framebuffer_mixed_samples", Self::Nvidia),
             ("VK_AMD_mixed_attachment_samples", Self::Amd),
+            ("VK_NV_framebuffer_mixed_samples", Self::Nvidia),
+            ("multisampledRenderToSingleSampled", Self::Any),
         ];
         ways.into_iter()
             .find(|(name, _)| is_on(name))
@@ -40,29 +42,31 @@ impl SampleMixing {
 /// The sample counts of a subpass's attachments; `None` without any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SubpassSamples {
+    /// The most any color attachment has.
     pub color: Option<Samples>,
     pub depth_stencil: Option<Samples>,
 }
 
 impl SubpassSamples {
-    /// The counts `subpass` uses of `attachments`, whose colors all have
-    /// the first one's.
+    /// The counts `subpass` uses of `attachments`.
     pub(crate) fn of(subpass: &SubpassDesc<'_>, attachments: &[AttachmentDesc]) -> Self {
         let count =
             |reference: &AttachmentReference| Some(referenced(reference, attachments)?.samples);
         Self {
-            color: subpass.colors.iter().find_map(count),
+            color: subpass.colors.iter().filter_map(count).max(),
             depth_stencil: subpass.depth_stencil.as_ref().and_then(count),
         }
     }
 }
 
 /// Checks `subpass` mixes the sample counts of `attachments` no further
-/// than `mixing` lets it, and resolves many samples into one.
+/// than `mixing` lets it, and resolves many samples into one. Its colors
+/// differ from each other only with `mixed_colors`.
 pub(super) fn check_subpass_samples(
     subpass: &SubpassDesc<'_>,
     attachments: &[AttachmentDesc],
     mixing: SampleMixing,
+    mixed_colors: bool,
 ) -> Result<(), RenderPassError> {
     let samples = SubpassSamples::of(subpass, attachments);
     let same_colors = subpass
@@ -70,7 +74,7 @@ pub(super) fn check_subpass_samples(
         .iter()
         .filter_map(|color| referenced(color, attachments))
         .all(|color| Some(color.samples) == samples.color);
-    if !same_colors && mixing != SampleMixing::Any {
+    if !same_colors && !mixed_colors {
         return Err(RenderPassError::Invalid(
             "a subpass's color attachments have one sample count",
         ));

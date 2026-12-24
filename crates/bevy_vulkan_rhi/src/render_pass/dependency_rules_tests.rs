@@ -6,7 +6,7 @@ use ash::vk::DependencyFlags as Flags;
 use ash::vk::PipelineStageFlags2 as Stages;
 
 use super::dependency_rules::check_dependencies;
-use super::{RenderPassError, SubpassDependency, SubpassDesc};
+use super::{AttachmentReference, RenderPassError, SubpassDependency, SubpassDesc};
 
 const EXTERNAL: u32 = vk::SUBPASS_EXTERNAL;
 
@@ -64,6 +64,38 @@ fn dependencies_name_subpasses_in_order() {
     ];
     for ((src, dst), reason) in refused {
         let result = check(between(src, dst));
+        assert_refused(result, RenderPassError::Invalid(reason));
+    }
+}
+
+#[test]
+fn subpasses_preserve_what_an_earlier_one_they_depend_on_keeps() {
+    let colors = [AttachmentReference::new(
+        0,
+        vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    )];
+    let draws = SubpassDesc::colors(&colors);
+    let preserves = SubpassDesc {
+        preserve: &[0],
+        ..SubpassDesc::default()
+    };
+    let check = |subpasses: &[SubpassDesc<'_>], dependencies: &[SubpassDependency]| {
+        check_dependencies(dependencies, subpasses, |_| false)
+    };
+    let passes = [draws, preserves, preserves];
+    let chain = [between(0, 1), between(1, 2)];
+    assert_eq!(check(&passes, &chain), Ok(()));
+    assert_eq!(check(&passes, &[between(0, 1), between(0, 2)]), Ok(()));
+    let reason = "a subpass depends on an earlier one that keeps what it preserves";
+    let refused: [(&[SubpassDesc<'_>], &[SubpassDependency]); 5] = [
+        (&passes, &[]),
+        (&passes, &chain[..1]),
+        (&passes[1..2], &[between(EXTERNAL, 0)]),
+        (&passes[1..2], &[between(0, 0)]),
+        (&[SubpassDesc::default(), preserves], &chain[..1]),
+    ];
+    for (subpasses, dependencies) in refused {
+        let result = check(subpasses, dependencies);
         assert_refused(result, RenderPassError::Invalid(reason));
     }
 }

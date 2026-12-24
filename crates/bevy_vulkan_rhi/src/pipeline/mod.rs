@@ -60,6 +60,8 @@ mod graphics_tests;
 #[expect(unsafe_code, reason = "asks drivers for shader module identifiers")]
 mod identifier;
 #[cfg(test)]
+mod identifier_library_tests;
+#[cfg(test)]
 mod introspection_device_tests;
 #[cfg(test)]
 mod introspection_tests;
@@ -82,6 +84,9 @@ mod mesh;
 mod mesh_device_tests;
 #[cfg(test)]
 mod mesh_tests;
+mod mode_rules;
+#[cfg(test)]
+mod mode_rules_tests;
 #[cfg(test)]
 mod multiview_device_tests;
 #[expect(unsafe_code, reason = "destroys pipelines")]
@@ -144,6 +149,7 @@ pub use self::graphics_desc::{
 pub use self::identifier::ShaderModuleIdentifier;
 pub use self::library::{LinkDesc, PipelineLibrary};
 pub use self::library_parts::ALL_PARTS;
+pub(crate) use self::mode_rules::{is_basic_blend, polygon_mode_need, PolygonNeed};
 pub use self::object::Pipeline;
 pub use self::ray_tracing::{Deferral, RayTracingPipelineDesc};
 pub use self::ray_tracing_library::RayTracingLibrary;

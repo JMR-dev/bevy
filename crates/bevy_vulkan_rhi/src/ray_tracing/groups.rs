@@ -154,12 +154,13 @@ pub fn check_groups(
     groups: &[ShaderGroup],
     library: bool,
 ) -> Result<(), RayTracingError> {
-    if stages
+    let one_kind = |stage: &S| stage.as_raw().count_ones() == 1;
+    if !stages
         .iter()
-        .any(|stage| !RAY_TRACING_STAGES.contains(*stage))
+        .all(|stage| one_kind(stage) && RAY_TRACING_STAGES.contains(*stage))
     {
         return Err(RayTracingError::Invalid(
-            "only ray tracing stages are allowed",
+            "each stage is one of the ray tracing stages",
         ));
     }
     if !library && !stages.contains(&S::RAYGEN_KHR) {

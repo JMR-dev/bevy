@@ -152,12 +152,14 @@ fn a_links_flags_fit_its_libraries() {
     let retained = "link-time optimization needs libraries that retained its info";
     let captured = "linked libraries all capture internal representations, or none does";
     let protected = "a linked pipeline has its libraries' protected access flags";
+    let buffered = "a pipeline and its libraries all use descriptor buffers or none do";
     let none = F::empty();
     let optimize = F::LINK_TIME_OPTIMIZATION_EXT;
     let retain = F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT;
     let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
     let unprotected = F::NO_PROTECTED_ACCESS_EXT;
     let only = F::PROTECTED_ACCESS_ONLY_EXT;
+    let buffers = F::DESCRIPTOR_BUFFER_EXT;
     let cases = [
         (none, [none, none], None),
         (none, [retain, none], None),
@@ -175,6 +177,10 @@ fn a_links_flags_fit_its_libraries() {
         (only, [none, only], Some(protected)),
         (none, [only, only], Some(protected)),
         (unprotected, [only, only], Some(protected)),
+        (buffers, [buffers, buffers], None),
+        (buffers, [buffers, none], Some(buffered)),
+        (buffers, [none, none], Some(buffered)),
+        (none, [buffers, buffers], Some(buffered)),
     ];
     for (flags, libraries, refusal) in cases {
         let expected = refusal.map_or(Ok(()), refused);

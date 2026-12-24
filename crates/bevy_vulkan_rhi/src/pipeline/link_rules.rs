@@ -106,11 +106,12 @@ pub(super) fn check_link_states(libraries: &[LinkState]) -> Result<(), PipelineE
 }
 
 /// Checks a pipeline linked with `flags` fits the flags its `libraries`
-/// were made with.
+/// were made with. All the flags include any the RHI adds.
 pub(super) fn check_link_flags(flags: F, libraries: &[F]) -> Result<(), PipelineError> {
     let all_have = |flag| libraries.iter().all(|library| library.contains(flag));
     let capture = F::CAPTURE_INTERNAL_REPRESENTATIONS;
     let none_captures = !libraries.iter().any(|library| library.contains(capture));
+    let buffers = F::DESCRIPTOR_BUFFER_EXT;
     let protection = F::NO_PROTECTED_ACCESS_EXT | F::PROTECTED_ACCESS_ONLY_EXT;
     let same_protection = libraries
         .iter()
@@ -128,6 +129,12 @@ pub(super) fn check_link_flags(flags: F, libraries: &[F]) -> Result<(), Pipeline
         (
             same_protection,
             "a linked pipeline has its libraries' protected access flags",
+        ),
+        (
+            libraries
+                .iter()
+                .all(|library| library.contains(buffers) == flags.contains(buffers)),
+            "a pipeline and its libraries all use descriptor buffers or none do",
         ),
     ];
     match rules.iter().find(|(holds, _)| !holds) {

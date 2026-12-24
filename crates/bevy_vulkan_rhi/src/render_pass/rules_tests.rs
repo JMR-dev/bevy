@@ -32,6 +32,7 @@ fn limits() -> RenderPassLimits {
         multiview: false,
         max_views: 6,
         mixing: SampleMixing::None,
+        mixed_colors: false,
     }
 }
 

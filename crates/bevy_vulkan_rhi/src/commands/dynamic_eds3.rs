@@ -11,6 +11,7 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::device::{extension_properties, is_one_sample_count};
 use crate::error::VulkanError;
+use crate::pipeline::{polygon_mode_need, PolygonNeed};
 
 impl CommandRecorder<'_> {
     /// Sets where tessellation's domain origin lies.
@@ -40,17 +41,15 @@ impl CommandRecorder<'_> {
     /// Sets how polygons are drawn: lines and points need
     /// `fillModeNonSolid`, and rectangles need `VK_NV_fill_rectangle`.
     pub fn set_polygon_mode(&mut self, mode: vk::PolygonMode) -> Result<(), VulkanError> {
-        match mode {
-            vk::PolygonMode::FILL => {}
-            vk::PolygonMode::LINE | vk::PolygonMode::POINT => {
-                self.require_feature("fillModeNonSolid")?;
-            }
-            vk::PolygonMode::FILL_RECTANGLE_NV => {
-                if !self.has_extension(ash::nv::fill_rectangle::NAME) {
-                    return Err(CommandError::NeedsExtension("VK_NV_fill_rectangle").into());
+        let need = polygon_mode_need(mode).ok_or(CommandError::Invalid("unknown polygon mode"))?;
+        match need {
+            PolygonNeed::Nothing => {}
+            PolygonNeed::Feature(name) => self.require_feature(name)?,
+            PolygonNeed::Extension(name) => {
+                if !self.device_shared().has_enabled(name) {
+                    return Err(CommandError::NeedsExtension(name).into());
                 }
             }
-            _ => return Err(CommandError::Invalid("unknown polygon mode").into()),
         }
         let eds3 = self.eds3("extendedDynamicState3PolygonMode")?;
         // SAFETY: the extension and the mode's feature are on.

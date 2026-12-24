@@ -85,8 +85,8 @@ impl CommandRecorder<'_> {
             }
         }
         if self.shaders.graphics_bound() {
-            let features = self.device_shared().enabled_features();
-            let needed = draw_states(self.shaders.shown, |name| features.is_on(name));
+            let device = self.device_shared();
+            let needed = draw_states(self.shaders.shown, |name| device.has_enabled(name));
             self.dynamic.bind_shaders(&needed);
         }
         Ok(())

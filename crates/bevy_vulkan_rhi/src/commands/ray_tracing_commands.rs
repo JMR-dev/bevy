@@ -28,6 +28,12 @@ impl CommandRecorder<'_> {
     ///   as for [`Self::dispatch`].
     /// - Barriers order the structures' builds, and other accesses of what
     ///   the shaders read and write, against the trace.
+    /// - Each miss, hit and callable record the shaders index lies in the
+    ///   table, which still holds the handles it was made with. A ray finds
+    ///   a triangle group where it meets triangles, and a procedural group
+    ///   where it meets boxes.
+    /// - No record's handle is zero where the pipeline's flags promise a
+    ///   shader (`RAY_TRACING_NO_NULL_*`).
     pub unsafe fn trace_rays(
         &mut self,
         table: &Arc<ShaderBindingTable>,

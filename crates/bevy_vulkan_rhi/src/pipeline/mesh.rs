@@ -32,6 +32,13 @@ pub(super) fn has_mesh_stage(stages: &[ShaderStage<'_>]) -> bool {
     stages.iter().any(|stage| stage.stage == Stage::MESH_EXT)
 }
 
+/// Whether a pipeline or library with `parts` of `stages` takes its
+/// primitives from a mesh stage. A library without the pre-rasterization
+/// part leaves the stage out, so its vertex input counts.
+pub(super) fn draws_meshes(stages: &[ShaderStage<'_>], parts: Parts) -> bool {
+    parts.contains(Parts::PRE_RASTERIZATION_SHADERS) && has_mesh_stage(stages)
+}
+
 /// Checks the task and mesh stages of `state` and what goes with them,
 /// for the library `parts` it describes.
 pub(super) fn check_mesh(

@@ -314,6 +314,45 @@ fn refuses_to_link_libraries_that_capture_differently() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_to_link_across_descriptor_buffers() {
+    const TEST: &str = "refuses_to_link_across_descriptor_buffers";
+    let extension = ash::ext::descriptor_buffer::NAME;
+    if support_for(TEST, &[extension], &["descriptorBuffer"]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest {
+        extensions: vec![extension],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceDescriptorBufferFeaturesEXT| f.descriptor_buffer(true));
+    let Some(test) = library_device_with(TEST, request) else {
+        return;
+    };
+    // The scene's layout has no sets, so only the flags say anything of
+    // descriptor buffers.
+    let scene = TriangleScene::new(&test);
+    let buffers = F::DESCRIPTOR_BUFFER_EXT;
+    let reason = "a pipeline and its libraries all use descriptor buffers or none do";
+    for (library_flags, flags) in [(F::empty(), buffers), (buffers, F::empty())] {
+        let quarters = scene
+            .with_desc(
+                &test,
+                |_| {},
+                |desc| libraries(desc, &ONE_EACH, library_flags),
+            )
+            .unwrap();
+        let refused = link(&scene, &quarters, flags);
+        assert!(refused_for(&refused, reason), "{refused:?}");
+        link(&scene, &quarters, library_flags).unwrap();
+    }
+    drop(scene);
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn refuses_to_link_across_a_render_pass() {
     let Some(test) = library_device("refuses_to_link_across_a_render_pass") else {
         return;

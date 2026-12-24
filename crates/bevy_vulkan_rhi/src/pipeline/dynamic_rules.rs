@@ -316,21 +316,29 @@ pub fn check_dynamic_states(
 
 fn check_pairs(states: &[vk::DynamicState]) -> Result<(), PipelineError> {
     let has = |state| states.contains(&state);
-    let counted = (has(S::VIEWPORT_WITH_COUNT), has(S::SCISSOR_WITH_COUNT));
-    if counted.0 != counted.1 {
-        return Err(PipelineError::Invalid(
+    let counted = has(S::VIEWPORT_WITH_COUNT);
+    let rules = [
+        (
+            counted == has(S::SCISSOR_WITH_COUNT),
             "viewport and scissor counts are dynamic together",
-        ));
-    }
-    if counted.0 && (has(S::VIEWPORT) || has(S::SCISSOR)) {
-        return Err(PipelineError::Invalid(
+        ),
+        (
+            !(counted && (has(S::VIEWPORT) || has(S::SCISSOR))),
             "counted viewports and scissors replace the fixed-count states",
-        ));
-    }
-    if has(S::VERTEX_INPUT_EXT) && has(S::VERTEX_INPUT_BINDING_STRIDE) {
-        return Err(PipelineError::Invalid(
+        ),
+        (
+            !(has(S::VERTEX_INPUT_EXT) && has(S::VERTEX_INPUT_BINDING_STRIDE)),
             "a dynamic vertex input sets the binding strides too",
-        ));
+        ),
+        // Pipelines have no fixed overestimation size to go with the mode.
+        (
+            !has(S::CONSERVATIVE_RASTERIZATION_MODE_EXT)
+                || has(S::EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT),
+            "a dynamic conservative mode needs a dynamic overestimation size",
+        ),
+    ];
+    match rules.iter().find(|(holds, _)| !holds) {
+        Some(&(_, reason)) => Err(PipelineError::Invalid(reason)),
+        None => Ok(()),
     }
-    Ok(())
 }

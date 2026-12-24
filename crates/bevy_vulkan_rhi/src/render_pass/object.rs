@@ -9,7 +9,7 @@ use ash::vk;
 use super::attachment_rules::check_attachment_features;
 use super::dependency_rules::check_dependencies;
 use super::framebuffer_rules::{
-    check_framebuffer, FramebufferLimits, PassTargets, TargetSize, ViewFacts,
+    check_framebuffer, FramebufferLimits, PassTargets, TargetSize, ViewFacts, ViewPlace,
 };
 use super::rules::{check_render_pass, clears_needed, count, RenderPassLimits, SubpassTargets};
 use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError, SampleMixing};
@@ -115,7 +115,8 @@ impl Framebuffer {
     /// A framebuffer of `extent` and `layers` for `render_pass`, with one
     /// view per attachment in attachment order. Each is at least that
     /// large, covers one mip level without a swizzle, and has its
-    /// attachment's format, sample count and uses.
+    /// attachment's format, sample count and uses. Views that share texels
+    /// need [`AttachmentDesc::may_alias`] on their attachments.
     pub fn new(
         render_pass: &Arc<RenderPass>,
         name: &str,
@@ -189,7 +190,17 @@ impl Drop for Framebuffer {
 
 fn view_facts(view: &ImageView) -> ViewFacts {
     let vk::Extent3D { width, height, .. } = view.extent();
+    let range = view.range();
+    let planes = vk::ImageAspectFlags::PLANE_0
+        | vk::ImageAspectFlags::PLANE_1
+        | vk::ImageAspectFlags::PLANE_2;
     ViewFacts {
+        place: ViewPlace {
+            image: view.image().raw(),
+            planes: range.aspect_mask & planes,
+            mip_level: range.base_mip_level,
+            first_layer: range.base_array_layer,
+        },
         size: TargetSize {
             extent: vk::Extent2D { width, height },
             layers: view.layer_count(),
@@ -248,5 +259,8 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
         multiview: device.enabled_features().is_on("multiview"),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
         mixing: SampleMixing::of(|name| device.has_enabled(name)),
+        mixed_colors: device
+            .enabled_features()
+            .is_on("multisampledRenderToSingleSampled"),
     }
 }

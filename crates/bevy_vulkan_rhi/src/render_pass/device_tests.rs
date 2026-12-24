@@ -55,7 +55,15 @@ fn to_copies(subpass: u32) -> SubpassDependency {
 }
 
 fn two_subpasses(test: &TestDevice) -> Arc<RenderPass> {
-    let attachments = [attachment(), attachment()];
+    attachment_passes(test, false)
+}
+
+/// The same, with attachments that say whether they `may_alias`.
+fn attachment_passes(test: &TestDevice, may_alias: bool) -> Arc<RenderPass> {
+    let attachments = [AttachmentDesc {
+        may_alias,
+        ..attachment()
+    }; 2];
     let (first, second) = ([color(0)], [color(1)]);
     let subpasses = [SubpassDesc::colors(&first), SubpassDesc::colors(&second)];
     let dependencies = [to_copies(0), to_copies(1)];
@@ -265,10 +273,16 @@ fn framebuffers_refuse_views_smaller_than_themselves() {
     };
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     let render_pass = two_subpasses(&test);
-    let view = smaller_level(&allocator);
+    let views = [smaller_level(&allocator), smaller_level(&allocator)];
     let make = |width, height, layers| {
         let extent = vk::Extent2D { width, height };
-        Framebuffer::new(&render_pass, "sized", &[&view, &view], extent, layers)
+        Framebuffer::new(
+            &render_pass,
+            "sized",
+            &[&views[0], &views[1]],
+            extent,
+            layers,
+        )
     };
     let refusal = |made: Result<Arc<Framebuffer>, VulkanError>| match made {
         Err(VulkanError::RenderPass(error)) => error,
@@ -280,7 +294,29 @@ fn framebuffers_refuse_views_smaller_than_themselves() {
     let too_few = RenderPassError::Invalid("an image view has too few layers");
     assert_eq!(refusal(make(SIZE, SIZE, 3)), too_few);
     drop(make(SIZE, SIZE, 2).unwrap());
-    drop((view, render_pass, allocator));
+    drop((views, render_pass, allocator));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn framebuffers_refuse_one_view_for_two_attachments() {
+    let Some(test) = test_device("framebuffers_refuse_one_view_for_two_attachments") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let (image, view) = target(&allocator);
+    let extent = vk::Extent2D {
+        width: SIZE,
+        height: SIZE,
+    };
+    let make = |render_pass| Framebuffer::new(render_pass, "aliased", &[&view, &view], extent, 1);
+    let aliased = attachment_passes(&test, true);
+    let unmarked = attachment_passes(&test, false);
+    let reason = "attachments whose views share texels are all marked may_alias";
+    assert_refused(make(&unmarked), RenderPassError::Invalid(reason));
+    drop(make(&aliased).unwrap());
+    drop((aliased, unmarked, view, image, allocator));
     test.finish();
 }
 

@@ -3,6 +3,7 @@
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::ffi::CStr;
 
 use ash::vk;
 use ash::vk::DynamicState as S;
@@ -17,6 +18,7 @@ use crate::pipeline::triangle_scene::{
 };
 use crate::pipeline::{spirv_words, PipelineError, VertexInput};
 use crate::queue_selection::QueueRole;
+use crate::test_fixture::assert_refused;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
 const VERTEX: &[u8] = include_bytes!("../test_shaders/triangle.vert.spv");
@@ -33,11 +35,20 @@ const EDS3_FEATURES: [&str; 6] = [
 ];
 
 pub(super) fn shader_object_device(test_name: &'static str) -> Option<TestDevice> {
-    let extensions = [
+    shader_object_device_with(test_name, &[])
+}
+
+/// The same, with `more` extensions on too.
+fn shader_object_device_with(
+    test_name: &'static str,
+    more: &[&'static CStr],
+) -> Option<TestDevice> {
+    let mut extensions = vec![
         ash::ext::shader_object::NAME,
         ash::ext::extended_dynamic_state3::NAME,
         ash::ext::vertex_input_dynamic_state::NAME,
     ];
+    extensions.extend(more);
     let mut features = Vec::from(EDS3_FEATURES);
     features.extend(["shaderObject", "vertexInputDynamicState"]);
     support_for(test_name, &extensions, &features)?;
@@ -279,6 +290,42 @@ fn refuses_draws_missing_state_or_stages() {
                 S::CULL_MODE
             )))
         ));
+        recorder.end_rendering();
+    }
+    recorder.finish().unwrap();
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn refuses_draws_missing_state_an_extension_adds() {
+    let name = "refuses_draws_missing_state_an_extension_adds";
+    let added = [ash::ext::provoking_vertex::NAME];
+    let Some(test) = shader_object_device_with(name, &added) else {
+        return;
+    };
+    let (vertex_words, fragment_words) = words();
+    let scene = TriangleScene::new(&test);
+    let [vertex, fragment] = descs(&scene, &vertex_words, &fragment_words);
+    let vertex = make(&vertex).unwrap();
+    let fragment = make(&fragment).unwrap();
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "added state").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: the target is fresh; nothing is drawn.
+    unsafe {
+        scene.begin(&mut recorder);
+        recorder
+            .bind_shaders(&[
+                (Stage::VERTEX, Some(&vertex)),
+                (Stage::FRAGMENT, Some(&fragment)),
+            ])
+            .unwrap();
+        set_triangle_state(&mut recorder).unwrap();
+        assert_refused(
+            recorder.draw(3, 1, 0, 0),
+            CommandError::DynamicStateUnset(S::PROVOKING_VERTEX_MODE_EXT),
+        );
         recorder.end_rendering();
     }
     recorder.finish().unwrap();

@@ -53,14 +53,15 @@ impl RayTracingLibrary {
         };
         // SAFETY: the caller vouches for the stages.
         let pipeline = unsafe { create_ray_tracing(desc, true) }?;
+        let own_raygen = desc
+            .stages
+            .iter()
+            .any(|stage| stage.stage == vk::ShaderStageFlags::RAYGEN_KHR);
         Ok(Arc::new(Self {
             pipeline,
             interface,
             max_recursion_depth: desc.max_recursion_depth,
-            has_raygen: desc
-                .stages
-                .iter()
-                .any(|stage| stage.stage == vk::ShaderStageFlags::RAYGEN_KHR),
+            has_raygen: own_raygen || desc.libraries.iter().any(|library| library.has_raygen()),
         }))
     }
 
@@ -69,7 +70,8 @@ impl RayTracingLibrary {
         &self.pipeline
     }
 
-    /// Whether one of its stages generates rays.
+    /// Whether one of its stages, or of the libraries it links, generates
+    /// rays.
     pub fn has_raygen(&self) -> bool {
         self.has_raygen
     }

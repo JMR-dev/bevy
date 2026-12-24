@@ -28,13 +28,15 @@ fn reference(index: u32) -> AttachmentReference {
 fn check_mix(
     [first, second, depth]: [Samples; 3],
     mixing: SampleMixing,
+    mixed_colors: bool,
 ) -> Result<(), RenderPassError> {
     let colors = [reference(0), AttachmentReference::UNUSED, reference(1)];
     let subpass = SubpassDesc {
         depth_stencil: Some(reference(2)),
         ..SubpassDesc::colors(&colors)
     };
-    check_subpass_samples(&subpass, &[first, second, depth].map(attachment), mixing)
+    let attachments = [first, second, depth].map(attachment);
+    check_subpass_samples(&subpass, &attachments, mixing, mixed_colors)
 }
 
 #[test]
@@ -50,19 +52,36 @@ fn attachments_mix_sample_counts_as_far_as_the_device_lets_them() {
         "mixed samples need as many depth samples as color, or more",
     ));
     let cases = [
-        ([FOUR, FOUR, FOUR], M::None, Ok(())),
-        ([ONE, FOUR, FOUR], M::None, colors),
-        ([ONE, FOUR, FOUR], M::Nvidia, colors),
-        ([ONE, FOUR, ONE], M::Any, Ok(())),
-        ([ONE, ONE, FOUR], M::None, one_count),
-        ([ONE, ONE, FOUR], M::Nvidia, Ok(())),
-        ([ONE, ONE, FOUR], M::Amd, Ok(())),
-        ([FOUR, FOUR, ONE], M::Nvidia, fewer),
-        ([FOUR, FOUR, ONE], M::Amd, fewer),
+        ([FOUR, FOUR, FOUR], M::None, false, Ok(())),
+        ([ONE, FOUR, FOUR], M::None, false, colors),
+        ([ONE, FOUR, FOUR], M::Nvidia, false, colors),
+        ([ONE, FOUR, FOUR], M::Nvidia, true, Ok(())),
+        ([ONE, FOUR, FOUR], M::Amd, true, Ok(())),
+        ([ONE, FOUR, TWO], M::Nvidia, true, fewer),
+        ([ONE, FOUR, TWO], M::Amd, true, fewer),
+        ([ONE, FOUR, ONE], M::Any, true, Ok(())),
+        ([ONE, ONE, FOUR], M::None, false, one_count),
+        ([ONE, ONE, FOUR], M::Nvidia, false, Ok(())),
+        ([ONE, ONE, FOUR], M::Amd, false, Ok(())),
+        ([FOUR, FOUR, ONE], M::Nvidia, false, fewer),
+        ([FOUR, FOUR, ONE], M::Amd, false, fewer),
     ];
-    for (samples, mixing, expected) in cases {
-        let checked = check_mix(samples, mixing);
-        assert_eq!(checked, expected, "{samples:?} with {mixing:?}");
+    for (samples, mixing, mixed_colors, expected) in cases {
+        let checked = check_mix(samples, mixing, mixed_colors);
+        assert_eq!(
+            checked, expected,
+            "{samples:?} with {mixing:?}, {mixed_colors}"
+        );
+    }
+}
+
+#[test]
+fn a_subpass_counts_the_most_samples_of_its_colors() {
+    for counts in [[ONE, FOUR], [FOUR, ONE]] {
+        let colors = [reference(0), reference(1)];
+        let subpass = SubpassDesc::colors(&colors);
+        let samples = SubpassSamples::of(&subpass, &counts.map(attachment));
+        assert_eq!(samples.color, Some(FOUR), "{counts:?}");
     }
 }
 
@@ -102,7 +121,7 @@ fn resolves_go_from_many_samples_to_one_in_the_same_format() {
             resolves: &resolves,
             ..SubpassDesc::colors(&colors)
         };
-        let checked = check_subpass_samples(&subpass, &[from, to], SampleMixing::None);
+        let checked = check_subpass_samples(&subpass, &[from, to], SampleMixing::None, false);
         assert_eq!(checked, expected, "case {index}");
     }
 }
@@ -156,7 +175,7 @@ fn pipelines_match_the_samples_of_their_subpass() {
 }
 
 #[test]
-fn the_most_permissive_mixing_enabled_is_picked() {
+fn an_extensions_mixing_holds_whatever_else_is_on() {
     use SampleMixing as M;
     let (any, nvidia, amd) = (
         "multisampledRenderToSingleSampled",
@@ -169,7 +188,9 @@ fn the_most_permissive_mixing_enabled_is_picked() {
         (vec![amd], M::Amd),
         (vec![nvidia], M::Nvidia),
         (vec![any], M::Any),
-        (vec![nvidia, any], M::Any),
+        (vec![nvidia, any], M::Nvidia),
+        (vec![any, amd], M::Amd),
+        (vec![nvidia, amd], M::Amd),
     ];
     for (enabled, expected) in cases {
         let picked = M::of(|name| enabled.contains(&name));

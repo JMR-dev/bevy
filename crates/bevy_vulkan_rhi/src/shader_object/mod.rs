@@ -5,6 +5,9 @@
 #[expect(unsafe_code, reason = "views aligned shader binary storage as bytes")]
 mod binary;
 #[cfg(test)]
+#[expect(unsafe_code, reason = "fills aligned storage as a driver does")]
+mod binary_tests;
+#[cfg(test)]
 #[expect(unsafe_code, reason = "records and submits a dispatch")]
 mod compute_tests;
 #[cfg(test)]

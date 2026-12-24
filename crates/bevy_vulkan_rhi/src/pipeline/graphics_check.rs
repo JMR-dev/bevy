@@ -113,7 +113,8 @@ pub fn check_state(
 
 /// Checks `state` against Vulkan's rules and `limits`, for a pipeline
 /// holding library `parts`: only parts with pre-rasterization shaders need
-/// a vertex stage.
+/// a vertex stage, and only a library of fragment shaders without them
+/// needs a fragment stage.
 pub fn check_part_state(
     state: &GraphicsState<'_>,
     limits: &GraphicsLimits,
@@ -150,6 +151,13 @@ fn check_stages(
     if pre_rasterization && !kinds.intersects(geometry) {
         return Err(PipelineError::Invalid(
             "a graphics pipeline needs a vertex or mesh stage",
+        ));
+    }
+    let only_fragment =
+        !pre_rasterization && parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::FRAGMENT_SHADER);
+    if only_fragment && !kinds.contains(vk::ShaderStageFlags::FRAGMENT) {
+        return Err(PipelineError::Invalid(
+            "a library of fragment shaders needs a fragment stage",
         ));
     }
     Ok(())
@@ -287,6 +295,10 @@ fn check_targets(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(
 fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(), PipelineError> {
     let features = &limits.features;
     let raster = &state.rasterization;
+    let exclusive_scissors = state
+        .viewport_extras
+        .exclusive_scissors
+        .map_or(0, <[_]>::len);
     let colors = state.targets.colors;
     let independent = colors
         .windows(2)
@@ -299,11 +311,6 @@ fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
                 .any(|s| s.stage == vk::ShaderStageFlags::GEOMETRY),
             features.geometry_shader,
             "geometryShader",
-        ),
-        (
-            raster.polygon_mode != vk::PolygonMode::FILL,
-            features.fill_mode_non_solid,
-            "fillModeNonSolid",
         ),
         (raster.depth_clamp, features.depth_clamp, "depthClamp"),
         (
@@ -334,7 +341,7 @@ fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
         ),
         (independent, features.independent_blend, "independentBlend"),
         (
-            state.viewport_count > 1,
+            state.viewport_count > 1 || exclusive_scissors > 1,
             features.multi_viewport,
             "multiViewport",
         ),

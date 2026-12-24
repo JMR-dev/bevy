@@ -4,7 +4,7 @@
 use ash::vk;
 
 use super::graphics_check::{at_most, GraphicsLimits};
-use super::mesh::has_mesh_stage;
+use super::mesh::draws_meshes;
 use super::{ColorTarget, GraphicsState, PipelineError, ShaderStage};
 use crate::device::{extension_properties, vulkan_1_1_properties, DeviceShared};
 
@@ -61,7 +61,7 @@ pub(super) fn check_state_rules(
     limits: &GraphicsLimits,
     parts: Parts,
 ) -> Result<(), PipelineError> {
-    if parts.contains(Parts::VERTEX_INPUT_INTERFACE) && !has_mesh_stage(state.stages) {
+    if parts.contains(Parts::VERTEX_INPUT_INTERFACE) && !draws_meshes(state.stages, parts) {
         check_assembly(state, limits)?;
     }
     let view_mask = state.targets.view_mask;
@@ -118,6 +118,11 @@ fn check_assembly(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
             adjacency,
             limits.features.geometry_shader == vk::TRUE,
             "geometryShader",
+        ),
+        (
+            topology == Topology::PATCH_LIST,
+            limits.features.tessellation_shader == vk::TRUE,
+            "tessellationShader",
         ),
         (
             restart && list,
@@ -180,14 +185,23 @@ fn check_depth_bounds(
     let Some((min, max)) = state.depth_stencil.depth_bounds else {
         return Ok(());
     };
-    let inside = [min, max].iter().all(|bound| (0.0..=1.0).contains(bound));
-    if inside || dynamic || limits.unrestricted_depth {
-        Ok(())
-    } else {
-        Err(PipelineError::Invalid(
-            "depth bounds are between 0 and 1 without VK_EXT_depth_range_unrestricted",
-        ))
+    if dynamic {
+        return Ok(());
     }
+    let inside = [min, max].iter().all(|bound| (0.0..=1.0).contains(bound));
+    if !inside && !limits.unrestricted_depth {
+        return Err(PipelineError::Invalid(
+            "depth bounds are between 0 and 1 without VK_EXT_depth_range_unrestricted",
+        ));
+    }
+    // False when either is NaN.
+    let ordered = min <= max;
+    if !ordered {
+        return Err(PipelineError::Invalid(
+            "the lower depth bound is at most the upper one",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `target` blends with the fragment shader's second output.

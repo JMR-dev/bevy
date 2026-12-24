@@ -8,23 +8,24 @@ use ash::vk;
 use ash::vk::GraphicsPipelineLibraryFlagsEXT as Parts;
 
 use super::flag_rules::PipelineKind;
-use super::format_rules::{check_formats, check_subpass_blends};
+use super::format_rules::{check_formats, check_subpass_colors};
 use super::graphics_check::{check_part_state, GraphicsLimits};
 use super::library_parts::{keep_dynamic_states, stage_parts, ALL_PARTS};
 use super::mesh::has_mesh_stage;
+use super::mode_rules::check_modes;
 use super::object::{check_flags, take_one, CheckedFlags, PipelineTraits};
 use super::shader_groups::{check_shader_groups, with_shader_groups, GroupBase};
 use super::shading_rate_state::{
     chain_pipeline_rates, chain_viewport_rates, RateArrays, RateInfos,
 };
-use super::stage::{RawStages, StageSupport};
+use super::stage::{any_by_identifier, RawStages, StageSupport};
 use super::state_rules::check_multiview_stages;
 use super::viewport_extras::ViewportExtraInfos;
 use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
     Pipeline, PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
-use crate::device::DeviceShared;
+use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 use crate::image::all_features;
 use crate::render_pass::{
@@ -212,6 +213,7 @@ pub(super) unsafe fn create_graphics(
             .input_assembly_state(&fixed.input_assembly);
     }
     let mut traits = PipelineTraits::graphics(arrays.dynamic_states.clone(), flags.all);
+    traits.by_identifier = any_by_identifier(&stages);
     traits.stages = stages
         .iter()
         .fold(vk::ShaderStageFlags::empty(), |all, stage| {
@@ -271,6 +273,9 @@ fn check_graphics(
     let device = desc.layout.device();
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
+    let advanced = extension_properties(device, ash::ext::blend_operation_advanced::NAME);
+    let is_on = |name: &str| device.has_enabled(name);
+    check_modes(&desc.state, parts, is_on, advanced.as_ref())?;
     check_formats(&desc.state, parts, desc.subpass.is_none(), |format| {
         all_features(device, format)
     })?;
@@ -309,7 +314,7 @@ fn check_subpass(
         let limits = MultiviewLimits::of(device);
         check_multiview_stages(state.stages, targets.view_mask, &limits)?;
     }
-    check_subpass_blends(state, parts, &targets.color_formats, |format| {
+    check_subpass_colors(state, parts, &targets.color_formats, |format| {
         all_features(device, format)
     })?;
     let dynamic = state

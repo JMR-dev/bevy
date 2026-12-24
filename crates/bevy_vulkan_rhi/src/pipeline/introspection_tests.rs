@@ -5,7 +5,8 @@ use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::executable::{statistic_value, StatisticValue};
-use super::stage::check_identifier_stages;
+use super::stage::{any_by_identifier, check_identifier_libraries, check_identifier_stages};
+use super::test_modules::empty_stage;
 use super::{PipelineError, ShaderCode, ShaderModuleIdentifier, ShaderStage};
 
 #[test]
@@ -46,6 +47,29 @@ fn identifier_stages_need_the_fail_on_compile_flag() {
         check_identifier_stages(&[stage], F::empty()),
         Err(PipelineError::Invalid(
             "stages named by identifier need FAIL_ON_PIPELINE_COMPILE_REQUIRED"
+        ))
+    );
+}
+
+#[test]
+fn libraries_of_identifier_stages_need_the_fail_on_compile_flag() {
+    let identifier = ShaderModuleIdentifier::from_bytes(&[1, 2, 3]).unwrap();
+    let named = ShaderStage {
+        stage: vk::ShaderStageFlags::FRAGMENT,
+        code: ShaderCode::Identifier(&identifier),
+        entry: c"main",
+        specialization: None,
+    };
+    let plain = empty_stage(vk::ShaderStageFlags::VERTEX);
+    assert!(any_by_identifier(&[plain, named]));
+    assert!(!any_by_identifier(&[plain]));
+    let fails = F::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
+    assert_eq!(check_identifier_libraries([false, true], fails), Ok(()));
+    assert_eq!(check_identifier_libraries([false], F::empty()), Ok(()));
+    assert_eq!(
+        check_identifier_libraries([false, true], F::empty()),
+        Err(PipelineError::Invalid(
+            "libraries of stages named by identifier need FAIL_ON_PIPELINE_COMPILE_REQUIRED"
         ))
     );
 }

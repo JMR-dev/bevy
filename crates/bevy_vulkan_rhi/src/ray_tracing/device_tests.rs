@@ -14,6 +14,7 @@ use crate::accel::Level;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
 use crate::pipeline::{PipelineError, RayTracingPipelineDesc};
+use crate::test_fixture::assert_refused;
 use crate::test_support::{support_for, test_device_with};
 
 #[test]
@@ -86,7 +87,17 @@ fn refuses_pipelines_tables_and_traces_that_break_the_rules() {
         hit: &[3],
         ..TABLE_GROUPS
     };
-    assert!(ShaderBindingTable::new(&scene.allocator, "table", &pipeline, (&past, 0)).is_err());
+    let miss_as_hit = SbtGroups {
+        hit: &[1],
+        ..TABLE_GROUPS
+    };
+    for (groups, reason) in [
+        (past, "a table names a group past the pipeline's"),
+        (miss_as_hit, "a table's hit records name hit groups"),
+    ] {
+        let table = ShaderBindingTable::new(&scene.allocator, "table", &pipeline, (&groups, 0));
+        assert_refused(table, RayTracingError::Invalid(reason));
+    }
     let table =
         ShaderBindingTable::new(&scene.allocator, "table", &pipeline, (&TABLE_GROUPS, 0)).unwrap();
     assert!(table.write_data(SbtRegionKind::Hit, 0, &[0; 4]).is_err());
