@@ -235,11 +235,11 @@ fn nested_spirv_types(count: u32) -> Vec<u8> {
     push(&mut words, 21, &[20, 32, 0]); // OpTypeInt
     push(&mut words, 43, &[20, 7, 1]); // OpConstant
     for level in 20..last {
-        push(&mut words, 28, &[level + 1, level, 7]); // OpTypeArray
+        push(&mut words, 29, &[level + 1, level]); // OpTypeRuntimeArray
     }
     let (pointer, variable) = (last + 1, last + 2);
-    push(&mut words, 32, &[pointer, 4, last]); // OpTypePointer Workgroup
-    push(&mut words, 59, &[pointer, variable, 4]); // OpVariable
+    push(&mut words, 32, &[pointer, 12, last]); // OpTypePointer StorageBuffer
+    push(&mut words, 59, &[pointer, variable, 12]); // OpVariable
     push(&mut words, 54, &[1, 5, 0, 2]); // OpFunction
     push(&mut words, 248, &[8]); // OpLabel
     push(&mut words, 227, &[20, 9, variable, 7, 7]); // OpAtomicLoad

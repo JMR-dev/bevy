@@ -28,8 +28,10 @@ use alloc::vec::Vec;
 /// shader to use. Only what is used takes up memory.
 ///
 /// The worst case is a SPIR-V file of [`MAX_SOURCE_BYTES`] that nests 2
-/// blocks in every 36 bytes: reading it takes 115 MiB in a debug build. WGSL
-/// takes less: [`MAX_ELSES`] take 52 MiB and [`MAX_CHAIN`] operators 8 MiB.
+/// blocks in every 36 bytes: reading it takes 115 MiB in a debug build. One
+/// that nests an array type in every 12 bytes, and uses it atomically, takes
+/// 103 MiB. WGSL takes less: [`MAX_ELSES`] take 52 MiB and [`MAX_CHAIN`]
+/// operators 8 MiB.
 pub(crate) const STACK_BYTES: usize = 256 << 20;
 
 /// The longest shader, in bytes. Bevy's largest file is under 50 KB, so this
