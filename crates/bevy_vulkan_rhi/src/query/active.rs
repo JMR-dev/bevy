@@ -42,7 +42,7 @@ pub struct ActiveQueries {
 impl ActiveQueries {
     /// Records that `id`, of type `kind`, begins in `scope` and uses
     /// `count` queries. At most one query of each type is active at a
-    /// time.
+    /// time, or for transform feedback, one on each stream.
     pub fn begin(
         &mut self,
         id: QueryId,
@@ -50,10 +50,14 @@ impl ActiveQueries {
         kind: vk::QueryType,
         scope: Scope,
     ) -> Result<(), QueryError> {
-        if self.active.iter().any(|query| query.kind == kind) {
+        let same_place = |query: &Active| query.kind == kind && query.id.stream == id.stream;
+        if self.active.iter().any(same_place) {
             return Err(QueryError::Invalid(
                 "a query of this type is already active",
             ));
+        }
+        if self.any_in(id.pool, id.query, count) {
+            return Err(QueryError::Invalid("the query is already active"));
         }
         self.active.push(Active {
             id,

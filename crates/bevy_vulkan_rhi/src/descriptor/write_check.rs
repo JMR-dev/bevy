@@ -5,9 +5,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::image_rules::{check_readable, ViewFacts};
+use super::image_rules::{check_readable, check_volume_view, ViewFacts, VolumeView};
 use super::{BindingDesc, DescriptorError, ImageBinding, SetLayoutDesc};
 use crate::buffer::Buffer;
+use crate::image::ImageView;
 use crate::sampler::YcbcrConversion;
 
 /// Which kind of resource a write carries.
@@ -224,11 +225,25 @@ pub fn check_image(
             "a view needs the same YCbCr conversion as its immutable sampler",
         ));
     }
+    if view.image().image_type() == vk::ImageType::TYPE_3D {
+        check_volume_view(kind, volume_view(view))?;
+    }
     let facts = ViewFacts {
         aspects: view.range().aspect_mask,
         identity_swizzle: view.has_identity_swizzle(),
     };
     check_readable(kind, facts, image.layout)
+}
+
+fn volume_view(view: &ImageView) -> VolumeView {
+    let image = view.image();
+    let features = image.device().enabled_features();
+    VolumeView {
+        view_type: view.view_type(),
+        image_flags: image.flags(),
+        storage_slices: features.is_on("image2DViewOf3D"),
+        sampled_slices: features.is_on("sampler2DViewOf3D"),
+    }
 }
 
 /// The bytes of template data `entries` read, or `None` if an entry is
@@ -254,6 +269,22 @@ pub fn template_data_size(entries: &[vk::DescriptorUpdateTemplateEntry]) -> Opti
         size = size.max(end);
     }
     Some(size)
+}
+
+/// Whether every descriptor `entries` read from data at `address` is aligned
+/// for its type. Inline blocks are bytes, which can start anywhere.
+pub fn template_data_is_aligned(
+    entries: &[vk::DescriptorUpdateTemplateEntry],
+    address: usize,
+) -> bool {
+    // Descriptors are read as handles, or as structs of them and sizes.
+    let alignment = align_of::<vk::DescriptorBufferInfo>();
+    entries.iter().all(|entry| {
+        let inline = entry.descriptor_type == vk::DescriptorType::INLINE_UNIFORM_BLOCK;
+        let start = address.wrapping_add(entry.offset);
+        let stride_fits = entry.descriptor_count <= 1 || entry.stride.is_multiple_of(alignment);
+        inline || (start.is_multiple_of(alignment) && stride_fits)
+    })
 }
 
 /// Checks each template entry lands inside a binding of its type, in a set

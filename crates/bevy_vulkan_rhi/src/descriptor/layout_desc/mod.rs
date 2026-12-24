@@ -9,6 +9,7 @@ use ash::vk;
 pub use self::backing::check_pipeline_backings;
 use self::backing::{check_buffer_backed, check_embedded};
 use self::samplers::check_immutable_samplers;
+use super::write_check::WriteKind;
 use super::DescriptorError;
 use crate::device::DeviceShared;
 use crate::sampler::Sampler;
@@ -19,6 +20,9 @@ mod backing_tests;
 mod samplers;
 #[cfg(test)]
 mod tests;
+
+/// Why an inline uniform block can't have a size.
+pub(super) const BLOCK_SIZE: &str = "inline uniform block sizes are multiples of 4";
 
 /// One binding of a set layout.
 #[derive(Clone, Debug)]
@@ -271,6 +275,8 @@ impl SetLayoutDesc {
 }
 
 /// Checks `desc` against Vulkan's layout rules and the enabled `features`.
+/// [`super::SetLayoutCache`] also refuses acceleration structure bindings
+/// when `accelerationStructure` is off.
 pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), DescriptorError> {
     let sorted = desc.sorted();
     if let Some(pair) = sorted
@@ -282,13 +288,11 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
     for binding in &sorted {
         check_binding(binding, features)?;
     }
-    if let Some(variable) = desc.variable_binding() {
-        let last = sorted.last().map(|b| b.binding);
-        if last != Some(variable.binding) {
-            return Err(DescriptorError::Invalid(
-                "only the highest binding can have a variable count",
-            ));
-        }
+    let mut below_highest = sorted.iter().rev().skip(1);
+    if below_highest.any(|b| b.has(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT)) {
+        return Err(DescriptorError::Invalid(
+            "only the highest binding can have a variable count",
+        ));
     }
     if desc.updates_after_bind() && desc.bindings.iter().any(BindingDesc::is_dynamic) {
         return Err(DescriptorError::Invalid(
@@ -303,10 +307,28 @@ pub fn check(desc: &SetLayoutDesc, features: &DescriptorFeatures) -> Result<(), 
     }
 }
 
+/// Refuses acceleration structure bindings unless the `accelerationStructure`
+/// feature is `enabled`.
+pub(super) fn check_acceleration_structures(
+    desc: &SetLayoutDesc,
+    enabled: bool,
+) -> Result<(), DescriptorError> {
+    let structures = vk::DescriptorType::ACCELERATION_STRUCTURE_KHR;
+    if !enabled && desc.bindings.iter().any(|b| b.kind == structures) {
+        return Err(DescriptorError::FeatureNotEnabled("accelerationStructure"));
+    }
+    Ok(())
+}
+
 fn check_binding(
     binding: &BindingDesc,
     features: &DescriptorFeatures,
 ) -> Result<(), DescriptorError> {
+    if WriteKind::of(binding.kind).is_none() {
+        return Err(DescriptorError::Invalid(
+            "layouts of this descriptor type aren't wrapped yet",
+        ));
+    }
     check_flags(binding, features)?;
     check_immutable_samplers(binding)?;
     let beyond_fragment = !vk::ShaderStageFlags::FRAGMENT.contains(binding.stages);
@@ -373,9 +395,7 @@ fn check_inline_block(
         return Err(DescriptorError::FeatureNotEnabled("inlineUniformBlock"));
     }
     if !binding.count.is_multiple_of(4) {
-        return Err(DescriptorError::Invalid(
-            "inline uniform block sizes are multiples of 4",
-        ));
+        return Err(DescriptorError::Invalid(BLOCK_SIZE));
     }
     if binding.count > features.max_inline_uniform_block_size {
         return Err(DescriptorError::Limit {

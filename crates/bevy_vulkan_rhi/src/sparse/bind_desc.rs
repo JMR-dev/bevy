@@ -28,7 +28,8 @@ pub struct RangeBind<'a> {
     pub size: u64,
     /// The memory to bind, or `None` to unbind.
     pub memory: Option<PageMemory<'a>>,
-    /// Whether the range is an image aspect's metadata.
+    /// Whether the range is in the mip tail of an image's metadata aspect,
+    /// within one layer's.
     pub metadata: bool,
 }
 

@@ -13,9 +13,10 @@ use super::{
 };
 use crate::barrier::{Access, Contents};
 use crate::commands::{CommandError, CommandPool, CommandRecorder, QueueTimeline};
+use crate::device::extension_properties;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
-use crate::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
+use crate::image::{full_range, Image, ImageDesc, ImageError, ImageView, ImageViewDesc};
 use crate::memory::{AllocatorConfig, MemoryAllocator};
 use crate::pipeline::test_modules::test_module;
 use crate::pipeline::test_pipelines;
@@ -25,6 +26,7 @@ use crate::pipeline::triangle_scene::{
 use crate::pipeline::{GraphicsPipelineDesc, GraphicsState, Pipeline, PipelineError, ShaderStage};
 use crate::queue_selection::QueueRole;
 use crate::shading_rate::ShadingRateError;
+use crate::test_fixture::assert_refused;
 use crate::test_support::{support_for, test_device, test_device_with, TestDevice};
 
 const RATE_FRAGMENT: &[u8] = include_bytes!("../test_shaders/shading_rate.frag.spv");
@@ -160,6 +162,37 @@ pub(super) fn rate_attachment(
     let view_desc = ImageViewDesc::whole(&image, vk::ImageViewType::TYPE_2D);
     let view = ImageView::new(&image, &view_desc).unwrap();
     (image, view)
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn views_of_rate_images_are_flat() {
+    let Some(test) = rate_device("views_of_rate_images_are_flat") else {
+        return;
+    };
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let usage = vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR;
+    let desc = ImageDesc {
+        array_layers: 6,
+        flags: vk::ImageCreateFlags::CUBE_COMPATIBLE,
+        ..ImageDesc::new("shading rates", vk::Format::R8_UINT, usage)
+    };
+    let image = Image::new(&allocator, &desc).unwrap();
+    let view = |view_type| ImageView::new(&image, &ImageViewDesc::whole(&image, view_type));
+    let refusal = ImageError::Invalid("views of shading rate images are 2D or 2D arrays");
+    assert_refused(view(vk::ImageViewType::CUBE), refusal);
+
+    let properties: vk::PhysicalDeviceFragmentShadingRatePropertiesKHR<'_> =
+        extension_properties(&test.device, ash::khr::fragment_shading_rate::NAME).unwrap();
+    let layers = view(vk::ImageViewType::TYPE_2D_ARRAY);
+    if properties.layered_shading_rate_attachments == vk::TRUE {
+        drop(layers.unwrap());
+    } else {
+        let reason = "the device's shading rate attachments have one layer";
+        assert_refused(layers, ImageError::Invalid(reason));
+    }
+    drop((image, allocator));
+    test.finish();
 }
 
 /// Fills the fresh rate `image` with `value`, ready for rendering to

@@ -24,8 +24,7 @@ impl BufferView {
     /// Views `range` bytes of `buffer` from `offset` as `format` texels;
     /// `vk::WHOLE_SIZE` runs to the end, rounded down to whole texels. Other
     /// ranges must be whole texels, and no view may hold more than
-    /// `maxTexelBufferElements`. For formats Vulkan 1.0 doesn't have, those
-    /// two rules aren't checked.
+    /// `maxTexelBufferElements`.
     pub fn new(
         buffer: &Arc<Buffer>,
         name: &str,

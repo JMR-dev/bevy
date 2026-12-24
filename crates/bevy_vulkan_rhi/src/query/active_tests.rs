@@ -112,6 +112,32 @@ fn a_query_ends_on_the_stream_it_began_on() {
 }
 
 #[test]
+fn each_stream_has_its_own_active_query() {
+    let kind = vk::QueryType::TRANSFORM_FEEDBACK_STREAM_EXT;
+    let on_stream = |query, stream| QueryId {
+        stream,
+        ..id(1, query)
+    };
+    let mut active = ActiveQueries::default();
+    active.begin(on_stream(0, 0), 1, kind, None).unwrap();
+    assert_eq!(active.begin(on_stream(1, 1), 1, kind, None), Ok(()));
+    assert_eq!(
+        active.begin(on_stream(2, 1), 1, kind, None),
+        Err(QueryError::Invalid(
+            "a query of this type is already active"
+        ))
+    );
+    assert_eq!(
+        active.begin(on_stream(0, 2), 1, kind, None),
+        Err(QueryError::Invalid("the query is already active")),
+        "one query can't count two streams"
+    );
+    assert_eq!(active.end(on_stream(0, 0), None), Ok(()));
+    assert_eq!(active.end(on_stream(1, 1), None), Ok(()));
+    assert_eq!(active.count(), 0);
+}
+
+#[test]
 fn a_query_covers_one_coding_operation() {
     let mut active = ActiveQueries::default();
     assert_eq!(active.note_coding(), Ok(()));

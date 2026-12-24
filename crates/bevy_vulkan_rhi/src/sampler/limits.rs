@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::cubic_rules::CubicFiltering;
 use super::desc::SamplerLimits;
 use crate::device::DeviceShared;
 
@@ -12,6 +13,15 @@ pub(super) struct SamplerCounts {
     pub samplers: u32,
     /// `maxCustomBorderColorSamplers`, or 0 without the extension.
     pub custom_border: u32,
+}
+
+/// The extensions with cubic filtering `device` has on.
+pub(super) fn cubic_filtering(device: &DeviceShared) -> CubicFiltering {
+    let enabled = device.enabled_extensions();
+    CubicFiltering {
+        ext: enabled.contains(&ash::ext::filter_cubic::NAME),
+        img: enabled.contains(&ash::img::filter_cubic::NAME),
+    }
 }
 
 /// Reads the limits and enabled features of `device` that samplers need.

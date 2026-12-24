@@ -4,7 +4,7 @@ use ash::vk;
 
 use crate::buffer::{Buffer, BufferDesc};
 use crate::buffer_view::BufferView;
-use crate::buffer_view_rules::{check_texels, texel_size, TexelRange};
+use crate::buffer_view_rules::{check_texels, TexelRange};
 use crate::descriptor::DescriptorError;
 use crate::error::VulkanError;
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
@@ -15,40 +15,30 @@ const TOO_MANY: DescriptorError =
     DescriptorError::Invalid("the view holds more texels than maxTexelBufferElements");
 
 #[test]
-fn texel_sizes_follow_the_format() {
-    let cases = [
-        (vk::Format::UNDEFINED, None),
-        (vk::Format::R4G4_UNORM_PACK8, Some(1)),
-        (vk::Format::R5G6B5_UNORM_PACK16, Some(2)),
-        (vk::Format::R8_UINT, Some(1)),
-        (vk::Format::B8G8R8_UNORM, Some(3)),
-        (vk::Format::B8G8R8A8_SRGB, Some(4)),
-        (vk::Format::A2R10G10B10_UNORM_PACK32, Some(4)),
-        (vk::Format::R16G16B16_SFLOAT, Some(6)),
-        (vk::Format::R32G32B32_SFLOAT, Some(12)),
-        (vk::Format::R64G64B64A64_SFLOAT, Some(32)),
-        (vk::Format::E5B9G9R9_UFLOAT_PACK32, Some(4)),
-        (vk::Format::D16_UNORM, None),
-        (vk::Format::BC1_RGB_UNORM_BLOCK, None),
-        (vk::Format::A4R4G4B4_UNORM_PACK16, None),
-    ];
-    for (format, size) in cases {
-        assert_eq!(texel_size(format), size, "{format:?}");
-    }
-}
-
-#[test]
 fn views_hold_whole_texels_up_to_the_limit() {
     use TexelRange::{Exactly, ToEnd};
     let rgb32 = vk::Format::R32G32B32_SFLOAT;
-    let unknown = vk::Format::A4R4G4B4_UNORM_PACK16;
+    let rgba4 = vk::Format::A4R4G4B4_UNORM_PACK16;
+    let alpha = vk::Format::A8_UNORM_KHR;
+    let two_texel_blocks = vk::Format::G8B8G8R8_422_UNORM;
+    let unknown = Err(DescriptorError::Invalid(
+        "the format's texel size isn't known",
+    ));
     let cases = [
         (rgb32, Exactly(120), Ok(())),
         (rgb32, Exactly(121), Err(PARTIAL)),
         (rgb32, Exactly(132), Err(TOO_MANY)),
         (rgb32, ToEnd(131), Ok(())),
         (rgb32, ToEnd(132), Err(TOO_MANY)),
-        (unknown, Exactly(121), Ok(())),
+        (rgba4, Exactly(20), Ok(())),
+        (rgba4, Exactly(3), Err(PARTIAL)),
+        (alpha, Exactly(10), Ok(())),
+        (alpha, Exactly(11), Err(TOO_MANY)),
+        (alpha, ToEnd(11), Err(TOO_MANY)),
+        (two_texel_blocks, Exactly(20), Ok(())),
+        (two_texel_blocks, Exactly(24), Err(TOO_MANY)),
+        (vk::Format::UNDEFINED, Exactly(4), unknown.clone()),
+        (vk::Format::from_raw(i32::MAX), ToEnd(4), unknown),
     ];
     for (format, range, expected) in cases {
         assert_eq!(

@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use ash::vk;
 
+use super::layout_desc::check_acceleration_structures;
 use super::{
     check, descriptor_features, DescriptorError, DescriptorFeatures, SetBacking, SetLayoutDesc,
     SetLayoutKey,
@@ -82,6 +83,8 @@ impl SetLayout {
         features: &DescriptorFeatures,
     ) -> Result<Self, VulkanError> {
         check(desc, features)?;
+        let structures = device.enabled_features().is_on("accelerationStructure");
+        check_acceleration_structures(desc, structures)?;
         let sorted = desc.sorted();
         let bindings: Vec<_> = sorted.iter().map(|b| raw_binding(b)).collect();
         let flags: Vec<_> = sorted.iter().map(|b| b.flags).collect();

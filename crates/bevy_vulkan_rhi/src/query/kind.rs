@@ -151,7 +151,9 @@ impl QueryKind {
     }
 }
 
-/// Checks the device can make pools of `kind`.
+/// Checks the device can make pools of `kind`. [`super::QueryPool::new`]
+/// also checks what isn't a feature: the `transformFeedbackQueries`
+/// property, and what the device does with video profiles.
 pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), QueryError> {
     match kind {
         QueryKind::Occlusion | QueryKind::Timestamp => Ok(()),
@@ -176,6 +178,18 @@ pub fn check_kind(kind: QueryKind, features: &QueryFeatures) -> Result<(), Query
             require(features.acceleration_structure, "accelerationStructure")?;
             require(features.ray_tracing_maintenance1, "rayTracingMaintenance1")
         }
+    }
+}
+
+/// Checks the device has transform feedback stream queries, as `supported`
+/// says, if `kind` is one.
+pub(super) fn check_stream_support(kind: QueryKind, supported: bool) -> Result<(), QueryError> {
+    if supported || kind != QueryKind::TransformFeedbackStream {
+        Ok(())
+    } else {
+        Err(QueryError::Invalid(
+            "the device has no transform feedback stream queries",
+        ))
     }
 }
 

@@ -24,6 +24,7 @@ use crate::device_selection::{select_physical_device, DeviceCandidate, Presentat
 use crate::error::{VkResultExt, VulkanError};
 use crate::instance::{InstanceShared, INSTANCE_API_VERSION};
 use crate::queue_selection::{QueueAssignment, QueueFamily};
+use crate::sampler::LiveSamplers;
 use crate::surface::WindowSurface;
 
 /// Environment variable holding a lowercase substring of the device name to prefer.
@@ -225,6 +226,7 @@ fn open(
         properties,
         max_buffer_size: max_buffer_size(instance, physical_device),
         timelines: TimelineRegistry::default(),
+        samplers: LiveSamplers::default(),
         lost: AtomicBool::new(false),
         name,
     }))

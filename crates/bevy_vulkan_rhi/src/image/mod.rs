@@ -34,6 +34,8 @@ mod transfer_rules_tests;
 mod usage_rules;
 #[cfg(test)]
 mod usage_rules_tests;
+#[cfg(test)]
+mod usage_tests;
 #[expect(unsafe_code, reason = "creates, names and destroys image views")]
 mod view;
 mod view_rules;
@@ -60,6 +62,7 @@ pub(crate) use self::range_rules::has_aspect;
 pub(crate) use self::shape_rules::SPARSE_FLAGS;
 use self::shape_rules::{check_shape, check_whole_flags};
 pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve};
+use self::usage_rules::check_usage_fits;
 pub(crate) use self::usage_rules::unmet_usage;
 pub use self::view::{ImageView, ImageViewDesc};
 use self::view_rules::ImageFacts;
@@ -380,11 +383,12 @@ pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result
     check_whole_flags(desc.flags, protected_memory)
 }
 
-/// Checks `device` has the features `usage` needs.
-fn check_usage(device: &DeviceShared, usage: vk::ImageUsageFlags) -> Result<(), ImageError> {
-    match unmet_usage(usage, |name| device.enabled_features().is_on(name)) {
+/// Checks `desc`'s usages fit it, and `device` has the features they need.
+fn check_usage(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
+    let is_on = |name: &str| device.enabled_features().is_on(name);
+    match unmet_usage(desc.usage, is_on) {
         Some(gated) => Err(ImageError::Invalid(gated.reason)),
-        None => Ok(()),
+        None => check_usage_fits(desc, is_on("shaderStorageImageMultisample")),
     }
 }
 
@@ -393,7 +397,7 @@ pub(crate) fn check_support(
     allocator: &MemoryAllocator,
     desc: &ImageDesc<'_>,
 ) -> Result<(), VulkanError> {
-    check_usage(allocator.device(), desc.usage)?;
+    check_usage(allocator.device(), desc)?;
     let info = vk::PhysicalDeviceImageFormatInfo2::default()
         .format(desc.format)
         .ty(desc.image_type)

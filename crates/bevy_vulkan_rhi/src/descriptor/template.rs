@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
-use super::write_check::{check_entries, template_data_size};
+use super::write_check::{check_entries, template_data_is_aligned, template_data_size};
 use super::SetBacking;
 use super::{DescriptorError, PipelineLayout, SetLayout};
 use crate::device::DeviceShared;
@@ -27,7 +27,9 @@ pub enum TemplateTarget {
     },
 }
 
-/// A descriptor update template. It retains the layout it targets.
+/// A descriptor update template. It retains the layout it targets. In the
+/// data it reads, descriptors are aligned as Vulkan's structs are, to 8 bytes;
+/// inline uniform blocks can start anywhere.
 #[derive(Debug)]
 pub struct DescriptorUpdateTemplate {
     raw: vk::DescriptorUpdateTemplate,
@@ -135,11 +137,17 @@ impl DescriptorUpdateTemplate {
         self.data_size
     }
 
-    /// Fails unless `data` holds every byte the template reads.
+    /// Fails unless `data` holds every byte the template reads, with its
+    /// descriptors aligned.
     pub(crate) fn check_data(&self, data: &[u8]) -> Result<(), DescriptorError> {
         if data.len() < self.data_size {
             return Err(DescriptorError::Invalid(
                 "template data is shorter than its entries read",
+            ));
+        }
+        if !template_data_is_aligned(&self.entries, data.as_ptr().addr()) {
+            return Err(DescriptorError::Invalid(
+                "template data isn't aligned for the descriptors in it",
             ));
         }
         Ok(())

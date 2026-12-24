@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::kind::check_stream_support;
 use super::kind::{
     check_kind, check_range, decode, decode_status, widen_status_words, QueryFeatures, QueryKind,
     TimestampClock,
@@ -107,6 +108,17 @@ fn newer_structure_queries_need_ray_tracing_maintenance1() {
         );
         assert_eq!(check_kind(kind, &maintained), Ok(()), "{kind:?}");
     }
+}
+
+#[test]
+fn stream_queries_need_a_device_that_has_them() {
+    let stream = QueryKind::TransformFeedbackStream;
+    let missing = Err(QueryError::Invalid(
+        "the device has no transform feedback stream queries",
+    ));
+    assert_eq!(check_stream_support(stream, false), missing);
+    assert_eq!(check_stream_support(stream, true), Ok(()));
+    assert_eq!(check_stream_support(QueryKind::Occlusion, false), Ok(()));
 }
 
 #[test]

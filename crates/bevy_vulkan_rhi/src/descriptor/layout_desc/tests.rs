@@ -59,6 +59,30 @@ fn binding_numbers_are_unique() {
 }
 
 #[test]
+fn layouts_hold_only_the_types_writes_do() {
+    use vk::DescriptorType as T;
+    let refused = Err(DescriptorError::Invalid(
+        "layouts of this descriptor type aren't wrapped yet",
+    ));
+    let cases = [
+        (T::ACCELERATION_STRUCTURE_KHR, Ok(())),
+        (T::STORAGE_TEXEL_BUFFER, Ok(())),
+        (T::MUTABLE_EXT, refused.clone()),
+        (T::SAMPLE_WEIGHT_IMAGE_QCOM, refused.clone()),
+        (T::from_raw(77), refused),
+    ];
+    for (kind, expected) in cases {
+        for backing in [SetBacking::Pool, SetBacking::Push] {
+            let desc = SetLayoutDesc {
+                bindings: vec![binding(0, kind, 1)],
+                backing,
+            };
+            assert_eq!(check(&desc, &bindless_features()), expected, "{desc:?}");
+        }
+    }
+}
+
+#[test]
 fn binding_flags_need_their_features() {
     let partial = BindingDesc {
         flags: vk::DescriptorBindingFlags::PARTIALLY_BOUND,
@@ -106,15 +130,24 @@ fn bindless_layouts_update_after_bind() {
 
 #[test]
 fn only_the_last_binding_has_a_variable_count() {
-    let variable = BindingDesc {
-        flags: vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT,
-        ..binding(0, vk::DescriptorType::SAMPLED_IMAGE, 64)
+    let variable = |number| {
+        binding(number, vk::DescriptorType::SAMPLED_IMAGE, 64)
+            .with_flags(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT)
     };
-    let desc = layout(vec![variable, binding(1, vk::DescriptorType::SAMPLER, 1)]);
-    assert!(matches!(
-        check(&desc, &bindless_features()),
-        Err(DescriptorError::Invalid(_))
+    let fixed = binding(1, vk::DescriptorType::SAMPLER, 1);
+    let refused = Err(DescriptorError::Invalid(
+        "only the highest binding can have a variable count",
     ));
+    let cases = [
+        (vec![variable(2), fixed.clone()], Ok(())),
+        (vec![variable(0), fixed], refused.clone()),
+        (vec![variable(0), variable(1)], refused.clone()),
+        (vec![variable(1), variable(0)], refused),
+    ];
+    for (bindings, expected) in cases {
+        let desc = layout(bindings);
+        assert_eq!(check(&desc, &bindless_features()), expected, "{desc:?}");
+    }
 }
 
 #[test]

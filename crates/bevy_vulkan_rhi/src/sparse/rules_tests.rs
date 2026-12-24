@@ -1,8 +1,8 @@
 use ash::vk;
 
 use super::rules::{
-    blocks_in, check_block, check_features, check_memory, check_range, image_kind, mip_extent,
-    SparseError, SparseFeatures, SparseKind, SparseUse,
+    blocks_in, check_block, check_features, check_memory, check_metadata, check_range, image_kind,
+    mip_extent, SparseError, SparseFeatures, SparseKind, SparseUse,
 };
 
 const PAGE: u64 = 65_536;
@@ -114,29 +114,25 @@ fn multisampled_residency_needs_its_sample_count() {
 }
 
 #[test]
-fn aliasing_needs_residency_and_its_feature() {
-    let aliased_only = SparseUse {
-        residency: false,
-        aliased: true,
-    };
-    assert_eq!(
-        check_features(SparseKind::Buffer, aliased_only, &all_features()),
-        Err(SparseError::Invalid(
-            "aliased sparse memory needs residency"
-        ))
-    );
-    let aliased = SparseUse {
-        residency: true,
-        aliased: true,
-    };
+fn aliasing_needs_its_feature_with_or_without_residency() {
     let features = SparseFeatures {
         residency_aliased: false,
         ..all_features()
     };
-    assert_eq!(
-        check_features(SparseKind::Buffer, aliased, &features),
-        Err(SparseError::FeatureNotEnabled("sparseResidencyAliased"))
-    );
+    for residency in [false, true] {
+        let aliased = SparseUse {
+            residency,
+            aliased: true,
+        };
+        assert_eq!(
+            check_features(SparseKind::Buffer, aliased, &all_features()),
+            Ok(())
+        );
+        assert_eq!(
+            check_features(SparseKind::Buffer, aliased, &features),
+            Err(SparseError::FeatureNotEnabled("sparseResidencyAliased"))
+        );
+    }
 }
 
 #[test]
@@ -171,6 +167,55 @@ fn ranges_are_whole_pages_within_the_resource() {
         check_range(size, PAGE, 0, 0),
         Err(SparseError::Invalid("a bind covers no bytes"))
     );
+}
+
+/// An aspect whose mip tail is two pages, from page 4 on and again every
+/// 8 pages.
+fn aspect(
+    aspect_mask: vk::ImageAspectFlags,
+    flags: vk::SparseImageFormatFlags,
+) -> vk::SparseImageMemoryRequirements {
+    vk::SparseImageMemoryRequirements {
+        format_properties: vk::SparseImageFormatProperties {
+            aspect_mask,
+            image_granularity: extent(128, 128, 1),
+            flags,
+        },
+        image_mip_tail_first_lod: 0,
+        image_mip_tail_size: PAGE * 2,
+        image_mip_tail_offset: PAGE * 4,
+        image_mip_tail_stride: PAGE * 8,
+    }
+}
+
+#[test]
+fn metadata_binds_stay_in_one_layers_metadata() {
+    use vk::{ImageAspectFlags as A, SparseImageFormatFlags as F};
+    let color = aspect(A::COLOR, F::empty());
+    let layered = [color, aspect(A::METADATA, F::empty())];
+    let single = [color, aspect(A::METADATA, F::SINGLE_MIPTAIL)];
+    let outside = Err(SparseError::Invalid(
+        "a metadata bind lies in the metadata of one layer",
+    ));
+    let missing = Err(SparseError::Invalid("the image has no metadata to bind"));
+    let cases = [
+        (&layered[..], 4, 2, Ok(())),
+        (&layered, 5, 1, Ok(())),
+        (&layered, 12, 2, Ok(())),
+        (&layered, 3, 1, outside),
+        (&layered, 5, 2, outside),
+        (&layered, 4, 10, outside),
+        (&layered, 20, 1, outside),
+        (&single, 4, 2, Ok(())),
+        (&single, 12, 2, outside),
+        (&layered[..1], 4, 2, missing),
+        (&[], 0, 1, missing),
+    ];
+    for (aspects, offset, size, expected) in cases {
+        let checked = check_metadata(aspects, 2, (offset * PAGE, size * PAGE));
+        assert_eq!(checked, expected, "{size} pages at {offset}");
+    }
+    assert_eq!(check_metadata(&layered, 2, (u64::MAX, PAGE)), outside);
 }
 
 #[test]

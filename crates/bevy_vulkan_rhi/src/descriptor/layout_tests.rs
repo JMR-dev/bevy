@@ -13,6 +13,7 @@ use crate::image::format::format_features;
 use crate::sampler::{
     BorderColor, Sampler, SamplerCache, SamplerDesc, YcbcrConversion, YcbcrConversionDesc,
 };
+use crate::test_fixture::assert_refused;
 use crate::test_support::{skip, test_device, test_device_offering};
 
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
@@ -144,6 +145,47 @@ fn creates_bindless_inline_and_push_layouts() {
     assert!(layouts.get(&pushed).unwrap().desc().backing == SetBacking::Push);
     assert_eq!(layouts.len(), 3);
     drop((bindless, layouts));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn variable_inline_blocks_are_multiples_of_4_bytes() {
+    let test_name = "variable_inline_blocks_are_multiples_of_4_bytes";
+    let Some(test) = test_device_offering(test_name, &bindless_request()) else {
+        return;
+    };
+    let block = BindingDesc::new(0, vk::DescriptorType::INLINE_UNIFORM_BLOCK, 16, COMPUTE)
+        .with_flags(vk::DescriptorBindingFlags::VARIABLE_DESCRIPTOR_COUNT);
+    let desc = SetLayoutDesc {
+        bindings: vec![block],
+        backing: SetBacking::Pool,
+    };
+    let layout = SetLayoutCache::new(&test.device).get(&desc).unwrap();
+    let sets = DescriptorAllocator::new(&test.device);
+    let refused = sets.allocate_variable(&layout, 6, "partial");
+    let reason = "inline uniform block sizes are multiples of 4";
+    assert_refused(refused, DescriptorError::Invalid(reason));
+    drop(sets.allocate_variable(&layout, 8, "whole").unwrap());
+    drop((sets, layout));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn acceleration_structure_bindings_need_their_feature() {
+    let Some(test) = test_device("acceleration_structure_bindings_need_their_feature") else {
+        return;
+    };
+    let kind = vk::DescriptorType::ACCELERATION_STRUCTURE_KHR;
+    let layouts = SetLayoutCache::new(&test.device);
+    let refused = layouts.get(&SetLayoutDesc {
+        bindings: vec![BindingDesc::new(0, kind, 1, COMPUTE)],
+        backing: SetBacking::Pool,
+    });
+    let missing = DescriptorError::FeatureNotEnabled("accelerationStructure");
+    assert_refused(refused, missing);
+    drop(layouts);
     test.finish();
 }
 

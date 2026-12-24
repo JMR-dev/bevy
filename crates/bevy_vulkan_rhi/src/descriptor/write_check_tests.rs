@@ -2,7 +2,9 @@
 
 use ash::vk;
 
-use super::write_check::{check_entries, check_target, template_data_size, WriteKind};
+use super::write_check::{
+    check_entries, check_target, template_data_is_aligned, template_data_size, WriteKind,
+};
 use super::SetBacking;
 use super::{BindingDesc, DescriptorError, SetLayoutDesc};
 
@@ -113,6 +115,26 @@ fn template_data_covers_the_last_element_of_each_entry() {
     assert_eq!(template_data_size(&buffers), Some(64 + buffer_info));
     let texels = [entry(vk::DescriptorType::UNIFORM_TEXEL_BUFFER, 2, 8, 8)];
     assert_eq!(template_data_size(&texels), Some(24));
+}
+
+#[test]
+fn template_descriptors_are_aligned_and_inline_bytes_are_not() {
+    let buffer = vk::DescriptorType::STORAGE_BUFFER;
+    let inline = vk::DescriptorType::INLINE_UNIFORM_BLOCK;
+    let cases = [
+        (entry(buffer, 1, 0, 0), 64, true),
+        (entry(buffer, 1, 0, 0), 65, false),
+        (entry(buffer, 1, 4, 0), 64, false),
+        (entry(buffer, 1, 4, 0), 68, true),
+        (entry(buffer, 2, 0, 28), 64, false),
+        (entry(buffer, 1, 0, 28), 64, true),
+        (entry(buffer, 2, 0, 32), 64, true),
+        (entry(inline, 8, 3, 0), 65, true),
+    ];
+    for (entry, address, expected) in cases {
+        let aligned = template_data_is_aligned(&[entry], address);
+        assert_eq!(aligned, expected, "{entry:?} at {address}");
+    }
 }
 
 #[test]

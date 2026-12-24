@@ -1,7 +1,10 @@
-//! Image usages that only a device with the right feature on may ask for.
-//! No Vulkan calls.
+//! Which usages an image may ask for: ones that go together, and that the
+//! device has the features for. No Vulkan calls.
 
 use ash::vk;
+
+use super::shape_rules::{first_broken, SPARSE_FLAGS};
+use super::{ImageDesc, ImageError};
 
 /// An image usage that needs a feature.
 #[derive(Debug)]
@@ -44,6 +47,35 @@ const GATED_USAGES: [GatedUsage; 4] = [
         reason: "density map images need the fragmentDensityMap feature",
     },
 ];
+
+/// Checks `desc`'s usages go together, and with its flags and samples, on a
+/// device that has multisampled storage images if `multisampled_storage`.
+pub(super) fn check_usage_fits(
+    desc: &ImageDesc<'_>,
+    multisampled_storage: bool,
+) -> Result<(), ImageError> {
+    use vk::ImageUsageFlags as U;
+    let single_sampled = desc.samples == vk::SampleCountFlags::TYPE_1;
+    let transient = desc.usage.contains(U::TRANSIENT_ATTACHMENT);
+    let attachments = U::COLOR_ATTACHMENT | U::DEPTH_STENCIL_ATTACHMENT | U::INPUT_ATTACHMENT;
+    let only_attached = desc.usage.intersects(attachments)
+        && (attachments | U::TRANSIENT_ATTACHMENT).contains(desc.usage);
+    first_broken(&[
+        (!desc.usage.is_empty(), "an image has at least one usage"),
+        (
+            !transient || only_attached,
+            "a transient image is an attachment and nothing else",
+        ),
+        (
+            !transient || !desc.flags.intersects(SPARSE_FLAGS),
+            "a transient image isn't sparse",
+        ),
+        (
+            multisampled_storage || single_sampled || !desc.usage.contains(U::STORAGE),
+            "multisampled storage images need the shaderStorageImageMultisample feature",
+        ),
+    ])
+}
 
 /// The first part of `usage` that needs a feature when none of those that
 /// allow it `is_on`.
