@@ -125,6 +125,12 @@ fn binds_index_buffers_with_sizes_through_maintenance5() {
             "{granularity:?}"
         );
     }
+    let max = test.device.limits().max_color_attachments as usize;
+    let formats = vec![vk::Format::R8G8B8A8_UNORM; max + 1];
+    let of_colors =
+        |count: usize| rendering_area_granularity(&test.device, 0, &formats[..count], none, none);
+    assert!(of_colors(max).is_some());
+    assert_eq!(of_colors(max + 1), None);
     timeline.maintain(usize::MAX);
     drop((buffer, pool, timeline, allocator));
     test.finish();
