@@ -4,12 +4,16 @@
 use ash::vk;
 use ash::vk::Handle;
 
+use crate::capabilities::format_info::{format_info, Integers};
+use crate::image::aspects;
+
 /// The color outside the image for `CLAMP_TO_BORDER`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BorderColor {
     /// One of Vulkan's fixed colors, so not a custom one.
     Standard(vk::BorderColor),
-    /// Any float color, with `VK_EXT_custom_border_color`.
+    /// Any float color, with `VK_EXT_custom_border_color`, for formats
+    /// shaders read as floats.
     CustomFloat {
         /// Red, green, blue and alpha.
         color: [f32; 4],
@@ -17,7 +21,8 @@ pub enum BorderColor {
         /// `customBorderColorWithoutFormat`.
         format: vk::Format,
     },
-    /// Any integer color, with `VK_EXT_custom_border_color`.
+    /// Any integer color, with `VK_EXT_custom_border_color`, for formats
+    /// shaders read as integers.
     CustomInt {
         /// Red, green, blue and alpha.
         color: [i32; 4],
@@ -33,6 +38,18 @@ impl BorderColor {
             Self::Standard(_) => None,
             Self::CustomFloat { format, .. } | Self::CustomInt { format, .. } => Some(format),
         }
+    }
+
+    /// Whether a custom color is integers just when its format is. Depth and
+    /// stencil formats take either, and so does a format ash doesn't know.
+    fn fits_its_format(&self) -> bool {
+        let is_color = |format: &vk::Format| aspects(*format) == vk::ImageAspectFlags::COLOR;
+        let integers = matches!(self, Self::CustomInt { .. });
+        self.format()
+            .filter(|&format| format != vk::Format::UNDEFINED)
+            .filter(is_color)
+            .and_then(format_info)
+            .is_none_or(|info| integers == (info.integers != Integers::None))
     }
 }
 
@@ -255,6 +272,10 @@ fn check_values(desc: &SamplerDesc, limits: &SamplerLimits) -> Result<(), Sample
                 )
             ),
             "a custom border color needs CustomFloat or CustomInt",
+        ),
+        (
+            desc.border.fits_its_format(),
+            "a custom border color is integers when its format is, and floats otherwise",
         ),
         (
             desc.holds_known_values(),

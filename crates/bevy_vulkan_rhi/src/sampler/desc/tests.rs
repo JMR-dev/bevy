@@ -311,6 +311,41 @@ fn a_custom_border_without_a_format_needs_its_feature() {
 }
 
 #[test]
+fn custom_borders_are_integers_when_their_format_is() {
+    use vk::Format as F;
+    let float = |format| BorderColor::CustomFloat {
+        color: [0.5; 4],
+        format,
+    };
+    let int = |format| BorderColor::CustomInt {
+        color: [1; 4],
+        format,
+    };
+    let mismatch = Err(SamplerError::Invalid(
+        "a custom border color is integers when its format is, and floats otherwise",
+    ));
+    let cases = [
+        (float(F::R8G8B8A8_UNORM), Ok(())),
+        (float(F::R16G16B16A16_SFLOAT), Ok(())),
+        (float(F::R8G8B8A8_UINT), mismatch),
+        (float(F::R32_SINT), mismatch),
+        (int(F::R8G8B8A8_UINT), Ok(())),
+        (int(F::R32_SINT), Ok(())),
+        (int(F::R8G8B8A8_SRGB), mismatch),
+        (int(F::UNDEFINED), Ok(())),
+        (int(F::D32_SFLOAT), Ok(())),
+        (float(F::S8_UINT), Ok(())),
+    ];
+    for (border, expected) in cases {
+        let desc = SamplerDesc {
+            border,
+            ..SamplerDesc::linear()
+        };
+        assert_eq!(check(&desc, &limits()), expected, "{border:?}");
+    }
+}
+
+#[test]
 fn ycbcr_samplers_clamp_and_match_the_chroma_filter() {
     let ok = SamplerDesc {
         address_modes: [vk::SamplerAddressMode::CLAMP_TO_EDGE; 3],
