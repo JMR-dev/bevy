@@ -67,7 +67,7 @@ pub(crate) fn assert_refused_inside_rendering(timeline: &Arc<QueueTimeline>, row
         .render_area(area())
         .layer_count(1);
     // SAFETY: the rendering has no attachments.
-    unsafe { recorder.begin_rendering(&info) };
+    unsafe { recorder.begin_rendering(&info) }.unwrap();
     for Row {
         command,
         kind,
@@ -129,6 +129,9 @@ fn rendering_refuses_dispatches_copies_transfers_and_passes() {
             }),
             row("acquire_buffer", "ownership transfers", |recorder| {
                 recorder.acquire_buffer(&buffer, &back)
+            }),
+            row("begin_rendering", "renderings", |recorder| {
+                recorder.begin_rendering(&vk::RenderingInfo::default())
             }),
             row("begin_render_pass", "render passes", |recorder| {
                 recorder.begin_render_pass(&framebuffer, area(), &[])

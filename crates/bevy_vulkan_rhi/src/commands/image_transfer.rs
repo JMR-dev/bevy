@@ -5,8 +5,10 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::clear_rules::check_clears;
 use super::queue_rules::{GRAPHICS, SHADERS, TRANSFERS};
 use super::recorder::CommandRecorder;
+use super::secondary::check_inline;
 use super::transfer_rules::{check_image_regions, check_regions};
 use super::CommandError;
 use crate::error::VulkanError;
@@ -72,22 +74,29 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Clears regions of the current rendering's attachments.
+    /// Clears regions of the current rendering's attachments. Refused outside
+    /// rendering, and for empty regions.
     ///
     /// # Safety
-    /// Must be recorded inside dynamic rendering, on a queue family that
-    /// supports graphics, with attachments and rectangles inside the render
-    /// area.
+    /// The rectangles must be inside the render area, with layers that every
+    /// attachment cleared has. In a secondary list or a render pass, the color
+    /// attachments must exist.
     pub unsafe fn clear_attachments(
         &mut self,
         attachments: &[vk::ClearAttachment],
         rects: &[vk::ClearRect],
-    ) {
-        // SAFETY: the caller vouches for the rendering scope.
+    ) -> Result<(), VulkanError> {
+        self.require_queue(GRAPHICS)?;
+        check_inline(self.rendering, "attachment clears")?;
+        let colors = self.begun.map(|begun| begun.colors);
+        check_clears(attachments, rects, colors, self.rendered_views() > 0)?;
+        // SAFETY: inside rendering, on a graphics queue; the caller vouches for
+        // the regions.
         unsafe {
             self.device()
                 .cmd_clear_attachments(self.raw(), attachments, rects);
         }
+        Ok(())
     }
 
     /// Copies `regions` from `src` to `dst`, which have the same sample

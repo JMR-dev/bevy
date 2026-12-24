@@ -184,7 +184,7 @@ fn lists_set_events_outside_rendering() {
         EventDependency::memory(&[Access::TransferWrite], &[Access::TransferRead]).unwrap();
     // SAFETY: the rendering has no attachments, and the event isn't set.
     let set = unsafe {
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         let set = recorder.set_event(&event, &dependency);
         recorder.end_rendering();
         set

@@ -483,7 +483,7 @@ fn clears_an_image_and_reads_it_back() {
             )
             .unwrap();
         recorder.retain(target.clone());
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         recorder.end_rendering();
         recorder
             .image_barrier_on(

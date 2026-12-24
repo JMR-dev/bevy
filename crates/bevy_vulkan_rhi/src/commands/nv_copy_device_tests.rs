@@ -342,7 +342,7 @@ fn refuses_indirect_copies_inside_rendering() {
         // SAFETY: the rendering has no attachments, and both copies are
         // refused before recording.
         unsafe {
-            recorder.begin_rendering(&info);
+            recorder.begin_rendering(&info).unwrap();
             let to_memory = recorder.copy_memory_indirect(&commands, 0, 1, COPY);
             let to_image = recorder.copy_memory_to_image_indirect(
                 &commands,

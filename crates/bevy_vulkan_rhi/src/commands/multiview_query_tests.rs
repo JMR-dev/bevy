@@ -74,7 +74,7 @@ fn queries_in_multiview_rendering_need_one_for_each_view() {
     unsafe {
         recorder.reset_queries(&pools.occlusion, 0, 3).unwrap();
         recorder.reset_queries(&pools.timestamps, 0, 3).unwrap();
-        recorder.begin_rendering(&info);
+        recorder.begin_rendering(&info).unwrap();
         use_queries(&mut recorder, &pools);
         recorder.end_rendering();
         recorder.reset_queries(&pools.occlusion, 0, 3).unwrap();

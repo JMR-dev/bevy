@@ -119,13 +119,22 @@ impl CommandPool {
     }
 }
 
-/// Checks a list may draw now: it is inside `rendering`, begun with these
-/// flags, which don't leave every draw to secondary lists.
+/// Checks a list may draw now, as [`check_inline`] does.
 pub(super) fn check_inline_draws(
     rendering: Option<vk::RenderingFlags>,
 ) -> Result<(), CommandError> {
+    check_inline(rendering, "draws")
+}
+
+/// Checks a list may record `commands` that render now: it is inside
+/// `rendering`, begun with these flags, which don't leave them all to secondary
+/// lists.
+pub(super) fn check_inline(
+    rendering: Option<vk::RenderingFlags>,
+    commands: &'static str,
+) -> Result<(), CommandError> {
     let Some(flags) = rendering else {
-        return Err(CommandError::OutsideRendering("draws"));
+        return Err(CommandError::OutsideRendering(commands));
     };
     let secondary = flags.contains(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS);
     if secondary && !flags.contains(vk::RenderingFlags::CONTENTS_INLINE_EXT) {

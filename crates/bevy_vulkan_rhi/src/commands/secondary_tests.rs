@@ -190,8 +190,19 @@ fn executes_secondary_lists_inside_rendering() {
         base_array_layer: 0,
         layer_count: 1,
     }];
+    // SAFETY: refused before recording, since rendering is in progress.
+    let nested = unsafe { secondary.begin_rendering(&vk::RenderingInfo::default()) };
+    assert!(
+        matches!(
+            nested,
+            Err(VulkanError::Command(CommandError::InsideRendering(
+                "renderings"
+            )))
+        ),
+        "{nested:?}"
+    );
     // SAFETY: the list runs inside the primary's rendering, over its area.
-    unsafe { secondary.clear_attachments(&clear, &rect) };
+    unsafe { secondary.clear_attachments(&clear, &rect) }.unwrap();
     let secondary = secondary.finish().unwrap();
     let misplaced = secondary_pool
         .begin_secondary(&inside)
@@ -201,6 +212,17 @@ fn executes_secondary_lists_inside_rendering() {
 
     let mut pool = CommandPool::new(&timeline, "primary").unwrap();
     let mut primary = pool.begin().unwrap();
+    // SAFETY: refused before recording.
+    let cleared = unsafe { primary.clear_attachments(&clear, &rect) };
+    assert!(
+        matches!(
+            cleared,
+            Err(VulkanError::Command(CommandError::OutsideRendering(
+                "attachment clears"
+            )))
+        ),
+        "{cleared:?}"
+    );
     // SAFETY: refused before recording.
     let outside = unsafe { primary.execute_commands(vec![misplaced]) };
     assert!(matches!(
@@ -238,7 +260,7 @@ fn executes_secondary_lists_inside_rendering() {
             )
             .unwrap();
         primary.retain(view.clone());
-        primary.begin_rendering(&info);
+        primary.begin_rendering(&info).unwrap();
         primary.execute_commands(vec![secondary]).unwrap();
         primary.end_rendering();
         primary

@@ -19,6 +19,9 @@ mod barrier_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records barriers where some are refused")]
 mod barrier_tests;
+mod clear_rules;
+#[cfg(test)]
+mod clear_rules_tests;
 #[expect(
     unsafe_code,
     reason = "creates, reads and waits on a timeline semaphore"
