@@ -148,6 +148,90 @@ fn image_writes_fit_the_descriptor_type() {
     test.finish();
 }
 
+/// A view of `view_type` of one slice of a new 4x4x4 image made with
+/// `flags`, both sampled and storage.
+fn slice_view(
+    test: &TestDevice,
+    flags: vk::ImageCreateFlags,
+    view_type: vk::ImageViewType,
+) -> Arc<ImageView> {
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE;
+    let desc = ImageDesc {
+        extent: vk::Extent3D {
+            width: 4,
+            height: 4,
+            depth: 4,
+        },
+        image_type: vk::ImageType::TYPE_3D,
+        flags,
+        ..ImageDesc::new("volume", RGBA8, usage)
+    };
+    let volume = Image::new(&allocator, &desc).unwrap();
+    let mut slice = ImageViewDesc::whole(&volume, view_type);
+    slice.range.layer_count = 1;
+    ImageView::new(&volume, &slice).unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn descriptors_refuse_views_for_rendering_to_slices() {
+    let Some(test) = test_device("descriptors_refuse_views_for_rendering_to_slices") else {
+        return;
+    };
+    let flags = vk::ImageCreateFlags::TYPE_2D_ARRAY_COMPATIBLE;
+    let layers = slice_view(&test, flags, vk::ImageViewType::TYPE_2D_ARRAY);
+    let slice = slice_view(&test, flags, vk::ImageViewType::TYPE_2D);
+    let volume = slice_view(&test, flags, vk::ImageViewType::TYPE_3D);
+    for kind in [
+        vk::DescriptorType::SAMPLED_IMAGE,
+        vk::DescriptorType::STORAGE_IMAGE,
+    ] {
+        let set = set_of_one(&test, kind);
+        let general = vk::ImageLayout::GENERAL;
+        assert_refused(
+            write_image(&set, &layers, general),
+            "descriptors can't read a 3D image through a 2D array view",
+        );
+        assert_refused(
+            write_image(&set, &slice, general),
+            "descriptors read 2D views of 3D images made 2D view compatible",
+        );
+        write_image(&set, &volume, general).unwrap();
+    }
+    drop((layers, slice, volume));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn descriptors_read_slices_with_their_features() {
+    let mut request = DeviceRequest {
+        extensions: vec![ash::ext::image_2d_view_of_3d::NAME],
+        ..DeviceRequest::default()
+    };
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceImage2DViewOf3DFeaturesEXT| {
+            f.image2_d_view_of3_d(true).sampler2_d_view_of3_d(true)
+        });
+    let test_name = "descriptors_read_slices_with_their_features";
+    let Some(test) = test_device_offering(test_name, &request) else {
+        return;
+    };
+    let flags = vk::ImageCreateFlags::TYPE_2D_VIEW_COMPATIBLE_EXT;
+    let slice = slice_view(&test, flags, vk::ImageViewType::TYPE_2D);
+    for kind in [
+        vk::DescriptorType::SAMPLED_IMAGE,
+        vk::DescriptorType::STORAGE_IMAGE,
+    ] {
+        let set = set_of_one(&test, kind);
+        write_image(&set, &slice, vk::ImageLayout::GENERAL).unwrap();
+    }
+    drop(slice);
+    test.finish();
+}
+
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn views_convert_as_their_immutable_sampler_does() {
