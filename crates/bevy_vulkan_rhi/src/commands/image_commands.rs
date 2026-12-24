@@ -15,10 +15,13 @@ use crate::image::Image;
 
 impl CommandRecorder<'_> {
     /// Orders accesses to `range` of `image`, changing its layout as needed,
-    /// and keeps the image alive until the list's submission finishes.
+    /// and keeps the image alive until the list's submission finishes. Fails
+    /// unless the range is in the image.
     ///
     /// # Safety
-    /// The image's current layout must be the one `before` implies.
+    /// The image's current layout must be the one `before` implies. The range
+    /// names both depth and stencil when the format has both, unless
+    /// `separateDepthStencilLayouts` is on.
     pub unsafe fn image_barrier_on(
         &mut self,
         image: &Arc<Image>,
@@ -28,7 +31,9 @@ impl CommandRecorder<'_> {
         contents: Contents,
     ) -> Result<(), VulkanError> {
         self.require_own_image(image)?;
-        // SAFETY: the image is retained below; the caller vouches for its layout.
+        image.check_barrier_range(range)?;
+        // SAFETY: the image has the range and is retained below; the caller
+        // vouches for its layout.
         unsafe { self.image_barrier(image.raw(), range, before, after, contents) }?;
         self.retain(image.clone());
         Ok(())

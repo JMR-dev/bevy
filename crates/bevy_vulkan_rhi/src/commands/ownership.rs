@@ -109,11 +109,13 @@ impl CommandRecorder<'_> {
     }
 
     /// Gives `range` of `image` up to the transfer's destination family,
-    /// changing its layout as the transfer's accesses imply.
+    /// changing its layout as the transfer's accesses imply. Fails unless the
+    /// range is in the image.
     ///
     /// # Safety
     /// As for [`Self::release_buffer`], and the image's layout must be the one
-    /// `before` implies.
+    /// `before` implies. The range names both depth and stencil when the
+    /// format has both, unless `separateDepthStencilLayouts` is on.
     pub unsafe fn release_image(
         &mut self,
         image: &Arc<Image>,
@@ -121,6 +123,7 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
         self.require_own_image(image)?;
+        image.check_barrier_range(range)?;
         self.check_family(transfer, Half::Release)?;
         if transfer.same_family() {
             // SAFETY: the caller vouches for the layout.
@@ -137,10 +140,11 @@ impl CommandRecorder<'_> {
         self.image_half(image, range, transfer, Half::Release)
     }
 
-    /// Takes `range` of `image` from the transfer's source family.
+    /// Takes `range` of `image` from the transfer's source family. Fails
+    /// unless the range is in the image.
     ///
     /// # Safety
-    /// As for [`Self::acquire_buffer`].
+    /// As for [`Self::acquire_buffer`], with the same range as the release.
     pub unsafe fn acquire_image(
         &mut self,
         image: &Arc<Image>,
@@ -148,6 +152,7 @@ impl CommandRecorder<'_> {
         transfer: &QueueTransfer<'_>,
     ) -> Result<(), VulkanError> {
         self.require_own_image(image)?;
+        image.check_barrier_range(range)?;
         self.check_family(transfer, Half::Acquire)?;
         if transfer.same_family() {
             self.retain(image.clone());
@@ -245,8 +250,8 @@ impl CommandRecorder<'_> {
             .image(image.raw())
             .subresource_range(range)];
         let dependency = vk::DependencyInfo::default().image_memory_barriers(&barrier);
-        // SAFETY: the image is retained below; the caller pairs the halves
-        // and vouches for the layout.
+        // SAFETY: the image has the range and is retained below; the caller
+        // pairs the halves and vouches for the layout.
         unsafe { self.device().cmd_pipeline_barrier2(self.raw(), &dependency) };
         self.retain(image.clone());
         Ok(())

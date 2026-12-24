@@ -41,6 +41,16 @@ pub(super) enum BarrierScope {
     Image { changes_layout: bool },
 }
 
+/// Checks `range` names something, whatever image it's for.
+pub(super) fn check_not_empty(range: vk::ImageSubresourceRange) -> Result<(), CommandError> {
+    if range.aspect_mask.is_empty() || range.level_count == 0 || range.layer_count == 0 {
+        return Err(CommandError::Invalid(
+            "an image barrier covers at least one aspect, level and layer",
+        ));
+    }
+    Ok(())
+}
+
 /// The flags for a barrier of `masks` over `scope` at `place`, or why it
 /// can't be recorded there.
 pub(super) fn barrier_flags(

@@ -4,11 +4,12 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::transfer_tests::transfer_image;
 use super::{CommandError, CommandPool, CommandRecorder, QueueTransfer};
 use crate::barrier::{Access, Contents};
 use crate::buffer::Buffer;
 use crate::error::VulkanError;
-use crate::image::full_range;
+use crate::image::{full_range, Image, ImageError};
 use crate::memory::MemoryUsage;
 use crate::pipeline::triangle_scene::{area, TriangleScene};
 use crate::test_fixture::{empty_framebuffer, Fixture};
@@ -82,6 +83,108 @@ fn dynamic_rendering_refuses_barriers() {
     recorder.memory_barrier(&WRITE, &READ).unwrap();
     drop(recorder.finish().unwrap());
     drop((pool, buffer, scene, fixture));
+    test.finish();
+}
+
+/// The answer to each barrier on a crate image's `range`, moving it between
+/// `families`, the first of which is the recorder's.
+///
+/// # Safety
+/// The list must never be submitted.
+unsafe fn image_barriers(
+    recorder: &mut CommandRecorder<'_>,
+    image: &Arc<Image>,
+    range: vk::ImageSubresourceRange,
+    families: (u32, u32),
+) -> [Result<(), VulkanError>; 3] {
+    let (here, there) = families;
+    let leaving = QueueTransfer {
+        src_family: here,
+        dst_family: there,
+        before: &WRITE,
+        after: &[Access::TransferRead],
+        contents: Contents::Keep,
+    };
+    let coming = QueueTransfer {
+        src_family: there,
+        dst_family: here,
+        ..leaving
+    };
+    // SAFETY: the caller vouches that nothing runs.
+    unsafe {
+        [
+            recorder.image_barrier_on(image, range, leaving.before, leaving.after, Contents::Keep),
+            recorder.release_image(image, range, &leaving),
+            recorder.acquire_image(image, range, &coming),
+        ]
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn image_barriers_refuse_ranges_outside_the_image() {
+    let Some(test) = test_device("image_barriers_refuse_ranges_outside_the_image") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, vk::SampleCountFlags::TYPE_1);
+    let mut pool = CommandPool::new(&fixture.timeline, "ranges").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let whole = full_range(&image);
+    let outside = "the range's levels and layers aren't all in the image";
+    let cases = [
+        (whole.base_mip_level(9), outside),
+        (whole.level_count(0), outside),
+        (whole.layer_count(2), outside),
+        (
+            whole.aspect_mask(vk::ImageAspectFlags::DEPTH),
+            "the image's format lacks the range's aspects",
+        ),
+    ];
+    let here = recorder.family();
+    for families in [(here, here), (here, here + 1)] {
+        for (range, reason) in cases {
+            // SAFETY: the list is never submitted.
+            for result in unsafe { image_barriers(&mut recorder, &image, range, families) } {
+                assert!(
+                    matches!(result, Err(VulkanError::Image(ImageError::Invalid(why))) if why == reason),
+                    "{result:?} for {range:?} from {families:?}"
+                );
+            }
+        }
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn barriers_on_raw_images_refuse_empty_ranges() {
+    let Some(test) = test_device("barriers_on_raw_images_refuse_empty_ranges") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, vk::SampleCountFlags::TYPE_1);
+    let mut pool = CommandPool::new(&fixture.timeline, "ranges").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let whole = full_range(&image);
+    for range in [
+        whole.aspect_mask(vk::ImageAspectFlags::empty()),
+        whole.level_count(0),
+        whole.layer_count(0),
+    ] {
+        let read = [Access::TransferRead];
+        // SAFETY: the list is never submitted.
+        let barrier =
+            unsafe { recorder.image_barrier(image.raw(), range, &WRITE, &read, Contents::Keep) };
+        assert_eq!(
+            refusal(barrier),
+            "an image barrier covers at least one aspect, level and layer"
+        );
+    }
+    drop(recorder.finish().unwrap());
+    drop((image, pool, fixture));
     test.finish();
 }
 

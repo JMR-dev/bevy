@@ -1,5 +1,5 @@
-//! What clears, copies, blits and resolves must agree on with their images'
-//! formats, levels and layers. No Vulkan calls.
+//! What clears, copies, blits, resolves and barriers must agree on with their
+//! images' formats, levels and layers. No Vulkan calls.
 
 use ash::vk;
 
@@ -29,6 +29,14 @@ impl Image {
         ranges: &[vk::ImageSubresourceRange],
     ) -> Result<(), ImageError> {
         check_depth_clear(&self.facts(), ranges)
+    }
+
+    /// Checks a barrier's `range` is in the image.
+    pub(crate) fn check_barrier_range(
+        &self,
+        range: vk::ImageSubresourceRange,
+    ) -> Result<(), ImageError> {
+        check_transition(&self.facts(), range)
     }
 }
 
