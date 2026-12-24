@@ -347,6 +347,33 @@ fn attachment_formats_match_their_aspects() {
 }
 
 #[test]
+fn libraries_of_fragment_shaders_need_a_fragment_stage() {
+    use vk::GraphicsPipelineLibraryFlagsEXT as P;
+    let vertex = [empty_stage(VERTEX)];
+    let state = GraphicsState::new(&vertex, targets());
+    let missing = PipelineError::Invalid("a library of fragment shaders needs a fragment stage");
+    let refused = [
+        P::FRAGMENT_SHADER,
+        P::FRAGMENT_SHADER | P::FRAGMENT_OUTPUT_INTERFACE,
+    ];
+    for parts in refused {
+        assert_eq!(
+            check_part_state(&state, &limits(), parts),
+            Err(missing),
+            "{parts:?}"
+        );
+    }
+    let fine = [
+        P::PRE_RASTERIZATION_SHADERS | P::FRAGMENT_SHADER,
+        P::VERTEX_INPUT_INTERFACE,
+        P::FRAGMENT_OUTPUT_INTERFACE,
+    ];
+    for parts in fine {
+        assert_eq!(check_part_state(&state, &limits(), parts), Ok(()));
+    }
+}
+
+#[test]
 fn libraries_without_pre_rasterization_need_no_vertex_stage() {
     use vk::GraphicsPipelineLibraryFlagsEXT as P;
     let fragment = [empty_stage(FRAGMENT)];

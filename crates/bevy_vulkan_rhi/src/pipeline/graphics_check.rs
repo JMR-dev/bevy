@@ -113,7 +113,8 @@ pub fn check_state(
 
 /// Checks `state` against Vulkan's rules and `limits`, for a pipeline
 /// holding library `parts`: only parts with pre-rasterization shaders need
-/// a vertex stage.
+/// a vertex stage, and only a library of fragment shaders without them
+/// needs a fragment stage.
 pub fn check_part_state(
     state: &GraphicsState<'_>,
     limits: &GraphicsLimits,
@@ -150,6 +151,13 @@ fn check_stages(
     if pre_rasterization && !kinds.intersects(geometry) {
         return Err(PipelineError::Invalid(
             "a graphics pipeline needs a vertex or mesh stage",
+        ));
+    }
+    let only_fragment =
+        !pre_rasterization && parts.contains(vk::GraphicsPipelineLibraryFlagsEXT::FRAGMENT_SHADER);
+    if only_fragment && !kinds.contains(vk::ShaderStageFlags::FRAGMENT) {
+        return Err(PipelineError::Invalid(
+            "a library of fragment shaders needs a fragment stage",
         ));
     }
     Ok(())
