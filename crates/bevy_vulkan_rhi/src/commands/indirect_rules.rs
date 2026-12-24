@@ -84,6 +84,19 @@ pub(crate) fn check_draws(
     check_span(draws, command_size, buffer_size)
 }
 
+/// Checks a call with `count` draws from the host makes fewer than `max`,
+/// the device's `maxMultiDrawCount`: that limit is one past the most draws.
+pub(super) fn check_multi_draw_count(count: u32, max: u32) -> Result<(), CommandError> {
+    if count >= max {
+        return Err(CommandError::OverLimit {
+            what: "maxMultiDrawCount",
+            value: count,
+            max,
+        });
+    }
+    Ok(())
+}
+
 /// Checks draws whose count the GPU reads, at most `draws.count` of them:
 /// the stride always holds a whole command, and the most draws fit the
 /// buffer.
