@@ -238,6 +238,30 @@ fn optional_states_need_their_features() {
 }
 
 #[test]
+fn several_exclusive_scissors_need_multi_viewport() {
+    let stages = stages();
+    let mut state = GraphicsState::new(&stages, targets());
+    let mut limits = limits();
+    limits.viewport_extras.exclusive_scissor = true;
+    limits.viewport_extras.max_viewports = 16;
+    state.viewport_extras.exclusive_scissors = Some(
+        &[vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: vk::Extent2D {
+                width: 1,
+                height: 1,
+            },
+        }; 2],
+    );
+    assert_eq!(
+        check_state(&state, &limits),
+        Err(PipelineError::FeatureNotEnabled("multiViewport"))
+    );
+    limits.features.multi_viewport = vk::TRUE;
+    assert_eq!(check_state(&state, &limits), Ok(()));
+}
+
+#[test]
 fn every_feature_enabled_accepts_the_optional_states() {
     let stages = stages();
     let mut state = GraphicsState::new(&stages, targets());

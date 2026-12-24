@@ -295,6 +295,10 @@ fn check_targets(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(
 fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<(), PipelineError> {
     let features = &limits.features;
     let raster = &state.rasterization;
+    let exclusive_scissors = state
+        .viewport_extras
+        .exclusive_scissors
+        .map_or(0, <[_]>::len);
     let colors = state.targets.colors;
     let independent = colors
         .windows(2)
@@ -337,7 +341,7 @@ fn check_features(state: &GraphicsState<'_>, limits: &GraphicsLimits) -> Result<
         ),
         (independent, features.independent_blend, "independentBlend"),
         (
-            state.viewport_count > 1,
+            state.viewport_count > 1 || exclusive_scissors > 1,
             features.multi_viewport,
             "multiViewport",
         ),
