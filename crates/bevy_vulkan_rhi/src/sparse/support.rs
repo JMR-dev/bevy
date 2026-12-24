@@ -65,7 +65,8 @@ pub struct SparseImageShape {
     pub samples: vk::SampleCountFlags,
     /// What it is used for, one thing at least.
     pub usage: vk::ImageUsageFlags,
-    /// How its texels are laid out.
+    /// How its texels are laid out: optimally or linearly. Images tiled by
+    /// a DRM format modifier are never sparse here.
     pub tiling: vk::ImageTiling,
 }
 
@@ -110,7 +111,9 @@ pub fn sparse_image_format_properties(
 /// Vulkan requires before it is asked about sparse blocks.
 fn can_make(device: &DeviceShared, shape: &SparseImageShape) -> Result<bool, VulkanError> {
     let one_count = shape.samples.as_raw().count_ones() == 1;
-    if !one_count || shape.usage.is_empty() {
+    // A DRM format modifier would have to be named too, which a shape can't.
+    let tilings = [vk::ImageTiling::OPTIMAL, vk::ImageTiling::LINEAR];
+    if !one_count || shape.usage.is_empty() || !tilings.contains(&shape.tiling) {
         return Ok(false);
     }
     let info = vk::PhysicalDeviceImageFormatInfo2::default()
