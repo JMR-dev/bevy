@@ -37,8 +37,10 @@ impl CommandRecorder<'_> {
     /// - The inputs must hold what the geometries describe: positions up to
     ///   `max_vertex`, indices below it, and instances naming only
     ///   `bottom_levels`, which must be built before this runs.
-    /// - The last build or copy recorded into an attached micromap must be
-    ///   done before this runs. Its indices, with its base triangle added,
+    /// - When this runs, an update's source and each attached micromap must
+    ///   hold what was last recorded into them before this, since the
+    ///   checks here go by that.
+    /// - An attached micromap's indices, with its base triangle added,
     ///   must name its triangles or be special values. Without indices,
     ///   a deserialized micromap must hold a triangle for each of the
     ///   geometry's from the base triangle on. The usage counts must be
@@ -96,6 +98,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
+    /// - When this runs, `source` must hold what was last recorded into it
+    ///   before this, since the checks here go by that.
     /// - A compacting copy's destination must be at least the compacted size
     ///   a query reported for the source.
     /// - Barriers must order the source's build before the copy, and the
@@ -132,8 +136,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// The queries must be reset, and barriers must order the structures'
-    /// builds before the query.
+    /// - When this runs, each structure must hold what was last recorded into
+    ///   it before this, since the checks here go by that.
+    /// - The queries must be reset, and barriers must order the structures'
+    ///   builds before the query.
     pub unsafe fn write_acceleration_structure_properties(
         &mut self,
         structures: &[&Arc<AccelerationStructure>],

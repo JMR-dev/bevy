@@ -78,6 +78,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
+    /// - When this runs, `source` must hold what was last recorded into it
+    ///   before this, since the checks here go by that.
     /// - A compacting copy's destination must be at least the compacted size
     ///   a query reported for the source.
     /// - Barriers must order the source's build before the copy, and the
@@ -114,8 +116,10 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
-    /// The queries must be reset, and barriers must order the micromaps'
-    /// builds before the query.
+    /// - When this runs, each micromap must hold what was last recorded into
+    ///   it before this, since the checks here go by that.
+    /// - The queries must be reset, and barriers must order the micromaps'
+    ///   builds before the query.
     pub unsafe fn write_micromap_properties(
         &mut self,
         micromaps: &[&Arc<Micromap>],

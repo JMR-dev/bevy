@@ -20,6 +20,8 @@ impl CommandRecorder<'_> {
     ///
     /// # Safety
     ///
+    /// - When this runs, `source` must hold what was last recorded into it
+    ///   before this, since the checks here go by that.
     /// - `destination` must hold the serialized size a query reported.
     /// - Barriers must order the source's build before this, and this
     ///   before any use of the memory.
