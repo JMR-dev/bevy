@@ -3,7 +3,7 @@
 use ash::vk;
 use ash::vk::FormatFeatureFlags2 as Features;
 
-use super::format_rules::{check_formats, check_subpass_blends};
+use super::format_rules::{check_formats, check_subpass_colors};
 use super::test_modules::empty_stage;
 use super::triangle_scene::{TriangleScene, ATTRIBUTES};
 use super::{Blend, BlendComponent, ColorTarget, GraphicsState, PipelineError, Targets, ALL_PARTS};
@@ -16,6 +16,7 @@ const RGBA8: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const INTEGER: vk::Format = vk::Format::R32G32B32A32_UINT;
 const BC1: vk::Format = vk::Format::BC1_RGB_UNORM_BLOCK;
 const DEPTH: vk::Format = vk::Format::D32_SFLOAT;
+const SHARED_EXPONENT: vk::Format = vk::Format::E5B9G9R9_UFLOAT_PACK32;
 
 const ATTACH: &str = "a color target's format can't be a color attachment";
 const BLENDED: &str = "a color target's format can't be blended";
@@ -47,6 +48,7 @@ fn features(format: vk::Format) -> Features {
             Features::COLOR_ATTACHMENT | Features::COLOR_ATTACHMENT_BLEND | Features::VERTEX_BUFFER
         }
         INTEGER => Features::COLOR_ATTACHMENT | Features::VERTEX_BUFFER,
+        SHARED_EXPONENT => Features::COLOR_ATTACHMENT,
         DEPTH => Features::DEPTH_STENCIL_ATTACHMENT,
         _ => Features::empty(),
     }
@@ -111,7 +113,7 @@ fn subpass_refusal(
     parts: Parts,
     formats: &[vk::Format],
 ) -> Option<String> {
-    check_subpass_blends(state, parts, formats, |f| Ok(features(f)))
+    check_subpass_colors(state, parts, formats, |f| Ok(features(f)))
         .err()
         .map(|error| error.to_string())
 }
@@ -140,6 +142,50 @@ fn blends_go_by_the_formats_of_the_subpass() {
         assert_eq!(refused.as_deref(), expected, "{formats:?}");
         let without_output = subpass_refusal(&state, Parts::FRAGMENT_SHADER, &formats);
         assert_eq!(without_output, None, "{formats:?}");
+    }
+}
+
+#[test]
+fn shared_exponent_targets_are_written_whole() {
+    use vk::ColorComponentFlags as Channels;
+    let stages = [empty_stage(vk::ShaderStageFlags::VERTEX)];
+    let partial = "an E5B9G9R9 target's write mask has every channel or none";
+    let cases = [
+        (SHARED_EXPONENT, Channels::RGBA, None),
+        (SHARED_EXPONENT, Channels::empty(), None),
+        (SHARED_EXPONENT, Channels::R, Some(partial)),
+        (
+            SHARED_EXPONENT,
+            Channels::RGBA & !Channels::A,
+            Some(partial),
+        ),
+        (RGBA8, Channels::R, None),
+    ];
+    for (format, write_mask, expected) in cases {
+        let colors = [ColorTarget {
+            write_mask,
+            ..ColorTarget::new(format)
+        }];
+        let targets = Targets {
+            colors: &colors,
+            ..Targets::default()
+        };
+        let mut state = GraphicsState::new(&stages, targets);
+        let both = |state: &GraphicsState<'_>, parts| {
+            [
+                refusal(state, parts, true),
+                subpass_refusal(state, parts, &[format]),
+            ]
+        };
+        for refused in both(&state, ALL_PARTS) {
+            assert_eq!(refused.as_deref(), expected, "{format:?} {write_mask:?}");
+        }
+        assert_eq!(both(&state, Parts::FRAGMENT_SHADER), [None, None]);
+        state.dynamic_states = &[vk::DynamicState::COLOR_BLEND_ENABLE_EXT];
+        let with_dynamic_blends = subpass_refusal(&state, ALL_PARTS, &[format]);
+        assert_eq!(with_dynamic_blends.as_deref(), expected);
+        state.dynamic_states = &[vk::DynamicState::COLOR_WRITE_MASK_EXT];
+        assert_eq!(both(&state, ALL_PARTS), [None, None], "set by recording");
     }
 }
 
