@@ -175,3 +175,24 @@ fn sizes_need_strides_and_formats_vulkan_reads() {
     drop(scene);
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn sizes_need_geometry_flags_vulkan_defines() {
+    let Some(test) = ray_device("sizes_need_geometry_flags_vulkan_defines") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let undefined = Geometry::Triangles(Triangles {
+        flags: vk::GeometryFlagsKHR::from_raw(1 << 8),
+        ..scene_triangles(&scene)
+    });
+    assert_refused(
+        &test,
+        (Level::Bottom, BUILD),
+        undefined,
+        AccelError::Invalid("geometry flags are ones known here"),
+    );
+    drop(scene);
+    test.finish();
+}

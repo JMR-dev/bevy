@@ -1,9 +1,9 @@
 use ash::vk;
 
 use super::rules::{
-    attached_usage_counts, check_triangles, check_unindexed, check_usage_levels, data_bytes,
-    index_bytes, triangle_bytes, usage_counts, MicromapError, MicromapLimits, MicromapTriangle,
-    OpacityFormat, OpacityIndex,
+    attached_usage_counts, check_build_flags, check_triangles, check_unindexed, check_usage_levels,
+    data_bytes, index_bytes, triangle_bytes, usage_counts, MicromapError, MicromapLimits,
+    MicromapTriangle, OpacityFormat, OpacityIndex,
 };
 
 const LIMITS: MicromapLimits = MicromapLimits {
@@ -196,6 +196,20 @@ fn data_never_shrinks_as_levels_grow() {
         check_triangles(&deep, 1024, limits),
         Err(MicromapError::Invalid(
             "a triangle's data runs past the data"
+        ))
+    );
+}
+
+#[test]
+fn build_flags_are_defined_ones() {
+    use vk::BuildMicromapFlagsEXT as F;
+    let all = F::PREFER_FAST_TRACE | F::PREFER_FAST_BUILD | F::ALLOW_COMPACTION;
+    assert_eq!(check_build_flags(F::empty()), Ok(()));
+    assert_eq!(check_build_flags(all), Ok(()));
+    assert_eq!(
+        check_build_flags(all | F::from_raw(1 << 31)),
+        Err(MicromapError::Invalid(
+            "micromap build flags are ones known here"
         ))
     );
 }

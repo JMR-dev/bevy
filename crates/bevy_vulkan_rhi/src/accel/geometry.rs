@@ -9,8 +9,8 @@ use ash::vk;
 use super::attached::{check_attachments, raw_attachment, RawAttachment};
 use super::object::{accel_limits, functions};
 use super::rules::{
-    build_flag_features, check_address, check_build_flags, check_index_type, check_shapes,
-    check_stride, vertex_alignment,
+    build_flag_features, check_address, check_build_flags, check_geometry_flags, check_index_type,
+    check_shapes, check_stride, vertex_alignment,
 };
 use super::{AccelError, Geometry, Level, Shape, Triangles};
 use crate::device::DeviceShared;
@@ -153,6 +153,7 @@ pub(crate) fn raw_geometries<'a>(
             }
         }
         let (data, ty, flags, count) = raw_data(geometry, &mut attachments)?;
+        check_geometry_flags(flags)?;
         raw.push(
             vk::AccelerationStructureGeometryKHR::default()
                 .geometry_type(ty)

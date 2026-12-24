@@ -283,3 +283,15 @@ pub(crate) fn check_unindexed(base: u32, count: u32, triangles: u64) -> Result<(
     }
     Ok(())
 }
+
+/// Checks a micromap build's `flags` are defined ones.
+pub(crate) fn check_build_flags(flags: vk::BuildMicromapFlagsEXT) -> Result<(), MicromapError> {
+    use vk::BuildMicromapFlagsEXT as F;
+    let known = F::PREFER_FAST_TRACE | F::PREFER_FAST_BUILD | F::ALLOW_COMPACTION;
+    if !known.contains(flags) {
+        return Err(MicromapError::Invalid(
+            "micromap build flags are ones known here",
+        ));
+    }
+    Ok(())
+}

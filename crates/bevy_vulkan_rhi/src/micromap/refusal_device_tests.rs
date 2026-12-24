@@ -413,3 +413,28 @@ fn refuses_attachments_past_the_micromaps_triangles() {
     drop((copy, micromap, inputs, scene));
     test.finish();
 }
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn refuses_undefined_build_flags() {
+    let Some(test) = micromap_device("refuses_undefined_build_flags") else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let inputs = Inputs::new(&scene, OPAQUE, &[]);
+    let size = triangle_sizes(&test).micromap;
+    let micromap = Micromap::new(&scene.allocator, "micromap", size).unwrap();
+    let undefined = Flags::from_raw(1 << 31);
+    let expected = MicromapError::Invalid("micromap build flags are ones known here");
+    assert_refused(
+        micromap_build_sizes(&test.device, &TRIANGLES, undefined),
+        expected,
+    );
+    scene.run(|recorder| {
+        // SAFETY: refused before recording.
+        let built = unsafe { recorder.build_micromap(&inputs.build(&scene, &micromap, undefined)) };
+        assert_refused(built, expected);
+    });
+    drop((micromap, inputs, scene));
+    test.finish();
+}

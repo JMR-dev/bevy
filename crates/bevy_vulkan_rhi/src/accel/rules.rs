@@ -344,6 +344,16 @@ pub(crate) fn check_build_flags(
     Ok(())
 }
 
+/// Checks one geometry's `flags` are defined ones.
+pub(crate) fn check_geometry_flags(flags: vk::GeometryFlagsKHR) -> Result<(), AccelError> {
+    let known =
+        vk::GeometryFlagsKHR::OPAQUE | vk::GeometryFlagsKHR::NO_DUPLICATE_ANY_HIT_INVOCATION;
+    if !known.contains(flags) {
+        return Err(AccelError::Invalid("geometry flags are ones known here"));
+    }
+    Ok(())
+}
+
 /// The features build `flags` need, in a fixed order.
 pub fn build_flag_features(flags: vk::BuildAccelerationStructureFlagsKHR) -> Vec<&'static str> {
     use vk::BuildAccelerationStructureFlagsKHR as F;

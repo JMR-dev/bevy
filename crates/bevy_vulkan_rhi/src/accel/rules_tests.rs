@@ -1,9 +1,9 @@
 use ash::vk;
 
 use super::rules::{
-    build_flag_features, check_address, check_compaction, check_index_type, check_scratch,
-    check_shapes, check_stride, check_update, instance, instance_bytes, vertex_alignment,
-    AccelError, AccelLimits, BuiltState, Level, Shape,
+    build_flag_features, check_address, check_compaction, check_geometry_flags, check_index_type,
+    check_scratch, check_shapes, check_stride, check_update, instance, instance_bytes,
+    vertex_alignment, AccelError, AccelLimits, BuiltState, Level, Shape,
 };
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
@@ -312,5 +312,17 @@ fn names_the_features_build_flags_need() {
     assert_eq!(
         build_flag_features(Flags::ALLOW_DATA_ACCESS),
         ["rayTracingPositionFetch"]
+    );
+}
+
+#[test]
+fn geometry_flags_are_defined_ones() {
+    use vk::GeometryFlagsKHR as F;
+    let all = F::OPAQUE | F::NO_DUPLICATE_ANY_HIT_INVOCATION;
+    assert_eq!(check_geometry_flags(F::empty()), Ok(()));
+    assert_eq!(check_geometry_flags(all), Ok(()));
+    assert_eq!(
+        check_geometry_flags(all | F::from_raw(1 << 8)),
+        Err(AccelError::Invalid("geometry flags are ones known here"))
     );
 }
