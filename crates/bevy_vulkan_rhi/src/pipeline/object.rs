@@ -12,7 +12,7 @@ use crate::buffer::Buffer;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
-use crate::ray_tracing::ShaderGroup;
+use crate::ray_tracing::MadeGroup;
 
 /// A compute, graphics or ray tracing pipeline.
 #[derive(Debug)]
@@ -29,9 +29,8 @@ pub struct Pipeline {
     _linked: Vec<Arc<Pipeline>>,
     /// Its shader groups; zero unless it ray traces.
     group_count: u32,
-    /// Its ray tracing groups, then each linked library's. A group's stage
-    /// indices are those of the pipeline that made it.
-    ray_tracing_groups: Vec<ShaderGroup>,
+    /// Its ray tracing groups, then each linked library's.
+    ray_tracing_groups: Vec<MadeGroup>,
     /// Its graphics shader stages; empty for other pipelines.
     stages: vk::ShaderStageFlags,
     /// The buffer generated compute commands bind it through, if it
@@ -79,7 +78,7 @@ impl Pipeline {
 
     /// Its ray tracing groups, linked libraries' included; empty for other
     /// pipelines.
-    pub(super) fn ray_tracing_groups(&self) -> &[ShaderGroup] {
+    pub(crate) fn ray_tracing_groups(&self) -> &[MadeGroup] {
         &self.ray_tracing_groups
     }
 
@@ -123,7 +122,7 @@ pub(super) struct PipelineTraits {
     pub libraries: Vec<Arc<PipelineLibrary>>,
     pub linked: Vec<Arc<Pipeline>>,
     pub group_count: u32,
-    pub ray_tracing_groups: Vec<ShaderGroup>,
+    pub ray_tracing_groups: Vec<MadeGroup>,
     pub stages: vk::ShaderStageFlags,
     pub indirect_metadata: Option<Arc<Buffer>>,
 }

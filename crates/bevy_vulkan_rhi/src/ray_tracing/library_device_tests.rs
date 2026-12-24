@@ -6,8 +6,9 @@ use ash::vk;
 
 use super::test_pipeline::{
     bindings, desc, modules, ray_tracing_request, stages, table, trace_scene, EXPECTED,
+    TABLE_GROUPS,
 };
-use super::{LibraryInterface, RayTracingError, ShaderGroup};
+use super::{LibraryInterface, RayTracingError, SbtGroups, ShaderBindingTable, ShaderGroup};
 use crate::accel::test_scene::Scene;
 use crate::commands::{CommandError, CommandPool};
 use crate::descriptor::PipelineLayout;
@@ -15,6 +16,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
 use crate::pipeline::{Pipeline, PipelineError, RayTracingPipelineDesc};
+use crate::test_fixture::assert_refused;
 use crate::test_support::{support_for, test_device_with};
 
 /// A `uint` payload and a triangle's two barycentrics.
@@ -127,6 +129,16 @@ fn links_a_library_into_a_pipeline_that_traces() {
     .unwrap();
     assert_eq!(pipeline.group_count(), 3);
     check_stack_sizes(&pipeline);
+    // The library's miss group names its stage 0, as the pipeline's own ray
+    // generation group does.
+    let miss_as_raygen = SbtGroups {
+        raygen: 1,
+        ..TABLE_GROUPS
+    };
+    let refused =
+        ShaderBindingTable::new(&scene.allocator, "table", &pipeline, (&miss_as_raygen, 0));
+    let reason = "a table's ray generation record names a ray generation group";
+    assert_refused(refused, RayTracingError::Invalid(reason));
     // The pipeline keeps what it linked alive.
     drop(libraries);
     let table = table(&scene, &pipeline);

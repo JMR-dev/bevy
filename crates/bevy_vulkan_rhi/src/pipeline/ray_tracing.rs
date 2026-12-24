@@ -123,7 +123,7 @@ impl Pipeline {
         shader: vk::ShaderGroupShaderKHR,
     ) -> Result<u64, VulkanError> {
         self.check_groups(group, 1)?;
-        if !self.ray_tracing_groups()[group as usize].has(shader) {
+        if !self.ray_tracing_groups()[group as usize].group.has(shader) {
             return Err(RayTracingError::Invalid("the group has no such shader").into());
         }
         let fns = functions(self.device())?;

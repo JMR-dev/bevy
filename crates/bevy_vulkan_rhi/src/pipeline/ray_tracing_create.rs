@@ -19,7 +19,7 @@ use crate::error::VulkanError;
 use crate::ray_tracing::{
     check_groups, check_library_flags, check_linking, check_promised_hits, check_recursion,
     check_replay_handles, functions, ray_tracing_limits, LibraryInterface, LinkedLibrary, Linking,
-    RayTracingError, ShaderGroup,
+    MadeGroup, RayTracingError,
 };
 
 type CreateResult = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
@@ -204,12 +204,13 @@ fn check_desc(
 }
 
 /// The groups of `desc`, then each of its libraries', as Vulkan numbers them.
-fn all_groups(desc: &RayTracingPipelineDesc<'_>) -> Vec<ShaderGroup> {
-    let linked = desc
-        .libraries
-        .iter()
-        .flat_map(|library| library.pipeline().ray_tracing_groups());
-    desc.groups.iter().chain(linked).copied().collect()
+fn all_groups(desc: &RayTracingPipelineDesc<'_>) -> Vec<MadeGroup> {
+    let stages: Vec<_> = desc.stages.iter().map(|stage| stage.stage).collect();
+    let mut groups = MadeGroup::all(desc.groups, &stages);
+    for library in desc.libraries {
+        groups.extend_from_slice(library.pipeline().ray_tracing_groups());
+    }
+    groups
 }
 
 /// The groups' create infos, each pointing at its replayed handle if any.

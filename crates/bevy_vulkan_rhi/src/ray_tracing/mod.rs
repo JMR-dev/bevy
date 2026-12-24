@@ -31,6 +31,9 @@ mod sbt;
 mod sbt_tests;
 mod support;
 mod table;
+mod table_rules;
+#[cfg(test)]
+mod table_rules_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "writes descriptor sets and records traces")]
 pub(crate) mod test_pipeline;
@@ -48,3 +51,4 @@ pub use self::sbt::{SbtGroups, SbtLayout, SbtLimits, SbtRegion, SbtRegionKind};
 pub(crate) use self::support::functions;
 pub use self::support::{ray_tracing_limits, RayTracingLimits};
 pub use self::table::ShaderBindingTable;
+pub(crate) use self::table_rules::MadeGroup;
