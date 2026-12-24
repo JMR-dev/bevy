@@ -3,8 +3,9 @@
 //! `wesl::compile` does the same, but wesl 0.6 never returns when modules
 //! import a name from each other in a circle. The same happens to some imports
 //! that are renamed and don't form a circle. So this looks up imported names
-//! itself. It also finds what a shader uses in [`crate::wesl_usage`], and
-//! mistakes in [`crate::wesl_validate`].
+//! itself. It also finds what names stand for in [`crate::wesl_names`], what a
+//! shader uses in [`crate::wesl_usage`], and mistakes in
+//! [`crate::wesl_validate`].
 
 use core::cell::RefCell;
 
@@ -18,6 +19,7 @@ use wesl::syntax::{
 };
 use wesl::{Features, Resolver};
 
+use crate::wesl_names::refer_to_declarations;
 use crate::wesl_usage::Declarations;
 use crate::wesl_validate::{declared_name, validate_module, validate_shader};
 
@@ -128,7 +130,7 @@ impl CompilerDriver for Driver<'_> {
     fn load_module(&mut self, path: &ModulePath) -> Result<TranslationUnit, Error> {
         let mut module = pass::load_module(path, self.source_mapper)?;
         pass::condcomp(&mut module, self.features).map_err(|error| self.in_module(path, error))?;
-        pass::retarget_idents(&mut module);
+        refer_to_declarations(&mut module);
         validate_module(&mut module).map_err(|error| self.in_module(path, error))?;
         Ok(module)
     }

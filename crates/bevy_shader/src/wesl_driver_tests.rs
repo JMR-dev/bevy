@@ -180,8 +180,64 @@ fn shaders_compile_to_what_wesl_makes_of_them() {
          const helper = 7.0;",
         "const c = helper; const helper = 8.0;",
     ];
+    assert_same_as_wesl(&modules);
+}
+
+/// Names of constants, a type and parameters are used again for variables. Only
+/// the constants and the type are renamed when their module is imported.
+#[test]
+fn local_names_hide_those_of_declarations_as_in_wesl() {
+    let hides = "const a = 1.0; const b = 2.0; const c = 3; alias T = vec2<f32>;
+        struct S { @align(c) a: T, b: array<T, c> }
+        @workgroup_size(c) fn sized() {}
+        fn f(a: f32, d: T) -> T {
+            let e = array<T, c>(T(a, b), d, T(b));
+            let b = a + b;
+            { let a = b; let c = a; _ = T(a, f32(c)); }
+            _ = f32(c) + a;
+            if b > a { let a = c; _ = a; }
+            else if f32(c) > a { let c = a; _ = c; }
+            else { let b = c; _ = b; }
+            switch c { case c, 7: { let c = b; _ = c; } default: { _ = c; } }
+            for (var c = c; c < 9; c++) { let a = c; let c = a; _ = c; }
+            for (var i = c; i < c; i += c) { let c = i; let i = c; _ = i; }
+            while f32(c) < a { let a = c; let c = a; _ = c; }
+            loop {
+                let a = b;
+                let c = c;
+                if a > b { break; }
+                continuing { let b = a; let a = c; break if f32(a) > b; }
+            }
+            var c = c;
+            c++;
+            c += c;
+            let T = T(f32(c), a);
+            const_assert a < b;
+            g(&c, T);
+            return T;
+        }
+        fn g(c: ptr<function, i32>, a: T) { *c = i32(a.x + b) + i32(sized == sized); }";
+    let main = "import package::m1::{f, S}; var<private> s: S;
+        @fragment fn main() -> @location(0) vec2<f32> { return f(s.a.x, s.b[0]); }";
+    assert_same_as_wesl(&[main, hides]);
+}
+
+/// Going through all names in scope for each one used takes over 30 seconds for
+/// these in a debug build. It ends with the names that are built in.
+#[test]
+fn many_names_in_scope_compile() {
+    let constants: String = (0..15_000).map(|i| format!("const c{i} = 1;")).collect();
+    let uses = "_ = f32(1);".repeat(30_000);
+    assert_accepted(&[&format!(
+        "{constants} @fragment fn main() -> @location(0) f32 {{ {uses} return 1.0; }}"
+    )]);
+}
+
+/// Checks that `modules`, called `m0`, `m1` and so on, compile to the same as with
+/// `wesl::compile`.
+fn assert_same_as_wesl(modules: &[&str]) {
     let mut resolver = VirtualResolver::new();
-    for (index, source) in modules.into_iter().enumerate() {
+    for (index, &source) in modules.iter().enumerate() {
         let path = format!("package::m{index}").parse().unwrap();
         resolver.add_module(path, source.into());
     }

@@ -16,7 +16,7 @@ use wgsl_types::idents::{BUILTIN_CONSTRUCTOR_NAMES, BUILTIN_FUNCTION_NAMES};
 type Mistake = Diagnostic<Error>;
 
 /// Checks a module on its own. Its names must refer to its declarations, by
-/// [`pass::retarget_idents`].
+/// [`crate::wesl_names::refer_to_declarations`].
 pub(crate) fn validate_module(module: &mut TranslationUnit) -> Result<(), Mistake> {
     check_names(module)?;
     check_duplicates(module)?;
