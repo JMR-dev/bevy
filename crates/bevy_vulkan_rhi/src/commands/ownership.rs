@@ -174,6 +174,13 @@ impl CommandRecorder<'_> {
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("ownership transfers"));
         }
+        // Each half leaves the other's stages out, so check both here.
+        let stages = whole.masks.src_stage | whole.masks.dst_stage;
+        if stages.contains(vk::PipelineStageFlags2::HOST) {
+            return Err(CommandError::Invalid(
+                "host accesses are ordered by barriers on the family that owns the resource",
+            ));
+        }
         let masks = match half {
             Half::Release => BarrierMasks {
                 src_stage: self.source_stage(whole.masks.src_stage),
@@ -187,11 +194,6 @@ impl CommandRecorder<'_> {
                 ..whole.masks
             },
         };
-        if (masks.src_stage | masks.dst_stage).contains(vk::PipelineStageFlags2::HOST) {
-            return Err(CommandError::Invalid(
-                "host accesses are ordered by barriers on the family that owns the resource",
-            ));
-        }
         self.require_masks(&masks)?;
         Ok(ImageMasks { masks, ..*whole })
     }

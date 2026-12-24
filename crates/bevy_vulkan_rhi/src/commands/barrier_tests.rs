@@ -185,6 +185,17 @@ fn host_accesses_dont_cross_queue_families() {
         after: &[Access::HostRead],
         contents: Contents::Keep,
     };
+    // The other half of each has the same host access on its far side.
+    let read_there = QueueTransfer {
+        before: &WRITE,
+        after: &[Access::HostRead],
+        ..leaving
+    };
+    let written_there = QueueTransfer {
+        before: &[Access::HostWrite],
+        after: &[Access::TransferRead],
+        ..coming
+    };
     let staying = QueueTransfer {
         dst_family: here,
         ..leaving
@@ -198,6 +209,10 @@ fn host_accesses_dont_cross_queue_families() {
                 recorder.acquire_buffer(&buffer, &coming),
                 recorder.release_image(&image, range, &leaving),
                 recorder.acquire_image(&image, range, &coming),
+                recorder.release_buffer(&buffer, &read_there),
+                recorder.acquire_buffer(&buffer, &written_there),
+                recorder.release_image(&image, range, &read_there),
+                recorder.acquire_image(&image, range, &written_there),
             ],
             recorder.release_buffer(&buffer, &staying),
         )
