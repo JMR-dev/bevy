@@ -57,7 +57,7 @@ const RASTERIZATION_STATES: [S; 13] = [
 
 /// State a bound stage reads, and the feature or extension that adds it,
 /// if any.
-const STAGE_STATES: [(Stage, S, Option<&str>); 29] = [
+const STAGE_STATES: [(Stage, S, Option<&str>); 30] = [
     (Stage::VERTEX, S::PRIMITIVE_TOPOLOGY, None),
     (Stage::VERTEX, S::PRIMITIVE_RESTART_ENABLE, None),
     (Stage::VERTEX, S::VERTEX_INPUT_EXT, None),
@@ -159,6 +159,11 @@ const STAGE_STATES: [(Stage, S, Option<&str>); 29] = [
     (
         Stage::ALL,
         S::SHADING_RATE_IMAGE_ENABLE_NV,
+        Some("shadingRateImage"),
+    ),
+    (
+        Stage::ALL,
+        S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
         Some("shadingRateImage"),
     ),
     (

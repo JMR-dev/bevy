@@ -309,7 +309,6 @@ fn each_feature_or_extension_adds_the_state_it_brings() {
             "VK_NV_framebuffer_mixed_samples",
             S::COVERAGE_MODULATION_MODE_NV,
         ),
-        ("shadingRateImage", S::SHADING_RATE_IMAGE_ENABLE_NV),
         (
             "representativeFragmentTest",
             S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
@@ -322,6 +321,13 @@ fn each_feature_or_extension_adds_the_state_it_brings() {
         expected.push(state);
         assert_eq!(draw_states(stages, |on| on == name), expected, "{name}");
     }
+    let mut expected = without.clone();
+    expected.extend([
+        S::SHADING_RATE_IMAGE_ENABLE_NV,
+        S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
+    ]);
+    let rate_image = draw_states(stages, |on| on == "shadingRateImage");
+    assert_eq!(rate_image, expected);
     let meshes = draw_states(Stage::MESH_EXT, all_on);
     assert!(!meshes.contains(&S::RASTERIZATION_STREAM_EXT));
     assert!(!meshes.contains(&S::PROVOKING_VERTEX_MODE_EXT));
