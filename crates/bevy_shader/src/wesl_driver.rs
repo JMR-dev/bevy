@@ -19,6 +19,7 @@ use wesl::syntax::{
 };
 use wesl::{Features, Resolver};
 
+use crate::wesl_imports::ImportsByName;
 use crate::wesl_names::refer_to_declarations;
 use crate::wesl_usage::Declarations;
 use crate::wesl_validate::{declared_name, validate_module, validate_shader};
@@ -170,6 +171,7 @@ fn link_imported_names(
             Some(name) => used_items.get_ident(path, name).is_some(),
             None => matches!(declaration, GlobalDeclaration::ConstAssert(_)),
         };
+        let imports_by_name = ImportsByName::new(imports.iter());
         let mut result = Ok(());
         for declaration in &mut syntax.global_declarations {
             if !is_used(declaration) {
@@ -177,7 +179,7 @@ fn link_imported_names(
             }
             let declaration: &mut GlobalDeclaration = declaration;
             Visit::<TypeExpression>::visit_rec_mut(declaration, &mut |usage| {
-                let Some((from, name)) = pass::imported_item_path(usage, path, imports) else {
+                let Some((from, name)) = imports_by_name.imported(usage, path) else {
                     return;
                 };
                 match names.declaration((resolver.canonical_path(&from), name.to_string())) {

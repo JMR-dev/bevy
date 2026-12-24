@@ -233,6 +233,20 @@ fn many_names_in_scope_compile() {
     )]);
 }
 
+/// As above, for imports, with paths that start with one of them.
+#[test]
+fn many_imports_in_scope_compile() {
+    let imports: String = (0..15_000)
+        .map(|i| format!("import package::shaders::m1::c{i};"))
+        .collect();
+    let uses = "_ = module::c0;".repeat(30_000);
+    let main = format!(
+        "{imports} import package::shaders::m1 as module; \
+         @fragment fn main() -> @location(0) f32 {{ {uses} return module::c1; }}"
+    );
+    assert_accepted(&[&main, "const c0 = 1.0; const c1 = 2.0;"]);
+}
+
 /// Checks that `modules`, called `m0`, `m1` and so on, compile to the same as with
 /// `wesl::compile`.
 fn assert_same_as_wesl(modules: &[&str]) {
