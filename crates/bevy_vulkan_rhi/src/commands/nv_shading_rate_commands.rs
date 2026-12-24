@@ -15,14 +15,15 @@ use crate::error::VulkanError;
 use crate::image::ImageView;
 use crate::shading_rate::{
     check_coarse_orders, check_enum_rate, check_palettes, enum_rate_support, image_rate_support,
-    raw_orders, raw_palettes, shading_rate_support, CustomSampleOrder, EnumShadingRate,
-    ShadingRateError,
+    is_rate_view, raw_orders, raw_palettes, shading_rate_support, CustomSampleOrder,
+    EnumShadingRate, ShadingRateError,
 };
 
 impl CommandRecorder<'_> {
     /// Binds `view` as the shading rate image, or unbinds it with `None`.
-    /// The view must be a single-layer `R8_UINT` view of an image made for
-    /// shading rate use. The view is retained.
+    /// Needs `shadingRateImage`. The view must be a single-layer 2D
+    /// `R8_UINT` view of an image made for shading rate use. The view is
+    /// retained.
     ///
     /// # Safety
     ///
@@ -36,6 +37,7 @@ impl CommandRecorder<'_> {
         let bind = self
             .shading_rate_image_fns()?
             .cmd_bind_shading_rate_image_nv;
+        self.require_feature("shadingRateImage")?;
         if let Some(view) = view {
             self.require_own_image(view.image())?;
             check_rate_view(view)?;
@@ -136,16 +138,15 @@ impl CommandRecorder<'_> {
 
 /// Checks `view` can be a shading rate image.
 fn check_rate_view(view: &ImageView) -> Result<(), ShadingRateError> {
-    let usable = view
+    let made_for_rates = view
         .usage()
-        .contains(vk::ImageUsageFlags::SHADING_RATE_IMAGE_NV)
-        && view.format() == vk::Format::R8_UINT
-        && view.range().layer_count == 1;
-    if usable {
+        .contains(vk::ImageUsageFlags::SHADING_RATE_IMAGE_NV);
+    let fits = is_rate_view(view.view_type(), view.format(), view.range().layer_count);
+    if made_for_rates && fits {
         Ok(())
     } else {
         Err(ShadingRateError::Invalid(
-            "a shading rate image is one R8_UINT layer made for shading rate use",
+            "a shading rate image is one 2D R8_UINT layer made for shading rate use",
         ))
     }
 }

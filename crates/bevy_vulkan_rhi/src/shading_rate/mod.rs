@@ -27,6 +27,7 @@ mod support;
 
 pub use self::nv_image::{check_image_state, ShadingRateImageState};
 pub(crate) use self::nv_image::{raw_orders, raw_palettes};
+pub(crate) use self::nv_rules::is_rate_view;
 pub use self::nv_rules::{
     check_coarse_orders, check_enum_rate, check_palettes, CustomSampleOrder, EnumRateSupport,
     EnumShadingRate, ImageRateSupport,

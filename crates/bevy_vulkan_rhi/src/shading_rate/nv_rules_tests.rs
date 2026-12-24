@@ -8,8 +8,8 @@ use ash::vk::ShadingRatePaletteEntryNV as Entry;
 
 use super::nv_image::{check_image_state, ShadingRateImageState};
 use super::nv_rules::{
-    check_coarse_orders, check_enum_rate, check_palettes, CustomSampleOrder, EnumRateSupport,
-    EnumShadingRate, ImageRateSupport,
+    check_coarse_orders, check_enum_rate, check_palettes, is_rate_view, CustomSampleOrder,
+    EnumRateSupport, EnumShadingRate, ImageRateSupport,
 };
 use super::{ShadingRateError, ShadingRateSupport};
 
@@ -63,6 +63,24 @@ fn palettes_hold_known_entries_up_to_the_palette_size() {
         check_palettes(&[&entries], &off),
         Err(ShadingRateError::NotEnabled("shadingRateImage"))
     );
+}
+
+#[test]
+fn rate_images_are_one_flat_r8_uint_layer() {
+    use vk::ImageViewType as View;
+    let rates = vk::Format::R8_UINT;
+    for (view_type, format, layers, expected) in [
+        (View::TYPE_2D, rates, 1, true),
+        (View::TYPE_2D_ARRAY, rates, 1, true),
+        (View::TYPE_2D_ARRAY, rates, 2, false),
+        (View::TYPE_2D, vk::Format::R8_UNORM, 1, false),
+        (View::TYPE_1D, rates, 1, false),
+        (View::TYPE_1D_ARRAY, rates, 1, false),
+        (View::TYPE_3D, rates, 1, false),
+    ] {
+        let usable = is_rate_view(view_type, format, layers);
+        assert_eq!(usable, expected, "{view_type:?} {format:?} {layers}");
+    }
 }
 
 fn location(pixel_x: u32, pixel_y: u32, sample: u32) -> vk::CoarseSampleLocationNV {

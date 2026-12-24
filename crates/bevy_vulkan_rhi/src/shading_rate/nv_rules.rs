@@ -72,6 +72,19 @@ pub struct CustomSampleOrder<'a> {
     pub locations: &'a [vk::CoarseSampleLocationNV],
 }
 
+/// Whether a view of this shape can be a shading rate image: one 2D
+/// `R8_UINT` layer.
+pub(crate) fn is_rate_view(
+    view_type: vk::ImageViewType,
+    format: vk::Format,
+    layer_count: u32,
+) -> bool {
+    use vk::ImageViewType as View;
+    matches!(view_type, View::TYPE_2D | View::TYPE_2D_ARRAY)
+        && format == vk::Format::R8_UINT
+        && layer_count == 1
+}
+
 /// Checks each viewport's palette holds 1 to `palette_size` known
 /// entries.
 pub fn check_palettes(

@@ -231,6 +231,38 @@ fn disabled_images_refuse_palettes_past_the_viewports() {
     test.finish();
 }
 
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn binding_a_rate_image_needs_its_feature() {
+    let name = "binding_a_rate_image_needs_its_feature";
+    let extension = ash::nv::shading_rate_image::NAME;
+    if support_for(name, &[extension], &[]).is_none() {
+        return;
+    }
+    let mut request = DeviceRequest::default();
+    request.extensions.push(extension);
+    let Some(test) = test_device_with(name, &request) else {
+        return;
+    };
+    let timeline = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
+    let mut pool = CommandPool::new(&timeline, "rate image feature").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    // SAFETY: unbinding reads no image.
+    let unbound = unsafe { recorder.bind_shading_rate_image(None) };
+    assert!(
+        matches!(
+            unbound,
+            Err(VulkanError::Command(CommandError::FeatureNotEnabled(
+                "shadingRateImage"
+            )))
+        ),
+        "{unbound:?}"
+    );
+    drop(recorder.finish().unwrap());
+    drop((pool, timeline));
+    test.finish();
+}
+
 /// Every pixel of a 2 × 2 fragment at one sample each, column by column.
 const COLUMNS: [vk::CoarseSampleLocationNV; 4] = [
     vk::CoarseSampleLocationNV {
