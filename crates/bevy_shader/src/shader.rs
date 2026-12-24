@@ -185,9 +185,11 @@ impl Shader {
     /// declaration counts as three more. On the web, where the compiler has only
     /// the caller's stack, a shader within these limits can still overflow it.
     ///
-    /// It also refuses one with so many `<` inside each other that the compiler
-    /// would read over 128 KiB again to find template lists, imports included.
-    /// Each `<` that is still open doubles that, and comments in between count.
+    /// It also refuses a shader that could take the compiler very long. That is
+    /// one with over 12 `loop` blocks inside each other, or with so many `<`
+    /// inside each other that the compiler would read over 128 KiB again to find
+    /// template lists, imports included. Each `<` that is still open doubles
+    /// that, and comments in between count.
     pub fn from_wesl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
         let source = source.into();
         let path = path.into();

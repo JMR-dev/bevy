@@ -39,6 +39,10 @@ const MAX_OPERATORS: u32 = 1024;
 /// The most blocks inside each other. WGSL lets compilers refuse more.
 const MAX_BLOCKS: u32 = 127;
 
+/// The most `loop` blocks inside each other. The compiler resolves `@if` twice
+/// in each, so every level doubles the time.
+const MAX_LOOPS: u32 = 12;
+
 /// The most declarations in a shader and all modules it uses. A declaration
 /// counts as [`TEMPLATE_COST`] more for each level of template lists in it.
 const MAX_DECLARATIONS: u32 = 16_384;
@@ -78,6 +82,9 @@ pub(crate) fn check_nesting(source: &str, others: Total) -> Result<Total, String
     }
     if nesting.blocks > MAX_BLOCKS {
         return Err(format!("the shader has over {MAX_BLOCKS} blocks nested"));
+    }
+    if nesting.loops > MAX_LOOPS {
+        return Err(format!("the shader has over {MAX_LOOPS} loops nested"));
     }
     let declarations = nesting
         .templates

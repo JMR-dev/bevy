@@ -12,6 +12,8 @@ pub struct Nesting {
     pub operators: u32,
     /// The most blocks, or other braces, inside each other.
     pub blocks: u32,
+    /// The most `loop` blocks inside each other.
+    pub loops: u32,
     /// How many declarations, directives and imports there are. Braces around
     /// declarations, as in WESL's `@if(a) { … }`, count as one more.
     pub declarations: u32,
@@ -30,6 +32,7 @@ impl Nesting {
         let mut nesting = Self::default();
         let mut chain = Chain::default();
         let mut braces = Braces::default();
+        let mut loops = Loops::default();
         let mut searches = Searches::default();
         // The most template lists inside each other in this declaration.
         let mut templates: u32 = 0;
@@ -42,6 +45,8 @@ impl Nesting {
             searches.read(&rest[..length], chain.current.templates());
             let ends_declaration = braces.read(token);
             nesting.blocks = nesting.blocks.max(braces.open);
+            loops.read(token);
+            nesting.loops = nesting.loops.max(loops.open);
             if ends_declaration {
                 nesting.declarations += 1;
                 nesting.templates = nesting.templates.saturating_add(templates);
@@ -73,6 +78,8 @@ enum Token {
     At,
     /// `fn` or `struct`, whose braces hold no declarations.
     BodyKeyword,
+    /// `loop`, before the block it repeats.
+    Loop,
     /// Any other word or number.
     Word,
     Other,
@@ -98,27 +105,25 @@ fn next_token(code: &str) -> (Token, usize) {
         [b'}', ..] => (Token::BlockEnd, 1),
         [b'@', ..] => (Token::At, 1),
         [first, ..] if b"+-*/%~!&|^=.".contains(first) => (Token::Operator, 1),
-        [first, ..] if is_in_word(*first) => next_word(code),
-        _ => (Token::Other, 1),
+        _ => next_word(code),
     }
 }
 
-/// The word `code` starts with, and its length.
+/// The word `code` starts with, or else its first character, and the length.
 fn next_word(code: &str) -> (Token, usize) {
-    let length = code
-        .bytes()
-        .position(|byte| !is_in_word(byte))
-        .unwrap_or(code.len());
+    let length = code.find(|c| !is_in_word(c)).unwrap_or(code.len());
     match &code[..length] {
+        "" => (Token::Other, code.chars().next().map_or(0, char::len_utf8)),
         "fn" | "struct" => (Token::BodyKeyword, length),
+        "loop" => (Token::Loop, length),
         _ => (Token::Word, length),
     }
 }
 
-/// Whether words can hold `byte`. All of Unicode past ASCII counts, even blank
-/// space. That can only hide a keyword, which makes [`Braces`] count more.
-fn is_in_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+/// Whether words can hold `c`. All of Unicode past ASCII counts, except for
+/// blank space, which could hide a keyword.
+fn is_in_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || (!c.is_ascii() && !is_blank(c))
 }
 
 /// Tells the braces around declarations from those of functions and structs.
@@ -141,7 +146,7 @@ impl Braces {
     fn read(&mut self, token: Token) -> bool {
         match token {
             Token::At => self.after_at = true,
-            Token::Word => self.after_at = false,
+            Token::Word | Token::Loop => self.after_at = false,
             Token::BodyKeyword => {
                 self.has_body |= !self.after_at && self.brackets == 0;
                 self.after_at = false;
@@ -170,6 +175,36 @@ impl Braces {
     fn close(&mut self) {
         self.open = self.open.saturating_sub(1);
         self.around_declarations = self.around_declarations.min(self.open);
+    }
+}
+
+/// Tells the blocks of loops from others.
+#[derive(Default)]
+struct Loops {
+    /// How many are open.
+    open: u32,
+    /// For each open brace, whether it's of a loop.
+    braces: Vec<bool>,
+    /// Whether the next brace is of a loop.
+    starts: bool,
+}
+
+impl Loops {
+    fn read(&mut self, token: Token) {
+        match token {
+            Token::Loop => self.starts = true,
+            Token::BlockStart => {
+                self.open += u32::from(self.starts);
+                self.braces.push(self.starts);
+                self.starts = false;
+            }
+            Token::BlockEnd => {
+                self.open -= u32::from(self.braces.pop().unwrap_or(false));
+                self.starts = false;
+            }
+            Token::Semicolon => self.starts = false,
+            _ => {}
+        }
     }
 }
 
@@ -217,7 +252,7 @@ impl Chain {
                 self.current.unclosed = self.current.unclosed.saturating_sub(1);
             }
             Token::Semicolon | Token::BlockStart | Token::BlockEnd => *self = Self::default(),
-            Token::At | Token::BodyKeyword | Token::Word | Token::Other => {}
+            Token::At | Token::BodyKeyword | Token::Loop | Token::Word | Token::Other => {}
         }
     }
 
@@ -441,6 +476,16 @@ mod tests {
         assert_eq!(reread("a<b&&c<d||e<f"), 5 + 5 + 2);
         // These are in brackets of their own.
         assert_eq!(reread("a<(b&&c)>"), 8);
+    }
+
+    #[test]
+    fn loops_in_loops_are_counted() {
+        let loops = |code| Nesting::of(code).loops;
+        assert_eq!(loops("fn a() { while b { for (;;) { if c {} } } }"), 0);
+        assert_eq!(loops("loop {} loop { if a { loop {} } }"), 2);
+        assert_eq!(loops("loop { continuing { loop @a(b, c) {} } }"), 2);
+        assert_eq!(loops("a;\u{2028}loop\u{85}{ é;\u{3000}loop {} }"), 2);
+        assert_eq!(loops("looped { loop; {} }"), 0);
     }
 
     #[test]

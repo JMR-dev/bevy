@@ -84,6 +84,24 @@ fn deeply_nested_blocks_are_refused() {
     assert_refused(&[&shader(20_000)], "over 127 blocks nested");
 }
 
+/// The compiler goes through what each loop holds twice.
+#[test]
+fn deeply_nested_loops_are_refused() {
+    for (open, close) in [
+        ("loop {", "}"),
+        ("loop { if x > 0.0 {", "} }"),
+        ("loop { continuing { loop {", "} } }"),
+        ("\u{2028}loop {", "}"),
+    ] {
+        let shader =
+            |levels: usize| fragment(&format!("{}{}", open.repeat(levels), close.repeat(levels)));
+        assert_accepted(&[&shader(6)]);
+        assert_refused(&[&shader(40)], "over 12 loops nested");
+    }
+    let in_a_row = "loop { break; }".repeat(1_000);
+    assert_accepted(&[&fragment(&in_a_row)]);
+}
+
 /// In a debug build the lexer recurses for each character beyond ASCII.
 #[test]
 fn long_names_and_blanks_beyond_ascii_are_refused() {
