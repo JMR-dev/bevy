@@ -271,6 +271,19 @@ fn refuses_links_that_break_the_rules() {
         ),
         "{flagged:?}"
     );
+    let stageless = test_pipelines::ray_tracing_library(
+        &RayTracingPipelineDesc {
+            stages: &[],
+            groups: &[ShaderGroup::Triangles {
+                closest_hit: None,
+                any_hit: None,
+            }],
+            ..library_desc
+        },
+        INTERFACE,
+    );
+    let reason = "a ray tracing pipeline has stages or links libraries";
+    assert_refused(stageless, RayTracingError::Invalid(reason));
     let mut pool = CommandPool::new(&scene.timeline, "libraries").unwrap();
     let mut recorder = pool.begin().unwrap();
     assert!(matches!(

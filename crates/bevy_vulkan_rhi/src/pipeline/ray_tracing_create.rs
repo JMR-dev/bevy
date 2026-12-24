@@ -170,11 +170,7 @@ fn check_desc(
     {
         return Err(PipelineError::Invalid("libraries share the linking pipeline's layout").into());
     }
-    let stages: Vec<_> = desc.stages.iter().map(|stage| stage.stage).collect();
-    let raygen_elsewhere =
-        building_library || desc.libraries.iter().any(|library| library.has_raygen());
-    check_groups(&stages, desc.groups, raygen_elsewhere)?;
-    check_promised_hits(desc.groups, desc.flags)?;
+    check_stages(desc, building_library)?;
     if desc.deferred.is_some() && desc.flags.contains(F::EARLY_RETURN_ON_FAILURE) {
         return Err(
             PipelineError::Invalid("a deferred pipeline can't return early on failure").into(),
@@ -204,6 +200,24 @@ fn check_desc(
         check_replay_handles(handles.len(), desc.groups.len(), limits.replay_handle_size)?;
     }
     Ok(group_count)
+}
+
+/// Checks `desc` has stages, of its own or its libraries', and groups that
+/// fit them.
+fn check_stages(
+    desc: &RayTracingPipelineDesc<'_>,
+    building_library: bool,
+) -> Result<(), RayTracingError> {
+    if desc.stages.is_empty() && desc.libraries.is_empty() {
+        return Err(RayTracingError::Invalid(
+            "a ray tracing pipeline has stages or links libraries",
+        ));
+    }
+    let stages: Vec<_> = desc.stages.iter().map(|stage| stage.stage).collect();
+    let raygen_elsewhere =
+        building_library || desc.libraries.iter().any(|library| library.has_raygen());
+    check_groups(&stages, desc.groups, raygen_elsewhere)?;
+    check_promised_hits(desc.groups, desc.flags)
 }
 
 /// The groups of `desc`, then each of its libraries', as Vulkan numbers them.

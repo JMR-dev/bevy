@@ -87,12 +87,21 @@ fn a_pipeline_needs_a_raygen_stage_unless_it_is_a_library() {
 
 #[test]
 fn only_ray_tracing_stages_are_allowed() {
-    let stages = [S::RAYGEN_KHR, S::COMPUTE];
-    assert!(invalid(check_groups(
-        &stages,
-        &[ShaderGroup::General(0)],
-        false
-    )));
+    for other in [
+        S::COMPUTE,
+        S::empty(),
+        S::MISS_KHR | S::CALLABLE_KHR,
+        S::RAYGEN_KHR | S::COMPUTE,
+    ] {
+        let stages = [S::RAYGEN_KHR, other];
+        assert_eq!(
+            check_groups(&stages, &[ShaderGroup::General(0)], false),
+            Err(RayTracingError::Invalid(
+                "each stage is one of the ray tracing stages"
+            )),
+            "{other:?}"
+        );
+    }
 }
 
 #[test]
