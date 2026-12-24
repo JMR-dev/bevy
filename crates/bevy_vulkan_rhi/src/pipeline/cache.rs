@@ -396,3 +396,48 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     let _ = path;
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::Duration;
+
+    use super::super::cache_tests::scratch;
+    use super::replace;
+
+    /// Replaces a file while the one named `held` is open for 100 ms more,
+    /// without being shared for deletion.
+    fn replace_while_held(held: &str) {
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = scratch(&format!("cache-replace-{held}"));
+        let (temporary, target) = (dir.join("temporary"), dir.join("target"));
+        fs::write(&temporary, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(FILE_SHARE_READ);
+        let handle = options.open(dir.join(held)).unwrap();
+        fs::rename(&temporary, &target).expect_err("the open file is in the way");
+        let result = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(handle);
+            });
+            replace(&temporary, &target)
+        });
+        let saved = fs::read(&target).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        result.unwrap();
+        assert_eq!(saved, b"new");
+    }
+
+    #[test]
+    fn a_held_target_is_replaced_once_let_go() {
+        replace_while_held("target");
+    }
+
+    #[test]
+    fn a_held_temporary_file_is_moved_once_let_go() {
+        replace_while_held("temporary");
+    }
+}

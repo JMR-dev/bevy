@@ -15,7 +15,7 @@ use crate::test_support::test_device;
 const CAP: usize = 64 << 20;
 
 /// A fresh directory for one test's files, removed by the test.
-fn scratch(test: &str) -> PathBuf {
+pub(super) fn scratch(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bevy-vulkan-rhi-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -100,10 +100,13 @@ fn saving_over_a_folder_fails_and_leaves_no_file() {
     let dir = scratch("cache-folder");
     let path = dir.join("pipelines.bin");
     fs::create_dir(&path).unwrap();
-    let result = write_atomically(&path, b"new");
+    let (sender, saved) = mpsc::channel();
+    // Not scoped: a scope would wait forever for a save that never ends.
+    std::thread::spawn(move || sender.send(write_atomically(&path, b"new").is_err()));
+    let failed = saved.recv_timeout(Duration::from_secs(30));
     let entries = fs::read_dir(&dir).unwrap().count();
     fs::remove_dir_all(&dir).unwrap();
-    assert!(result.is_err());
+    assert_eq!(failed, Ok(true), "the save ends, with an error");
     assert_eq!(entries, 1, "only the folder is left");
 }
 
