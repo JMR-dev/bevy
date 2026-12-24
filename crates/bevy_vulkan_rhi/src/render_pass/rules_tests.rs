@@ -127,6 +127,62 @@ fn resolves_match_colors_and_preserves_name_attachments() {
 }
 
 #[test]
+fn input_attachments_are_read_through_aspects_they_have() {
+    use ash::vk::ImageAspectFlags as Aspects;
+    let general = vk::ImageLayout::GENERAL;
+    let formats = [
+        vk::Format::R8G8B8A8_UNORM,
+        vk::Format::D32_SFLOAT_S8_UINT,
+        vk::Format::G8_B8R8_2PLANE_420_UNORM,
+    ];
+    let attachments = formats.map(|format| AttachmentDesc::new(format, general));
+    let check = |attachment, aspects| {
+        let inputs = [AttachmentReference {
+            aspects,
+            ..AttachmentReference::new(attachment, general)
+        }];
+        let subpasses = [SubpassDesc {
+            inputs: &inputs,
+            ..SubpassDesc::default()
+        }];
+        check_render_pass(&desc(&attachments, &subpasses), &limits())
+    };
+    let (color, depth, stencil) = (Aspects::COLOR, Aspects::DEPTH, Aspects::STENCIL);
+    let read = [
+        (0, color),
+        (1, depth),
+        (1, stencil),
+        (1, depth | stencil),
+        (2, Aspects::PLANE_1),
+        (vk::ATTACHMENT_UNUSED, Aspects::empty()),
+    ];
+    for (attachment, aspects) in read {
+        assert_eq!(
+            check(attachment, aspects),
+            Ok(()),
+            "{attachment} {aspects:?}"
+        );
+    }
+    let unread = [
+        (0, Aspects::empty()),
+        (0, depth),
+        (0, color | depth),
+        (0, Aspects::METADATA),
+        (1, color),
+        (2, Aspects::PLANE_2),
+    ];
+    for (attachment, aspects) in unread {
+        assert_eq!(
+            check(attachment, aspects),
+            Err(RenderPassError::Invalid(
+                "an input attachment is read through aspects its format has"
+            )),
+            "{attachment} {aspects:?}"
+        );
+    }
+}
+
+#[test]
 fn dependencies_name_subpasses_in_order() {
     let attachments = [attachment()];
     let colors = [reference(0)];

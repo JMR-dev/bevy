@@ -7,7 +7,7 @@ use ash::vk::ImageLayout as Layout;
 
 use super::rules::{references, UNUSABLE_LAYOUTS};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError};
-use crate::image::aspects;
+use crate::image::{aspects, has_aspect};
 
 /// The feature layouts of depth or stencil alone need.
 const SEPARATE_LAYOUTS: &str = "separateDepthStencilLayouts";
@@ -82,6 +82,21 @@ pub(super) fn check_depth_layout(
     } else {
         Err(RenderPassError::Invalid(
             "a depth/stencil reference's layouts must suit its format",
+        ))
+    }
+}
+
+/// Checks a subpass can read an input attachment of `format` through the
+/// aspects `reference` names.
+pub(super) fn check_input_aspects(
+    reference: &AttachmentReference,
+    format: vk::Format,
+) -> Result<(), RenderPassError> {
+    if has_aspect(format, reference.aspects) {
+        Ok(())
+    } else {
+        Err(RenderPassError::Invalid(
+            "an input attachment is read through aspects its format has",
         ))
     }
 }

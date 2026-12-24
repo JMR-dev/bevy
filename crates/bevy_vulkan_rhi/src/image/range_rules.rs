@@ -37,7 +37,7 @@ pub(super) fn planes(format: vk::Format) -> &'static [vk::ImageAspectFlags] {
 }
 
 /// Whether `aspect` is one or more of `format`'s aspects, or one plane.
-pub(super) fn has_aspect(format: vk::Format, aspect: vk::ImageAspectFlags) -> bool {
+pub(crate) fn has_aspect(format: vk::Format, aspect: vk::ImageAspectFlags) -> bool {
     let whole = !aspect.is_empty() && aspects(format).contains(aspect);
     whole || planes(format).contains(&aspect)
 }

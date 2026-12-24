@@ -56,6 +56,7 @@ pub use self::drm_rules::{DrmModifier, PlaneError};
 pub(crate) use self::format::aspects;
 use self::format::image_format_properties;
 pub use self::host_copy::HostImageRegion;
+pub(crate) use self::range_rules::has_aspect;
 pub(crate) use self::shape_rules::SPARSE_FLAGS;
 use self::shape_rules::{check_shape, check_whole_flags};
 pub(crate) use self::transfer_rules::{check_blit, check_copy, check_resolve};

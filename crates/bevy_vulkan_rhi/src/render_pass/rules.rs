@@ -3,7 +3,9 @@
 
 use ash::vk;
 
-use super::attachment_rules::{check_attachment, check_depth_layout, check_stencil_layout};
+use super::attachment_rules::{
+    check_attachment, check_depth_layout, check_input_aspects, check_stencil_layout,
+};
 use super::sample_rules::{check_subpass_samples, SampleMixing, SubpassSamples};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, SubpassDependency, SubpassDesc};
 
@@ -194,6 +196,11 @@ fn check_subpass(
         .and_then(|reference| Some((reference, referenced(&reference, attachments)?)));
     if let Some((reference, attachment)) = depth_stencil {
         check_depth_layout(&reference, attachment.format)?;
+    }
+    for input in subpass.inputs {
+        if let Some(attachment) = referenced(input, attachments) {
+            check_input_aspects(input, attachment.format)?;
+        }
     }
     check_subpass_samples(subpass, attachments, limits.mixing)?;
     // `ATTACHMENT_UNUSED` is past every attachment, so this refuses it too.
