@@ -40,6 +40,24 @@ fn errors_before_blanks_beyond_ascii_are_reported() {
 }
 
 #[test]
+fn errors_show_the_module_they_are_in() {
+    let main = format!("import package::shaders::m1::x; {MAIN}");
+    for mistake in [
+        "const x = missing;",
+        "const x = 1.0; const x = 2.0;",
+        "const x = y; const y = x;",
+        "@if(true) @if(true) const x = 1.0;",
+        "const x = ;",
+    ] {
+        assert_refused(&[&main, mistake], "shaders/m1.wesl");
+        // The mistake is in the main module here.
+        assert_refused(&[&format!("{mistake} {MAIN}")], "shaders/m0.wesl");
+    }
+    // With what is wrong, the source around it is shown.
+    assert_refused(&[&main, "const x = missing;"], "const x = missing;");
+}
+
+#[test]
 fn names_passed_on_by_modules_compile() {
     let from_m1 = format!("import package::shaders::m1::x; {MAIN}");
     assert_accepted(&[

@@ -66,6 +66,17 @@ struct Driver<'a> {
     analyzed: RefCell<HashSet<Name>>,
 }
 
+impl Driver<'_> {
+    /// Says which module an error is in. Otherwise it would be shown in the main
+    /// module, where its position means nothing.
+    fn in_module(&self, path: &ModulePath, error: impl Into<Diagnostic<Error>>) -> Error {
+        error
+            .into()
+            .with_module_path(path.clone(), self.source_mapper.display_name(path))
+            .into()
+    }
+}
+
 impl CompilerDriver for Driver<'_> {
     fn main_path(&self) -> &ModulePath {
         self.main_path
@@ -111,9 +122,9 @@ impl CompilerDriver for Driver<'_> {
 
     fn load_module(&mut self, path: &ModulePath) -> Result<TranslationUnit, Error> {
         let mut module = pass::load_module(path, self.source_mapper)?;
-        pass::condcomp(&mut module, self.features)?;
+        pass::condcomp(&mut module, self.features).map_err(|error| self.in_module(path, error))?;
         pass::retarget_idents(&mut module);
-        validate_module(&mut module)?;
+        validate_module(&mut module).map_err(|error| self.in_module(path, error))?;
         Ok(module)
     }
 
