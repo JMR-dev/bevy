@@ -13,7 +13,7 @@ use crate::adapter::ShaderSupport;
 use crate::interface_check::{
     check_compute, check_render, DeviceRules, InterfaceError, RenderState, SharedLayout,
 };
-use crate::shader_interface::{EntryInterface, ShaderResource, Varying};
+use crate::shader_interface::{EntryInterface, ResourceType, ShaderResource, Varying};
 use crate::shader_translation::{translate_spirv, wgsl_to_spirv};
 
 const NO_LAYOUT: SharedLayout<'_> = SharedLayout {
@@ -24,10 +24,11 @@ const NO_LAYOUT: SharedLayout<'_> = SharedLayout {
 const UNORM: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
 /// The interface of `source`'s first entry point for `stage`.
-fn interface(source: &str, stage: ShaderStage) -> EntryInterface {
+pub(crate) fn interface(source: &str, stage: ShaderStage) -> EntryInterface {
     let mut features = baseline_features();
     features.enable_core(|f| {
         f.shader_float64(true)
+            .image_cube_array(true)
             .shader_sampled_image_array_dynamic_indexing(true)
     });
     features.enable(|f: vk::PhysicalDeviceVulkan12Features| f.runtime_descriptor_array(true));
@@ -92,6 +93,10 @@ fn only_what_an_entry_point_uses_is_in_its_interface() {
             binding: 3,
             kind: vk::DescriptorType::STORAGE_BUFFER,
             count: Some(1),
+            ty: ResourceType::Buffer {
+                size: 4,
+                written: true,
+            },
         }],
         push_constant_size: 20,
         workgroup_size: [4, 2, 1],

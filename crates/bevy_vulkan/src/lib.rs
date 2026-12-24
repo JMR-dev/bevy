@@ -17,6 +17,9 @@
 extern crate alloc;
 
 pub mod adapter;
+pub mod binding_check;
+#[cfg(test)]
+mod binding_check_tests;
 #[expect(unsafe_code, reason = "records and submits the triangle's frame")]
 pub mod commands;
 mod constant_values;

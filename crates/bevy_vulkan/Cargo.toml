@@ -28,6 +28,7 @@ ash = "0.38"
 naga = { version = "31", features = ["spv-in", "spv-out", "wgsl-in"] }
 raw-window-handle = "0.6"
 thiserror = { version = "2", default-features = false }
+wgpu-naga-bridge = { version = "31", default-features = false }
 wgpu-types = { version = "31", default-features = false }
 
 [dev-dependencies]
