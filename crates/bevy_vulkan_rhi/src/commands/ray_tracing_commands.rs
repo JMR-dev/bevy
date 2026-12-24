@@ -34,6 +34,9 @@ impl CommandRecorder<'_> {
     ///   where it meets boxes.
     /// - No record's handle is zero where the pipeline's flags promise a
     ///   shader (`RAY_TRACING_NO_NULL_*`).
+    /// - The pipeline has the `RAY_TRACING_OPACITY_MICROMAP_EXT` flag if its
+    ///   shaders trace rays, other than by ray queries, through a structure
+    ///   built with micromaps attached.
     pub unsafe fn trace_rays(
         &mut self,
         table: &Arc<ShaderBindingTable>,
