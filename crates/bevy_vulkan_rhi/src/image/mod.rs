@@ -390,11 +390,7 @@ pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result
 /// Checks `desc`'s usages fit it, and `device` has on what they and its flags
 /// need.
 fn check_usage(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
-    let is_on = |name: &str| {
-        let mut extensions = device.enabled_extensions().iter();
-        device.enabled_features().is_on(name)
-            || extensions.any(|extension| extension.to_bytes() == name.as_bytes())
-    };
+    let is_on = |name: &str| device.has_enabled(name);
     check_enabled(desc.flags, is_on)?;
     match unmet_usage(desc.usage, is_on) {
         Some(gated) => Err(ImageError::Invalid(gated.reason)),
