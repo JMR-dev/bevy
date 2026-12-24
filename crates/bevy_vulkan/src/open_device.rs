@@ -102,18 +102,13 @@ mod tests {
 
     use super::*;
 
-    /// Opens a device, and checks it has each of `wanted` it offers.
-    fn assert_has_what_it_offers(timing: bool, wanted: &[&str]) {
+    /// Runs `check` on a new device, then checks the validation layer saw no
+    /// errors.
+    fn with_device(timing: bool, check: impl FnOnce(&DeviceShared)) {
         let instance = InstanceShared::new(InstanceOptions::default()).expect("instance");
         let log = instance.validation_log().clone();
         let device = open_device(&instance, None, PresentTimingRequested(timing)).expect("device");
-        for feature in wanted {
-            assert_eq!(
-                device.enabled_features().is_on(feature),
-                device.support().features.is_on(feature),
-                "{feature}"
-            );
-        }
+        check(&device);
         drop((device, instance));
         assert_eq!(log.error_count(), 0, "{:?}", log.recent_error_ids());
     }
@@ -127,12 +122,58 @@ mod tests {
             "robustBufferAccess2",
             "robustImageAccess2",
         ];
-        assert_has_what_it_offers(false, &wanted);
+        with_device(false, |device| {
+            for feature in wanted {
+                assert_eq!(
+                    device.enabled_features().is_on(feature),
+                    device.support().features.is_on(feature),
+                    "{feature}"
+                );
+            }
+        });
+    }
+
+    /// Checks `device` has all present timing if it offers all but low latency
+    /// mode, and none otherwise.
+    #[expect(
+        clippy::print_stdout,
+        reason = "the device-test run script reads SKIP lines from test output"
+    )]
+    fn check_present_timing(device: &DeviceShared) {
+        let extensions = [
+            ash::khr::present_id::NAME,
+            ash::khr::present_wait::NAME,
+            ash::khr::incremental_present::NAME,
+        ];
+        let features = ["presentId", "presentWait"];
+        let offered = device.support().extension_names();
+        let offers_all = extensions.iter().all(|name| offered.contains(name))
+            && features
+                .iter()
+                .all(|name| device.support().features.is_on(name));
+        for name in extensions {
+            let enabled = device.enabled_extensions().contains(&name);
+            assert_eq!(enabled, offers_all, "{name:?}");
+        }
+        for name in features {
+            assert_eq!(device.enabled_features().is_on(name), offers_all, "{name}");
+        }
+        let offers_low_latency = offered.contains(&ash::nv::low_latency2::NAME);
+        assert_eq!(
+            low_latency_enabled(device),
+            offers_all && offers_low_latency
+        );
+        let test_name = "devices_get_the_present_timing_they_offer";
+        if !offers_all {
+            println!("SKIP: {test_name}: no present timing");
+        } else if !offers_low_latency {
+            println!("SKIP: {test_name}: no low latency mode");
+        }
     }
 
     #[test]
     #[ignore = "requires a Vulkan 1.3 device"]
     fn devices_get_the_present_timing_they_offer() {
-        assert_has_what_it_offers(true, &["presentId", "presentWait"]);
+        with_device(true, check_present_timing);
     }
 }
