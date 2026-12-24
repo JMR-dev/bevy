@@ -1,0 +1,220 @@
+//! Runs the passes of the WESL compiler.
+//!
+//! `wesl::compile` does the same, but wesl 0.6 never returns when modules
+//! import a name from each other in a circle. The same happens to some imports
+//! that are renamed and don't form a circle. So this looks up imported names
+//! itself.
+
+use core::cell::RefCell;
+
+use bevy_platform::collections::{HashMap, HashSet};
+use wesl::error::{Diagnostic, Error, UsageError};
+use wesl::mangler::EscapeMangler;
+use wesl::pass::{self, CompileResult, CompilerDriver, Module, UsedItems, Visit};
+use wesl::sourcemap::SourceMapper;
+use wesl::syntax::{
+    GlobalDeclaration, Ident, ModulePath, TranslationUnit, TypeExpression, Visibility,
+};
+use wesl::{Features, Resolver};
+
+/// A module and a name in it.
+type Name = (ModulePath, String);
+
+/// Compiles the module at `path` and what it imports.
+pub(crate) fn compile(
+    path: &ModulePath,
+    features: &Features,
+    resolver: &impl Resolver,
+) -> Result<CompileResult, Error> {
+    let source_mapper = SourceMapper::new(path.clone(), resolver, &EscapeMangler);
+    let result = Driver {
+        main_path: path,
+        features,
+        source_mapper: &source_mapper,
+        analyzed: RefCell::default(),
+    }
+    .compile();
+    let source_map = source_mapper.finish();
+    result.map_err(|error| Diagnostic::from(error).with_sourcemap(&source_map).into())
+}
+
+struct Driver<'a> {
+    main_path: &'a ModulePath,
+    features: &'a Features,
+    source_mapper: &'a SourceMapper<'a>,
+    analyzed: RefCell<HashSet<Name>>,
+}
+
+impl CompilerDriver for Driver<'_> {
+    fn main_path(&self) -> &ModulePath {
+        self.main_path
+    }
+
+    fn canonical_path(&self, path: &ModulePath) -> ModulePath {
+        self.source_mapper.canonical_path(path)
+    }
+
+    fn module_usage_analysis(
+        &self,
+        module: &Module,
+        already_used: &mut UsedItems,
+        to_analyze: &mut UsedItems,
+    ) -> Result<(), Error> {
+        Ok(pass::module_usage_analysis(
+            module,
+            already_used,
+            to_analyze,
+            true,
+        )?)
+    }
+
+    /// Analyzes each name once. The compiler goes on until there is no name
+    /// left, and names imported in a circle would keep adding each other.
+    fn usage_analysis(
+        &self,
+        module: &Module,
+        name: &str,
+        min_visibility: Visibility,
+        already_used: &mut UsedItems,
+        to_analyze: &mut UsedItems,
+    ) -> Result<(), Error> {
+        let is_new = self
+            .analyzed
+            .borrow_mut()
+            .insert((module.path.clone(), name.to_string()));
+        if is_new {
+            pass::usage_analysis(module, name, min_visibility, already_used, to_analyze, true)?;
+        }
+        Ok(())
+    }
+
+    fn load_module(&mut self, path: &ModulePath) -> Result<TranslationUnit, Error> {
+        let mut module = pass::load_module(path, self.source_mapper)?;
+        pass::condcomp(&mut module, self.features)?;
+        pass::retarget_idents(&mut module);
+        pass::validate_wesl(&module)?;
+        Ok(module)
+    }
+
+    fn link(
+        &self,
+        modules: &mut Vec<Module>,
+        used_items: &UsedItems,
+    ) -> Result<TranslationUnit, Error> {
+        link_imported_names(modules, used_items, self.source_mapper)?;
+        for module in modules.iter_mut() {
+            if module.path != *self.main_path {
+                pass::mangle(&mut module.syntax, &module.path, self.source_mapper);
+            }
+        }
+        let shader = pass::link(modules, Some(used_items));
+        pass::validate_wgsl(&shader)?;
+        Ok(shader)
+    }
+}
+
+/// Makes the used declarations refer to what they import by its declaration.
+fn link_imported_names(
+    modules: &mut [Module],
+    used_items: &UsedItems,
+    resolver: &impl Resolver,
+) -> Result<(), Error> {
+    let mut names = Names::new(modules, resolver);
+    for module in modules {
+        let Module {
+            syntax,
+            path,
+            imports,
+        } = module;
+        let is_used = |declaration: &GlobalDeclaration| {
+            declared_name(declaration).is_none_or(|name| used_items.get_ident(path, name).is_some())
+        };
+        let mut result = Ok(());
+        for declaration in &mut syntax.global_declarations {
+            if !is_used(declaration) {
+                continue;
+            }
+            let declaration: &mut GlobalDeclaration = declaration;
+            Visit::<TypeExpression>::visit_rec_mut(declaration, &mut |usage| {
+                let Some((from, name)) = pass::imported_item_path(usage, path, imports) else {
+                    return;
+                };
+                match names.declaration((resolver.canonical_path(&from), name.to_string())) {
+                    Ok(ident) => {
+                        usage.path = None;
+                        usage.ident = ident;
+                    }
+                    Err(error) => result = Err(error),
+                }
+            });
+        }
+        result?;
+    }
+    Ok(())
+}
+
+/// The name of a declaration. Assertions have none.
+fn declared_name(declaration: &GlobalDeclaration) -> Option<&Ident> {
+    match declaration {
+        GlobalDeclaration::Declaration(variable) => Some(&variable.ident),
+        GlobalDeclaration::TypeAlias(alias) => Some(&alias.ident),
+        GlobalDeclaration::Struct(structure) => Some(&structure.ident),
+        GlobalDeclaration::Function(function) => Some(&function.ident),
+        _ => None,
+    }
+}
+
+/// What each name in the modules of a shader stands for.
+struct Names {
+    declarations: HashMap<Name, Ident>,
+    imports: HashMap<Name, Name>,
+}
+
+impl Names {
+    fn new(modules: &[Module], resolver: &impl Resolver) -> Self {
+        let mut names = Self {
+            declarations: HashMap::default(),
+            imports: HashMap::default(),
+        };
+        for module in modules {
+            let in_module = |name: &Ident| (module.path.clone(), name.to_string());
+            for declaration in &module.syntax.global_declarations {
+                if let Some(name) = declared_name(declaration) {
+                    names.declarations.insert(in_module(name), name.clone());
+                }
+            }
+            for (name, item) in &module.imports {
+                let from = resolver.canonical_path(&item.path);
+                names
+                    .imports
+                    .insert(in_module(name), (from, item.ident.to_string()));
+            }
+        }
+        names
+    }
+
+    /// Follows `name` through the modules that import it, to its declaration.
+    fn declaration(&mut self, mut name: Name) -> Result<Ident, Error> {
+        let mut passed = HashSet::new();
+        let ident = loop {
+            if let Some(ident) = self.declarations.get(&name) {
+                break ident.clone();
+            }
+            let Some(next) = self.imports.get(&name) else {
+                return Err(UsageError::NotFound(name.0, name.1).into());
+            };
+            if !passed.insert(name) {
+                let (path, name) = next;
+                return Err(Error::Custom(format!(
+                    "`{path}::{name}` is imported in a circle, and declared nowhere"
+                )));
+            }
+            name = next.clone();
+        };
+        // Remember them, so that long chains are followed only once.
+        for name in passed {
+            self.declarations.insert(name, ident.clone());
+        }
+        Ok(ident)
+    }
+}

@@ -1,4 +1,5 @@
 use crate::shader::*;
+use crate::wesl_driver;
 use crate::wesl_limits::{on_own_stack, LimitedResolver};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
@@ -65,11 +66,11 @@ enum WeslError {
 /// [`on_own_stack`]. That includes dropping the syntax tree, which happens here.
 fn compile_wesl(
     path: &wesl::syntax::ModulePath,
-    options: &wesl::CompileOptions,
+    features: &wesl::Features,
     resolver: &ShaderResolver,
 ) -> Result<CompiledWesl, WeslError> {
     let compiled =
-        wesl::compile(path, options, &LimitedResolver::new(resolver)).map_err(|error| {
+        wesl_driver::compile(path, features, &LimitedResolver::new(resolver)).map_err(|error| {
             let is_missing_import = is_module_not_found(&error);
             // We use render_plain to avoid rendering ANSI codes
             // Workaround for: https://github.com/tokio-rs/tracing/issues/3378
@@ -89,7 +90,7 @@ fn compile_wesl(
         })
         .collect();
     Ok(CompiledWesl {
-        wgsl: compiled.to_string(),
+        wgsl: compiled.syntax.to_string(),
         modules,
     })
 }
@@ -267,12 +268,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                     Source::SpirV(data) => ShaderCacheSource::SpirV(data.as_ref()),
                     Source::Wesl(_) => {
                         if let Some(module_path) = wesl_module_path(&shader.import_path) {
-                            let mut compiler_options = wesl::CompileOptions {
-                                imports: true,
-                                condcomp: true,
-                                visibility: false,
-                                ..Default::default()
-                            };
+                            let mut features = wesl::Features::default();
 
                             let mut closure_defs = Vec::new();
                             let mut visited = HashSet::new();
@@ -301,23 +297,14 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                             {
                                 match shader_def {
                                     ShaderDefVal::Bool(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), (*value).into());
+                                        features.flags.insert(key.to_string(), (*value).into());
                                     }
                                     ShaderDefVal::Int(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), true.into());
+                                        features.flags.insert(key.to_string(), true.into());
                                         constants.insert(key.as_ref(), value.to_string());
                                     }
                                     ShaderDefVal::UInt(key, value) => {
-                                        compiler_options
-                                            .features
-                                            .flags
-                                            .insert(key.to_string(), true.into());
+                                        features.flags.insert(key.to_string(), true.into());
                                         constants.insert(key.as_ref(), value.to_string());
                                     }
                                 }
@@ -334,7 +321,7 @@ impl<ShaderModule, RenderDevice> ShaderCache<ShaderModule, RenderDevice> {
                             );
 
                             let compiled = on_own_stack(|| {
-                                compile_wesl(&module_path, &compiler_options, &shader_resolver)
+                                compile_wesl(&module_path, &features, &shader_resolver)
                             })
                             .map_err(|error| {
                                 ShaderCacheError::ProcessShaderError(format!(

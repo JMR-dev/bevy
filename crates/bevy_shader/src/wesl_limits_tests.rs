@@ -27,7 +27,7 @@ fn fragment(body: &str) -> String {
 }
 
 #[track_caller]
-fn assert_refused(sources: &[&str], reason: &str) {
+pub(crate) fn assert_refused(sources: &[&str], reason: &str) {
     match compile(sources) {
         Err(ShaderCacheError::ProcessShaderError(message)) => {
             assert!(message.contains(reason), "{message:?} lacks {reason:?}");
@@ -37,7 +37,7 @@ fn assert_refused(sources: &[&str], reason: &str) {
 }
 
 #[track_caller]
-fn assert_accepted(sources: &[&str]) {
+pub(crate) fn assert_accepted(sources: &[&str]) {
     if let Err(error) = compile(sources) {
         panic!("{error}");
     }
