@@ -23,6 +23,7 @@ use wesl::error::{Diagnostic, Error, ResolveError};
 use wesl::syntax::ModulePath;
 use wesl::Resolver;
 
+use crate::hex_floats;
 use crate::nesting::{blank_comments, Nesting};
 
 /// A stack to compile WESL on.
@@ -143,8 +144,9 @@ fn most_beyond_ascii(code: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// A resolver that refuses modules by [`check_nesting`]. It adds up all it
-/// resolves, so each shader compiled needs a new one.
+/// A resolver that refuses modules by [`check_nesting`], and rewrites those with
+/// hexadecimal floats. It adds up all it resolves, so each shader compiled needs
+/// a new one.
 pub(crate) struct LimitedResolver<R> {
     resolver: R,
     divisor: u32,
@@ -172,19 +174,19 @@ impl<R> LimitedResolver<R> {
 impl<R: Resolver> Resolver for LimitedResolver<R> {
     fn resolve_source<'a>(&'a self, path: &ModulePath) -> Result<Cow<'a, str>, ResolveError> {
         let source = self.resolver.resolve_source(path)?;
-        let check = |divisor| {
-            check_nesting(&source, self.total.get(), divisor).map_err(|reason| {
-                Diagnostic::from(Error::Custom(reason))
-                    .with_module_path(path.clone(), self.display_name(path))
-            })
+        let refusal = |reason| {
+            Diagnostic::from(Error::Custom(reason))
+                .with_module_path(path.clone(), self.display_name(path))
         };
+        let check = |divisor| check_nesting(&source, self.total.get(), divisor).map_err(refusal);
         let total = check(1)?;
         if let Err(refusal) = check(self.divisor) {
             self.needs_larger_stack.set(true);
             return Err(refusal.into());
         }
         self.total.set(total);
-        Ok(source)
+        let in_decimal = hex_floats::in_decimal(&source).map_err(refusal)?;
+        Ok(in_decimal.map_or(source, Cow::Owned))
     }
 
     fn display_name(&self, path: &ModulePath) -> Option<String> {

@@ -373,6 +373,18 @@ fn limits_are_where_they_say() {
     );
 }
 
+/// Parsing some of these panics if they aren't rewritten.
+#[test]
+fn imports_beside_hexadecimal_floats_are_read() {
+    let source = |number: &str| {
+        let shader = format!("import package::shaders::colors::red; const x = {number};");
+        Shader::from_wesl(shader, "shaders/root.wesl")
+    };
+    assert!(!source("0x0p999").imports.is_empty());
+    // Compiling this one reports why it is refused.
+    assert!(source("0x1p99999999999").imports.is_empty());
+}
+
 #[test]
 fn reading_imports_is_tried_until_a_thread_starts() {
     let source = format!("import package::shaders::colors::red; {}", fragment(""));

@@ -32,6 +32,18 @@ fn names_imported_in_a_circle_are_refused() {
     }
 }
 
+/// The WESL compiler reads their exponents as powers of 16.
+#[test]
+fn hexadecimal_floats_keep_their_values() {
+    let main = format!("import package::shaders::m1::y; const x = 0x1p4 + y; {MAIN}");
+    let wgsl = compile(&[&main, "const y = 0x1.8p-1f + 0x0p999;"]).unwrap();
+    assert!(wgsl.contains("= 16.0 +"), "{wgsl}");
+    assert!(wgsl.contains("= 0.75f + 0.0;"), "{wgsl}");
+    let too_large = "const y = 0x1p99999999999;";
+    assert_refused(&[&main, too_large], "`0x1p99999999999` is too large");
+    assert_refused(&[&main, too_large], "shaders/m1.wesl");
+}
+
 /// The compiler says the first byte after the last symbol is where the end of
 /// the file is, even if that is only a part of a character.
 #[test]

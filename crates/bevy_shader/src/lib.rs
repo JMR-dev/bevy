@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+mod hex_floats;
 pub mod nesting;
 mod shader;
 mod shader_cache;

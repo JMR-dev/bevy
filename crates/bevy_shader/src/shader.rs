@@ -31,6 +31,11 @@ fn scan_wesl_imports(
         }
     }
 
+    // Compiling the shader reports what is wrong with it.
+    let Ok(in_decimal) = crate::hex_floats::in_decimal(source) else {
+        return Vec::new();
+    };
+    let source = in_decimal.as_deref().unwrap_or(source);
     let Ok(translation_unit) = source.parse::<wesl::syntax::TranslationUnit>() else {
         return Vec::new();
     };
