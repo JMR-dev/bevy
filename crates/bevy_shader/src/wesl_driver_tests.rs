@@ -27,6 +27,18 @@ fn names_imported_in_a_circle_are_refused() {
     }
 }
 
+/// The compiler says the first byte after the last symbol is where the end of
+/// the file is, even if that is only a part of a character.
+#[test]
+fn errors_before_blanks_beyond_ascii_are_reported() {
+    for blank in ["\u{85}", "\u{a0}", "\u{2028}", "\u{2029}", "\u{3000}"] {
+        for after in ["", " ", "// a comment"] {
+            let unfinished = format!("fn f() {{ _ = 1 +{blank}{after}");
+            assert_refused(&[&unfinished], "unexpected end of file");
+        }
+    }
+}
+
 #[test]
 fn names_passed_on_by_modules_compile() {
     let from_m1 = format!("import package::shaders::m1::x; {MAIN}");

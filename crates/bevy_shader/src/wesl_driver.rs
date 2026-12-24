@@ -8,7 +8,7 @@
 use core::cell::RefCell;
 
 use bevy_platform::collections::{HashMap, HashSet};
-use wesl::error::{Diagnostic, Error, UsageError};
+use wesl::error::{Detail, Diagnostic, Error, UsageError};
 use wesl::mangler::EscapeMangler;
 use wesl::pass::{self, CompileResult, CompilerDriver, Module, UsedItems, Visit};
 use wesl::sourcemap::SourceMapper;
@@ -35,7 +35,24 @@ pub(crate) fn compile(
     }
     .compile();
     let source_map = source_mapper.finish();
-    result.map_err(|error| Diagnostic::from(error).with_sourcemap(&source_map).into())
+    result.map_err(|error| {
+        let mut diagnostic = Diagnostic::from(error).with_sourcemap(&source_map);
+        mark_whole_characters(&mut diagnostic.detail);
+        diagnostic.into()
+    })
+}
+
+/// Extends what an error marks in the source to whole characters. Printing the
+/// error would panic otherwise.
+fn mark_whole_characters(detail: &mut Detail) {
+    let (Some(source), Some(span)) = (&detail.source, &mut detail.span) else {
+        return;
+    };
+    // At the end of the source, errors mark one byte more than there is.
+    if span.end < source.len() {
+        span.start = source.floor_char_boundary(span.start);
+        span.end = source.ceil_char_boundary(span.end);
+    }
 }
 
 struct Driver<'a> {
