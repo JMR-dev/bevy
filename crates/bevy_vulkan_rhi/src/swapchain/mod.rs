@@ -23,9 +23,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use ash::vk;
-use tracing::error;
+use tracing::warn;
 
-use self::rules::AcquiredImages;
+use self::rules::{is_over, AcquiredImages};
 pub use self::rules::{SwapchainDesc, SwapchainError};
 pub use self::timing::LatencySleepMode;
 use self::timing_rules::PresentIds;
@@ -222,31 +222,47 @@ impl Swapchain {
         self.device
             .noted(result, "vkWaitForFences (present fences)")
     }
+
+    /// Whether what `waited` for the end of some work may be destroyed. If
+    /// not, it may still be in use, so leaking it is safer; this logs that
+    /// `leaked` is.
+    fn may_destroy(&self, waited: &Result<(), VulkanError>, leaked: &str) -> bool {
+        let over = is_over(waited, self.device.is_loss_confirmed());
+        if let Err(error) = waited
+            && !over
+        {
+            warn!("Swapchain work never finished ({error}); leaking {leaked}");
+        }
+        over
+    }
 }
 
 #[expect(unsafe_code, reason = "destroys the swapchain and what it owns")]
 impl Drop for Swapchain {
     fn drop(&mut self) {
-        if let Err(error) = self.device.wait_idle() {
-            error!("before swapchain destruction: {error}");
+        if !self.may_destroy(&self.device.wait_idle(), "the swapchain") {
+            // Vulkan wants these destroyed after it.
+            core::mem::forget((self.device.clone(), self.surface.clone()));
+            return;
         }
-        if let Err(error) = self.wait_for_presents() {
-            error!("before swapchain destruction: {error}");
-        }
+        let presents = self.wait_for_presents();
+        let presents_over = self.may_destroy(&presents, "its semaphores and present fences");
         let device = &self.device.device;
-        // SAFETY: waiting for idle guarantees no submitted work still uses
-        // these objects, and the present fences that no present still waits
-        // on a semaphore. Destruction order: views, semaphores and fences,
-        // then the swapchain; the surface outlives this through the `Arc`.
+        // SAFETY: the device is idle or lost, so no submitted work still uses
+        // these objects. The semaphores and fences go only if no present
+        // still uses them either. The surface outlives the swapchain through
+        // the `Arc`.
         unsafe {
             for &view in self.views.iter().flatten() {
                 device.destroy_image_view(view, None);
             }
-            for &semaphore in &self.render_finished {
-                device.destroy_semaphore(semaphore, None);
-            }
-            for &fence in &self.present_fences {
-                device.destroy_fence(fence, None);
+            if presents_over {
+                for &semaphore in &self.render_finished {
+                    device.destroy_semaphore(semaphore, None);
+                }
+                for &fence in &self.present_fences {
+                    device.destroy_fence(fence, None);
+                }
             }
             self.swapchain_fn.destroy_swapchain(self.handle, None);
         }

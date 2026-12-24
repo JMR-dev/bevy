@@ -228,6 +228,12 @@ pub fn choose_image_count_for(capabilities: &[vk::SurfaceCapabilitiesKHR]) -> u3
     limit.map_or(desired, |limit| desired.min(limit).max(needed))
 }
 
+/// Whether the work that was `waited` for no longer uses anything, so that
+/// what it used may be destroyed. Nothing runs on a lost device.
+pub fn is_over<E>(waited: &Result<(), E>, device_lost: bool) -> bool {
+    waited.is_ok() || device_lost
+}
+
 /// Which of a swapchain's images are acquired.
 #[derive(Debug)]
 pub struct AcquiredImages {
