@@ -41,6 +41,10 @@ pub mod shader;
 #[cfg(test)]
 mod shader_feature_tests;
 pub mod shader_interface;
+mod shader_limits;
+#[cfg(test)]
+mod shader_limits_tests;
+mod shader_nesting;
 pub mod shader_translation;
 #[cfg(test)]
 mod smoke_test;
