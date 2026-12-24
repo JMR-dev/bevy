@@ -4,7 +4,7 @@
 use ash::vk;
 
 use super::graphics_check::{at_most, GraphicsLimits};
-use super::mesh::has_mesh_stage;
+use super::mesh::draws_meshes;
 use super::{ColorTarget, GraphicsState, PipelineError, ShaderStage};
 use crate::device::{extension_properties, vulkan_1_1_properties, DeviceShared};
 
@@ -61,7 +61,7 @@ pub(super) fn check_state_rules(
     limits: &GraphicsLimits,
     parts: Parts,
 ) -> Result<(), PipelineError> {
-    if parts.contains(Parts::VERTEX_INPUT_INTERFACE) && !has_mesh_stage(state.stages) {
+    if parts.contains(Parts::VERTEX_INPUT_INTERFACE) && !draws_meshes(state.stages, parts) {
         check_assembly(state, limits)?;
     }
     let view_mask = state.targets.view_mask;

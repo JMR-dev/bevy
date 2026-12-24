@@ -229,6 +229,16 @@ fn attributes_are_formats_vertex_buffers_hold() {
 }
 
 #[test]
+fn vertex_input_libraries_read_attributes_beside_a_mesh_stage() {
+    let stages = [empty_stage(vk::ShaderStageFlags::MESH_EXT)];
+    let mut state = GraphicsState::new(&stages, Targets::default());
+    state.vertex_input.attributes = &BC1_ATTRIBUTES;
+    assert_eq!(refusal(&state, ALL_PARTS, true), None, "no vertex input");
+    let library = refusal(&state, Parts::VERTEX_INPUT_INTERFACE, true);
+    assert_eq!(library.as_deref(), Some(VERTICES));
+}
+
+#[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn pipelines_refuse_formats_the_device_cant_use() {
     let Some(test) = test_device("pipelines_refuse_formats_the_device_cant_use") else {

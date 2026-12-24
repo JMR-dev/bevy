@@ -80,6 +80,22 @@ fn restarting_lists_needs_their_features() {
 }
 
 #[test]
+fn vertex_input_libraries_assemble_beside_a_mesh_stage() {
+    let mesh = [empty_stage(Stage::MESH_EXT)];
+    let mut state = GraphicsState::new(&mesh, targets());
+    state.primitive.restart = true;
+    let mut meshes = limits();
+    meshes.mesh_shader = true;
+    assert_eq!(check_state(&state, &meshes), Ok(()), "no vertex input");
+    assert_eq!(
+        check_part_state(&state, &meshes, Parts::VERTEX_INPUT_INTERFACE),
+        Err(PipelineError::FeatureNotEnabled(
+            "primitiveTopologyListRestart"
+        ))
+    );
+}
+
+#[test]
 fn restarting_patches_needs_its_feature() {
     let stages = [
         empty_stage(Stage::VERTEX),

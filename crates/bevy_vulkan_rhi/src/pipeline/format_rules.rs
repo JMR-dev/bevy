@@ -4,7 +4,7 @@
 use ash::vk;
 use ash::vk::FormatFeatureFlags2 as Features;
 
-use super::mesh::has_mesh_stage;
+use super::mesh::draws_meshes;
 use super::{ColorTarget, GraphicsState, PipelineError, Targets};
 use crate::error::VulkanError;
 
@@ -22,7 +22,7 @@ pub(super) fn check_formats(
 ) -> Result<(), VulkanError> {
     let dynamic = |dynamic| state.dynamic_states.contains(&dynamic);
     let reads_vertices = parts.contains(Parts::VERTEX_INPUT_INTERFACE)
-        && !has_mesh_stage(state.stages)
+        && !draws_meshes(state.stages, parts)
         && !dynamic(vk::DynamicState::VERTEX_INPUT_EXT);
     if reads_vertices {
         check_attribute_formats(state.vertex_input.attributes, &features)?;
