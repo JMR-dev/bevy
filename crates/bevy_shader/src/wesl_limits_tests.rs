@@ -374,6 +374,32 @@ fn limits_are_where_they_say() {
 }
 
 #[test]
+fn reading_imports_is_tried_until_a_thread_starts() {
+    let source = format!("import package::shaders::colors::red; {}", fragment(""));
+    let mut shader = Shader::with_unread_imports(source, "shaders/root.wesl");
+    let mut tried = 0;
+    let read = shader.read_imports_with_retries(|| {
+        tried += 1;
+        if tried < 3 {
+            &[TOO_LARGE]
+        } else {
+            STACKS
+        }
+    });
+    assert!(read.is_ok());
+    assert_eq!(tried, 3);
+    assert!(!shader.imports.is_empty());
+
+    let mut tried = 0;
+    let read = shader.read_imports_with_retries(|| {
+        tried += 1;
+        &[TOO_LARGE]
+    });
+    assert!(read.is_err());
+    assert_eq!(tried, 4);
+}
+
+#[test]
 fn deeply_nested_imports_are_refused() {
     let shader = |levels: usize| {
         let (open, close) = ("a::{".repeat(levels), "}".repeat(levels));

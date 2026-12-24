@@ -194,11 +194,12 @@ impl Shader {
     /// If the system can't provide the compiler's usual stack of 128 MiB, it gets
     /// one of 32 MiB, and the limits on nesting are a quarter of these.
     ///
-    /// Reading the imports takes a thread. If none can start, this logs an error
-    /// and the shader has no `imports`. The [`ShaderLoader`] fails instead.
+    /// Reading the imports takes a thread. If none can start after a few tries,
+    /// this logs an error and the shader has no `imports`. The [`ShaderLoader`]
+    /// fails instead.
     pub fn from_wesl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
         let mut shader = Self::with_unread_imports(source, path);
-        if let Err(error) = shader.read_imports(STACKS) {
+        if let Err(error) = shader.read_imports_with_retries(|| STACKS) {
             tracing::error!(
                 "Can't start a thread to read the imports of `{}`: {error}",
                 shader.path
@@ -248,6 +249,23 @@ impl Shader {
             file_dependencies: Default::default(),
             validate_shader: ValidateShader::Disabled,
         }
+    }
+
+    /// [`Self::read_imports`], tried again a few times if no thread can start.
+    /// Nothing else tries again: the asset stays failed. `stacks` gives the
+    /// stacks for each try, which should be [`STACKS`].
+    pub(crate) fn read_imports_with_retries(
+        &mut self,
+        mut stacks: impl FnMut() -> &'static [Stack],
+    ) -> std::io::Result<()> {
+        // This blocks a loading thread for a third of a second at most.
+        for milliseconds in [10, 60, 260] {
+            if self.read_imports(stacks()).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(core::time::Duration::from_millis(milliseconds));
+        }
+        self.read_imports(stacks())
     }
 
     /// Finds what a WESL shader imports, on a thread with one of `stacks`. Fails
@@ -353,7 +371,7 @@ impl AssetLoader for ShaderLoader {
             "wesl" => {
                 let mut shader = Shader::with_unread_imports(String::from_utf8(bytes)?, path);
                 shader
-                    .read_imports(STACKS)
+                    .read_imports_with_retries(|| STACKS)
                     .map_err(ShaderLoaderError::CompilerUnavailable)?;
                 shader.shader_defs = settings.shader_defs.clone();
                 shader
