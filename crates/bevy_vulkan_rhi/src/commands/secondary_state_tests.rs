@@ -287,6 +287,41 @@ fn a_secondary_list_inherits_only_formats_it_can_render_to() {
     test.finish();
 }
 
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
+fn a_secondary_list_inherits_no_more_colors_than_the_device_has() {
+    let name = "a_secondary_list_inherits_no_more_colors_than_the_device_has";
+    let Some(test) = test_device(name) else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let mut pool = CommandPool::new(&fixture.timeline, "secondary").unwrap();
+    let limit = test.device.limits().max_color_attachments;
+    let formats = vec![vk::Format::UNDEFINED; usize::try_from(limit).unwrap() + 1];
+    let inside = |color_formats| SecondaryUsage::InsideRendering {
+        color_formats,
+        depth_format: vk::Format::UNDEFINED,
+        stencil_format: vk::Format::UNDEFINED,
+        samples: vk::SampleCountFlags::TYPE_1,
+    };
+    let refused = pool.begin_secondary(&inside(&formats)).map(drop);
+    assert!(
+        matches!(
+            refused,
+            Err(VulkanError::Command(CommandError::OverLimit {
+                what: "maxColorAttachments",
+                value,
+                max,
+            })) if value == limit + 1 && max == limit
+        ),
+        "{refused:?}"
+    );
+    let accepted = pool.begin_secondary(&inside(&formats[1..])).unwrap();
+    drop(accepted.finish().unwrap());
+    drop((pool, fixture));
+    test.finish();
+}
+
 /// Asserts lists executed in rendering begun with `info` are refused for
 /// `reason`.
 fn assert_context_refused(fixture: &Fixture, info: &vk::RenderingInfo<'_>, reason: &str) {
