@@ -18,7 +18,9 @@ use crate::error::VulkanError;
 use crate::image::Image;
 
 /// One move of a resource from one queue to another. The release and the
-/// acquire must use the same value.
+/// acquire must use the same value. Between families, neither side may be a
+/// host access: order those with a barrier on the family that owns the
+/// resource, before the release or after the acquire.
 #[derive(Clone, Copy, Debug)]
 pub struct QueueTransfer<'a> {
     /// The family giving the resource up.
@@ -185,6 +187,11 @@ impl CommandRecorder<'_> {
                 ..whole.masks
             },
         };
+        if (masks.src_stage | masks.dst_stage).contains(vk::PipelineStageFlags2::HOST) {
+            return Err(CommandError::Invalid(
+                "host accesses are ordered by barriers on the family that owns the resource",
+            ));
+        }
         self.require_masks(&masks)?;
         Ok(ImageMasks { masks, ..*whole })
     }

@@ -160,6 +160,62 @@ fn image_barriers_refuse_ranges_outside_the_image() {
 
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
+fn host_accesses_dont_cross_queue_families() {
+    let Some(test) = test_device("host_accesses_dont_cross_queue_families") else {
+        return;
+    };
+    let fixture = Fixture::new(&test);
+    let image = transfer_image(&fixture, vk::SampleCountFlags::TYPE_1);
+    let usage = vk::BufferUsageFlags::TRANSFER_SRC;
+    let buffer = fixture.buffer(&[0; 64], usage, MemoryUsage::Upload);
+    let mut pool = CommandPool::new(&fixture.timeline, "host").unwrap();
+    let mut recorder = pool.begin().unwrap();
+    let here = recorder.family();
+    let leaving = QueueTransfer {
+        src_family: here,
+        dst_family: here + 1,
+        before: &[Access::HostWrite],
+        after: &[Access::TransferRead],
+        contents: Contents::Keep,
+    };
+    let coming = QueueTransfer {
+        src_family: here + 1,
+        dst_family: here,
+        before: &WRITE,
+        after: &[Access::HostRead],
+        contents: Contents::Keep,
+    };
+    let staying = QueueTransfer {
+        dst_family: here,
+        ..leaving
+    };
+    let range = full_range(&image);
+    // SAFETY: the list is never submitted.
+    let (refused, stayed) = unsafe {
+        (
+            [
+                recorder.release_buffer(&buffer, &leaving),
+                recorder.acquire_buffer(&buffer, &coming),
+                recorder.release_image(&image, range, &leaving),
+                recorder.acquire_image(&image, range, &coming),
+            ],
+            recorder.release_buffer(&buffer, &staying),
+        )
+    };
+    for result in refused {
+        assert_eq!(
+            refusal(result),
+            "host accesses are ordered by barriers on the family that owns the resource"
+        );
+    }
+    stayed.unwrap();
+    drop(recorder.finish().unwrap());
+    drop((image, buffer, pool, fixture));
+    test.finish();
+}
+
+#[test]
+#[ignore = "requires a Vulkan 1.3 device"]
 fn barriers_on_raw_images_refuse_empty_ranges() {
     let Some(test) = test_device("barriers_on_raw_images_refuse_empty_ranges") else {
         return;
