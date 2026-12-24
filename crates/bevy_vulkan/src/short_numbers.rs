@@ -4,14 +4,15 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use naga::{Module, Scalar, ScalarKind, TypeInner};
+use naga::back::spv::Capability;
+use naga::{AddressSpace, Module, Scalar, ScalarKind, TypeInner};
 
 use crate::adapter::ShaderSupport;
 
 /// Refuses 16-bit integers that go into or out of a shader's entry points,
-/// unless `support` allows them there. naga widens only 16-bit floats.
-/// naga must have validated `module`, so that its types are made only of
-/// earlier ones.
+/// and 16-bit numbers in its immediates, unless `support` allows them there.
+/// naga widens only 16-bit floats, and only between stages. It must have
+/// validated `module`, so that its types are made only of earlier ones.
 pub(crate) fn check_short_numbers(module: &Module, support: &ShaderSupport) -> Result<(), String> {
     if !support.storage_input_output_16 && passes_short_integers(module) {
         return Err(
@@ -19,7 +20,24 @@ pub(crate) fn check_short_numbers(module: &Module, support: &ShaderSupport) -> R
                 .to_string(),
         );
     }
+    let short_immediates = support.spirv.contains(&Capability::StoragePushConstant16);
+    if !short_immediates && has_short_immediates(module) {
+        return Err(
+            "a 16-bit number in a shader's immediates needs the storagePushConstant16 feature"
+                .to_string(),
+        );
+    }
     Ok(())
+}
+
+/// Whether `module`'s immediates hold a 16-bit number. naga must have
+/// validated it, as for [`check_short_numbers`].
+pub(crate) fn has_short_immediates(module: &Module) -> bool {
+    let short = types_holding(module, |scalar| scalar.width == 2);
+    module
+        .global_variables
+        .iter()
+        .any(|(_, global)| global.space == AddressSpace::Immediate && short[global.ty.index()])
 }
 
 /// Whether an entry point takes or returns a 16-bit integer.
@@ -57,7 +75,6 @@ mod tests {
     use bevy_shader::{ShaderCacheError, ValidateShader};
     use bevy_vulkan_rhi::capabilities::feature_set::FeatureSet;
     use bevy_vulkan_rhi::device_request::baseline_features;
-    use naga::back::spv::Capability;
 
     use super::*;
     use crate::shader_translation::{translate_spirv, wgsl_to_spirv, Translated};
@@ -138,6 +155,46 @@ mod tests {
             @group(0) @binding(0) var<storage, read_write> v: array<Item>;
             @compute @workgroup_size(1) fn main() { v[0].a = v[1].a; }";
         translate(source, &short_buffer_features()).unwrap();
+    }
+
+    #[test]
+    fn half_floats_are_immediates_only_where_enabled() {
+        let plain = "enable f16;
+            var<immediate> scale: f16;
+            @group(0) @binding(0) var<storage, read_write> v: array<f32>;
+            @compute @workgroup_size(1) fn main() { v[0] = f32(scale); }";
+        let nested = "enable f16;
+            struct Inner { scales: vec2<f16> }
+            struct Push { offset: u32, inner: Inner }
+            var<immediate> push: Push;
+            @group(0) @binding(0) var<storage, read_write> v: array<f32>;
+            @compute @workgroup_size(1) fn main() { v[0] = f32(push.inner.scales.x); }";
+        let mut enabled = short_buffer_features();
+        enabled.enable(|f: vk::PhysicalDeviceVulkan11Features| f.storage_push_constant16(true));
+        for source in [plain, nested] {
+            assert_refused_for(
+                translate(source, &short_buffer_features()),
+                "storagePushConstant16",
+            );
+            let translated = translate(source, &enabled).unwrap();
+            assert!(declares(
+                &translated.words,
+                Capability::StoragePushConstant16
+            ));
+        }
+    }
+
+    #[test]
+    fn half_floats_in_buffers_need_no_immediate_feature() {
+        let source = "enable f16;
+            var<immediate> index: u32;
+            @group(0) @binding(0) var<storage, read_write> v: array<f16>;
+            @compute @workgroup_size(1) fn main() { v[0] = v[index]; }";
+        let translated = translate(source, &short_buffer_features()).unwrap();
+        assert!(!declares(
+            &translated.words,
+            Capability::StoragePushConstant16
+        ));
     }
 
     /// What naga writes for `source`, less the `StorageInputOutput16`

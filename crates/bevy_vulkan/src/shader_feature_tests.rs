@@ -105,6 +105,30 @@ fn short_integer_inputs_are_refused_without_storage_input_output_16() {
 }
 
 #[test]
+#[ignore = "requires shaderFloat16, 16-bit storage and storagePushConstant16"]
+fn half_float_immediates_load_only_with_storage_push_constant_16() {
+    let wgsl = "enable f16;
+        var<immediate> scale: vec2<f16>;
+        @group(0) @binding(0) var<storage, read_write> v: array<f32>;
+        @compute @workgroup_size(1) fn main() { v[0] = f32(scale.x); }";
+    let mut request = DeviceRequest::default();
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan12Features| f.shader_float16(true));
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| {
+            f.storage_buffer16_bit_access(true)
+                .uniform_and_storage_buffer16_bit_access(true)
+        });
+    assert_refused(load(wgsl, &request), "storagePushConstant16");
+    request
+        .features
+        .enable(|f: vk::PhysicalDeviceVulkan11Features| f.storage_push_constant16(true));
+    load(wgsl, &request).unwrap();
+}
+
+#[test]
 #[ignore = "requires shaderInt64 and 64-bit atomics"]
 fn long_workgroup_atomics_load_only_with_shared_atomics() {
     let wgsl = "var<workgroup> v: atomic<u64>;

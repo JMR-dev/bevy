@@ -10,7 +10,7 @@ use crate::adapter::ShaderSupport;
 use crate::shader_interface::EntryInterface;
 use crate::shader_limits::{blank_comments, check_chains, check_size, STACK_BYTES};
 use crate::shader_nesting::check_nesting;
-use crate::short_numbers::check_short_numbers;
+use crate::short_numbers::{check_short_numbers, has_short_immediates};
 use crate::type_sizes::has_members_past_their_struct;
 
 /// A shader entry point naga found.
@@ -178,6 +178,10 @@ fn write_spirv(
     if unsized_arrays {
         declare_runtime_descriptor_arrays(&mut words);
     }
+    if has_short_immediates(module) {
+        // naga leaves this out, but declares the extension it comes from.
+        declare_capability(&mut words, Capability::StoragePushConstant16);
+    }
     let entry_points = module
         .entry_points
         .iter()
@@ -211,28 +215,31 @@ fn has_unsized_binding_array(module: &naga::Module) -> bool {
 /// SPIR-V. naga leaves them out, since it expects sizes from the layout, which
 /// isn't known when a shader is translated here.
 fn declare_runtime_descriptor_arrays(words: &mut Vec<u32>) {
-    const HEADER_WORDS: usize = 5;
-    // Each instruction's first word is its length in words, then its opcode.
-    const OP_CAPABILITY: u32 = (2 << 16) | 17;
     const OP_EXTENSION: u32 = (8 << 16) | 10;
     const EXTENSION: &[u8; 28] = b"SPV_EXT_descriptor_indexing\0";
+
+    let end = declare_capability(words, Capability::RuntimeDescriptorArray);
+    let (name, _) = EXTENSION.as_chunks::<4>();
+    let name = name.iter().map(|chunk| u32::from_le_bytes(*chunk));
+    // Extensions come right after the capabilities.
+    words.splice(end..end, core::iter::once(OP_EXTENSION).chain(name));
+}
+
+/// Adds `capability` after those naga's SPIR-V already declares, and returns
+/// where they all end.
+fn declare_capability(words: &mut Vec<u32>, capability: Capability) -> usize {
+    const HEADER_WORDS: usize = 5;
+    // An instruction's first word is its length in words, then its opcode.
+    const OP_CAPABILITY: u32 = (2 << 16) | 17;
 
     let (instructions, _) = words[HEADER_WORDS..].as_chunks::<2>();
     let capabilities = instructions
         .iter()
         .take_while(|instruction| instruction[0] == OP_CAPABILITY)
         .count();
-    let (name, _) = EXTENSION.as_chunks::<4>();
-    let added = [
-        OP_CAPABILITY,
-        Capability::RuntimeDescriptorArray as u32,
-        OP_EXTENSION,
-    ]
-    .into_iter()
-    .chain(name.iter().map(|chunk| u32::from_le_bytes(*chunk)));
-    // Extensions come right after the capabilities.
     let end = HEADER_WORDS + 2 * capabilities;
-    words.splice(end..end, added);
+    words.splice(end..end, [OP_CAPABILITY, capability as u32]);
+    end + 2
 }
 
 /// naga's defaults, which also flip Y so clip space matches WGSL's convention,
