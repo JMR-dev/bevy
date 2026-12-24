@@ -118,10 +118,14 @@ pub struct MicromapLimits {
     pub max_four_state_level: u32,
 }
 
-/// Bytes one triangle's opacity data takes.
+/// Bytes one triangle's opacity data takes; `u64::MAX` from level 32 on,
+/// whose micro-triangles 64 bits can't count.
 pub fn data_bytes(format: OpacityFormat, level: u16) -> u64 {
-    let micro_triangles = 1_u64 << (2 * u32::from(level));
-    (micro_triangles * format.bits()).div_ceil(8)
+    1_u64
+        .checked_shl(2 * u32::from(level))
+        .map_or(u64::MAX, |micro_triangles| {
+            (micro_triangles * format.bits()).div_ceil(8)
+        })
 }
 
 /// `triangles` as the triangle array a build reads.
@@ -202,8 +206,8 @@ pub fn check_triangles(
     }
     check_levels(triangles, limits)?;
     for triangle in triangles {
-        let end = u64::from(triangle.data_offset)
-            + data_bytes(triangle.format, triangle.subdivision_level);
+        let size = data_bytes(triangle.format, triangle.subdivision_level);
+        let end = size.saturating_add(u64::from(triangle.data_offset));
         if end > data_len {
             return Err(MicromapError::Invalid(
                 "a triangle's data runs past the data",

@@ -179,3 +179,23 @@ fn unindexed_attachments_stay_in_the_micromap() {
     assert_eq!(check_unindexed(4, 1, 4), past);
     assert_eq!(check_unindexed(u32::MAX, u32::MAX, 4), past);
 }
+
+#[test]
+fn data_never_shrinks_as_levels_grow() {
+    for format in [OpacityFormat::TwoState, OpacityFormat::FourState] {
+        assert_eq!(data_bytes(format, 32), u64::MAX, "{format:?}");
+        assert_eq!(data_bytes(format, u16::MAX), u64::MAX, "{format:?}");
+    }
+    assert_eq!(data_bytes(OpacityFormat::FourState, 31), 1 << 60);
+    let limits = MicromapLimits {
+        max_two_state_level: 40,
+        max_four_state_level: 40,
+    };
+    let deep = [triangle(1, 32, OpacityFormat::TwoState)];
+    assert_eq!(
+        check_triangles(&deep, 1024, limits),
+        Err(MicromapError::Invalid(
+            "a triangle's data runs past the data"
+        ))
+    );
+}
