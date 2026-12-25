@@ -48,7 +48,12 @@ struct Args {
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
-    if let Some(path) = env::var_os(record::VARIABLE) {
+    // Cargo's first argument is the compiler. An option means that somebody
+    // wants to check while the variable is still set.
+    let is_compiler = |name: &OsString| !name.to_string_lossy().starts_with('-');
+    if let Some(path) = env::var_os(record::VARIABLE)
+        && arguments.first().is_some_and(is_compiler)
+    {
         return compile(Path::new(&path), &arguments);
     }
     let arguments = arguments.iter().map(|name| name.to_string_lossy());
@@ -84,8 +89,9 @@ fn compile(record: &Path, command: &[OsString]) -> ExitCode {
             ExitCode::from(code.unwrap_or(1))
         }
         Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
+            let variable = record::VARIABLE;
+            eprintln!("error: {error}. {variable} is set, so the tool runs the compiler");
+            ExitCode::from(2)
         }
     }
 }

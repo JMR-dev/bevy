@@ -54,6 +54,27 @@ fn a_checkout_without_crates_is_refused() {
 }
 
 #[test]
+fn the_variable_for_recording_does_not_keep_the_tool_from_checking() {
+    let run = |arguments: &[&str]| {
+        let record = Path::new(env!("CARGO_TARGET_TMPDIR")).join("unused.builds");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_coverage-check"));
+        command.env("COVERAGE_CHECK_RECORD", record);
+        outcome(command.args(arguments))
+    };
+    let help = run(&["--help"]);
+    assert_eq!(help.code, Some(0), "{}", help.errors);
+    assert!(help.output.contains("--lcov"), "{}", help.output);
+    let without_report = run(&[]);
+    assert_eq!(without_report.code, Some(2), "{}", without_report.errors);
+
+    // A name comes first if Cargo calls it, so this one can't be told apart.
+    let name = run(&["bevy_color", "--lcov", "a.lcov"]);
+    assert_eq!(name.code, Some(2), "{}", name.errors);
+    let expected = "COVERAGE_CHECK_RECORD is set";
+    assert!(name.errors.contains(expected), "{}", name.errors);
+}
+
+#[test]
 fn wrong_arguments_differ_from_findings() {
     for arguments in [&["--lcvo", "a.lcov"][..], &["--lcov"]] {
         let outcome = run(arguments);
