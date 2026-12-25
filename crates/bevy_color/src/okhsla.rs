@@ -225,12 +225,7 @@ impl ColorToComponents for Okhsla {
 #[cfg(feature = "wgpu-types")]
 impl From<Okhsla> for wgpu_types::Color {
     fn from(color: Okhsla) -> Self {
-        wgpu_types::Color {
-            r: color.hue as f64,
-            g: color.saturation as f64,
-            b: color.lightness as f64,
-            a: color.alpha as f64,
-        }
+        LinearRgba::from(color).into()
     }
 }
 

@@ -48,3 +48,20 @@ fn wgpu_gets_the_channels_of_rgb_colors() {
     let srgba = Srgba::new(0.25, 0.5, 0.75, 0.125);
     assert_eq!(wgpu_types::Color::from(srgba), expected);
 }
+
+/// The fields of wgpu's color are red, green and blue, not whatever channels a color has.
+#[cfg(feature = "wgpu-types")]
+#[test]
+fn wgpu_gets_red_green_and_blue_of_other_colors() {
+    use super::{assert_same_color, BRICK};
+    use crate::LinearRgba;
+
+    for color in [
+        wgpu_types::Color::from(BRICK.oklab.with_alpha(0.25)),
+        wgpu_types::Color::from(BRICK.okhsl.with_alpha(0.25)),
+    ] {
+        let [red, green, blue, alpha] = [color.r, color.g, color.b, color.a].map(|v| v as f32);
+        let actual = LinearRgba::new(red, green, blue, alpha);
+        assert_same_color(actual, BRICK.linear_rgb.with_alpha(0.25), "wgpu");
+    }
+}
