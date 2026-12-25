@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds what the browsers load, into `target/web-images`: the examples in `examples.json`, and with
 # `webgl2` also the shader limits. Takes the APIs to build for as arguments, or builds for all.
+# If `EXAMPLES` has names of examples, separated by spaces, it builds only those.
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
@@ -39,11 +40,12 @@ if (($# == 0)); then
   set -- webgl2 webgpu
 fi
 for api in "$@"; do
-  groups="$(jq --compact-output --arg api "${api}" '.[] | select(.api == $api)' "${images}/examples.json")"
+  groups="$(jq --compact-output --arg api "${api}" --arg names "${EXAMPLES:-}" \
+    --from-file "${images}/groups.jq" "${images}/examples.json")"
   while read -r group; do
     build_group "${group}"
   done <<< "${groups:?there are no examples for ${api}}"
-  if [[ "${api}" == webgl2 ]]; then
+  if [[ "${api}" == webgl2 && -z "${EXAMPLES:-}" ]]; then
     build_shader_limits dev debug
     build_shader_limits release release
   fi
