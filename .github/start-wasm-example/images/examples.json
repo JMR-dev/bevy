@@ -21,7 +21,7 @@
   {
     "api": "webgpu",
     "config": "example.ron",
-    "examples": ["atmosphere", "storage_buffer", "volumetric_fog"],
+    "examples": ["atmosphere", "load_gltf", "storage_buffer", "volumetric_fog"],
     "browsers": ["chromium"]
   }
 ]
