@@ -8,13 +8,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 
-use super::{AccelError, AccelLimits, BuiltState, Form, Level, SerializedHeader};
+use super::{AccelError, AccelLimits, BuiltState, Form, Generation, Level, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
-use crate::kept::Kept;
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
-use crate::micromap::Micromap;
 
 /// A top- or bottom-level acceleration structure.
 ///
@@ -42,18 +40,17 @@ pub(crate) struct BuildRecord {
     /// Bytes that hold it in compacted form, if a compacting copy made it
     /// or the source it was updated or cloned from.
     pub compacted_size: Option<u64>,
+    /// The bottom levels and micromaps its contents read.
+    pub generation: Arc<Generation>,
 }
 
 #[derive(Debug, Default)]
 struct State {
     built: Option<BuildRecord>,
-    /// Every bottom level a build of this top level named, kept until it
-    /// is destroyed, since a later build can't tell when the GPU stops
-    /// tracing through an earlier one.
-    bottom_levels: Kept<AccelerationStructure>,
-    /// Every micromap a build of this bottom level attached, kept for
-    /// the same reason.
-    micromaps: Kept<Micromap>,
+    /// What every recorded build read, kept until the structure is
+    /// destroyed, since a later build can't tell when the GPU stops tracing
+    /// through an earlier one.
+    generations: Vec<Arc<Generation>>,
 }
 
 impl AccelerationStructure {
@@ -155,46 +152,11 @@ impl AccelerationStructure {
         self.lock().built.clone()
     }
 
-    /// Notes a recorded build and the bottom levels it names.
-    pub(crate) fn note_build(
-        &self,
-        built: BuildRecord,
-        bottom_levels: &[&Arc<AccelerationStructure>],
-    ) {
+    /// Notes what a recorded build, copy or deserialization leaves here.
+    pub(crate) fn note_build(&self, built: BuildRecord) {
         let mut state = self.lock();
+        state.generations.push(built.generation.clone());
         state.built = Some(built);
-        for bottom in bottom_levels {
-            state.bottom_levels.keep(bottom);
-        }
-    }
-
-    /// Keeps `micromaps`, which a recorded build attached.
-    pub(crate) fn keep_micromaps<'a>(&self, micromaps: impl Iterator<Item = &'a Arc<Micromap>>) {
-        let mut state = self.lock();
-        for micromap in micromaps {
-            state.micromaps.keep(micromap);
-        }
-    }
-
-    /// Notes a recorded copy from `source`, `compacting` or whole: its
-    /// build, and the bottom levels and micromaps it keeps.
-    pub(crate) fn note_copy(&self, source: &AccelerationStructure, compacting: bool) {
-        // Copied out, so that only one structure is locked at a time.
-        let (built, bottom_levels, micromaps) = {
-            let state = source.lock();
-            let bottom_levels: Vec<_> = state.bottom_levels.iter().cloned().collect();
-            let micromaps: Vec<_> = state.micromaps.iter().cloned().collect();
-            (state.built.clone(), bottom_levels, micromaps)
-        };
-        let Some(mut built) = built else {
-            return;
-        };
-        let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
-        if compacting {
-            built.compacted_size = Some(self.size);
-        }
-        self.note_build(built, &bottom_levels);
-        self.keep_micromaps(micromaps.iter());
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

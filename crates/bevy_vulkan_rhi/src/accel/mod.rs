@@ -10,6 +10,7 @@ mod desc;
 #[expect(unsafe_code, reason = "builds, copies and traces structures")]
 mod device_tests;
 mod form;
+mod generation;
 #[expect(unsafe_code, reason = "asks how large a build's memory must be")]
 mod geometry;
 #[expect(
@@ -41,6 +42,7 @@ pub(crate) mod test_scene;
 pub(crate) use self::attached::attached_micromaps;
 pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
 pub(crate) use self::form::{check_update_forms, Form};
+pub(crate) use self::generation::Generation;
 pub(crate) use self::geometry::{build_info, raw_geometries};
 pub use self::geometry::{build_sizes, BuildSizes};
 pub use self::object::AccelerationStructure;

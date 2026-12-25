@@ -13,7 +13,7 @@ use super::CommandError;
 use crate::accel::{
     accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
     check_update, check_update_forms, functions, raw_geometries, AccelError, AccelerationStructure,
-    BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Geometry, Level, Shape,
+    BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -99,11 +99,10 @@ impl CommandRecorder<'_> {
         if let Some(source) = source {
             self.retain(source.clone());
         }
-        destination.note_build(built, build.bottom_levels);
+        destination.note_build(built);
         for micromap in attached_micromaps(build.geometries) {
             self.retain(micromap.clone());
         }
-        destination.keep_micromaps(attached_micromaps(build.geometries));
         Ok(())
     }
 
@@ -127,7 +126,7 @@ impl CommandRecorder<'_> {
         let fns = functions(self.device_shared())?;
         self.require_own_structure(source)?;
         self.require_own_structure(destination)?;
-        check_copy(source, destination, mode)?;
+        let copied = check_copy(source, destination, mode)?;
         let raw_mode = match mode {
             CopyMode::Clone => vk::CopyAccelerationStructureModeKHR::CLONE,
             CopyMode::Compact => vk::CopyAccelerationStructureModeKHR::COMPACT,
@@ -138,7 +137,7 @@ impl CommandRecorder<'_> {
             .mode(raw_mode);
         // SAFETY: the copy was checked; the caller vouches for ordering.
         unsafe { fns.cmd_copy_acceleration_structure(self.raw(), &info) };
-        destination.note_copy(source, mode == CopyMode::Compact);
+        destination.note_build(copied);
         self.retain(source.clone());
         self.retain(destination.clone());
         Ok(())
@@ -227,13 +226,14 @@ fn check_build<'a>(
     let limits = accel_limits(device)?;
     check_bottom_levels(level, build.bottom_levels)?;
     let forms: Vec<Form> = build.geometries.iter().map(Form::new).collect();
-    let (source, compacted_size) = match build.mode {
+    let (source, updated) = match build.mode {
         BuildMode::Build => (None, None),
         BuildMode::Update { source } => (
             Some(source),
-            check_source(source, build.flags, &shapes, &forms)?,
+            Some(check_source(source, build.flags, &shapes, &forms)?),
         ),
     };
+    let compacted_size = updated.as_ref().and_then(|record| record.compacted_size);
     let sizes = build_sizes(device, level, build.flags, build.geometries)?;
     // Updating a compacted structure needs no more than its compacted size.
     let needed = compacted_size.map_or(sizes.structure, |size| size.min(sizes.structure));
@@ -267,25 +267,35 @@ fn check_build<'a>(
         state,
         forms,
         compacted_size,
+        generation: generation_of(build, updated),
     };
     Ok((built, source))
 }
 
-/// Checks an update of `source`, returning its compacted size if it is in
-/// compacted form.
+/// What `build` leaves its destination reading: what it names, or what was
+/// recorded into its source, `updated`, for an update that names nothing.
+fn generation_of(build: &BuildDesc<'_>, updated: Option<BuildRecord>) -> Arc<Generation> {
+    let named = Generation::named_by(build);
+    match updated {
+        Some(source) if named.is_empty() => source.generation,
+        _ => Arc::new(named),
+    }
+}
+
+/// Checks an update of `source`, returning what was last recorded into it.
 fn check_source(
     source: &AccelerationStructure,
     flags: vk::BuildAccelerationStructureFlagsKHR,
     shapes: &[Shape],
     forms: &[Form],
-) -> Result<Option<u64>, AccelError> {
+) -> Result<BuildRecord, AccelError> {
     let record = source.record();
     check_update(record.as_ref().map(|record| &record.state), flags, shapes)?;
     let Some(record) = record else {
         unreachable!("an update of a source never built was refused");
     };
     check_update_forms(&record.forms, forms)?;
-    Ok(record.compacted_size)
+    Ok(record)
 }
 
 /// Checks that only a top level names bottom levels, and only those.
@@ -307,11 +317,12 @@ pub(super) fn check_bottom_levels(
     Ok(())
 }
 
+/// Checks a copy, returning what it leaves in `destination`.
 fn check_copy(
     source: &AccelerationStructure,
     destination: &AccelerationStructure,
     mode: CopyMode,
-) -> Result<(), AccelError> {
+) -> Result<BuildRecord, AccelError> {
     if source.raw() == destination.raw() {
         return Err(AccelError::Invalid(
             "a copy's source and destination differ",
@@ -320,18 +331,24 @@ fn check_copy(
     if source.level() != destination.level() {
         return Err(AccelError::Invalid("a copy keeps the structure's level"));
     }
-    let built = source.built();
+    let record = source.record();
+    if mode == CopyMode::Compact {
+        check_compaction(record.as_ref().map(|record| &record.state))?;
+    }
+    let Some(record) = record else {
+        return Err(AccelError::Invalid("a copy needs a built source"));
+    };
     match mode {
-        CopyMode::Compact => check_compaction(built.as_ref()),
-        CopyMode::Clone if built.is_none() => {
-            Err(AccelError::Invalid("a copy needs a built source"))
-        }
+        CopyMode::Compact => Ok(BuildRecord {
+            compacted_size: Some(destination.size()),
+            ..record
+        }),
         CopyMode::Clone if destination.size() < source.size() => Err(AccelError::TooSmall {
             what: "the copy's destination",
             size: destination.size(),
             needed: source.size(),
         }),
-        CopyMode::Clone => Ok(()),
+        CopyMode::Clone => Ok(record),
     }
 }
 

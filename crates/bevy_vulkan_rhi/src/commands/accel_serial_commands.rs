@@ -10,7 +10,7 @@ use super::accel_commands::check_bottom_levels;
 use super::recorder::CommandRecorder;
 use crate::accel::{
     check_address, functions, AccelError, AccelerationStructure, BufferSlice, BuildRecord,
-    BuiltState, SERIAL_ALIGNMENT,
+    BuiltState, Generation, SERIAL_ALIGNMENT,
 };
 use crate::error::VulkanError;
 
@@ -106,8 +106,9 @@ impl CommandRecorder<'_> {
             state,
             forms: Vec::new(),
             compacted_size: None,
+            generation: Arc::new(Generation::of_bottom_levels(bottom_levels)),
         };
-        destination.note_build(built, bottom_levels);
+        destination.note_build(built);
         Ok(())
     }
 }

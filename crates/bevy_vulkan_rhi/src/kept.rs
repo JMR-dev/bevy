@@ -15,11 +15,6 @@ impl<T> Kept<T> {
             .entry(Arc::as_ptr(object).addr())
             .or_insert_with(|| object.clone());
     }
-
-    /// The objects kept, in no particular order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<T>> {
-        self.0.values()
-    }
 }
 
 impl<T> Default for Kept<T> {
@@ -41,7 +36,7 @@ mod tests {
         for object in [&first, &second, &first, &second] {
             kept.keep(object);
         }
-        assert_eq!(kept.iter().count(), 2, "equal objects are still two");
+        assert_eq!(kept.0.len(), 2, "equal objects are still two");
         assert_eq!(Arc::strong_count(&first), 2);
         drop(kept);
         assert_eq!(Arc::strong_count(&first), 1);
