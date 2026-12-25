@@ -2,11 +2,13 @@
 
 use crate::{
     ClosingWindow, CursorGrabMode, CursorOptions, DisplayTarget, ExitCondition, PrimaryWindow,
-    RawHandleWrapperHolder, Window, WindowCloseRequested, WindowPlugin,
+    RawHandleWrapperHolder, Window, WindowCloseRequested, WindowClosed, WindowClosing,
+    WindowPlugin,
 };
 use bevy_app::{App, AppExit};
 use bevy_ecs::{
     entity::Entity,
+    message::Messages,
     query::{QueryFilter, With},
 };
 
@@ -79,6 +81,9 @@ fn app_without_windows_exits_by_default() {
         ..Default::default()
     });
     assert_eq!(find::<With<Window>>(&mut app), None);
+    // Backends write these two themselves. The other messages are checked by the event tests.
+    assert!(app.world().contains_resource::<Messages<WindowClosing>>());
+    assert!(app.world().contains_resource::<Messages<WindowClosed>>());
     app.update();
     assert_eq!(app.should_exit(), Some(AppExit::Success));
 }

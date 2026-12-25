@@ -123,7 +123,8 @@ fn scrolling_adds_up_within_a_frame() {
 /// A line has 100 pixels by default, says the documentation.
 #[test]
 fn scroll_distance_converts_between_lines_and_pixels() {
-    let mut ratio = MouseScrollPixelsPerLine::default();
+    let app = app();
+    let mut ratio = *app.world().resource::<MouseScrollPixelsPerLine>();
     let scroll = |unit, x, y| AccumulatedMouseScroll {
         unit,
         delta: Vec2::new(x, y),

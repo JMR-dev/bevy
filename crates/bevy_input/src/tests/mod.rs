@@ -7,7 +7,12 @@ mod gamepad_settings;
 #[cfg(feature = "bevy_reflect")]
 mod reflection;
 
-use crate::InputPlugin;
+use crate::{
+    gamepad::GamepadRumbleRequest,
+    gestures::{DoubleTapGesture, PanGesture, PinchGesture, RotationGesture},
+    unified::InputMessage,
+    InputPlugin,
+};
 use bevy_app::App;
 use bevy_ecs::{
     entity::Entity,
@@ -34,4 +39,17 @@ fn idle_frame(app: &mut App) {
 
 fn spawn(app: &mut App) -> Entity {
     app.world_mut().spawn_empty().id()
+}
+
+/// Other crates write these, and none of this crate's systems reads them.
+#[test]
+fn plugin_registers_messages_that_it_does_not_read() {
+    let app = app();
+    let world = app.world();
+    assert!(world.contains_resource::<Messages<PinchGesture>>());
+    assert!(world.contains_resource::<Messages<RotationGesture>>());
+    assert!(world.contains_resource::<Messages<DoubleTapGesture>>());
+    assert!(world.contains_resource::<Messages<PanGesture>>());
+    assert!(world.contains_resource::<Messages<GamepadRumbleRequest>>());
+    assert!(world.contains_resource::<Messages<InputMessage>>());
 }
