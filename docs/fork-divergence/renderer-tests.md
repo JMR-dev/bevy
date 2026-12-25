@@ -25,6 +25,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   A new pass usually needs an order, not a line in the list. A listed pair that got an order fails the test too: take its line out.
 - `leftover_state` compares what stays in the render world, when a camera loses a feature, with a list in the test.
   A listed leftover that is gone fails the test too.
+- `shader_defs` compares the def names of Rust and of the shaders with the list in `tests/shader_defs/known.rs`.
+  A listed name that is gone, or that got its other side, fails the test too.
 
 ## Goes away when
 
