@@ -134,13 +134,18 @@ fn structure_builds_refuse_another_devices_micromap() {
     let scene = &own.scene;
     let bottom = scene.structure(Level::Bottom, BUILD, scene.triangle());
     let usage_counts = attached_usage_counts(&[OpacityIndex::Triangle(0)], &TRIANGLES).unwrap();
-    let attached = AttachedMicromap {
-        micromap: &foreign.micromap,
-        indices: None,
-        base_triangle: 0,
-        usage_counts: &usage_counts,
+    let attach = |micromap| {
+        let attached = AttachedMicromap {
+            micromap,
+            indices: None,
+            base_triangle: 0,
+            usage_counts: &usage_counts,
+        };
+        attached_triangle(scene, attached)
     };
-    let geometries = [attached_triangle(scene, attached)];
+    // The device's own micromap comes first, so that looking at the first
+    // attachment alone finds nothing wrong.
+    let geometries = [attach(&own.micromap), attach(&foreign.micromap)];
     let build = BuildDesc {
         destination: &bottom,
         mode: BuildMode::Build,
@@ -155,26 +160,31 @@ fn structure_builds_refuse_another_devices_micromap() {
     let built = unsafe { recorder.build_acceleration_structure(&build) };
     assert_refused(built, MICROMAP);
     drop(recorder.finish().unwrap());
-    check_size_query_refuses(&test.device, &foreign, &geometries);
+    check_size_query_refuses(&test.device, [&own, &foreign], &geometries);
     drop((pool, bottom, own, foreign, another));
     test.finish();
 }
 
 /// Checks a size query on `device` refuses `geometries`, which attach the
-/// micromap of `foreign`. It would hand the driver that micromap, but names
-/// whatever else is wrong first: here that nothing is built into it yet.
+/// micromap of `own`, made on that device, and then the one of `foreign`.
+/// It would hand the driver both, but names whatever else is wrong first:
+/// here that nothing is built into the foreign one yet.
 fn check_size_query_refuses(
     device: &Arc<DeviceShared>,
-    foreign: &Objects,
+    [own, foreign]: [&Objects; 2],
     geometries: &[Geometry<'_>],
 ) {
+    let record_build = |objects: &Objects| {
+        drop(objects.scene.list(|recorder| {
+            // SAFETY: the list is never submitted.
+            unsafe { recorder.build_micromap(&objects.build()) }.unwrap();
+        }));
+    };
     let sizes = || build_sizes(device, Level::Bottom, BUILD, geometries);
+    record_build(own);
     let unbuilt = MicromapError::Invalid("an attached micromap is built first");
     assert_refused(sizes(), unbuilt);
-    drop(foreign.scene.list(|recorder| {
-        // SAFETY: the list is never submitted.
-        unsafe { recorder.build_micromap(&foreign.build()) }.unwrap();
-    }));
+    record_build(foreign);
     let refusal = MicromapError::Invalid("the micromap is from another device");
     assert_refused(sizes(), refusal);
 }
