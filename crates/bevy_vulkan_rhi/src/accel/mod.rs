@@ -28,6 +28,8 @@ mod refusal_device_tests;
 mod release_device_tests;
 mod rules;
 #[cfg(test)]
+mod rules_edge_tests;
+#[cfg(test)]
 mod rules_tests;
 mod serial;
 #[cfg(test)]

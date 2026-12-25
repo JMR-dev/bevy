@@ -215,3 +215,56 @@ fn build_flags_are_defined_ones() {
         ))
     );
 }
+
+#[test]
+fn each_refusal_says_what_is_wrong() {
+    let invalid = |why| Err(MicromapError::Invalid(why));
+    let triangles = [
+        triangle(0, 0, OpacityFormat::TwoState),
+        triangle(1, 1, OpacityFormat::FourState),
+    ];
+    assert_eq!(
+        index_bytes(&[OpacityIndex::Triangle(1 << 31)]).map(|_| ()),
+        invalid("a micromap index is past i32")
+    );
+    assert_eq!(
+        attached_usage_counts(&[OpacityIndex::Triangle(2)], &triangles).map(|_| ()),
+        invalid("an index is past the micromap's triangles")
+    );
+    assert_eq!(
+        check_triangles(&[], 1, LIMITS),
+        invalid("a micromap has triangles")
+    );
+    assert_eq!(
+        check_triangles(&triangles, 1, LIMITS),
+        invalid("a triangle's data runs past the data")
+    );
+}
+
+#[test]
+fn the_largest_index_and_the_last_triangle_are_fine() {
+    let last = OpacityIndex::Triangle(i32::MAX as u32);
+    assert_eq!(index_bytes(&[last]).unwrap(), i32::MAX.to_le_bytes());
+    let triangles = [triangle(0, 0, OpacityFormat::TwoState); 2];
+    let counts = attached_usage_counts(&[OpacityIndex::Triangle(1)], &triangles).unwrap();
+    assert_eq!(usages(&counts), [usage(1, 0, OpacityFormat::TwoState)]);
+}
+
+#[test]
+fn a_triangle_past_the_devices_level_is_named_before_its_data() {
+    let limits = MicromapLimits {
+        max_two_state_level: 2,
+        max_four_state_level: 12,
+    };
+    let at_the_limit = [triangle(0, 2, OpacityFormat::TwoState)];
+    assert_eq!(check_triangles(&at_the_limit, 2, limits), Ok(()));
+    let deep = [triangle(0, 3, OpacityFormat::TwoState)];
+    assert_eq!(
+        check_triangles(&deep, 0, limits),
+        Err(MicromapError::Limit {
+            what: "a two-state triangle's subdivision level",
+            value: 3,
+            max: 2,
+        })
+    );
+}
