@@ -6,6 +6,7 @@ use crate::{
     BoundingCircle, BoundingCircleCast, BoundingSphere, BoundingSphereCast, BoundingVolume,
     CircularSector, ConicalFrustum, ConvexPolygon, Cuboid, Ellipse, Extrusion, IntersectsVolume,
     Primitive2d, Ray2d, Ray3d, RayCast2d, RayCast3d, Rectangle, Ring, Segment2d, Triangle2d,
+    Triangle3d,
 };
 use alloc::vec::Vec;
 use bevy_math::{
@@ -158,6 +159,15 @@ fn cones_can_be_wider_at_the_top() {
         [top, bottom]
     });
     check_3d(&frustum, points);
+}
+
+#[test]
+fn triangles_in_space_turn_with_their_bounds() {
+    for [a, b, c] in [ACUTE, OBTUSE] {
+        let vertices = [a.extend(1.0), b.extend(-2.0), c.extend(0.5)];
+        let [a, b, c] = vertices;
+        check_3d(&Triangle3d::new(a, b, c), vertices);
+    }
 }
 
 #[test]
