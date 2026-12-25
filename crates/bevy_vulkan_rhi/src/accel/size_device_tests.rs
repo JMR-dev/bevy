@@ -3,7 +3,7 @@
 
 use ash::vk;
 
-use super::test_scene::{ray_device, Scene, BUILD};
+use super::test_scene::{ray_device, Scene, BUILD, UNDEFINED_FLAGS};
 use super::{build_sizes, AccelError, BufferSlice, Geometry, Level, Triangles};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -22,13 +22,6 @@ fn assert_refused(
         matches!(&result, Err(VulkanError::Accel(error)) if *error == expected),
         "{result:?} isn't {expected:?}"
     );
-}
-
-fn scene_triangles(scene: &Scene) -> Triangles<'_> {
-    let Geometry::Triangles(triangles) = scene.triangle() else {
-        unreachable!("the scene's geometry is a triangle");
-    };
-    triangles
 }
 
 #[test]
@@ -114,7 +107,7 @@ fn sizes_need_strides_and_formats_vulkan_reads() {
         return;
     };
     let scene = Scene::new(&test);
-    let triangles = scene_triangles(&scene);
+    let triangles = scene.triangles();
     let unaligned = |what, value, alignment| AccelError::Unaligned {
         what,
         value,
@@ -184,8 +177,8 @@ fn sizes_need_geometry_flags_vulkan_defines() {
     };
     let scene = Scene::new(&test);
     let undefined = Geometry::Triangles(Triangles {
-        flags: vk::GeometryFlagsKHR::from_raw(1 << 8),
-        ..scene_triangles(&scene)
+        flags: UNDEFINED_FLAGS,
+        ..scene.triangles()
     });
     assert_refused(
         &test,
@@ -211,7 +204,7 @@ fn sizes_need_slices_that_start_in_their_buffer() {
         };
         let geometry = Geometry::Triangles(Triangles {
             vertices,
-            ..scene_triangles(&scene)
+            ..scene.triangles()
         });
         assert_refused(
             &test,
