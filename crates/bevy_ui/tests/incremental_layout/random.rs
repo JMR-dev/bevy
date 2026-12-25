@@ -21,7 +21,14 @@ const TEXTS: [&str; 3] = [
     "two words",
     "a line that is long enough to wrap around",
 ];
-const FONT_SIZES: [FontSize; 3] = [FontSize::Px(10.), FontSize::Px(16.), FontSize::Px(24.)];
+/// A size in each kind of unit: layout has to follow the root font size and the viewport.
+const FONT_SIZES: [FontSize; 5] = [
+    FontSize::Px(10.),
+    FontSize::Px(16.),
+    FontSize::Px(24.),
+    FontSize::Rem(1.2),
+    FontSize::Vw(3.),
+];
 
 const SCROLLS: [Vec2; 6] = [
     Vec2::ZERO,

@@ -175,7 +175,13 @@ const MARGINS: [Val; 8] = [
     Val::Auto,
 ];
 
-const RADII: [Val; 4] = [Val::Px(0.), Val::Px(2.5), Val::Px(8.), Val::Percent(50.)];
+const RADII: [Val; 5] = [
+    Val::Px(0.),
+    Val::Px(2.5),
+    Val::Px(8.),
+    Val::Percent(50.),
+    Val::Vw(2.),
+];
 
 const OVERFLOWS: [Overflow; 8] = [
     Overflow::visible(),
