@@ -257,7 +257,7 @@ impl UiGlobalTransform {
     /// Otherwise returns `None`.
     #[inline]
     pub fn try_inverse(&self) -> Option<Affine2> {
-        (self.matrix2.determinant() != 0.).then_some(self.inverse())
+        (self.matrix2.determinant() != 0.).then(|| self.inverse())
     }
 
     /// Creates a `UiGlobalTransform` from the given 2D translation.
@@ -351,3 +351,6 @@ impl Mul<Vec2> for UiGlobalTransform {
         self.transform_point2(value)
     }
 }
+
+#[cfg(test)]
+mod tests;

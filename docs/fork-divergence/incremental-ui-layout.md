@@ -1,8 +1,9 @@
 # Incremental UI layout
 
 **Files:** in `crates/bevy_ui/src/layout/`, `update_uinode_geometry_recursive` in `mod.rs`, `update_clipping` in `clipping.rs` and `UiLayoutTree` in `layout_tree.rs`.
+In `crates/bevy_ui/src/ui_transform.rs`, `UiGlobalTransform::try_inverse` and the declaration of `tests`.
 
-New files that belong to this: `crates/bevy_ui/tests/incremental_layout.rs` and the folder `crates/bevy_ui/tests/incremental_layout/`.
+New files that belong to this: `crates/bevy_ui/tests/incremental_layout.rs`, the folder `crates/bevy_ui/tests/incremental_layout/`, and `crates/bevy_ui/src/ui_transform/tests.rs`.
 
 ## What differs, and why
 
@@ -35,12 +36,20 @@ In upstream, a node with `PositionType::Absolute` therefore keeps its rounded la
 A node that starts out like that has no rounded layout at all, so that its `ComputedNode` is never written, and it can stay without a place when it is displayed later.
 Taffy's own tree writes the layout at the same point.
 
+### `UiGlobalTransform::try_inverse`
+
+It computes the inverse only if there is one.
+Upstream computes it first and then decides whether to return it.
+With glam's assertions on, as with the feature `debug_glam_assert`, glam panics on that for a node that is scaled to nothing, and clipping asks for the inverse of every node that clips.
+
 ## In a merge
 
 - Keep `moved` in `mod.rs`, and `transform.is_changed()` and `clip_changed` in `clipping.rs`, unless upstream updates the descendants too.
   Without one of them, a test of a node moved out of a ghost fails in `tests/incremental_layout/found.rs`.
 - Keep `UiLayoutTree::compute_hidden_layout` and its two calls in `layout_tree.rs`, unless upstream writes the rounded layout too.
   Without one of the calls, a test of a node that is out of flow fails in `found.rs`.
+- Keep `then(|| ..)` in `try_inverse`.
+  `cargo test -p bevy_ui --lib --features bevy_math/debug_glam_assert` fails without it, and passes otherwise.
 - The tests only use public API, so upstream's changes to layout shouldn't touch them.
   If a run fails after a merge, upstream's change is the first suspect. The failure names a seed and the fewest edits that show it.
 - If a test in `known_differences.rs` fails, upstream has fixed that difference. The test says what the runs no longer have to avoid.
