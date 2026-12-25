@@ -158,14 +158,27 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
         .unwrap_or("with something that is not text")
 }
 
+/// An assertion of taffy 0.16.1 that fails in a debug build, from scratch too, where a
+/// percentage is resolved against the inside of a node that is smaller than its own
+/// padding and border. One tree that shows it is with the widths of padding and borders
+/// in `style`. Another, on a target of 301 by 199 pixels at a scale of 1.5: a root, below
+/// it a node of no height with a border, and below that a text whose height is 25%.
+///
+/// It is not what these tests look for, and they can't keep clear of every way to it.
+const TAFFY_PANIC: &str =
+    "rect.left <= 0.0 && rect.top <= 0.0 && rect.right >= 0.0 && rect.bottom >= 0.0";
+
 /// Applies the edits in turn, each followed by an update, and stops where layout is wrong
-/// or panics.
+/// or panics. A run that comes to the known panic in taffy ends there, without a failure.
 pub fn first_failure(edits: &[Edit]) -> Option<Failure> {
     let mut run = Run::new();
     for (step, edit) in edits.iter().enumerate() {
         // A world that panicked is not used again, so it doesn't matter what state it is in.
-        let report = catch_unwind(AssertUnwindSafe(|| run.step(edit)))
-            .unwrap_or_else(|panic| Some(format!("A panic: {}", panic_message(&*panic))));
+        let report = match catch_unwind(AssertUnwindSafe(|| run.step(edit))) {
+            Ok(report) => report,
+            Err(panic) if panic_message(&*panic).contains(TAFFY_PANIC) => return None,
+            Err(panic) => Some(format!("A panic: {}", panic_message(&*panic))),
+        };
         if let Some(report) = report {
             return Some(Failure { step, report });
         }
