@@ -1,0 +1,23 @@
+# Code in crates/ that no measured run executes, with the reason for each.
+#
+# `cargo run -p coverage-check` fails on everything that isn't covered and isn't
+# listed here, and on entries that no longer apply. See
+# tools/coverage-check/README.md. A person approves every entry.
+#
+# An entry looks like this:
+#
+#   [[exception]]
+#   file = "crates/bevy_example/src/lib.rs"
+#   function = "Example::corner"
+#   code = "_ => unreachable!(),"
+#   count = 1
+#   kind = "unreachable"
+#   reason = "The remainder of a division by 4 is below 4."
+#
+# - function: as the tool names it, for example "<Srgba as From<Hsla>>::from".
+# - code: one or several whole lines. Indentation doesn't matter.
+# - count: how often this code is uncovered, or not compiled, in the function.
+# - kind: "unreachable" if it is compiled but no test can reach it,
+#   "not-compiled" if no run compiles it, such as code for the web.
+#
+# There are no line numbers, since they move, and no entries for whole files.

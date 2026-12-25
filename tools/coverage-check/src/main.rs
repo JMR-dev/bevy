@@ -1,0 +1,114 @@
+//! Runs the check from the command line.
+
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "Allowed in tools."
+)]
+
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
+use argh::FromArgs;
+use coverage_check::{
+    check::{self, CheckedFiles, Kind},
+    crates::Crates,
+    error::Error,
+    exceptions,
+    lcov::{self, Report},
+};
+use std::{path::PathBuf, process::ExitCode};
+
+/// Checks the test coverage of Bevy's crates. Fails on uncovered lines, on
+/// code that no run compiled, and on exceptions that no longer apply.
+#[derive(FromArgs)]
+struct Args {
+    /// an LCOV report. Repeat it to join several, all made from this commit
+    #[argh(option)]
+    lcov: Vec<PathBuf>,
+
+    /// the approved exceptions. By default coverage-exceptions.toml in the root
+    #[argh(option)]
+    exceptions: Option<PathBuf>,
+
+    /// the root of the checkout. By default the current folder
+    #[argh(option, default = "PathBuf::from(\".\")")]
+    root: PathBuf,
+
+    /// folders of the crates to check, relative to crates/, such as `bevy_ecs` or
+    /// `bevy_ecs/macros`. By default all of them
+    #[argh(positional)]
+    crates: Vec<String>,
+}
+
+fn main() -> ExitCode {
+    match run(&argh::from_env()) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Checks everything asked for, and returns whether all of it passed.
+fn run(args: &Args) -> Result<bool, Error> {
+    let all = Crates::find(&args.root)?;
+    let crates = all.select(&args.crates)?;
+    let default_list = args.root.join("coverage-exceptions.toml");
+    let list = args.exceptions.as_ref().unwrap_or(&default_list);
+    let exceptions = exceptions::read(list)?;
+    let report = read_reports(&args.lcov, &crates)?;
+
+    let mut files = check::check(&args.root, &crates, report)?;
+    let failures = exceptions::apply(&exceptions, &all, &crates, &mut files);
+
+    for file in files.values() {
+        for finding in &file.findings {
+            println!("{}", file.describe(*finding));
+        }
+    }
+    for failure in &failures {
+        println!("{}:{failure}", list.display());
+    }
+    for (name, paths) in crates.iter() {
+        println!("{}", summarize(name, paths, &files));
+    }
+    Ok(failures.is_empty() && files.values().all(|file| file.findings.is_empty()))
+}
+
+fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Report, Error> {
+    if paths.is_empty() {
+        return Err(Error::Mismatch("no report given with --lcov".to_owned()));
+    }
+    let mut report = Report::new();
+    for path in paths {
+        lcov::read_file(path, |file| crates.locate(file), &mut report)?;
+    }
+    Ok(report)
+}
+
+fn summarize(name: &str, paths: &BTreeSet<String>, files: &CheckedFiles) -> String {
+    let checked: Vec<_> = paths.iter().filter_map(|path| files.get(path)).collect();
+    let lines: usize = checked.iter().map(|file| file.lines.len()).sum();
+    let covered: usize = checked
+        .iter()
+        .map(|file| file.lines.values().filter(|executed| **executed).count())
+        .sum();
+    let excused: usize = checked.iter().map(|file| file.excused).sum();
+    let count = |kind: Kind| -> usize {
+        let findings = checked.iter().flat_map(|file| &file.findings);
+        findings.filter(|finding| finding.kind == kind).count()
+    };
+    let share = match lines {
+        0 => String::new(),
+        _ => format!(" ({:.1}%)", 100.0 * covered as f64 / lines as f64),
+    };
+    format!(
+        "{}: {covered} of {lines} lines covered{share}, {} uncovered, {} not compiled, {excused} excepted",
+        name.trim_start_matches("crates/"),
+        count(Kind::Unreachable),
+        count(Kind::NotCompiled),
+    )
+}
