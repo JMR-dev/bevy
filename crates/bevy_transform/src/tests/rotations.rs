@@ -81,14 +81,13 @@ fn axis_with_length(length: f32) -> Dir3 {
     axis
 }
 
-#[cfg(all(debug_assertions, feature = "bevy_reflect"))]
 #[test]
 fn an_axis_may_be_off_by_rounding_errors() {
     // An error of 0.001 is only worth a warning.
     let mut transform = Transform::IDENTITY;
-    transform.rotate_axis(axis_with_length(1.001), FRAC_PI_2);
+    transform.rotate_axis(Dir3::new_unchecked(Vec3::Y * 1.001), FRAC_PI_2);
     assert!(transform.right().abs_diff_eq(Vec3::NEG_Z, 0.002));
-    transform.rotate_local_axis(axis_with_length(0.999), FRAC_PI_2);
+    transform.rotate_local_axis(Dir3::new_unchecked(Vec3::Y * 0.999), FRAC_PI_2);
     assert!(transform.right().abs_diff_eq(Vec3::NEG_X, 0.004));
 }
 
