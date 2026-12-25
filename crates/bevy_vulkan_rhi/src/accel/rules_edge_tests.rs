@@ -223,15 +223,20 @@ fn micromap_build_flags_need_the_micromap_feature() {
 #[test]
 fn instances_hold_the_largest_values_of_their_fields() {
     let largest = (1 << 24) - 1;
-    let flags = vk::GeometryInstanceFlagsKHR::from_raw(0xff);
+    // Every flag Vulkan defines, which are bits 0 to 5.
+    let every_flag = 0x3f;
+    let flags = vk::GeometryInstanceFlagsKHR::from_raw(u32::from(every_flag));
     let packed = instance([[0.0; 4]; 3], (largest, 0xff), (largest, flags), u64::MAX).unwrap();
-    let fields = [
-        packed.instance_custom_index_and_mask,
-        packed.instance_shader_binding_table_record_offset_and_flags,
-    ];
-    for field in fields {
-        assert_eq!((field.low_24(), field.high_8()), (largest, 0xff));
-    }
+    let index_and_mask = packed.instance_custom_index_and_mask;
+    let offset_and_flags = packed.instance_shader_binding_table_record_offset_and_flags;
+    assert_eq!(
+        (index_and_mask.low_24(), index_and_mask.high_8()),
+        (largest, 0xff)
+    );
+    assert_eq!(
+        (offset_and_flags.low_24(), offset_and_flags.high_8()),
+        (largest, every_flag)
+    );
 }
 
 #[test]
