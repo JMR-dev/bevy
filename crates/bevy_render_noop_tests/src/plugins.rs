@@ -115,9 +115,16 @@ pub(crate) fn finish_plugins(app: &mut App) {
 
 /// Gives the task pools a fixed size, so that a test behaves the same on any computer.
 ///
-/// Systems run on the thread that drives the app. Assets load on one other
-/// thread, and nothing uses the third pool while pipelines are compiled in place.
-/// The pools belong to the process: if another test made them first, they stay.
+/// The pool for systems has no thread of its own, so systems run on a thread
+/// that drives a frame. That isn't always the frame's own thread: the pools
+/// belong to the process, and the apps of tests that run side by side share
+/// this pool's queue, so a thread that drives one app also runs systems of
+/// another. Only because `frame_log.rs` lets one app work at a time do all
+/// systems of a frame run on the thread that drives it.
+///
+/// Assets load on one other thread, and nothing uses the third pool while
+/// pipelines are compiled in place. If another test made the pools first,
+/// they stay as that test made them.
 fn init_task_pools() {
     ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(0).build());
     AsyncComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(1).build());
