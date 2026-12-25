@@ -75,7 +75,7 @@ export class IPhone implements Phone {
 
   /** Goes on after a while in any case. */
   async #waitUntilCalm() {
-    await waitUntil(() => Promise.resolve(loadavg()[0] < cpus().length), 90, 'The Mac')
+    await waitUntil(() => Promise.resolve(loadavg()[0] < 2 * cpus().length), 240, 'The Mac')
       .catch(error => this.#times.push(String(error)));
   }
 

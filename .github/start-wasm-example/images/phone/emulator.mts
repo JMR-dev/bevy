@@ -20,11 +20,11 @@ interface Attempt {
 }
 
 const attempts: Attempt[] = [
-  // Others report that this works: https://github.com/unoplatform/uno/issues/25655
+  // ANGLE, as in Chrome on many phones
+  { image: 'android-36', graphics: ['-gpu', 'swangle', '-feature', 'GLDirectMem'] },
+  { image: 'android-37.2', graphics: ['-gpu', 'swangle', '-feature', 'GLDirectMem'] },
+  // Works, but its old SwiftShader counts what is in uniform blocks toward the limit of plain uniforms
   { image: 'android-36', graphics: ['-gpu', 'swiftshader'] },
-  { image: 'android-37.2', graphics: ['-gpu', 'software', '-feature', 'GLDirectMem'] },
-  { image: 'android-37.2', graphics: ['-gpu', 'swiftshader'] },
-  { image: 'android-36', graphics: ['-gpu', 'software', '-feature', 'GLDirectMem'] },
 ];
 const secondsForAttempt = 180;
 /** No new attempt starts later, so that there is time left for the browser. */
