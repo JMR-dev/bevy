@@ -76,6 +76,17 @@ fn attachments<'a>(
     })
 }
 
+/// Checks every micromap that `geometries` attach was made on `device`,
+/// whose driver a size query hands them to.
+pub(crate) fn check_attachment_devices(
+    device: &DeviceShared,
+    geometries: &[Geometry<'_>],
+) -> Result<(), MicromapError> {
+    let refusal = MicromapError::Invalid("the micromap is from another device");
+    attached_micromaps(geometries)
+        .try_for_each(|micromap| device.require_same(micromap.device(), refusal))
+}
+
 /// Checks the device enables micromaps when `geometries` attach any, and
 /// can build each level they count.
 pub(crate) fn check_attachments(

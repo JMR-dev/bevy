@@ -51,7 +51,7 @@ version beside the new one, and translate shaders with another `naga` than the r
 
 Upstream runs some jobs only in its merge queue: those for iOS, Android and browsers, for builds without default features, and for unused dependencies.
 They are in `validation-jobs.yml`, and GitHub shows them as skipped. Starting `ci.yml` by hand doesn't run them either.
-For browsers, `web-graphics.yml` compares images of twelve examples instead, as [Browser tests](browser-tests.md) describes.
+For browsers, `web-graphics.yml` compares images of thirteen examples instead, as [Browser tests](browser-tests.md) describes.
 
 ## In a merge
 

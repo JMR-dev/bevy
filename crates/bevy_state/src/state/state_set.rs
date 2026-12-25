@@ -287,7 +287,7 @@ macro_rules! impl_state_set_sealed_tuples {
                             None
                         };
 
-                        internal_apply_state_transition(message, commands, current_state, previous_state, new_state, false);
+                        internal_apply_state_transition(message, commands, current_state, previous_state, new_state, T::ALLOW_SAME_STATE_TRANSITIONS);
                     };
 
                 schedule.configure_sets((
@@ -322,7 +322,8 @@ macro_rules! impl_state_set_sealed_tuples {
                      previous_state: Option<ResMut<PreviousState<T>>>,
                      next_state_res: Option<ResMut<NextState<T>>>,
                      ($($val),*,): ($(Option<Res<State<$param::RawState>>>),*,)| {
-                        let parent_changed = ($($evt.read().last().is_some())||*);
+                        // `||` would leave the messages of later sources for the next run
+                        let parent_changed = $($evt.read().last().is_some())|*;
                         let next_state = take_next_state(next_state_res);
 
                         if !parent_changed && next_state.is_none() {

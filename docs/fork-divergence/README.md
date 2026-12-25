@@ -26,6 +26,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 
 - [Browser tests](browser-tests.md)
 - [Color conversions](color-conversions.md)
+- [Computed states with a tuple source](computed-states-from-tuples.md)
 - [Curves and shapes](curves-and-shapes.md)
 - [Diagnostics](diagnostics.md)
 - [GitHub workflows](github-workflows.md)
@@ -33,6 +34,8 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [Input and window](input-and-window.md)
 - [`Once` and `OnceLock` without `std`](platform-without-std.md)
 - [Reflection of `Moment`](moment-reflection.md)
+- [Renderer tests without a GPU](renderer-tests.md)
+- [Textures in `let`](textures-in-let.md)
 - [Threads in transform propagation](transform-threads.md)
 - [`Transform::align` with opposite second axes](transform-align.md)
 - [Vulkan backend](vulkan-backend.md)
