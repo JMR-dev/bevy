@@ -34,6 +34,27 @@ fn makes_aliased_resources_that_are_bound_whole() {
     test.finish();
 }
 
+/// Memory for images and buffers must be told apart, since a device can
+/// want distance between them.
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn only_pages_for_buffers_are_linear() {
+    let Some(test) = sparse_device("only_pages_for_buffers_are_linear", |f| f) else {
+        return;
+    };
+    let whole = SparseUse::default();
+    let usage = vk::BufferUsageFlags::TRANSFER_DST;
+    let buffer = Buffer::new_sparse(&test.device, "buffer", (1, usage), whole).unwrap();
+    let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
+    let format = vk::Format::R8G8B8A8_UNORM;
+    let desc = ImageDesc::new("image", format, vk::ImageUsageFlags::TRANSFER_DST);
+    let image = Image::new_sparse(&allocator, &desc, whole).unwrap();
+    assert!(buffer.sparse().unwrap().linear);
+    assert!(!image.sparse().unwrap().linear);
+    drop((image, buffer, allocator));
+    test.finish();
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn metadata_binds_need_an_image_with_metadata() {

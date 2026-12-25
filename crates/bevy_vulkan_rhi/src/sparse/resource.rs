@@ -30,7 +30,8 @@ impl Buffer {
         (size, usage): (u64, vk::BufferUsageFlags),
         use_: SparseUse,
     ) -> Result<Arc<Self>, VulkanError> {
-        check_features(SparseKind::Buffer, use_, &enabled_sparse_features(device))?;
+        let kind = SparseKind::Buffer;
+        check_features(kind, use_, &enabled_sparse_features(device))?;
         if size == 0 {
             return Err(SparseError::Invalid("a buffer holds at least one byte").into());
         }
@@ -49,7 +50,7 @@ impl Buffer {
             unsafe { device.raw().destroy_buffer(raw, None) };
             return Err(error.into());
         }
-        let memory = SparseMemory::new(device, use_, (requirements, space), Vec::new());
+        let memory = SparseMemory::new(device, (kind, use_), (requirements, space), Vec::new());
         let buffer = Self::from_parts(raw, (size, usage), Backing::Sparse(memory));
         // SAFETY: as above.
         unsafe { device.set_object_name(raw, name) }?;
@@ -103,7 +104,7 @@ impl Image {
         } else {
             Vec::new()
         };
-        let memory = SparseMemory::new(device, use_, (requirements, space), blocks);
+        let memory = SparseMemory::new(device, (kind, use_), (requirements, space), blocks);
         let image = Self::from_parts(
             raw,
             &desc,
