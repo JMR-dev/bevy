@@ -40,9 +40,14 @@ const SCROLLS: [Vec2; 6] = [
     Vec2::new(-5., -5.),
 ];
 
-const TARGETS: [Target; 4] = [
+/// Two have the same scale: there only the size of the viewport changes.
+const TARGETS: [Target; 5] = [
     Target {
         size: UVec2::new(800, 600),
+        scale_factor: 1.,
+    },
+    Target {
+        size: UVec2::new(640, 480),
         scale_factor: 1.,
     },
     Target {
