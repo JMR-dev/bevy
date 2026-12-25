@@ -2,7 +2,7 @@
 
 **File:** the implementation of `StateSet` for tuples, a macro in `crates/bevy_state/src/state/state_set.rs`
 
-New files that belong to this: `crates/bevy_state/tests/computed_states_from_tuples.rs`
+New files that belong to this: `computed_states_from_tuples.rs` and `sub_states_from_tuples.rs` in `crates/bevy_state/tests/`,
 and `_release-content/migration-guides/computed_states_from_tuples.md`.
 
 ## What differs, and why
@@ -21,11 +21,15 @@ An app that relied on it sets the constant to `false` in its computed state, as 
 In this repository, only `Tutorial` in the example `computed_states` has a tuple source and the default.
 It now replaces its text whenever `AppState` changes within the game, for example when turbo mode is switched.
 
+Sub states with a tuple source had a similar bug, fixed in the same macro.
+If two sources changed together, upstream reads only the first change, and the sub state reacts to the other in the next frame, although nothing changes then.
+
 ## In a merge
 
 Keep this side, unless upstream passes the constant on too. Then take upstream's, and delete the migration guide.
 Two tests in `tests/computed_states_from_tuples.rs` fail without it.
+`tests/sub_states_from_tuples.rs` fails without the fix for sub states, where `|` in place of `||` is on purpose.
 
 ## Goes away when
 
-Upstream fixes the bug.
+Upstream fixes both bugs.
