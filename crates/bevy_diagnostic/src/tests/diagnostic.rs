@@ -138,6 +138,48 @@ fn values_in_quick_succession_are_smoothed() {
     assert!((closer - 13.6).abs() < 1e-6, "{closer}");
 }
 
+/// The values are 0.1 s apart, which is a fifth of the factor. So 20 moves the result from 10 to 12
+/// if it comes right after, and to 14 if there is another value in between.
+#[test]
+fn smoothing_goes_on_from_the_latest_finite_value() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let smoothed = |length, values: &[f64]| {
+            let mut diagnostic = Diagnostic::new(FIRST)
+                .with_max_history_length(length)
+                .with_smoothing_factor(0.5);
+            measure(&mut diagnostic, 0.1, values);
+            diagnostic.smoothed()
+        };
+        assert_eq!(smoothed(5, &[bad, bad]), None);
+        assert_eq!(smoothed(5, &[bad, 10.0]), Some(10.0));
+        let gap = smoothed(5, &[10.0, bad, 20.0]).unwrap();
+        assert!((gap - 14.0).abs() < 1e-6, "{gap}");
+
+        // The finite value has left the history, so the next one starts anew.
+        assert_eq!(smoothed(2, &[10.0, bad, bad]), Some(10.0));
+        assert_eq!(smoothed(2, &[10.0, bad, bad, 20.0]), Some(20.0));
+        for length in [0, 1] {
+            assert_eq!(smoothed(length, &[bad]), None);
+            assert_eq!(smoothed(length, &[10.0, bad, 20.0]), Some(20.0));
+            let next = smoothed(length, &[10.0, 20.0]).unwrap();
+            assert!((next - 12.0).abs() < 1e-6, "{next}");
+        }
+    }
+}
+
+#[test]
+fn cleared_history_leaves_no_value_behind() {
+    let mut diagnostic = Diagnostic::new(FIRST);
+    measure(&mut diagnostic, 0.01, &[10.0, 20.0]);
+    diagnostic.clear_history();
+    assert_eq!((diagnostic.average(), diagnostic.smoothed()), (None, None));
+    measure(&mut diagnostic, 0.01, &[f64::NAN]);
+    assert_eq!((diagnostic.average(), diagnostic.smoothed()), (None, None));
+    measure(&mut diagnostic, 0.01, &[5.0]);
+    assert_eq!(diagnostic.average(), Some(5.0));
+    assert_eq!(diagnostic.smoothed(), Some(5.0));
+}
+
 #[test]
 fn store_hands_out_measurements_of_enabled_diagnostics() {
     let mut store = DiagnosticsStore::default();

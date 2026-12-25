@@ -131,6 +131,8 @@ pub struct Diagnostic {
     sum: f64,
     /// How many values in the history are finite.
     finite_count: usize,
+    /// When the latest finite value was measured, if there was one since the history was cleared.
+    last_finite: Option<Instant>,
     ema: f64,
     ema_smoothing_factor: f64,
     max_history_length: usize,
@@ -141,19 +143,8 @@ pub struct Diagnostic {
 impl Diagnostic {
     /// Add a new value as a [`DiagnosticMeasurement`].
     pub fn add_measurement(&mut self, measurement: DiagnosticMeasurement) {
-        if !measurement.value.is_finite() {
-            // Skip calculating the moving average, which would never become finite again.
-        } else if let Some(previous) = self.measurement() {
-            let delta = (measurement.time - previous.time).as_secs_f64();
-            let alpha = if self.ema_smoothing_factor == 0.0 {
-                // The division would give NaN for two measurements at the same time.
-                1.0
-            } else {
-                (delta / self.ema_smoothing_factor).clamp(0.0, 1.0)
-            };
-            self.ema += alpha * (measurement.value - self.ema);
-        } else {
-            self.ema = measurement.value;
+        if measurement.value.is_finite() {
+            self.smooth(&measurement);
         }
 
         if self.max_history_length > 1 {
@@ -177,6 +168,21 @@ impl Diagnostic {
         self.history.push_back(measurement);
     }
 
+    /// Move the moving average toward a finite value that isn't in the history yet.
+    fn smooth(&mut self, measurement: &DiagnosticMeasurement) {
+        match self.last_finite {
+            // The latest finite value may have left the history. A factor of zero disables smoothing,
+            // and dividing by it would give NaN for two measurements at the same time.
+            Some(last_finite) if self.finite_count > 0 && self.ema_smoothing_factor != 0.0 => {
+                let delta = (measurement.time - last_finite).as_secs_f64();
+                let alpha = (delta / self.ema_smoothing_factor).clamp(0.0, 1.0);
+                self.ema += alpha * (measurement.value - self.ema);
+            }
+            _ => self.ema = measurement.value,
+        }
+        self.last_finite = Some(measurement.time);
+    }
+
     /// Create a new diagnostic with the given path.
     pub fn new(path: DiagnosticPath) -> Diagnostic {
         Diagnostic {
@@ -186,6 +192,7 @@ impl Diagnostic {
             max_history_length: DEFAULT_MAX_HISTORY_LENGTH,
             sum: 0.0,
             finite_count: 0,
+            last_finite: None,
             ema: 0.0,
             ema_smoothing_factor: 2.0 / 21.0,
             is_enabled: true,
@@ -262,12 +269,10 @@ impl Diagnostic {
     /// This is by default tuned to behave reasonably well for a typical
     /// measurement that changes every frame such as frametime. This can be
     /// adjusted using [`with_smoothing_factor`](Self::with_smoothing_factor).
+    ///
+    /// Values that are infinite or NaN are left out. Before any other, there is no average.
     pub fn smoothed(&self) -> Option<f64> {
-        if !self.history.is_empty() {
-            Some(self.ema)
-        } else {
-            None
-        }
+        self.last_finite.map(|_| self.ema)
     }
 
     /// Return the number of elements for this diagnostic.
@@ -306,6 +311,7 @@ impl Diagnostic {
         self.history.clear();
         self.sum = 0.0;
         self.finite_count = 0;
+        self.last_finite = None;
         self.ema = 0.0;
     }
 }
