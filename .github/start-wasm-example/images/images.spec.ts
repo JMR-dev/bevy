@@ -30,8 +30,16 @@ const knownErrors: Record<string, RegExp[]> = {
   'webgl2/tonemapping': [shadowFiltering],
 };
 
+// For examples that need more tolerance than `playwright.config.ts` gives
+const tolerances: Record<string, { maxDiffPixels: number }> = {
+  // Mesa's software renderer encodes sRGB with `rsqrtps`, which Intel and AMD round differently. That
+  // is one level of 256, but FXAA makes more of it at edges: 70 pixels on GitHub's runners
+  'software/webgl2/deferred_rendering': { maxDiffPixels: 150 },
+};
+
 for (const testCase of casesFor(renderer)) {
   const { api, browser, example } = testCase;
+  const tolerance = tolerances[`${renderer}/${api}/${example}`];
   test(`${example} with ${api} in ${browser}`, { tag: `@${projectOf(testCase)}` }, async ({ page }, testInfo) => {
     const images = await render(page, `${api}/${example}`);
     const folder = [renderer, browser, api, example];
@@ -39,7 +47,7 @@ for (const testCase of casesFor(renderer)) {
       rmSync(join(references, ...folder), { recursive: true, force: true });
     }
     for (const [name, image] of images) {
-      expect.soft(image).toMatchSnapshot([...folder, name]);
+      expect.soft(image).toMatchSnapshot([...folder, name], tolerance);
     }
     expect([...images.keys()].sort()).toEqual(filesIn(join(references, ...folder)));
   });

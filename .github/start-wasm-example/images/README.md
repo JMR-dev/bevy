@@ -58,3 +58,5 @@ If `wasm-bindgen` changed, install its CLI in the new version. Then build, compa
 - Each frame takes the same time, and Bevy takes the image itself, in a fixed frame.
 - The canvas is 1280x720 at half a pixel for each pixel of the page. So the images are 640x360, but show the whole layout.
 - `renderers.ts` says how to start Chromium, so that it doesn't choose or change its renderer by itself.
+
+Some differences remain, also between processors from Intel and AMD. `playwright.config.ts` has the tolerance for all examples, and `images.spec.ts` those that need more.
