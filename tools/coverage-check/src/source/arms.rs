@@ -1,16 +1,14 @@
 //! Splits macros that pick what to compile into their arms.
 
-use super::{
-    lines,
-    tokens::{is_punct, is_word},
-    Span,
-};
+use super::{attributes, lines, Span};
 use crate::condition::Condition;
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use proc_macro2::{Group, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::{
     parse::{Parse, ParseStream, Parser},
-    Block, Macro, Path, Stmt,
+    spanned::Spanned,
+    token::Brace,
+    Attribute, Block, Expr, Macro, Path, Stmt, Token,
 };
 
 /// Code that a macro compiles under some condition.
@@ -24,29 +22,20 @@ pub(super) struct Arm {
 
 impl Arm {
     /// The code as statements.
-    pub(super) fn statements(&self) -> Result<Vec<Stmt>, (usize, syn::Error)> {
-        self.parse(Block::parse_within)
+    pub(super) fn statements(&self) -> syn::Result<Vec<Stmt>> {
+        Block::parse_within.parse2(self.code.clone())
     }
 
     /// The code as items of one kind, such as those in an impl.
-    pub(super) fn items<T: Parse>(&self) -> Result<Vec<T>, (usize, syn::Error)> {
-        self.parse(|input: ParseStream| {
+    pub(super) fn items<T: Parse>(&self) -> syn::Result<Vec<T>> {
+        let parse = |input: ParseStream| {
             let mut items = Vec::new();
             while !input.is_empty() {
                 items.push(input.parse()?);
             }
             Ok(items)
-        })
-    }
-
-    /// Parses the code. An error comes with its line.
-    fn parse<T>(&self, parser: impl Parser<Output = T>) -> Result<T, (usize, syn::Error)> {
-        parser.parse2(self.code.clone()).map_err(|error| {
-            let line = error.span().start().line;
-            // An error at the end of the code has no place of its own.
-            let is_inside = self.span.contains(line);
-            (if is_inside { line } else { self.span.first }, error)
-        })
+        };
+        parse.parse2(self.code.clone())
     }
 }
 
@@ -64,125 +53,105 @@ pub(super) fn is_conditional(path: &Path) -> bool {
 }
 
 /// The arms of such a macro.
-pub(super) fn arms(mac: &Macro) -> Vec<Arm> {
-    let mut trees: Vec<_> = mac.tokens.clone().into_iter().collect();
+pub(super) fn arms(mac: &Macro) -> syn::Result<Vec<Arm>> {
+    let mut code = mac.tokens.clone();
+    let trees: Vec<_> = code.clone().into_iter().collect();
     // A second pair of braces makes the result a value.
     if let [TokenTree::Group(inner)] = trees.as_slice() {
-        trees = inner.stream().into_iter().collect();
+        code = inner.stream();
     }
     let name = mac.path.segments.last().map(|part| part.ident.to_string());
     let alias = Condition::read(mac.path.to_token_stream());
-    let mut arms = match name.as_deref() {
-        Some("cfg_select" | "switch") => arms_with_arrows(&trees),
-        _ if trees.first().is_some_and(|first| is_word(first, "if")) => arms_of_if(&trees, &alias),
+    let has_arrows = matches!(name.as_deref(), Some("cfg_select" | "switch"));
+    let starts_with_if = matches!(trees.first(), Some(TokenTree::Ident(first)) if first == "if");
+    let mut arms = match () {
         // Only asks for the condition, like `cfg!`.
-        _ if trees.is_empty() => Vec::new(),
-        _ => vec![Arm {
+        () if trees.is_empty() => Vec::new(),
+        () if has_arrows => arms_with_arrows.parse2(code)?,
+        () if starts_with_if => (|input: ParseStream| arms_of_if(input, &alias)).parse2(code)?,
+        () => vec![Arm {
             span: lines(mac),
             condition: alias,
-            code: trees.into_iter().collect(),
+            code,
         }],
     };
-    exclude_earlier(&mut arms);
-    arms
-}
-
-/// An arm is only picked if none of those before it is.
-fn exclude_earlier(arms: &mut [Arm]) {
+    // An arm is only picked if none of those before it is.
     let mut earlier = Vec::new();
-    for arm in arms {
-        let own = core::mem::replace(&mut arm.condition, Condition::ALWAYS);
+    for arm in &mut arms {
+        let own = arm.condition.clone();
         let mut all = earlier.clone();
         all.push(own.clone());
-        arm.condition = Condition::All(all);
+        arm.condition = Condition::all(all);
         earlier.push(own.negated());
     }
+    Ok(arms)
 }
 
-/// Splits `condition => { code }` and `condition => code,`.
-fn arms_with_arrows(mut trees: &[TokenTree]) -> Vec<Arm> {
+/// Reads `condition => { code }` and `condition => code,`.
+fn arms_with_arrows(input: ParseStream) -> syn::Result<Vec<Arm>> {
     let mut arms = Vec::new();
-    while let Some(arrow) = trees
-        .windows(2)
-        .position(|pair| is_punct(&pair[0], '=') && is_punct(&pair[1], '>'))
-    {
-        let code = arrow + 2;
-        let end = match trees.get(code) {
-            Some(tree) if braced(tree).is_some() => code + 1,
-            _ => position(trees, code, |tree| is_punct(tree, ',')),
-        };
-        arms.extend(arm(&trees[..end], code, own_condition(&trees[..arrow])));
-        // The comma after braces is optional.
-        let has_comma = trees.get(end).is_some_and(|tree| is_punct(tree, ','));
-        trees = &trees[end + usize::from(has_comma)..];
-    }
-    arms
-}
-
-/// The condition that an arm starts with: `unix`, `#[cfg(unix)]`, or `_`.
-fn own_condition(head: &[TokenTree]) -> Condition {
-    match head {
-        [only] if is_word(only, "_") => Condition::ALWAYS,
-        [hash, TokenTree::Group(attribute)] if is_punct(hash, '#') => {
-            let content: Vec<_> = attribute.stream().into_iter().collect();
-            match content.as_slice() {
-                [name, TokenTree::Group(condition)] if is_word(name, "cfg") => {
-                    Condition::read(condition.stream())
-                }
-                _ => Condition::unknown(),
+    while !input.is_empty() {
+        let first = input.span().start().line;
+        let condition = if input.peek(Token![#]) {
+            condition_of(input)?
+        } else {
+            let mut condition = TokenStream::new();
+            while !input.peek(Token![=>]) {
+                condition.extend([input.parse::<TokenTree>()?]);
             }
-        }
-        _ => Condition::read(head.iter().cloned().collect()),
-    }
-}
-
-/// Splits `if { code } else { code }`, with or without `#[cfg(...)]` after each
-/// `if`. Without it, `alias` is the condition.
-fn arms_of_if(mut trees: &[TokenTree], alias: &Condition) -> Vec<Arm> {
-    let mut arms = Vec::new();
-    loop {
-        let code = position(trees, 0, |tree| braced(tree).is_some());
-        if code == trees.len() {
-            return arms;
-        }
-        let condition = match &trees[..code] {
-            [.., last] if is_word(last, "else") => Condition::ALWAYS,
-            [.., last] if is_word(last, "if") => alias.clone(),
-            [.., hash, attribute] => own_condition(&[hash.clone(), attribute.clone()]),
-            _ => Condition::unknown(),
+            match condition.to_string().as_str() {
+                "_" => Condition::ALWAYS,
+                _ => Condition::read(condition),
+            }
         };
-        arms.extend(arm(&trees[..=code], code, condition));
-        trees = &trees[code + 1..];
+        input.parse::<Token![=>]>()?;
+        let (code, last) = if input.peek(Brace) {
+            braces(input)?
+        } else {
+            let code: Expr = input.parse()?;
+            let last = code.span().end().line;
+            (code.into_token_stream(), last)
+        };
+        input.parse::<Option<Token![,]>>()?;
+        arms.push(Arm {
+            span: Span { first, last },
+            condition,
+            code,
+        });
     }
+    Ok(arms)
 }
 
-/// The first position from `start` on that fits, or else the end.
-fn position(trees: &[TokenTree], start: usize, fits: impl Fn(&TokenTree) -> bool) -> usize {
-    let found = trees.iter().skip(start).position(fits);
-    found.map_or(trees.len(), |offset| start + offset)
-}
-
-/// The arm made of these tokens, with its code from the position `code` on.
-/// `None` without any code.
-fn arm(trees: &[TokenTree], code: usize, condition: Condition) -> Option<Arm> {
-    let last = trees.last().filter(|_| code < trees.len())?;
-    Some(Arm {
-        condition,
-        span: Span {
-            first: trees[0].span().start().line,
-            last: last.span().end().line,
-        },
-        code: match &trees[code..] {
-            [only] => braced(only).unwrap_or_else(|| only.clone().into()),
-            several => several.iter().cloned().collect(),
-        },
-    })
-}
-
-/// What is inside a pair of braces.
-fn braced(tree: &TokenTree) -> Option<TokenStream> {
-    match tree {
-        TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => Some(group.stream()),
-        _ => None,
+/// Reads `if { code } else { code }`, with or without `#[cfg(...)]` after each
+/// `if`. Without it, `alias` is the condition.
+fn arms_of_if(input: ParseStream, alias: &Condition) -> syn::Result<Vec<Arm>> {
+    let mut arms = Vec::new();
+    while !input.is_empty() {
+        let first = input.span().start().line;
+        input.parse::<Option<Token![else]>>()?;
+        let has_if = input.parse::<Option<Token![if]>>()?.is_some();
+        let condition = match has_if {
+            true if input.peek(Token![#]) => condition_of(input)?,
+            true => alias.clone(),
+            false => Condition::ALWAYS,
+        };
+        let (code, last) = braces(input)?;
+        arms.push(Arm {
+            span: Span { first, last },
+            condition,
+            code,
+        });
     }
+    Ok(arms)
+}
+
+fn condition_of(input: ParseStream) -> syn::Result<Condition> {
+    let attrs = input.call(Attribute::parse_outer)?;
+    Ok(attributes::condition(attrs.iter().map(|attr| &attr.meta)))
+}
+
+/// Code in braces, and the line of the last one.
+fn braces(input: ParseStream) -> syn::Result<(TokenStream, usize)> {
+    let group: Group = input.parse()?;
+    Ok((group.stream(), group.span_close().end().line))
 }

@@ -1,8 +1,9 @@
 //! Finds code in the tokens of a macro, which `syn` doesn't parse.
 
 use super::{attributes, Span};
+use crate::condition::Condition;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use syn::Path;
+use syn::{Meta, Path};
 
 /// Macros that turn code into data and don't compile it where it is.
 const QUOTING: &[&str] = &[
@@ -24,7 +25,8 @@ pub(super) struct Function {
     pub(super) span: Span,
     /// The function's name, with a `$` if the macro is given it.
     pub(super) name: String,
-    pub(super) is_test: bool,
+    /// What its attributes say, without what the macro does.
+    pub(super) condition: Condition,
 }
 
 /// The functions with a body in these tokens.
@@ -86,27 +88,26 @@ fn function(trees: &[TokenTree], start: usize) -> Option<Function> {
     Some(Function {
         span,
         name,
-        is_test: end_with_test(before),
+        condition: condition(before),
     })
 }
 
-/// Whether the attributes at the end of these tokens mark test code. Between
-/// them and `fn` there can be words like `pub(crate) unsafe extern "C"`.
-fn end_with_test(mut before: &[TokenTree]) -> bool {
+/// The condition of the attributes at the end of these tokens. Between them and
+/// `fn` there can be words like `pub(crate) unsafe extern "C"`.
+fn condition(mut before: &[TokenTree]) -> Condition {
+    let mut found: Vec<Meta> = Vec::new();
     loop {
         before = match before {
             [rest @ .., hash, TokenTree::Group(group)] if is_punct(hash, '#') => {
-                let content = syn::parse2(group.stream());
-                if content.is_ok_and(|content| attributes::means_test(&content)) {
-                    return true;
-                }
+                // Whatever isn't an attribute belongs to the macro.
+                found.extend(syn::parse2(group.stream()));
                 rest
             }
             [rest @ .., TokenTree::Ident(_) | TokenTree::Literal(_)] => rest,
             [rest @ .., TokenTree::Group(group)] if group.delimiter() == Delimiter::Parenthesis => {
                 rest
             }
-            _ => return false,
+            _ => return attributes::condition(found.iter().rev()),
         };
     }
 }
@@ -120,10 +121,10 @@ fn name(trees: &[TokenTree]) -> Option<String> {
     }
 }
 
-pub(super) fn is_word(tree: &TokenTree, word: &str) -> bool {
+fn is_word(tree: &TokenTree, word: &str) -> bool {
     matches!(tree, TokenTree::Ident(ident) if ident == word)
 }
 
-pub(super) fn is_punct(tree: &TokenTree, character: char) -> bool {
+fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }

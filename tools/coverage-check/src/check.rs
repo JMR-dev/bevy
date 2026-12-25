@@ -1,16 +1,16 @@
 //! Compares source files with a report.
 
 use crate::{
-    condition::Facts,
     crates::Crates,
     error::Error,
     evidence::{self, Verdict},
     lcov::{self, Lines, Report},
-    source::{Module, Source, Span},
+    source::{Source, Span},
+    sources,
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
-use std::{fs, path::Path};
+use std::path::Path;
 
 /// What is wrong with code, and so which kind of exception it needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -71,35 +71,35 @@ impl Joined {
     }
 }
 
-/// Checks all files of the crates, but for test modules. Each report comes
-/// from one build and has a name for messages. Also returns warnings.
-pub fn check(
-    root: &Path,
-    crates: &Crates,
-    reports: Vec<(String, Report)>,
-) -> Result<(CheckedFiles, Vec<String>), Error> {
-    let sources = read_sources(root, crates)?;
+/// A report with what held in the builds that it is from.
+pub struct Measured {
+    /// The report's path, for messages.
+    pub name: String,
+    /// The report itself.
+    pub report: Report,
+    /// What held in each build of each crate.
+    pub builds: BTreeMap<String, Vec<BTreeSet<String>>>,
+}
+
+/// Checks all files of the crates, but for test modules.
+pub fn check(root: &Path, crates: &Crates, reports: Vec<Measured>) -> Result<CheckedFiles, Error> {
+    let sources = sources::read(root, crates)?;
     let mut joined: BTreeMap<String, Joined> = BTreeMap::new();
-    let mut warnings = Vec::new();
-    for (name, mut report) in reports {
-        for (path, source) in &sources {
-            if let Some(lines) = report.get_mut(path) {
-                refuse_other_commit(path, source, lines)?;
-                lines.retain(|line, _| !source.is_test(*line));
-            }
-        }
-        let mut facts = learn_facts(crates, &sources, &report);
-        if let Some(condition) = facts.contradiction() {
-            warnings.push(format!(
-                "{name} is from several builds, since `{condition}` both holds and doesn't. \
-                 Give each build a report of its own, or conditional code stays unclear"
-            ));
-        }
+    for mut measured in reports {
         for (crate_name, files) in crates.iter() {
-            facts.enter(crate_name);
+            let builds = measured.builds.remove(crate_name).unwrap_or_default();
             for (path, source) in files.iter().filter_map(|path| sources.get_key_value(path)) {
-                let mut lines = report.remove(path).unwrap_or_default();
-                let verdicts = evidence::judge(&facts, source, &mut lines);
+                let mut lines = measured.report.remove(path).unwrap_or_default();
+                refuse_other_commit(path, source, &lines)?;
+                if builds.is_empty() && !lines.is_empty() {
+                    return Err(Error::Mismatch(format!(
+                        "{} has lines of {path}, but its record has no build of {crate_name}. \
+                         Measure again after `cargo llvm-cov clean`",
+                        measured.name
+                    )));
+                }
+                let verdicts = evidence::judge(source, &lines, &builds);
+                keep_compiled(source, &verdicts, &mut lines);
                 joined.entry(path.clone()).or_default().add(lines, verdicts);
             }
         }
@@ -108,24 +108,17 @@ pub fn check(
         let joined = joined.remove(&path).unwrap_or_default();
         (path.clone(), CheckedFile::new(path, source, joined))
     });
-    Ok((files.collect(), warnings))
+    Ok(files.collect())
 }
 
-/// Learns from a report which conditions held in its build.
-fn learn_facts(crates: &Crates, sources: &BTreeMap<String, Source>, report: &Report) -> Facts {
-    let mut facts = Facts::default();
-    // What is learned from one piece can settle another one before it.
-    for _ in 0..2 {
-        for (crate_name, files) in crates.iter() {
-            facts.enter(crate_name);
-            for path in files {
-                if let (Some(source), Some(lines)) = (sources.get(path), report.get(path)) {
-                    evidence::learn(&mut facts, source, lines);
-                }
-            }
-        }
-    }
-    facts
+/// Takes out the lines of tests, and of pieces that weren't compiled or might
+/// not have been.
+fn keep_compiled(source: &Source, verdicts: &[Verdict], lines: &mut Lines) {
+    let pieces = source.pieces.iter().zip(verdicts);
+    let left_out = pieces.filter(|(_, verdict)| **verdict != Verdict::Compiled);
+    let left_out: Vec<_> = left_out.map(|(piece, _)| piece.span).collect();
+    let spans = left_out.iter().chain(&source.tests);
+    lines.retain(|line, _| !spans.clone().any(|span| span.contains(*line)));
 }
 
 /// A report that mentions lines after a file's end is from another commit.
@@ -138,49 +131,6 @@ fn refuse_other_commit(path: &str, source: &Source, lines: &Lines) -> Result<(),
         ))),
         _ => Ok(()),
     }
-}
-
-/// Parses all files of the crates, and leaves out test modules.
-fn read_sources(root: &Path, crates: &Crates) -> Result<BTreeMap<String, Source>, Error> {
-    let mut sources = BTreeMap::new();
-    for path in crates.iter().flat_map(|(_, files)| files) {
-        let full = root.join(path);
-        let text = fs::read_to_string(&full).map_err(Error::unreadable(&full))?;
-        sources.insert(path.clone(), Source::parse(path, &text)?);
-    }
-    let test_files = test_files(&sources);
-    sources.retain(|path, _| !test_files.contains(path));
-    Ok(sources)
-}
-
-/// The files that only declarations for tests lead to. Files that nothing
-/// declares, such as a crate's `lib.rs`, are normal code.
-fn test_files(sources: &BTreeMap<String, Source>) -> BTreeSet<String> {
-    let declarations = |path: &String| sources[path].modules.iter();
-    let existing = |module: &Module| {
-        let files = module.files.iter();
-        files
-            .filter(|file| sources.contains_key(*file))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let mut only_tests: BTreeSet<_> = sources
-        .keys()
-        .flat_map(declarations)
-        .flat_map(existing)
-        .collect();
-    let undeclared = sources.keys().filter(|path| !only_tests.contains(*path));
-    let mut normal: Vec<_> = undeclared.cloned().collect();
-    while let Some(path) = normal.pop() {
-        let modules = declarations(&path).filter(|module| !module.is_test);
-        // Each file is taken out once, so this ends.
-        for file in modules.flat_map(existing) {
-            if only_tests.remove(&file) {
-                normal.push(file);
-            }
-        }
-    }
-    only_tests
 }
 
 impl CheckedFile {
@@ -244,54 +194,4 @@ fn not_compiled(source: &Source, verdicts: &[Verdict]) -> Vec<Finding> {
         });
     }
     findings
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The test files among these, given with their content.
-    fn test_files_of(files: &[(&str, &str)]) -> Vec<String> {
-        let parse = |(path, text): &(&str, &str)| {
-            let source = Source::parse(path, text).unwrap();
-            ((*path).to_owned(), source)
-        };
-        let sources = files.iter().map(parse).collect();
-        test_files(&sources).into_iter().collect()
-    }
-
-    #[test]
-    fn a_file_is_test_code_if_only_tests_reach_it() {
-        let files = [
-            (
-                "a/src/lib.rs",
-                "mod b; #[cfg(test)] mod c; #[cfg(test)] mod f { mod g; }",
-            ),
-            ("a/src/b.rs", "mod e;"),
-            ("a/src/b/e.rs", ""),
-            ("a/src/c.rs", "mod d;"),
-            ("a/src/c/d.rs", ""),
-            ("a/src/f/g.rs", ""),
-            ("a/src/undeclared.rs", ""),
-        ];
-        let expected = ["a/src/c.rs", "a/src/c/d.rs", "a/src/f/g.rs"];
-        assert_eq!(test_files_of(&files), expected);
-    }
-
-    #[test]
-    fn a_normal_declaration_wins() {
-        let files = [
-            (
-                "a/src/lib.rs",
-                "#[cfg(test)] #[path = \"b.rs\"] mod c; mod b;
-                 #[cfg(test)] #[path = \"web.rs\"] mod f;
-                 cfg_select! { unix => { mod web; } _ => {} }
-                 #[cfg(test)] #[path = \"./x/../d.rs\"] mod e;",
-            ),
-            ("a/src/b.rs", ""),
-            ("a/src/d.rs", ""),
-            ("a/src/web.rs", ""),
-        ];
-        assert_eq!(test_files_of(&files), ["a/src/d.rs"]);
-    }
 }

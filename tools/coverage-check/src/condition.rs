@@ -1,14 +1,15 @@
-//! Conditions for compiling code, and which of them held in a run.
+//! Conditions for compiling code.
 
 use crate::source::compact;
+use alloc::collections::BTreeSet;
+use core::fmt;
 use proc_macro2::TokenStream;
-use std::collections::HashMap;
 use syn::{punctuated::Punctuated, Meta, Token};
 
 /// A condition such as `all(unix, not(feature = "a"))`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
-    /// One that isn't made of others, like `unix` or Bevy's `cfg::std`.
+    /// One that isn't made of others, like `unix` or `feature="a"`.
     Is(String),
     /// Holds if the other one doesn't.
     Not(Box<Self>),
@@ -31,23 +32,33 @@ impl Condition {
     }
 
     /// Recurses as deep as parentheses are nested, which parsing has limited.
-    fn from_meta(meta: &Meta) -> Self {
-        let parts = match meta {
-            Meta::List(list) => {
-                list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            }
-            _ => Ok(Punctuated::new()),
+    pub fn from_meta(meta: &Meta) -> Self {
+        let Meta::List(list) = meta else {
+            return Self::Is(compact(meta));
         };
+        let parts = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
         let mut parts: Vec<_> = parts.iter().flatten().map(Self::from_meta).collect();
-        let name = meta.path().get_ident().map(ToString::to_string);
-        match (name.as_deref(), meta) {
-            (Some("all"), Meta::List(_)) => Self::All(parts),
-            (Some("any"), Meta::List(_)) => Self::Any(parts),
-            (Some("not"), Meta::List(_)) if parts.len() == 1 => parts.remove(0).negated(),
-            _ => {
-                let name = compact(meta).replace('=', " = ");
-                Self::Is(name.trim_start_matches("crate::").to_owned())
+        let name = list.path.get_ident().map(ToString::to_string);
+        match name.as_deref() {
+            Some("all") => Self::all(parts),
+            Some("any") => Self::Any(parts),
+            Some("not") if parts.len() == 1 => parts.remove(0).negated(),
+            _ => Self::Is(compact(meta)),
+        }
+    }
+
+    /// Holds if all of these do, without nesting where none is needed.
+    pub fn all(parts: Vec<Self>) -> Self {
+        let mut flat = Vec::new();
+        for part in parts {
+            match part {
+                Self::All(inner) => flat.extend(inner),
+                part => flat.push(part),
             }
+        }
+        match flat.len() {
+            1 => flat.remove(0),
+            _ => Self::All(flat),
         }
     }
 
@@ -56,132 +67,57 @@ impl Condition {
         Self::Not(Box::new(self))
     }
 
-    /// One that nothing is known about, whatever a report says.
+    /// One that the sources don't tell, such as whether a macro keeps code.
     pub fn unknown() -> Self {
-        Self::Is(String::new())
-    }
-}
-
-/// Which conditions held in the build that a report is from.
-///
-/// This is learned from the report, since it doesn't say. A crate's features
-/// are its own, while everything else is the same for all crates.
-#[derive(Debug, Default)]
-pub struct Facts {
-    /// `None` if there is evidence for both.
-    values: HashMap<String, Option<bool>>,
-    crate_name: String,
-}
-
-impl Facts {
-    /// Turns to the conditions of this crate.
-    pub fn enter(&mut self, crate_name: &str) {
-        crate_name.clone_into(&mut self.crate_name);
+        Self::Is("?".to_owned())
     }
 
-    /// Whether the condition held, if that is known.
-    pub fn holds(&self, condition: &Condition) -> Option<bool> {
-        match condition {
-            Condition::Is(name) => self.values.get(&self.key(name)).copied().flatten(),
-            Condition::Not(other) => self.holds(other).map(|holds| !holds),
-            Condition::All(parts) => self.combine(parts, false).or_else(|| self.whole(condition)),
-            Condition::Any(parts) => self.combine(parts, true).or_else(|| self.whole(condition)),
-        }
-    }
-
-    /// What was learned about several conditions together.
-    fn whole(&self, condition: &Condition) -> Option<bool> {
-        let key = self.key(&format!("{condition:?}"));
-        self.values.get(&key).copied().flatten()
-    }
-
-    /// The value of several conditions, of which one with the value `decisive`
-    /// settles it.
-    fn combine(&self, parts: &[Condition], decisive: bool) -> Option<bool> {
-        let values: Vec<_> = parts.iter().map(|part| self.holds(part)).collect();
-        if values.contains(&Some(decisive)) {
-            Some(decisive)
-        } else if values.contains(&None) {
-            None
-        } else {
-            Some(!decisive)
-        }
-    }
-
-    /// Notes that the condition held, or that it didn't.
-    pub fn learn(&mut self, condition: &Condition, holds: bool) {
-        match condition {
-            // A run compiles a crate both with and without its tests.
-            Condition::Is(name) if matches!(name.as_str(), "" | "test" | "doctest") => {}
-            Condition::Is(name) => self.note(name, holds),
-            Condition::Not(other) => self.learn(other, !holds),
-            Condition::All(parts) if holds => self.learn_each(parts, true),
-            Condition::Any(parts) if !holds => self.learn_each(parts, false),
-            Condition::All(parts) | Condition::Any(parts) => {
-                // One of them settled it. Which one is only clear if the others
-                // are known not to.
-                let mut open = parts.iter().filter(|part| self.holds(part) != Some(!holds));
-                match (open.next(), open.next()) {
-                    (Some(only), None) => self.learn(only, holds),
-                    (None, _) => self.contradict(parts, holds),
-                    _ => self.note(&format!("{condition:?}"), holds),
-                }
+    /// Whether it holds in a build with these conditions, as rustc prints them.
+    /// `None` if they don't tell, as for Bevy's `cfg::std`.
+    pub fn holds(&self, build: &BTreeSet<String>) -> Option<bool> {
+        let combine = |parts: &[Self], decisive: bool| {
+            let values: Vec<_> = parts.iter().map(|part| part.holds(build)).collect();
+            if values.contains(&Some(decisive)) {
+                Some(decisive)
+            } else if values.contains(&None) {
+                None
+            } else {
+                Some(!decisive)
             }
-        }
-    }
-
-    /// Notes that one of the conditions has this value, though all of them are
-    /// known to have the other one. Builds in one report rather differ in
-    /// their features than in their target.
-    fn contradict(&mut self, parts: &[Condition], holds: bool) {
-        let has_feature = |part: &&Condition| is_of_crate(&format!("{part:?}"));
-        let features: Vec<_> = parts.iter().filter(has_feature).cloned().collect();
-        let blamed = if features.is_empty() {
-            parts
-        } else {
-            &features
         };
-        self.learn_each(blamed, holds);
-    }
-
-    fn note(&mut self, name: &str, holds: bool) {
-        let value = self.values.entry(self.key(name)).or_insert(Some(holds));
-        if *value != Some(holds) {
-            *value = None;
+        match self {
+            Self::Is(name) if name.contains(['?', ':', '(']) => None,
+            Self::Is(name) => Some(name == "true" || build.contains(name)),
+            Self::Not(other) => other.holds(build).map(|holds| !holds),
+            Self::All(parts) => combine(parts, false),
+            Self::Any(parts) => combine(parts, true),
         }
     }
 
-    fn learn_each(&mut self, parts: &[Condition], holds: bool) {
-        for part in parts {
-            self.learn(part, holds);
-        }
-    }
-
-    /// The name of a condition with evidence that it held and that it didn't.
-    pub fn contradiction(&self) -> Option<&str> {
-        let mut contradictions: Vec<_> = self
-            .values
-            .iter()
-            .filter(|(key, value)| value.is_none() && !key.contains('('))
-            .map(|(key, _)| key.split_once(": ").map_or(key.as_str(), |(_, name)| name))
-            .collect();
-        contradictions.sort_unstable();
-        contradictions.first().copied()
-    }
-
-    fn key(&self, name: &str) -> String {
-        if is_of_crate(name) {
-            format!("{}: {name}", self.crate_name)
-        } else {
-            name.to_owned()
+    /// Whether it holds in tests only.
+    pub fn needs_test(&self) -> bool {
+        match self {
+            Self::Is(name) => name == "test" || name == "doctest",
+            Self::Not(_) => false,
+            Self::All(parts) => parts.iter().any(Self::needs_test),
+            Self::Any(parts) => !parts.is_empty() && parts.iter().all(Self::needs_test),
         }
     }
 }
 
-/// Whether a condition depends on a crate's features, itself or by an alias
-/// like `cfg::std`.
-fn is_of_crate(name: &str) -> bool {
-    name.contains("feature") || name.contains("::")
+impl fmt::Display for Condition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let join = |parts: &[Self]| {
+            let parts: Vec<_> = parts.iter().map(ToString::to_string).collect();
+            parts.join(", ")
+        };
+        match self {
+            Self::Is(name) => write!(formatter, "{}", name.replace('=', " = ")),
+            Self::Not(other) => write!(formatter, "not({other})"),
+            Self::All(parts) => write!(formatter, "all({})", join(parts)),
+            Self::Any(parts) => write!(formatter, "any({})", join(parts)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -193,72 +129,36 @@ mod tests {
     }
 
     #[test]
-    fn learns_what_a_condition_implies() {
-        let mut facts = Facts::default();
-        facts.learn(&read("all(unix, not(feature = \"a\"))"), true);
-        facts.learn(&read("any(windows, target_os = \"macos\")"), false);
+    fn conditions_are_looked_up_in_what_a_build_had() {
+        let build = ["unix", "feature=\"a\"", "target_os=\"linux\""];
+        let build = build.map(str::to_owned).into();
         let cases = [
             ("unix", Some(true)),
-            ("feature = \"a\"", Some(false)),
-            ("any(windows, unix)", Some(true)),
-            ("all(unix, feature = \"b\")", None),
-            ("all(windows, feature = \"b\")", Some(false)),
-            ("not(target_os = \"macos\")", Some(true)),
+            ("feature = \"a\"", Some(true)),
+            ("feature = \"b\"", Some(false)),
+            ("true", Some(true)),
+            ("false", Some(false)),
+            ("not(windows)", Some(true)),
+            ("all(unix, not(feature = \"a\"))", Some(false)),
+            ("any(windows, target_os = \"linux\")", Some(true)),
+            ("all()", Some(true)),
+            ("any()", Some(false)),
+            ("crate::cfg::std", None),
+            ("all(crate::cfg::std, windows)", Some(false)),
+            ("all(crate::cfg::std, unix)", None),
+            ("target(os = \"linux\")", None),
         ];
         for (text, expected) in cases {
-            assert_eq!(facts.holds(&read(text)), expected, "{text}");
+            assert_eq!(read(text).holds(&build), expected, "{text}");
         }
     }
 
     #[test]
-    fn learns_one_part_only_if_the_others_are_known() {
-        let mut facts = Facts::default();
-        let both = read("all(unix, feature = \"a\")");
-        facts.learn(&both, false);
-        assert_eq!(facts.holds(&read("feature = \"a\"")), None);
-        assert_eq!(facts.holds(&both), Some(false));
-        facts.learn(&read("unix"), true);
-        facts.learn(&both, false);
-        assert_eq!(facts.holds(&read("feature = \"a\"")), Some(false));
-    }
-
-    #[test]
-    fn features_belong_to_one_crate_and_the_rest_to_all() {
-        let mut facts = Facts::default();
-        facts.enter("a");
-        facts.learn(&read("all(unix, feature = \"c\")"), true);
-        facts.enter("b");
-        assert_eq!(facts.holds(&read("unix")), Some(true));
-        assert_eq!(facts.holds(&read("feature = \"c\"")), None);
-    }
-
-    #[test]
-    fn contradicting_evidence_settles_nothing() {
-        let mut facts = Facts::default();
-        for holds in [true, false, true] {
-            facts.learn(&read("feature = \"a\""), holds);
-        }
-        assert_eq!(facts.holds(&read("feature = \"a\"")), None);
-        assert_eq!(facts.contradiction(), Some("feature = \"a\""));
-    }
-
-    #[test]
-    fn a_contradiction_inside_a_condition_is_blamed_on_features() {
-        let mut facts = Facts::default();
-        facts.learn(&read("all(not(windows), feature = \"a\")"), true);
-        // Also compiled, so another build had the feature off.
-        facts.learn(&read("any(windows, not(feature = \"a\"))"), true);
-        assert_eq!(facts.holds(&read("feature = \"a\"")), None);
-        assert_eq!(facts.holds(&read("windows")), Some(false));
-        assert_eq!(facts.contradiction(), Some("feature = \"a\""));
-    }
-
-    #[test]
-    fn nothing_is_learned_about_tests() {
-        let mut facts = Facts::default();
-        facts.learn(&read("not(test)"), true);
-        facts.learn(&read("any(test, feature = \"a\")"), true);
-        assert_eq!(facts.holds(&read("test")), None);
-        assert_eq!(facts.holds(&read("feature = \"a\"")), None);
+    fn conditions_are_written_like_in_code() {
+        let text = "any(not(windows), all(unix, feature = \"a\"))";
+        assert_eq!(read(text).to_string(), text);
+        let all = Condition::all(vec![Condition::ALWAYS, read("all(unix, test)"), read("a")]);
+        assert_eq!(all.to_string(), "all(unix, test, a)");
+        assert_eq!(Condition::all(vec![read("unix")]).to_string(), "unix");
     }
 }

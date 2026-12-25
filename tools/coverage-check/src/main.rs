@@ -8,10 +8,10 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use argh::FromArgs;
 use coverage_check::{
-    check::{self, CheckedFiles, Kind},
+    check::{self, CheckedFiles, Kind, Measured},
     crates::Crates,
     error::Error,
     exceptions,
@@ -29,8 +29,8 @@ use std::{
 /// code that no run compiled, and on exceptions that no longer apply.
 #[derive(FromArgs)]
 struct Args {
-    /// an LCOV report of one build. Repeat it to join several, all made from
-    /// this commit
+    /// an LCOV report, with the record of its builds beside it, as the README
+    /// explains. Repeat it to join several, all made from this commit
     #[argh(option)]
     lcov: Vec<PathBuf>,
 
@@ -103,10 +103,7 @@ fn run(args: &Args) -> Result<bool, Error> {
     let exceptions = exceptions::read(list)?;
     let reports = read_reports(&args.lcov, &crates)?;
 
-    let (mut files, warnings) = check::check(&args.root, &crates, reports)?;
-    for warning in &warnings {
-        eprintln!("warning: {warning}.");
-    }
+    let mut files = check::check(&args.root, &crates, reports)?;
     let failures = exceptions::apply(&exceptions, &all, &crates, &mut files);
 
     for file in files.values() {
@@ -123,15 +120,27 @@ fn run(args: &Args) -> Result<bool, Error> {
     Ok(failures.is_empty() && files.values().all(|file| file.findings.is_empty()))
 }
 
-/// Reads the reports with their names.
-fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<(String, Report)>, Error> {
+/// Reads each report and the record of its builds beside it.
+fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<Measured>, Error> {
     if paths.is_empty() {
         return Err(Error::Mismatch("no report given with --lcov".to_owned()));
     }
     let read = |path: &PathBuf| {
         let mut report = Report::new();
         lcov::read_file(path, |file| crates.locate(file), &mut report)?;
-        Ok((path.display().to_string(), report))
+        let name = path.display().to_string();
+        let mut builds: BTreeMap<String, Vec<_>> = BTreeMap::new();
+        for build in record::read(Path::new(&format!("{name}.builds")))? {
+            let root = crates.locate(&build.root).map_err(Error::Mismatch)?;
+            if let Some(crate_name) = root.and_then(|root| crates.owner(&root)) {
+                builds.entry(crate_name).or_default().push(build.conditions);
+            }
+        }
+        Ok(Measured {
+            name,
+            report,
+            builds,
+        })
     };
     paths.iter().map(read).collect()
 }

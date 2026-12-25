@@ -1,0 +1,99 @@
+//! Checks code whose lines suggest something wrong about how it was compiled.
+
+use super::*;
+
+const LIBRARY: &str = "library.lcov";
+
+/// The findings in one file with these reports, without the file's path.
+fn findings(reports: &[&str], file: &str) -> Vec<String> {
+    let reports: Vec<_> = reports.iter().map(|name| fixtures().join(name)).collect();
+    let (crate_name, _) = file.split_once('/').unwrap();
+    let outcome = check(&reports, &temporary("traps.toml", ""), &[crate_name]);
+    assert_eq!(outcome.errors, "");
+    let path = format!("crates/{file}:");
+    let findings = outcome.findings().into_iter();
+    findings
+        .filter_map(|finding| finding.strip_prefix(&path).map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn removed_code_proves_nothing_about_itself() {
+    let expected = [
+        "8-14: not compiled in with_function: #[cfg(feature = \"n1\")]",
+        "22-23: not compiled in elsewhere: #[cfg(feature = \"n1\")]",
+        "31-36: not compiled in with_test_code: #[cfg(feature = \"n2\")]",
+        "45-47: not compiled in chosen: if #[cfg(windows)] {",
+        "47-49: not compiled in chosen: } else if #[cfg(feature = \"n3\")] {",
+        "59-61: maybe not compiled in named: if {",
+        "61-63: maybe not compiled in named: } else {",
+    ];
+    assert_eq!(
+        findings(&[DEFAULT, FEATURES], "traps/src/removed.rs"),
+        expected
+    );
+}
+
+#[test]
+fn code_that_only_some_builds_of_a_run_have_is_unclear_if_wrapped() {
+    let file = "traps/src/sometimes.rs";
+    let unclear = "18-22: maybe not compiled in port: #[cfg(any(test, feature = \"remote\"))]";
+    assert_eq!(findings(&[DEFAULT], file), [unclear]);
+    let uncovered = [
+        "20: uncovered in port: log(\"remote\");",
+        "21: uncovered in port: port",
+    ];
+    assert_eq!(findings(&[LIBRARY], file), uncovered);
+    assert_eq!(findings(&[DEFAULT, LIBRARY], file), uncovered);
+    assert_eq!(findings(&[LIBRARY, DEFAULT], file), uncovered);
+}
+
+#[test]
+fn compiled_code_needs_no_lines() {
+    let file = "traps/src/silent.rs";
+    assert_eq!(findings(&[FEATURES], file), [""; 0]);
+    let without = [
+        "11-12: not compiled in silent: #[cfg(feature = \"lines\")]",
+        "13-16: not compiled in silent: #[cfg(feature = \"lines\")]",
+        "23-24: not compiled in after_panic: #[cfg(feature = \"lines\")]",
+    ];
+    assert_eq!(findings(&[DEFAULT], file), without);
+    assert_eq!(findings(&[DEFAULT, FEATURES], file), [""; 0]);
+}
+
+#[test]
+fn what_a_build_script_sets_counts_only_for_its_crate() {
+    let expected = ["10-11: not compiled in value: #[cfg(special)]"];
+    assert_eq!(findings(&[DEFAULT], "plain/src/lib.rs"), expected);
+    assert_eq!(findings(&[DEFAULT], "scripted/src/lib.rs"), [""; 0]);
+    // The script itself runs, but no report has its lines.
+    assert_eq!(findings(&[DEFAULT], "scripted/build.rs"), [""; 0]);
+}
+
+#[test]
+fn a_report_needs_a_record_of_its_builds() {
+    let exceptions = temporary("record.toml", "");
+    let text = fs::read_to_string(fixtures().join(DEFAULT)).unwrap();
+    let report = [temporary("unrecorded.lcov", &text)];
+    let record = temporary("unrecorded.lcov.builds", "");
+    fs::remove_file(&record).unwrap();
+
+    let missing = check(&report, &exceptions, &["plain"]);
+    assert_eq!(missing.code, Some(2));
+    assert!(
+        missing.errors.contains("unrecorded.lcov.builds"),
+        "{}",
+        missing.errors
+    );
+
+    let builds = fs::read_to_string(fixtures().join("default.lcov.builds")).unwrap();
+    let (other, _) = builds.split_once("crates/plain").unwrap();
+    temporary("unrecorded.lcov.builds", other);
+    let incomplete = check(&report, &exceptions, &["plain"]);
+    assert_eq!(incomplete.code, Some(2));
+    assert!(
+        incomplete.errors.contains("no build of crates/plain"),
+        "{}",
+        incomplete.errors
+    );
+}

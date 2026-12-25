@@ -67,28 +67,16 @@ fn check_nesting(path: &str, text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Code that a report has to mention if it was compiled.
+/// Code that has to be compiled or have an exception.
 #[derive(Clone, Debug)]
 pub struct Piece {
     /// Its lines, with those of its own condition.
     pub span: Span,
     /// What has to hold for it to be compiled.
     pub condition: Condition,
-    /// What it is.
-    pub role: Role,
-}
-
-/// What a piece of code is, which decides how to read a report about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    /// A function or closure. It has lines if and only if it was compiled.
-    Whole,
-    /// A statement or arm. It has lines if it was compiled, but an expression
-    /// around it can give it lines too.
-    Inner,
-    /// A field, argument or element. It may have no lines of its own even if
-    /// it was compiled.
-    Part,
+    /// Whether an expression around it can give its lines a count though it
+    /// wasn't compiled.
+    pub can_be_wrapped: bool,
 }
 
 /// What the check needs to know about one source file.
@@ -115,11 +103,18 @@ impl Source {
             let line = error.span().start().line;
             Error::malformed(path, line, error.to_string())
         })?;
-        let mut source =
-            walk::walk(&file).map_err(|(line, problem)| Error::malformed(path, line, problem))?;
-        source.modules = modules::declared(&file, path);
+        let mut source = walk::walk(&file, path)
+            .map_err(|(line, problem)| Error::malformed(path, line, problem))?;
         source.lines = text.lines().map(str::to_owned).collect();
         Ok(source)
+    }
+
+    /// Notes what the modules around the file need to be compiled.
+    pub fn require(&mut self, condition: &Condition) {
+        for piece in &mut self.pieces {
+            let own = piece.condition.clone();
+            piece.condition = Condition::all(vec![condition.clone(), own]);
+        }
     }
 
     /// The name of the innermost function or item around a line, such as

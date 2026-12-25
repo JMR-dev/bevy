@@ -10,9 +10,9 @@ const CRATES: &str = "crates/";
 /// Folders that `cargo-llvm-cov` leaves out wherever they are.
 const UNMEASURED: &[&str] = &["tests", "examples", "benches"];
 
-/// The folder in a crate for what Cargo builds. Further inside, it is a
-/// folder like any other.
-const BUILD_OUTPUT: &str = "target";
+/// What isn't measured next to a crate's manifest: what Cargo builds, and the
+/// build script. Further inside, these are names like any other.
+const NOT_OF_CRATE: &[&str] = &["target", "build.rs"];
 
 /// The source files of each crate. Crates and files go by their path in the
 /// repository, with `/` on every system.
@@ -106,7 +106,7 @@ impl Crates {
     }
 
     /// The innermost crate whose folder the file is in.
-    fn owner(&self, file: &str) -> Option<String> {
+    pub fn owner(&self, file: &str) -> Option<String> {
         let folders = file.match_indices('/').map(|(end, _)| &file[..end]);
         folders
             .rev()
@@ -132,7 +132,8 @@ fn is_within(path: &str, folder: &str) -> bool {
 }
 
 fn is_unmeasured(owner: &str, path: &str) -> bool {
-    is_within(path, &format!("{owner}/{BUILD_OUTPUT}"))
+    let mut not_of_crate = NOT_OF_CRATE.iter();
+    not_of_crate.any(|name| is_within(path, &format!("{owner}/{name}")))
         || path.split('/').any(|part| UNMEASURED.contains(&part))
 }
 
@@ -151,9 +152,10 @@ fn read_folder(
         let kind = entry.file_type().map_err(Error::unreadable(&path))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let inner = format!("{folder}/{name}");
-        let is_skipped =
-            UNMEASURED.contains(&name.as_str()) || (has_manifest && name == BUILD_OUTPUT);
-        if kind.is_dir() && !is_skipped {
+        if has_manifest && NOT_OF_CRATE.contains(&name.as_str()) {
+            continue;
+        }
+        if kind.is_dir() && !UNMEASURED.contains(&name.as_str()) {
             folders.push(inner);
         } else if kind.is_file() && name.ends_with(".rs") {
             files.push(inner);

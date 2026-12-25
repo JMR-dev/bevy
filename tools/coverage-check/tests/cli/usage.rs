@@ -17,7 +17,7 @@ fn check_files(name: &str, files: &[&str], report: &str) -> Outcome {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "fn a() {}\n").unwrap();
     }
-    let report = temporary(&format!("{name}.lcov"), report);
+    let report = temporary_report(&format!("{name}.lcov"), report);
     let exceptions = temporary(&format!("{name}.toml"), "");
     run(&[
         "--root",

@@ -1,5 +1,4 @@
 use super::*;
-use crate::condition::Facts;
 
 /// Parses a file of the measured workspace.
 macro_rules! sample {
@@ -67,14 +66,7 @@ fn finds_the_arms_of_conditional_macros() {
 fn finds_closures_outside_functions_but_not_constants() {
     let source = sample!("src/platform.rs");
     let expected = [(47, 56), (48, 51), (52, 55), (60, 60)];
-    assert_eq!(piece_lines(&source)[6..], expected);
-}
-
-#[test]
-fn functions_that_need_a_value_of_the_never_type_are_named_but_not_expected() {
-    let source = sample!("src/platform.rs");
-    assert_eq!(source.place(42), "<! as HasArea>::area");
-    assert!(!piece_lines(&source).contains(&(41, 43)));
+    assert_eq!(piece_lines(&source)[7..], expected);
 }
 
 #[test]
@@ -93,39 +85,31 @@ fn an_arm_starts_with_its_condition() {
     assert_eq!(piece_lines(&source), [(1, 9), (4, 6), (7, 7)]);
 }
 
+/// The conditions of all pieces in a function with this code.
+fn conditions(code: &str) -> Vec<String> {
+    let source = parse(&format!("fn a() {{ {code} }}"));
+    // The first piece is the function itself.
+    let inner = source.pieces.iter().skip(1);
+    inner.map(|piece| piece.condition.to_string()).collect()
+}
+
 #[test]
 fn an_arm_needs_its_own_condition_and_none_of_the_earlier_ones() {
-    let holds = |code: &str, facts: &[(&str, bool)]| -> Vec<Option<bool>> {
-        let mut known = Facts::default();
-        for (condition, value) in facts {
-            known.learn(&Condition::read(condition.parse().unwrap()), *value);
-        }
-        // The first piece is the function itself.
-        let source = parse(&format!("fn a() {{ {code} }}"));
-        let arms = source.pieces.iter().skip(1);
-        arms.map(|piece| known.holds(&piece.condition)).collect()
-    };
-    let (yes, no) = (Some(true), Some(false));
-
     let select = "cfg_select! { unix => { b() } feature = \"c\" => { d() } _ => { e() } }";
-    assert_eq!(holds(select, &[("unix", true)]), [yes, no, no]);
-    assert_eq!(holds(select, &[("unix", false)]), [no, None, None]);
-
-    let chain = "cfg_if! { if #[cfg(unix)] { b() } else if #[cfg(windows)] { c() } else { d() } }";
-    assert_eq!(
-        holds(chain, &[("unix", false), ("windows", true)]),
-        [no, yes, no]
-    );
-    assert_eq!(
-        holds(chain, &[("any(unix, windows)", false)]),
-        [no, no, yes]
-    );
-
-    let alias = "crate::cfg::std! { if { b() } else { c() } } cfg::std! { d() }";
-    assert_eq!(holds(alias, &[("cfg::std", true)]), [yes, no, yes]);
+    let expected = [
+        "unix",
+        "all(not(unix), feature = \"c\")",
+        "all(not(unix), not(feature = \"c\"))",
+    ];
+    assert_eq!(conditions(select), expected);
+    let chain = "cfg_if! { if #[cfg(unix)] { b() } else if #[cfg(c)] { d() } else { e() } }";
+    let expected = ["unix", "all(not(unix), c)", "all(not(unix), not(c))"];
+    assert_eq!(conditions(chain), expected);
+    let alias = "crate::cfg::std! { if { b() } else { c() } } cfg::web! { d() }";
+    let expected = ["crate::cfg::std", "not(crate::cfg::std)", "cfg::web"];
+    assert_eq!(conditions(alias), expected);
     let switch = "cfg::switch! {{ #[cfg(unix)] => { b() } cfg::std => { c() } }}";
-    let facts = [("unix", false), ("cfg::std", true)];
-    assert_eq!(holds(switch, &facts), [no, yes]);
+    assert_eq!(conditions(switch), ["unix", "all(not(unix), cfg::std)"]);
 }
 
 #[test]
@@ -159,7 +143,7 @@ fn arms_need_no_braces() {
     let source = parse(
         "fn a() {
              cfg_select! {
-                 windows => b(1, 2),
+                 windows => HashMap::<u8, u8>::new(),
                  unix => { c() }
                  _ => d()
              }
@@ -229,7 +213,8 @@ fn names_nested_items_by_their_path() {
         "inner::Guard<'a, dyn Fn(&'a mut T)->u8>::outer::nested"
     );
     assert_eq!(source.place(7), "inner::Shape::sides");
-    assert_eq!(piece_lines(&source), [(3, 5), (4, 4), (7, 7)]);
+    // The nested function is compiled whenever the one around it is.
+    assert_eq!(piece_lines(&source), [(3, 5), (7, 7)]);
 }
 
 #[test]
@@ -289,10 +274,35 @@ fn finds_modules_where_rust_looks_for_them() {
 }
 
 #[test]
-fn modules_inside_test_modules_are_for_tests() {
+fn modules_need_what_the_modules_around_them_need() {
     let source = parse("mod a; #[cfg(all(test, unix))] mod b; #[cfg(test)] mod c { mod d; }");
-    let is_test: Vec<_> = source.modules.iter().map(|module| module.is_test).collect();
-    assert_eq!(is_test, [false, true, true]);
+    let modules = source.modules.iter();
+    let conditions: Vec<_> = modules.map(|module| module.condition.to_string()).collect();
+    assert_eq!(conditions, ["all()", "all(test, unix)", "test"]);
+}
+
+#[test]
+fn conditions_come_from_everything_around_the_code() {
+    let source = parse(
+        "#[cfg(unix)] impl A {
+             #[cfg_attr(b, cfg(c), inline)] fn d() {
+                 #[cfg(e)] #[cfg(f)] g();
+             }
+             #[inline] #[custom] fn h() {}
+             #[coverage(off)] fn i() {}
+             #[cfg_attr(b, custom)] fn j() {}
+         }",
+    );
+    let pieces = source.pieces.iter();
+    let conditions: Vec<_> = pieces.map(|piece| piece.condition.to_string()).collect();
+    let expected = [
+        "all(unix, any(not(b), c))",
+        "all(unix, any(not(b), c), e, f)",
+        "all(unix, ?)",
+        "all(unix, ?)",
+        "all(unix, any(not(b), ?))",
+    ];
+    assert_eq!(conditions, expected);
 }
 
 #[test]
@@ -374,14 +384,14 @@ fn attributes_in_macros_decide_what_is_a_test() {
 fn an_arm_that_cannot_be_read_is_an_error_with_its_line() {
     let cases = [
         ("cfg_select! {\n windows => {\n let = 1;\n }\n }", 4),
-        // The error is at the end of the arm, which has no place of its own.
-        ("cfg_select! {\n windows => {\n let a =\n }\n }", 3),
+        // At the end of the arm, which has no place of its own.
+        ("cfg_select! {\n windows => {\n let a =\n }\n }", 2),
     ];
     for (code, line) in cases {
         let text = format!("fn a() {{\n{code}\n}}");
         let error = Source::parse("crates/a/src/lib.rs", &text).unwrap_err();
         let error = error.to_string();
-        let expected = format!("crates/a/src/lib.rs:{line}: `cfg_select!`: ");
+        let expected = format!("crates/a/src/lib.rs:{line}: ");
         assert!(error.starts_with(&expected), "{error}");
     }
 }

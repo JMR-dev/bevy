@@ -1,5 +1,6 @@
 //! Runs the tool on a small workspace that was really measured.
 
+mod traps;
 mod tricks;
 mod usage;
 mod wrapped;
@@ -74,6 +75,13 @@ fn temporary(name: &str, content: &str) -> PathBuf {
     path
 }
 
+/// Writes a report for one test, with the record of the one without features.
+fn temporary_report(name: &str, content: &str) -> PathBuf {
+    let record = fs::read_to_string(fixtures().join("default.lcov.builds")).unwrap();
+    temporary(&format!("{name}.builds"), &record);
+    temporary(name, content)
+}
+
 fn check(reports: &[PathBuf], exceptions: &Path, crates: &[&str]) -> Outcome {
     let mut command = Command::new(env!("CARGO_BIN_EXE_coverage-check"));
     command.arg("--root").arg(fixtures().join("sample"));
@@ -128,7 +136,7 @@ fn a_line_counts_if_any_report_ran_it() {
     let exceptions = temporary("any.toml", "");
     let report = fs::read_to_string(fixtures().join(DEFAULT)).unwrap();
     // As if another run had asked for a rectangle's name.
-    let other = temporary("other.lcov", &report.replace("DA:7,0", "DA:7,1"));
+    let other = temporary_report("other.lcov", &report.replace("DA:7,0", "DA:7,1"));
     let reports = [other, fixtures().join(DEFAULT)];
     let outcome = check(&reports, &exceptions, &["shapes/names"]);
     assert_eq!(outcome.findings(), [""; 0], "{}", outcome.errors);
@@ -408,12 +416,12 @@ fn a_report_from_another_commit_is_refused() {
     let report = fs::read_to_string(fixtures().join(DEFAULT)).unwrap();
 
     let renamed = report.replace("src/area.rs", "src/surface.rs");
-    let outcome = check(&[temporary("renamed.lcov", &renamed)], &none, &[]);
+    let outcome = check(&[temporary_report("renamed.lcov", &renamed)], &none, &[]);
     assert_eq!(outcome.code, Some(2));
     assert!(outcome.errors.contains("surface.rs"), "{}", outcome.errors);
 
     let longer = report.replace("DA:91,1", "DA:910,1");
-    let outcome = check(&[temporary("longer.lcov", &longer)], &none, &[]);
+    let outcome = check(&[temporary_report("longer.lcov", &longer)], &none, &[]);
     assert_eq!(outcome.code, Some(2));
     assert!(
         outcome.errors.contains("area.rs has 92 lines"),

@@ -78,8 +78,13 @@ fn describe(rustc: &Path, arguments: &[OsString]) -> Result<String, Error> {
 
 /// Reads the record at `path`.
 pub fn read(path: &Path) -> Result<Vec<Build>, Error> {
-    let text = fs::read_to_string(path).map_err(Error::unreadable(path))?;
-    parse(&path.display().to_string(), &text)
+    let name = path.display();
+    let text = fs::read_to_string(path).map_err(|error| {
+        Error::Mismatch(format!(
+            "{name}: {error}. A report needs a record of its builds, as the README explains"
+        ))
+    })?;
+    parse(&name.to_string(), &text)
 }
 
 fn parse(path: &str, text: &str) -> Result<Vec<Build>, Error> {

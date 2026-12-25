@@ -1,96 +1,75 @@
 //! Finds the files of the modules that a file declares.
 
-use super::{arms, attributes};
-use syn::{
-    visit::{self, Visit},
-    Expr, File, Item, ItemMacro, ItemMod, Lit, Meta,
-};
+use crate::condition::Condition;
+use syn::{Expr, ExprLit, ItemMod, Lit};
 
 /// A module in a file of its own.
 #[derive(Debug)]
 pub struct Module {
     /// Where the file can be, as paths in the repository.
     pub files: Vec<String>,
-    /// Whether it is declared for tests only.
-    pub is_test: bool,
+    /// What has to hold for it to be compiled, apart from what the file around
+    /// needs.
+    pub condition: Condition,
 }
 
-/// The modules that the file at `path` declares.
-pub(super) fn declared(file: &File, path: &str) -> Vec<Module> {
-    let (own_folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let folder = match name {
-        "lib.rs" | "main.rs" | "mod.rs" => own_folder,
-        _ => path.trim_end_matches(".rs"),
-    };
-    let mut declarations = Declarations {
-        path_folder: own_folder.to_owned(),
-        folder: folder.to_owned(),
-        in_test: false,
-        found: Vec::new(),
-    };
-    declarations.visit_file(file);
-    declarations.found
-}
-
-struct Declarations {
+/// Where the modules declared at some place are.
+#[derive(Clone)]
+pub(super) struct Folders {
     /// What `#[path]` is relative to.
-    path_folder: String,
+    of_paths: String,
     /// Where other modules are.
-    folder: String,
-    in_test: bool,
-    found: Vec<Module>,
+    of_modules: String,
 }
 
-impl<'ast> Visit<'ast> for Declarations {
-    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        let is_test = self.in_test || attributes::is_test_only(&item.attrs);
-        let given = path_attribute(item).map(|path| join(&self.path_folder, &path));
-        let usual = format!("{}/{}", self.folder, item.ident);
-        if item.content.is_none() {
-            let files = match given {
-                Some(path) => vec![path],
-                None => vec![format!("{usual}.rs"), format!("{usual}/mod.rs")],
-            };
-            self.found.push(Module { files, is_test });
-            return;
-        }
-        let folder = given.unwrap_or(usual);
-        let mut inner = Self {
-            path_folder: folder.clone(),
-            folder,
-            in_test: is_test,
-            found: Vec::new(),
+impl Folders {
+    /// Those for the top of the file at `path`.
+    pub(super) fn of_file(path: &str) -> Self {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let of_modules = match name {
+            "lib.rs" | "main.rs" | "mod.rs" => folder,
+            _ => path.trim_end_matches(".rs"),
         };
-        visit::visit_item_mod(&mut inner, item);
-        self.found.append(&mut inner.found);
+        Self {
+            of_paths: folder.to_owned(),
+            of_modules: of_modules.to_owned(),
+        }
     }
 
-    fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
-        if !arms::is_conditional(&item.mac.path) {
-            return;
-        }
-        for arm in arms::arms(&item.mac) {
-            // Walking the file reports an arm that can't be read.
-            let items: Vec<Item> = arm.items().unwrap_or_default();
-            items.iter().for_each(|item| Visit::visit_item(self, item));
+    /// Those inside a module with its content in place.
+    pub(super) fn inside(&self, module: &ItemMod) -> Self {
+        let folder = self.given(module).unwrap_or_else(|| self.usual(module));
+        Self {
+            of_paths: folder.clone(),
+            of_modules: folder,
         }
     }
-}
 
-/// The value of `#[path = "..."]`.
-fn path_attribute(item: &ItemMod) -> Option<String> {
-    item.attrs.iter().find_map(|attribute| {
-        let Meta::NameValue(pair) = &attribute.meta else {
-            return None;
-        };
-        match &pair.value {
-            Expr::Lit(value) if pair.path.is_ident("path") => match &value.lit {
-                Lit::Str(path) => Some(path.value()),
-                _ => None,
-            },
+    /// Where the file of a module can be.
+    pub(super) fn files(&self, module: &ItemMod) -> Vec<String> {
+        let usual = self.usual(module);
+        match self.given(module) {
+            Some(path) => vec![path],
+            None => vec![format!("{usual}.rs"), format!("{usual}/mod.rs")],
+        }
+    }
+
+    fn usual(&self, module: &ItemMod) -> String {
+        format!("{}/{}", self.of_modules, module.ident)
+    }
+
+    /// The path in `#[path = "..."]`.
+    fn given(&self, module: &ItemMod) -> Option<String> {
+        let mut attributes = module.attrs.iter();
+        let path = attributes.find(|attribute| attribute.path().is_ident("path"))?;
+        match &path.meta.require_name_value().ok()?.value {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(path),
+                ..
+            }) => Some(join(&self.of_paths, &path.value())),
             _ => None,
         }
-    })
+    }
 }
 
 /// Appends a relative path, following `.` and `..`.
