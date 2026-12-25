@@ -28,6 +28,9 @@ mod constant_values_tests;
 mod device_loss;
 pub mod entry_point;
 pub mod extract;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "makes window handles without a window")]
+mod extract_tests;
 pub mod interface_check;
 #[cfg(test)]
 mod interface_check_tests;
@@ -178,7 +181,10 @@ impl Plugin for VulkanPlugin {
             .init_resource::<FrameTimer>()
             .add_systems(
                 ExtractSchedule,
-                (extract::extract_windows, extract::extract_shaders),
+                (
+                    (extract::drop_old_handles, extract::extract_windows).chain(),
+                    extract::extract_shaders,
+                ),
             )
             .add_systems(
                 VulkanRender,

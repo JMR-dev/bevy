@@ -7,8 +7,33 @@ use bevy_shader::Shader;
 use bevy_window::{RawHandleWrapper, Window};
 
 use crate::shader::VulkanShaderCache;
-use crate::window::ExtractedVulkanWindow;
+use crate::surface_loss::SurfaceLosses;
+use crate::window::{ExtractedVulkanWindow, VulkanWindowFailed, VulkanWindowState};
 use crate::VulkanApp;
+
+/// Drops everything made for a handle that a window no longer has. On Android,
+/// suspending the app destroys the native window, which cloning the handle
+/// doesn't prevent, and the window gets a new handle later.
+///
+/// Runs before [`extract_windows`], which copies a new handle once nothing is
+/// left of the old one.
+pub(crate) fn drop_old_handles(
+    mut commands: Commands,
+    mut removed: Extract<RemovedComponents<RawHandleWrapper>>,
+    changed: Extract<Query<&SubEntity<VulkanApp>, Changed<RawHandleWrapper>>>,
+    windows: Extract<Query<&SubEntity<VulkanApp>>>,
+) {
+    // A window that is gone has no sub-app entity anymore.
+    let without_handle = removed.read().filter_map(|window| windows.get(window).ok());
+    for sub_entity in without_handle.chain(changed.iter()) {
+        commands.entity(sub_entity.id()).remove::<(
+            ExtractedVulkanWindow,
+            VulkanWindowState,
+            VulkanWindowFailed,
+            SurfaceLosses,
+        )>();
+    }
+}
 
 /// Copies each window's handles and physical size onto its sub-app entity.
 pub fn extract_windows(
