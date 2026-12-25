@@ -73,6 +73,29 @@ fn an_entry_excuses_only_its_own_function() {
 }
 
 #[test]
+fn an_entry_that_no_longer_applies_says_why() {
+    let corner = |code: &str, kind: &str| {
+        let fields = format!(
+            "file = 'crates/shapes/src/area.rs'\nfunction = 'Rectangle::corner'\n\
+             code = '''\n{code}'''\ncount = 1\nkind = '{kind}'\n"
+        );
+        check_entry("why", &fields)
+    };
+    let gone = corner("_ => panic!(),", "unreachable");
+    assert_refused(&gone, "no longer applies, as its code isn't there: ");
+    let run = corner(
+        "3 => (0.0, self.height),\n_ => unreachable!(),",
+        "unreachable",
+    );
+    assert_refused(&run, "no longer applies, as tests run line 29: ");
+    let other_kind = corner("_ => unreachable!(),", "not-compiled");
+    assert_refused(
+        &other_kind,
+        "no longer applies, as nothing of its kind is there: ",
+    );
+}
+
+#[test]
 fn an_entry_can_hold_a_hash_of_long_code() {
     let long = |first_line: &str, more: &str| {
         let fields = format!(
@@ -83,7 +106,7 @@ fn an_entry_can_hold_a_hash_of_long_code() {
     };
     let first_line = "pub fn long(number: usize) -> &'static str {";
     let without = long(first_line, "kind = 'not-compiled'");
-    assert_refused(&without, "has to quote all lines of a finding");
+    assert_refused(&without, "quotes too little of the finding at lines 5-36: ");
     let printed = without.output.split_once("(blake3 ").unwrap().1;
     let (hash, _) = printed.split_once(')').unwrap();
     assert_eq!(hash, HASH_OF_LONG);

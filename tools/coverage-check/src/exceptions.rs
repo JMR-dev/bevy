@@ -131,7 +131,7 @@ impl Exception {
     fn apply(&self, file: &mut CheckedFile) -> Result<(), String> {
         let quoted = self.quoted(file);
         if quoted.is_empty() {
-            return Err("no longer applies".to_owned());
+            return Err("no longer applies, as its code isn't there".to_owned());
         }
         if quoted.len() != self.count {
             let lines: Vec<_> = quoted.iter().map(|span| span.first.to_string()).collect();
@@ -176,19 +176,26 @@ impl Exception {
     /// executed.
     fn check_findings(&self, file: &CheckedFile, quoted: Span) -> Result<(), String> {
         let mut counts = file.lines.range(quoted.first..=quoted.last);
-        let was_executed = counts.any(|(_, count)| *count > 0);
-        let findings = file.findings.iter().copied();
-        let mut excused = findings
-            .filter(|finding| self.excuses(quoted, *finding))
-            .peekable();
-        if !was_executed && excused.peek().is_some() {
-            return excused.try_for_each(|finding| self.check_place(file, finding));
+        if let Some((line, _)) = counts.find(|(_, count)| **count > 0) {
+            return Err(format!("no longer applies, as tests run line {line}"));
         }
-        Err(
-            "no longer applies or is incomplete. It has to quote all lines of a finding of its \
-             kind, and none that is run"
-                .to_owned(),
-        )
+        let of_kind = |finding: &&Finding| {
+            let Span { first, last } = finding.span;
+            finding.kind == self.kind && first <= quoted.last && quoted.first <= last
+        };
+        let mut findings = file.findings.iter().filter(of_kind).peekable();
+        if findings.peek().is_none() {
+            return Err("no longer applies, as nothing of its kind is there".to_owned());
+        }
+        findings.try_for_each(|finding| {
+            if self.excuses(quoted, *finding) {
+                return self.check_place(file, *finding);
+            }
+            let Span { first, last } = finding.span;
+            Err(format!(
+                "quotes too little of the finding at lines {first}-{last}"
+            ))
+        })
     }
 
     fn excuses(&self, quoted: Span, finding: Finding) -> bool {

@@ -94,13 +94,12 @@ fn parse(path: &str, text: &str) -> Result<Vec<Build>, Error> {
             }),
         }
     }
-    match builds.iter().find(|build| build.conditions.is_empty()) {
-        Some(build) => Err(Error::Mismatch(format!(
-            "{path} is damaged: nothing holds for `{}`",
-            build.root
-        ))),
-        None => Ok(builds),
+    // Something always holds, so one without conditions was cut off.
+    if builds.iter().any(|build| build.conditions.is_empty()) {
+        let problem = format!("{path} is damaged, so measure again");
+        return Err(Error::Mismatch(problem));
     }
+    Ok(builds)
 }
 
 #[cfg(test)]
@@ -124,15 +123,10 @@ mod tests {
 
     #[test]
     fn a_damaged_record_is_refused() {
-        let cases = [
-            ("  unix\n", "  unix"),
-            ("a.rs\nb.rs\n  unix\n", "a.rs"),
-            ("a.rs\n  unix\nb.rs\n", "b.rs"),
-        ];
-        for (text, name) in cases {
+        let cases = ["  unix\n", "a.rs\nb.rs\n  unix\n", "a.rs\n  unix\nb.rs\n"];
+        for text in cases {
             let error = parse("a.builds", text).unwrap_err().to_string();
-            let expected = format!("a.builds is damaged: nothing holds for `{name}`");
-            assert_eq!(error, expected);
+            assert_eq!(error, "a.builds is damaged, so measure again");
         }
     }
 }

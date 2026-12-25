@@ -257,13 +257,13 @@ fn an_exception_quotes_all_of_what_was_not_compiled() {
         check_with("whole.toml", &entry.replace("area.rs", "conditional.rs"))
     };
     let parts = [
-        ("describe", "#[cfg(windows)]"),
-        ("separator", "pub fn separator() -> char {\n'\\\\'"),
+        ("describe", "#[cfg(windows)]", "28-29"),
+        ("separator", "pub fn separator() -> char {\n'\\\\'", "5-7"),
     ];
-    for (function, code) in parts {
+    for (function, code, lines) in parts {
         let outcome = attempt(function, code);
-        let expected = "has to quote all lines of a finding";
-        assert!(outcome.output.contains(expected), "{}", outcome.output);
+        let expected = format!("quotes too little of the finding at lines {lines}: ");
+        assert!(outcome.output.contains(&expected), "{}", outcome.output);
         assert!(outcome.output.contains("0 excepted"), "{}", outcome.output);
     }
     let whole = "#[cfg(windows)]\ntext.push_str(\" on Windows\");";
