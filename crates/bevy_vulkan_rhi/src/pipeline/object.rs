@@ -244,7 +244,7 @@ pub(super) fn check_flags(
             "DESCRIPTOR_BUFFER_EXT needs sets that live in descriptor buffers",
         ));
     }
-    check_asked_flags(kind, asked & !added, |name| features.is_on(name))?;
+    check_asked_flags(kind, asked & !added, |feature| features.has(feature))?;
     let (legacy, extended) = split_flags(flags, device.maintenance5().is_some())?;
     let extended =
         extended.map(|flags| vk::PipelineCreateFlags2CreateInfoKHR::default().flags(flags));

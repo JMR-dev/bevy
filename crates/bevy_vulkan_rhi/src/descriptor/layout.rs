@@ -12,6 +12,7 @@ use super::{
     check, descriptor_features, DescriptorError, DescriptorFeatures, SetBacking, SetLayoutDesc,
     SetLayoutKey,
 };
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
@@ -83,7 +84,7 @@ impl SetLayout {
         features: &DescriptorFeatures,
     ) -> Result<Self, VulkanError> {
         check(desc, features)?;
-        let structures = device.enabled_features().is_on("accelerationStructure");
+        let structures = device.has(Feature::ACCELERATION_STRUCTURE);
         check_acceleration_structures(desc, structures)?;
         let sorted = desc.sorted();
         let bindings: Vec<_> = sorted.iter().map(|b| raw_binding(b)).collect();

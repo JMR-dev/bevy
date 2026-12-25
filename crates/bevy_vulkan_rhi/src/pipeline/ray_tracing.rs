@@ -8,6 +8,7 @@ use ash::vk;
 
 use super::ray_tracing_create::create_ray_tracing;
 use super::{Pipeline, PipelineCache, PipelineError, RayTracingLibrary, ShaderStage};
+use crate::capabilities::capability::Feature;
 use crate::deferred::DeferredOperation;
 use crate::descriptor::PipelineLayout;
 use crate::error::{VkResultExt, VulkanError};
@@ -140,10 +141,10 @@ impl Pipeline {
 
     /// Refuses a library's handles unless the device gives them out.
     fn check_handles_allowed(&self) -> Result<(), PipelineError> {
-        const FEATURE: &str = "pipelineLibraryGroupHandles";
+        let feature = Feature::PIPELINE_LIBRARY_GROUP_HANDLES;
         let is_library = self.flags().contains(vk::PipelineCreateFlags2KHR::LIBRARY);
-        if is_library && !self.device().enabled_features().is_on(FEATURE) {
-            return Err(PipelineError::FeatureNotEnabled(FEATURE));
+        if is_library && !self.device().has(feature) {
+            return Err(PipelineError::FeatureNotEnabled(feature.name()));
         }
         Ok(())
     }

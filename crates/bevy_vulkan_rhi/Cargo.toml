@@ -26,6 +26,10 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 # lockfile through winit.
 x11-dl = "2.21"
 
+[[bench]]
+name = "recording"
+harness = false
+
 [lints]
 workspace = true
 

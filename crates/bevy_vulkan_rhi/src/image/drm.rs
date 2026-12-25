@@ -11,6 +11,7 @@ use super::drm_rules::{
 };
 use super::format::{format_features, image_format_properties_with};
 use super::{check_limits, check_usage, check_whole, Image, ImageDesc, ImageError, Tiling};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::external::{check_one, check_support, needs_extension_for, Direction, ExternalSupport};
@@ -74,7 +75,7 @@ pub(crate) fn modifier_support(
 ) -> Result<Option<ExternalSupport>, VulkanError> {
     check_whole(device, desc)?;
     check_usage(device, desc)?;
-    let nvidia_rates = device.enabled_features().is_on("shadingRateImage");
+    let nvidia_rates = device.has(Feature::SHADING_RATE_IMAGE);
     check_tiled_by_modifier(desc, nvidia_rates)?;
     let mutable = desc.flags.contains(vk::ImageCreateFlags::MUTABLE_FORMAT);
     if mutable && desc.view_formats.is_empty() {

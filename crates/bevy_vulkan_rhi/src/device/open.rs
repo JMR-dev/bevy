@@ -14,6 +14,7 @@ use super::maintain::TimelineRegistry;
 use super::queue::Queue;
 use super::workarounds::Workarounds;
 use super::DeviceShared;
+use crate::capabilities::capability::ResolvedFeatures;
 use crate::capabilities::feature_rules::unrobust_update;
 use crate::capabilities::query::{query_device_support, DeviceSupport};
 use crate::capabilities::raw_features::RawFeatureChain;
@@ -216,6 +217,7 @@ fn open(
     let queues = get_queues(&device, &validated.queues);
     let extension_fns = ExtensionFns::load(instance, &device, &validated.extensions.enabled);
     let properties = properties(instance, physical_device);
+    let features_on = ResolvedFeatures::of(&validated.features);
     Ok(Arc::new(DeviceShared {
         instance: instance.clone(),
         physical_device,
@@ -223,6 +225,7 @@ fn open(
         queues,
         extension_fns,
         enabled: validated,
+        features_on,
         extension_versions,
         support,
         workarounds: Workarounds::for_vendor(properties.vendor_id),

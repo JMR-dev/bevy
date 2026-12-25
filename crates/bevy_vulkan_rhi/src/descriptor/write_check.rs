@@ -8,6 +8,7 @@ use ash::vk;
 use super::image_rules::{check_readable, check_volume_view, ViewFacts, VolumeView};
 use super::{BindingDesc, DescriptorError, ImageBinding, SetLayoutDesc};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::image::ImageView;
 use crate::sampler::{Sampler, YcbcrConversion};
 
@@ -256,8 +257,8 @@ fn volume_view(view: &ImageView) -> VolumeView {
     VolumeView {
         view_type: view.view_type(),
         image_flags: image.flags(),
-        storage_slices: features.is_on("image2DViewOf3D"),
-        sampled_slices: features.is_on("sampler2DViewOf3D"),
+        storage_slices: features.has(Feature::IMAGE2_D_VIEW_OF3_D),
+        sampled_slices: features.has(Feature::SAMPLER2_D_VIEW_OF3_D),
     }
 }
 

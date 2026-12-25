@@ -9,6 +9,7 @@ use ash::vk;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::{Pipeline, PipelineError};
+use crate::capabilities::capability::Feature;
 use crate::error::{VkResultExt, VulkanError};
 
 /// One executable the driver compiled a pipeline into.
@@ -178,8 +179,10 @@ impl Pipeline {
         &self,
     ) -> Result<&ash::khr::pipeline_executable_properties::Device, PipelineError> {
         let device = self.layout().device();
-        if !device.enabled_features().is_on("pipelineExecutableInfo") {
-            return Err(PipelineError::FeatureNotEnabled("pipelineExecutableInfo"));
+        if !device.has(Feature::PIPELINE_EXECUTABLE_INFO) {
+            return Err(PipelineError::FeatureNotEnabled(
+                Feature::PIPELINE_EXECUTABLE_INFO.name(),
+            ));
         }
         device
             .extension_fns
