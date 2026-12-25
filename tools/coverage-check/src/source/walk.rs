@@ -1,7 +1,7 @@
 //! Walks through a parsed file and notes its functions, items and tests.
 
 use super::{
-    arms::{self, is_conditional, Arm},
+    arms::{self, is_conditional},
     attributes, lines,
     modules::Folders,
     names, tokens, Module, Piece, Source, Span,
@@ -12,8 +12,9 @@ use syn::{
     parse::Parse,
     visit::{self, Visit},
     Attribute, Block, Expr, ExprArray, ExprCall, ExprClosure, ExprMethodCall, ExprTuple,
-    FieldValue, File, ImplItemConst, ImplItemFn, ImplItemMacro, Item, ItemFn, ItemMacro, ItemMod,
-    Macro, Signature, Stmt, TraitItemConst, TraitItemFn, TraitItemMacro, TypeMacro,
+    FieldValue, File, ImplItem, ImplItemConst, ImplItemFn, ImplItemMacro, Item, ItemFn, ItemMacro,
+    ItemMod, Macro, Signature, Stmt, TraitItem, TraitItemConst, TraitItemFn, TraitItemMacro,
+    TypeMacro,
 };
 
 /// Everything about the file at `path` but its lines, or the line of an error
@@ -29,10 +30,7 @@ pub(super) fn walk(file: &File, path: &str) -> Result<Source, (usize, String)> {
     };
     let condition = attributes::condition_of_file(&file.attrs);
     if condition.needs_test() {
-        walk.source.tests.push(Span {
-            first: 1,
-            last: usize::MAX,
-        });
+        walk.source.tests.push(Span::new(1, usize::MAX));
     }
     walk.under(condition, |walk| walk.visit_file(file));
     walk.source.pieces.sort_by_key(|piece| piece.span.first);
@@ -70,25 +68,28 @@ impl Walk {
         self.names.push(name);
         let place = (lines(item), self.names.join("::"));
         self.source.places.push(place);
-        self.attributed(attrs, item, |walk, _| inside(walk));
+        self.attributed(attrs, item, inside);
         self.names.pop();
         self.in_function = was_in_function;
     }
 
-    /// Visits code under the conditions of its attributes, and says if there
-    /// are any.
+    /// Visits code under the conditions of its attributes.
     fn attributed(
         &mut self,
         attrs: &[Attribute],
         code: &impl ToTokens,
-        inside: impl FnOnce(&mut Self, bool),
+        inside: impl FnOnce(&mut Self),
     ) {
         let condition = attributes::condition(attrs.iter().map(|attr| &attr.meta));
         if condition.needs_test() {
             self.source.tests.push(lines(code));
         }
-        let is_conditional = condition != Condition::ALWAYS;
-        self.under(condition, |walk| inside(walk, is_conditional));
+        self.under(condition, inside);
+    }
+
+    /// Whether the current code has a condition apart from those around it.
+    fn has_own_condition(&self) -> bool {
+        self.conditions.last() != Some(&Condition::ALWAYS)
     }
 
     /// Visits code that is only compiled under a condition.
@@ -118,19 +119,16 @@ impl Walk {
         item: &impl ToTokens,
         signature: &Signature,
         block: &Block,
-        inside: impl FnOnce(&mut Self),
     ) {
         let is_inner = self.in_function;
         self.item(attrs, item, signature.ident.to_string(), |walk| {
             walk.in_function = true;
             if !is_inner {
-                let first = lines(signature).first;
-                let last = lines(block).last;
-                walk.piece(Span { first, last }, false);
-            } else if walk.conditions.last() != Some(&Condition::ALWAYS) {
+                walk.piece(Span::new(lines(signature).first, lines(block).last), false);
+            } else if walk.has_own_condition() {
                 walk.piece(lines(item), true);
             }
-            inside(walk);
+            walk.visit_block(block);
         });
     }
 
@@ -140,16 +138,15 @@ impl Walk {
         &mut self,
         attrs: &[Attribute],
         item: &impl ToTokens,
-        name: String,
         mac: &Macro,
         visit: impl Fn(&mut Self, &T),
     ) {
-        self.item(attrs, item, name, |walk| {
+        self.item(attrs, item, name_of_macro(mac), |walk| {
             if !is_conditional(&mac.path) {
                 walk.macro_functions(mac);
                 return;
             }
-            for arm in walk.arms(mac) {
+            for arm in walk.expect(arms::arms(mac), mac) {
                 let items = walk.expect(arm.items(), mac);
                 walk.under(arm.condition, |walk| {
                     items.iter().for_each(|item| visit(walk, item));
@@ -158,13 +155,10 @@ impl Walk {
         });
     }
 
-    fn arms(&mut self, mac: &Macro) -> Vec<Arm> {
-        self.expect(arms::arms(mac), mac)
-    }
-
     /// Notes the functions in a macro's definition or arguments.
     fn macro_functions(&mut self, mac: &Macro) {
-        if tokens::is_quoting(&mac.path) {
+        let name = mac.path.segments.last();
+        if name.is_some_and(|name| tokens::is_quoting(&name.ident)) {
             return;
         }
         for function in tokens::functions(mac.tokens.clone()) {
@@ -202,8 +196,8 @@ impl Walk {
         code: &impl ToTokens,
         inside: impl FnOnce(&mut Self),
     ) {
-        self.attributed(attrs, code, |walk, is_conditional| {
-            if is_conditional && walk.in_function {
+        self.attributed(attrs, code, |walk| {
+            if walk.in_function && walk.has_own_condition() {
                 walk.piece(lines(code), true);
             }
             inside(walk);
@@ -261,7 +255,7 @@ impl<'ast> Visit<'ast> for Walk {
             self.folders = outer;
             return;
         }
-        self.attributed(&item.attrs, item, |walk, _| {
+        self.attributed(&item.attrs, item, |walk| {
             walk.source.modules.push(Module {
                 files: walk.folders.files(item),
                 condition: Condition::all(walk.conditions.clone()),
@@ -270,9 +264,7 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {
-        self.function(&item.attrs, item, &item.sig, &item.block, |walk| {
-            visit::visit_item_fn(walk, item);
-        });
+        self.function(&item.attrs, item, &item.sig, &item.block);
     }
 
     fn visit_impl_item_const(&mut self, item: &'ast ImplItemConst) {
@@ -288,40 +280,35 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast ImplItemFn) {
-        self.function(&item.attrs, item, &item.sig, &item.block, |walk| {
-            visit::visit_impl_item_fn(walk, item);
-        });
+        self.function(&item.attrs, item, &item.sig, &item.block);
     }
 
     fn visit_trait_item_fn(&mut self, item: &'ast TraitItemFn) {
         if let Some(block) = &item.default {
-            self.function(&item.attrs, item, &item.sig, block, |walk| {
-                visit::visit_trait_item_fn(walk, item);
-            });
+            self.function(&item.attrs, item, &item.sig, block);
         }
     }
 
     fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
-        let name = match &item.ident {
-            Some(name) => format!("{name}!"),
-            None => name_of_macro(&item.mac),
-        };
-        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
-            Visit::visit_item(walk, item);
-        });
+        match &item.ident {
+            Some(name) => self.item(&item.attrs, item, format!("{name}!"), |walk| {
+                walk.macro_functions(&item.mac);
+            }),
+            None => self.outer_macro(&item.attrs, item, &item.mac, |walk, item: &Item| {
+                walk.visit_item(item);
+            }),
+        }
     }
 
     fn visit_impl_item_macro(&mut self, item: &'ast ImplItemMacro) {
-        let name = name_of_macro(&item.mac);
-        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
-            Visit::visit_impl_item(walk, item);
+        self.outer_macro(&item.attrs, item, &item.mac, |walk, item: &ImplItem| {
+            walk.visit_impl_item(item);
         });
     }
 
     fn visit_trait_item_macro(&mut self, item: &'ast TraitItemMacro) {
-        let name = name_of_macro(&item.mac);
-        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
-            Visit::visit_trait_item(walk, item);
+        self.outer_macro(&item.attrs, item, &item.mac, |walk, item: &TraitItem| {
+            walk.visit_trait_item(item);
         });
     }
 
@@ -341,7 +328,7 @@ impl<'ast> Visit<'ast> for Walk {
             self.names.pop();
             return;
         }
-        for arm in self.arms(mac) {
+        for arm in self.expect(arms::arms(mac), mac) {
             let statements = self.expect(arm.statements(), mac);
             self.under(arm.condition, |walk| {
                 if walk.in_function && statements.iter().any(is_executable) {

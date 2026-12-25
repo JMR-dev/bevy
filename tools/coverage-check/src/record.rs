@@ -34,7 +34,11 @@ pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     };
     let rustc = Path::new(rustc);
     // Cargo also asks for the version, and for facts about no real crate.
-    if arguments.iter().any(|argument| argument == "--crate-name") && !asks_only(arguments) {
+    let has = |option: &str| {
+        let mut names = arguments.iter().map(|name| name.to_string_lossy());
+        names.any(|name| name.starts_with(option))
+    };
+    if has("--crate-name") && !has("--print") {
         let entry = describe(rustc, arguments)?;
         let file = OpenOptions::new().create(true).append(true).open(record);
         // One write for each entry, since Cargo runs several calls at a time.
@@ -45,21 +49,11 @@ pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     status.map_err(Error::unreadable(rustc))
 }
 
-fn asks_only(arguments: &[OsString]) -> bool {
-    let is_print = |argument: &OsString| argument.to_string_lossy().starts_with("--print");
-    arguments.iter().any(is_print)
-}
-
 /// The entry for a call: the crate's first file, and a line for each condition.
 fn describe(rustc: &Path, arguments: &[OsString]) -> Result<String, Error> {
-    let names: Vec<_> = arguments
-        .iter()
-        .map(|name| name.to_string_lossy())
-        .collect();
-    let root = names
-        .iter()
-        .find(|name| name.ends_with(".rs") && !name.starts_with('-'))
-        .ok_or_else(|| Error::Mismatch(format!("no source file in {}", names.join(" "))))?;
+    let mut names = arguments.iter().map(|name| name.to_string_lossy());
+    let root = names.find(|name| name.ends_with(".rs") && !name.starts_with('-'));
+    let root = root.ok_or_else(|| Error::Mismatch("Cargo named no source file".to_owned()))?;
     let output = Command::new(rustc)
         .args(arguments)
         .args(["--print", "cfg"])
@@ -89,32 +83,22 @@ pub fn read(path: &Path) -> Result<Vec<Build>, Error> {
 
 fn parse(path: &str, text: &str) -> Result<Vec<Build>, Error> {
     let mut builds: Vec<Build> = Vec::new();
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         match (line.strip_prefix("  "), builds.last_mut()) {
             (Some(condition), Some(build)) => {
                 build.conditions.insert(condition.to_owned());
             }
-            (Some(_), None) => {
-                return Err(Error::malformed(
-                    path,
-                    index + 1,
-                    "a condition without a build",
-                ));
-            }
-            (None, _) => builds.push(Build {
+            _ => builds.push(Build {
                 root: line.to_owned(),
                 conditions: BTreeSet::new(),
             }),
         }
     }
     match builds.iter().find(|build| build.conditions.is_empty()) {
-        Some(build) => {
-            let problem = format!(
-                "nothing holds for {}, so the record was cut off",
-                build.root
-            );
-            Err(Error::malformed(path, text.lines().count(), problem))
-        }
+        Some(build) => Err(Error::Mismatch(format!(
+            "{path} is damaged: nothing holds for `{}`",
+            build.root
+        ))),
         None => Ok(builds),
     }
 }
@@ -141,13 +125,14 @@ mod tests {
     #[test]
     fn a_damaged_record_is_refused() {
         let cases = [
-            ("  unix\n", "a.builds:1: a condition without a build"),
-            ("a.rs\nb.rs\n  unix\n", "a.builds:3: nothing holds for a.rs"),
-            ("a.rs\n  unix\nb.rs\n", "a.builds:3: nothing holds for b.rs"),
+            ("  unix\n", "  unix"),
+            ("a.rs\nb.rs\n  unix\n", "a.rs"),
+            ("a.rs\n  unix\nb.rs\n", "b.rs"),
         ];
-        for (text, expected) in cases {
+        for (text, name) in cases {
             let error = parse("a.builds", text).unwrap_err().to_string();
-            assert!(error.starts_with(expected), "{error}");
+            let expected = format!("a.builds is damaged: nothing holds for `{name}`");
+            assert_eq!(error, expected);
         }
     }
 }

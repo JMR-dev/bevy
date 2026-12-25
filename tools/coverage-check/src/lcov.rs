@@ -2,12 +2,7 @@
 
 use crate::error::Error;
 use alloc::collections::BTreeMap;
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{BufRead, BufReader},
-    path::Path,
-};
+use std::{collections::HashMap, fs, path::Path};
 
 /// How often each line that a report mentions was executed, by line number.
 pub type Lines = BTreeMap<usize, u64>;
@@ -28,18 +23,16 @@ pub fn add(sum: &mut Lines, lines: Lines) {
     }
 }
 
-/// Adds the report at `path` to `report`.
+/// Reads the report at `path`.
 ///
 /// `locate` turns a path from the report into one in the repository, or into
 /// `None` for a file that isn't checked.
-pub fn read_file(
+pub fn read(
     path: &Path,
     locate: impl Fn(&str) -> Result<Option<String>, String>,
-    report: &mut Report,
-) -> Result<(), Error> {
-    let file = File::open(path).map_err(Error::unreadable(path))?;
-    let name = path.display().to_string();
-    read(BufReader::new(file), &name, locate, report)
+) -> Result<Report, Error> {
+    let text = fs::read_to_string(path).map_err(Error::unreadable(path))?;
+    parse(&path.display().to_string(), &text, locate)
 }
 
 /// The part of a report about one source file.
@@ -52,36 +45,23 @@ enum Section {
     Checked(String, Lines),
 }
 
-fn read(
-    mut input: impl BufRead,
+fn parse(
     name: &str,
+    text: &str,
     locate: impl Fn(&str) -> Result<Option<String>, String>,
-    report: &mut Report,
-) -> Result<(), Error> {
+) -> Result<Report, Error> {
+    let mut report = Report::new();
     let mut section = Section::None;
-    let mut number = 0;
-    let mut text = String::new();
-    loop {
-        text.clear();
-        number += 1;
-        let length = input
-            .read_line(&mut text)
-            .map_err(|error| Error::malformed(name, number, error.to_string()))?;
-        if length == 0 {
-            break;
-        }
-        section = read_record(text.trim_end(), section, &locate, report)
-            .map_err(|problem| Error::malformed(name, number, problem))?;
+    for (index, line) in text.lines().enumerate() {
+        section = read_record(line, section, &locate, &mut report)
+            .map_err(|problem| Error::malformed(name, index + 1, problem))?;
     }
-    match section {
-        Section::None if number > 1 => Ok(()),
-        Section::None => Err(Error::malformed(name, number, "the report is empty")),
-        _ => Err(Error::malformed(
-            name,
-            number,
-            "the report ends inside a file, so it was cut off",
-        )),
-    }
+    let problem = match section {
+        Section::None if !text.is_empty() => return Ok(report),
+        Section::None => "the report is empty",
+        _ => "the report ends inside a file, so it was cut off",
+    };
+    Err(Error::malformed(name, text.lines().count() + 1, problem))
 }
 
 /// Handles one line, and returns the section that the next one is in.
@@ -137,9 +117,7 @@ mod tests {
     }
 
     fn parse(text: &str) -> Result<Report, Error> {
-        let mut report = Report::new();
-        read(text.as_bytes(), "a.lcov", keep_all, &mut report)?;
-        Ok(report)
+        super::parse("a.lcov", text, keep_all)
     }
 
     fn problem(text: &str) -> String {
@@ -215,12 +193,5 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(problem(text), expected);
         }
-    }
-
-    #[test]
-    fn text_that_is_not_utf_8_is_refused() {
-        let mut report = Report::new();
-        let result = read(&b"SF:a.rs\n\xff\n"[..], "a.lcov", keep_all, &mut report);
-        assert!(result.unwrap_err().to_string().starts_with("a.lcov:2: "));
     }
 }

@@ -70,11 +70,6 @@ impl Crates {
         self.0.iter().map(|(name, files)| (name.as_str(), files))
     }
 
-    /// Whether the file is, or would be, in one of these crates.
-    pub fn has_folder_of(&self, file: &str) -> bool {
-        self.owner(file).is_some()
-    }
-
     /// The path in the repository of a file that a report names, which may
     /// come from another checkout or system. `None` if it isn't in one of
     /// these crates, and an error if it is but doesn't exist.
@@ -105,7 +100,7 @@ impl Crates {
         })
     }
 
-    /// The innermost crate whose folder the file is in.
+    /// The innermost crate whose folder the file is in, or would be.
     pub fn owner(&self, file: &str) -> Option<String> {
         let folders = file.match_indices('/').map(|(end, _)| &file[..end]);
         folders

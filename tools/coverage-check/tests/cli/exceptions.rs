@@ -65,7 +65,7 @@ fn an_entry_can_hold_a_hash_of_long_code() {
     };
     let first_line = "pub fn long(number: usize) -> &'static str {";
     let without = long(first_line, "kind = 'not-compiled'");
-    assert_refused(&without, "has to quote all of lines 5 to 36");
+    assert_refused(&without, "has to quote all lines of a finding");
     let printed = without.output.split_once("(blake3 ").unwrap().1;
     let (hash, _) = printed.split_once(')').unwrap();
     assert_eq!(hash, HASH_OF_LONG);
@@ -92,9 +92,9 @@ fn an_entry_holds_the_condition_of_its_code() {
         )
     };
     assert_accepted(&separator("condition = 'windows'"), "1 excepted");
-    let expected = "is for code without a condition, but this is only compiled if windows";
+    let expected = "has the condition ``, but its code has `windows`";
     assert_refused(&separator(""), expected);
-    let expected = "is for code if unix, but this is only compiled if windows";
+    let expected = "has the condition `unix`, but its code has `windows`";
     assert_refused(&separator("condition = 'unix'"), expected);
 
     // It is on the module around the file. Spaces don't matter.

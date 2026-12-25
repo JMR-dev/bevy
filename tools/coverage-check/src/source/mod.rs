@@ -35,6 +35,11 @@ pub struct Span {
 }
 
 impl Span {
+    /// The lines from the first to the last one.
+    pub fn new(first: usize, last: usize) -> Self {
+        Self { first, last }
+    }
+
     /// Whether the line is one of these.
     pub fn contains(self, line: usize) -> bool {
         (self.first..=self.last).contains(&line)
@@ -44,10 +49,7 @@ impl Span {
 /// The lines from the first to the last of these tokens.
 fn lines(tokens: &impl ToTokens) -> Span {
     let span = tokens.span();
-    Span {
-        first: span.start().line,
-        last: span.end().line,
-    }
+    Span::new(span.start().line, span.end().line)
 }
 
 /// Hashes lines without their indentation.
@@ -158,10 +160,5 @@ impl Source {
             .filter(|(span, _)| span.contains(line))
             .min_by_key(|(span, _)| span.last - span.first)
             .map_or("", |(_, name)| name)
-    }
-
-    /// Whether the line is only compiled for tests.
-    pub fn is_test(&self, line: usize) -> bool {
-        self.tests.iter().any(|span| span.contains(line))
     }
 }

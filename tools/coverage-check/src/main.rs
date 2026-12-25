@@ -14,9 +14,7 @@ use coverage_check::{
     check::{self, CheckedFiles, Kind, Measured},
     crates::Crates,
     error::Error,
-    exceptions,
-    lcov::{self, Report},
-    record,
+    exceptions, lcov, record,
 };
 use std::{
     env,
@@ -53,10 +51,8 @@ fn main() -> ExitCode {
     if let Some(path) = env::var_os(record::VARIABLE) {
         return compile(Path::new(&path), &arguments);
     }
-    let arguments: Vec<_> = arguments
-        .iter()
-        .map(|name| name.to_string_lossy())
-        .collect();
+    let arguments = arguments.iter().map(|name| name.to_string_lossy());
+    let arguments: Vec<_> = arguments.collect();
     let arguments: Vec<_> = arguments.iter().map(AsRef::as_ref).collect();
     // Not `argh::from_env`, which exits with 1, the code for findings.
     let args = match Args::from_args(&["coverage-check"], &arguments) {
@@ -103,7 +99,7 @@ fn run(args: &Args) -> Result<bool, Error> {
     let exceptions = exceptions::read(list)?;
     let reports = read_reports(&args.lcov, &crates)?;
 
-    let mut files = check::check(&args.root, &crates, reports)?;
+    let mut files = check::check(&args.root, &crates, &reports)?;
     let failures = exceptions::apply(&exceptions, &all, &crates, &mut files);
 
     for file in files.values() {
@@ -126,8 +122,7 @@ fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<Measured>, Err
         return Err(Error::Mismatch("no report given with --lcov".to_owned()));
     }
     let read = |path: &PathBuf| {
-        let mut report = Report::new();
-        lcov::read_file(path, |file| crates.locate(file), &mut report)?;
+        let report = lcov::read(path, |file| crates.locate(file))?;
         let name = path.display().to_string();
         let mut builds: BTreeMap<String, Vec<_>> = BTreeMap::new();
         for build in record::read(Path::new(&format!("{name}.builds")))? {
@@ -147,11 +142,12 @@ fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<Measured>, Err
 
 fn summarize(name: &str, paths: &BTreeSet<String>, files: &CheckedFiles) -> String {
     let checked: Vec<_> = paths.iter().filter_map(|path| files.get(path)).collect();
-    let lines: usize = checked.iter().map(|file| file.lines.len()).sum();
-    let covered: usize = checked
+    let counts: Vec<_> = checked
         .iter()
-        .map(|file| file.lines.values().filter(|count| **count > 0).count())
-        .sum();
+        .flat_map(|file| file.lines.values())
+        .collect();
+    let lines = counts.len();
+    let covered = counts.iter().filter(|count| ***count > 0).count();
     let excused: usize = checked.iter().map(|file| file.excused).sum();
     let count = |kind: Kind| -> usize {
         let findings = checked.iter().flat_map(|file| &file.findings);

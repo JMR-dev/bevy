@@ -16,6 +16,10 @@ fn parse(text: &str) -> Source {
     Source::parse("crates/a/src/lib.rs", text).unwrap()
 }
 
+fn is_test(source: &Source, line: usize) -> bool {
+    source.tests.iter().any(|span| span.contains(line))
+}
+
 fn piece_lines(source: &Source) -> Vec<(usize, usize)> {
     let pieces = source.pieces.iter();
     pieces
@@ -234,8 +238,8 @@ fn names_nested_items_by_their_path() {
 #[test]
 fn test_code_is_set_apart() {
     let source = sample!("src/area.rs");
-    assert!(!source.is_test(71));
-    assert!(source.is_test(79));
+    assert!(!is_test(&source, 71));
+    assert!(is_test(&source, 79));
 }
 
 #[test]
@@ -252,9 +256,9 @@ fn only_conditions_that_need_a_test_mean_test_code() {
     ];
     for (attribute, expected) in cases {
         let source = parse(&format!("{attribute}\nfn a() {{}}"));
-        assert_eq!(source.is_test(2), expected, "{attribute}");
+        assert_eq!(is_test(&source, 2), expected, "{attribute}");
     }
-    assert!(parse("#![cfg(test)]\nfn a() {}").is_test(2));
+    assert!(is_test(&parse("#![cfg(test)]\nfn a() {}"), 2));
 }
 
 #[test]
@@ -363,7 +367,7 @@ fn conditional_statements_of_every_kind_are_found() {
     );
     let expected = [(1, 16), (2, 3), (6, 7), (8, 9), (10, 11)];
     assert_eq!(piece_lines(&source), expected);
-    assert!(source.is_test(15));
+    assert!(is_test(&source, 15));
 }
 
 #[test]
@@ -411,7 +415,7 @@ fn attributes_in_macros_decide_what_is_a_test() {
              };
          }",
     );
-    let are_tests: Vec<_> = [3, 6, 8, 10].map(|line| source.is_test(line)).into();
+    let are_tests: Vec<_> = [3, 6, 8, 10].map(|line| is_test(&source, line)).into();
     assert_eq!(are_tests, [false, true, true, false]);
     assert_eq!(piece_lines(&source), [(3, 3), (10, 10)]);
 }

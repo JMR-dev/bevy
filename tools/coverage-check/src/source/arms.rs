@@ -28,14 +28,7 @@ impl Arm {
 
     /// The code as items of one kind, such as those in an impl.
     pub(super) fn items<T: Parse>(&self) -> syn::Result<Vec<T>> {
-        let parse = |input: ParseStream| {
-            let mut items = Vec::new();
-            while !input.is_empty() {
-                items.push(input.parse()?);
-            }
-            Ok(items)
-        };
-        parse.parse2(self.code.clone())
+        read_all(self.code.clone(), T::parse)
     }
 }
 
@@ -67,8 +60,8 @@ pub(super) fn arms(mac: &Macro) -> syn::Result<Vec<Arm>> {
     let mut arms = match () {
         // Only asks for the condition, like `cfg!`.
         () if trees.is_empty() => Vec::new(),
-        () if has_arrows => arms_with_arrows.parse2(code)?,
-        () if starts_with_if => (|input: ParseStream| arms_of_if(input, &alias)).parse2(code)?,
+        () if has_arrows => read_all(code, arm_with_arrow)?,
+        () if starts_with_if => read_all(code, |input| arm_of_if(input, &alias))?,
         () => vec![Arm {
             span: lines(mac),
             condition: alias,
@@ -79,70 +72,75 @@ pub(super) fn arms(mac: &Macro) -> syn::Result<Vec<Arm>> {
     let mut earlier = Vec::new();
     for arm in &mut arms {
         let own = arm.condition.clone();
-        let mut all = earlier.clone();
-        all.push(own.clone());
-        arm.condition = Condition::all(all);
+        arm.condition = Condition::all([earlier.clone(), vec![own.clone()]].concat());
         earlier.push(own.negated());
     }
     Ok(arms)
 }
 
-/// Reads `condition => { code }` and `condition => code,`.
-fn arms_with_arrows(input: ParseStream) -> syn::Result<Vec<Arm>> {
-    let mut arms = Vec::new();
-    while !input.is_empty() {
-        let first = input.span().start().line;
-        let condition = if input.peek(Token![#]) {
-            condition_of(input)?
-        } else {
-            let mut condition = TokenStream::new();
-            while !input.peek(Token![=>]) {
-                condition.extend([input.parse::<TokenTree>()?]);
-            }
-            match condition.to_string().as_str() {
-                "_" => Condition::ALWAYS,
-                _ => Condition::read(condition),
-            }
-        };
-        input.parse::<Token![=>]>()?;
-        let (code, last) = if input.peek(Brace) {
-            braces(input)?
-        } else {
-            let code: Expr = input.parse()?;
-            let last = code.span().end().line;
-            (code.into_token_stream(), last)
-        };
-        input.parse::<Option<Token![,]>>()?;
-        arms.push(Arm {
-            span: Span { first, last },
-            condition,
-            code,
-        });
-    }
-    Ok(arms)
+/// Reads one after the other until the code ends.
+fn read_all<T>(
+    code: TokenStream,
+    read_one: impl Fn(ParseStream) -> syn::Result<T>,
+) -> syn::Result<Vec<T>> {
+    let read = |input: ParseStream| {
+        let mut all = Vec::new();
+        while !input.is_empty() {
+            all.push(read_one(input)?);
+        }
+        Ok(all)
+    };
+    read.parse2(code)
 }
 
-/// Reads `if { code } else { code }`, with or without `#[cfg(...)]` after each
+/// Reads `condition => { code }` or `condition => code,`.
+fn arm_with_arrow(input: ParseStream) -> syn::Result<Arm> {
+    let first = input.span().start().line;
+    let condition = if input.peek(Token![#]) {
+        condition_of(input)?
+    } else {
+        let mut condition = TokenStream::new();
+        while !input.peek(Token![=>]) {
+            condition.extend([input.parse::<TokenTree>()?]);
+        }
+        match condition.to_string().as_str() {
+            "_" => Condition::ALWAYS,
+            _ => Condition::read(condition),
+        }
+    };
+    input.parse::<Token![=>]>()?;
+    let (code, last) = if input.peek(Brace) {
+        braces(input)?
+    } else {
+        let code: Expr = input.parse()?;
+        let last = code.span().end().line;
+        (code.into_token_stream(), last)
+    };
+    input.parse::<Option<Token![,]>>()?;
+    Ok(Arm {
+        span: Span { first, last },
+        condition,
+        code,
+    })
+}
+
+/// Reads `if { code }` or `else { code }`, with or without `#[cfg(...)]` after
 /// `if`. Without it, `alias` is the condition.
-fn arms_of_if(input: ParseStream, alias: &Condition) -> syn::Result<Vec<Arm>> {
-    let mut arms = Vec::new();
-    while !input.is_empty() {
-        let first = input.span().start().line;
-        input.parse::<Option<Token![else]>>()?;
-        let has_if = input.parse::<Option<Token![if]>>()?.is_some();
-        let condition = match has_if {
-            true if input.peek(Token![#]) => condition_of(input)?,
-            true => alias.clone(),
-            false => Condition::ALWAYS,
-        };
-        let (code, last) = braces(input)?;
-        arms.push(Arm {
-            span: Span { first, last },
-            condition,
-            code,
-        });
-    }
-    Ok(arms)
+fn arm_of_if(input: ParseStream, alias: &Condition) -> syn::Result<Arm> {
+    let first = input.span().start().line;
+    input.parse::<Option<Token![else]>>()?;
+    let has_if = input.parse::<Option<Token![if]>>()?.is_some();
+    let condition = match has_if {
+        true if input.peek(Token![#]) => condition_of(input)?,
+        true => alias.clone(),
+        false => Condition::ALWAYS,
+    };
+    let (code, last) = braces(input)?;
+    Ok(Arm {
+        span: Span { first, last },
+        condition,
+        code,
+    })
 }
 
 fn condition_of(input: ParseStream) -> syn::Result<Condition> {

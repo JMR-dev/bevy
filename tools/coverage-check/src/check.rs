@@ -53,24 +53,6 @@ pub struct CheckedFile {
 /// Checked files by their path in the repository.
 pub type CheckedFiles = BTreeMap<String, CheckedFile>;
 
-/// What all reports together say about a file: its lines, and for each piece
-/// of code the best verdict of any report.
-#[derive(Default)]
-struct Joined {
-    lines: Lines,
-    verdicts: Vec<Verdict>,
-}
-
-impl Joined {
-    fn add(&mut self, lines: Lines, verdicts: Vec<Verdict>) {
-        lcov::add(&mut self.lines, lines);
-        self.verdicts.resize(verdicts.len(), Verdict::NotCompiled);
-        for (best, verdict) in self.verdicts.iter_mut().zip(verdicts) {
-            *best = verdict.max(*best);
-        }
-    }
-}
-
 /// A report with what held in the builds that it is from.
 pub struct Measured {
     /// The report's path, for messages.
@@ -82,67 +64,69 @@ pub struct Measured {
 }
 
 /// Checks all files of the crates, but for test modules.
-pub fn check(root: &Path, crates: &Crates, reports: Vec<Measured>) -> Result<CheckedFiles, Error> {
-    let sources = sources::read(root, crates)?;
-    let mut joined: BTreeMap<String, Joined> = BTreeMap::new();
-    for mut measured in reports {
-        for (crate_name, files) in crates.iter() {
-            let builds = measured.builds.remove(crate_name).unwrap_or_default();
-            for (path, source) in files.iter().filter_map(|path| sources.get_key_value(path)) {
-                let mut lines = measured.report.remove(path).unwrap_or_default();
-                refuse_other_commit(path, source, &lines)?;
-                if builds.is_empty() && !lines.is_empty() {
-                    return Err(Error::Mismatch(format!(
-                        "{} has lines of {path}, but its record has no build of {crate_name}. \
-                         Measure again after `cargo llvm-cov clean`",
-                        measured.name
-                    )));
-                }
-                let verdicts = evidence::judge(source, &lines, &builds);
-                keep_compiled(source, &verdicts, &mut lines);
-                joined.entry(path.clone()).or_default().add(lines, verdicts);
+pub fn check(root: &Path, crates: &Crates, reports: &[Measured]) -> Result<CheckedFiles, Error> {
+    let mut files = CheckedFiles::new();
+    for (path, source) in sources::read(root, crates)? {
+        let mut lines = Lines::new();
+        // The best verdict of any report on each piece.
+        let mut verdicts = vec![Verdict::NotCompiled; source.pieces.len()];
+        for measured in reports {
+            let (of_report, judged) = measured.judge(&path, &source, crates)?;
+            lcov::add(&mut lines, of_report);
+            for (best, verdict) in verdicts.iter_mut().zip(judged) {
+                *best = verdict.max(*best);
             }
         }
+        files.insert(
+            path.clone(),
+            CheckedFile::new(path, source, lines, &verdicts),
+        );
     }
-    let files = sources.into_iter().map(|(path, source)| {
-        let joined = joined.remove(&path).unwrap_or_default();
-        (path.clone(), CheckedFile::new(path, source, joined))
-    });
-    Ok(files.collect())
+    Ok(files)
 }
 
-/// Takes out the lines of tests, and of pieces that weren't compiled or might
-/// not have been.
-fn keep_compiled(source: &Source, verdicts: &[Verdict], lines: &mut Lines) {
-    let pieces = source.pieces.iter().zip(verdicts);
-    let left_out = pieces.filter(|(_, verdict)| **verdict != Verdict::Compiled);
-    let left_out: Vec<_> = left_out.map(|(piece, _)| piece.span).collect();
-    let spans = left_out.iter().chain(&source.tests);
-    lines.retain(|line, _| !spans.clone().any(|span| span.contains(*line)));
-}
-
-/// A report that mentions lines after a file's end is from another commit.
-fn refuse_other_commit(path: &str, source: &Source, lines: &Lines) -> Result<(), Error> {
-    let length = source.lines.len();
-    match lines.last_key_value() {
-        Some((line, _)) if *line > length => Err(Error::Mismatch(format!(
-            "{path} has {length} lines, but a report mentions line {line}, \
-             so it is from another commit"
-        ))),
-        _ => Ok(()),
+impl Measured {
+    /// The verdict on each piece of a file, and the lines without those of
+    /// tests and of pieces that weren't compiled or might not have been.
+    fn judge(
+        &self,
+        path: &str,
+        source: &Source,
+        crates: &Crates,
+    ) -> Result<(Lines, Vec<Verdict>), Error> {
+        let mut lines = self.report.get(path).cloned().unwrap_or_default();
+        let length = source.lines.len();
+        if lines.range(length + 1..).next().is_some() {
+            return Err(Error::Mismatch(format!(
+                "{path} has {length} lines, but {} mentions more, so it is from another commit",
+                self.name
+            )));
+        }
+        let owner = crates.owner(path).unwrap_or_default();
+        let builds = self.builds.get(&owner).map_or(&[][..], Vec::as_slice);
+        if builds.is_empty() && !lines.is_empty() {
+            return Err(Error::Mismatch(format!(
+                "{} has lines of {path}, but its record has no build of {owner}. \
+                 Measure again after `cargo llvm-cov clean`",
+                self.name
+            )));
+        }
+        let verdicts = evidence::judge(source, &lines, builds);
+        let pieces = source.pieces.iter().zip(&verdicts);
+        let left_out = pieces.filter(|(_, verdict)| **verdict != Verdict::Compiled);
+        let left_out: Vec<_> = left_out.map(|(piece, _)| piece.span).collect();
+        let spans = left_out.iter().chain(&source.tests);
+        lines.retain(|line, _| !spans.clone().any(|span| span.contains(*line)));
+        Ok((lines, verdicts))
     }
 }
 
 impl CheckedFile {
-    fn new(path: String, source: Source, joined: Joined) -> Self {
-        let Joined { lines, verdicts } = joined;
-        let mut findings = not_compiled(&source, &verdicts);
+    fn new(path: String, source: Source, lines: Lines, verdicts: &[Verdict]) -> Self {
+        let mut findings = not_compiled(&source, verdicts);
         let uncovered = lines.iter().filter(|(_, count)| **count == 0);
         findings.extend(uncovered.map(|(line, _)| Finding {
-            span: Span {
-                first: *line,
-                last: *line,
-            },
+            span: Span::new(*line, *line),
             kind: Kind::Unreachable,
         }));
         findings.sort_by_key(|finding| finding.span.first);
@@ -176,10 +160,8 @@ impl CheckedFile {
             condition => format!(" if {condition}"),
         };
         let code = self.source.lines[first - 1].trim();
-        let hash = match self.source.hash(finding.span) {
-            Some(hash) => format!(" (blake3 {hash})"),
-            None => String::new(),
-        };
+        let hash = self.source.hash(finding.span);
+        let hash = hash.map_or_else(String::new, |hash| format!(" (blake3 {hash})"));
         format!(
             "{}:{lines}: {problem} in {place}{condition}: {code}{hash}",
             self.path

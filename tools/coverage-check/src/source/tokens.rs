@@ -2,22 +2,14 @@
 
 use super::{attributes, Span};
 use crate::condition::Condition;
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use syn::{Meta, Path};
+use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
+use syn::Meta;
 
-/// Macros that turn code into data and don't compile it where it is.
-const QUOTING: &[&str] = &[
-    "quote",
-    "quote_spanned",
-    "parse_quote",
-    "parse_quote_spanned",
-    "stringify",
-];
-
-/// Whether this macro only quotes its arguments.
-pub(super) fn is_quoting(path: &Path) -> bool {
-    let name = path.segments.last().map(|part| part.ident.to_string());
-    name.is_some_and(|name| QUOTING.contains(&name.as_str()))
+/// Whether a macro of this name turns code into data, and doesn't compile it
+/// where it is.
+pub(super) fn is_quoting(name: &Ident) -> bool {
+    let names = "quote quote_spanned parse_quote parse_quote_spanned stringify";
+    names.split(' ').any(|quoting| name == quoting)
 }
 
 /// A function in the tokens of a macro.
@@ -55,9 +47,7 @@ pub(super) fn functions(tokens: TokenStream) -> Vec<Function> {
 /// Whether what follows these tokens is the argument of a quoting macro.
 fn are_quoting(before: &[TokenTree]) -> bool {
     match before {
-        [.., TokenTree::Ident(name), bang] if is_punct(bang, '!') => {
-            QUOTING.iter().any(|quoting| name == quoting)
-        }
+        [.., TokenTree::Ident(name), bang] => is_punct(bang, '!') && is_quoting(name),
         _ => false,
     }
 }
@@ -81,12 +71,9 @@ fn function(trees: &[TokenTree], start: usize) -> Option<Function> {
         }
     }
     let body = body?;
-    let span = Span {
-        first: trees[0].span().start().line,
-        last: body.span_close().end().line,
-    };
+    let first = trees[0].span().start().line;
     Some(Function {
-        span,
+        span: Span::new(first, body.span_close().end().line),
         name,
         condition: condition(before),
     })

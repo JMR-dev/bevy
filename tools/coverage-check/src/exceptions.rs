@@ -89,8 +89,8 @@ pub fn apply(
     for exception in list {
         let result = match files.get_mut(&exception.file) {
             Some(file) => exception.apply(file),
-            None if checked.has_folder_of(&exception.file) => Err("no longer applies".to_owned()),
-            None if all.has_folder_of(&exception.file) => Ok(()),
+            None if checked.owner(&exception.file).is_some() => Err("no longer applies".to_owned()),
+            None if all.owner(&exception.file).is_some() => Ok(()),
             None => Err("is in no crate".to_owned()),
         };
         if let Err(problem) = result {
@@ -159,15 +159,10 @@ impl Exception {
         if same(condition) == same(&self.condition) {
             return Ok(());
         }
-        let describe = |condition: &str| match condition {
-            "" => "without a condition".to_owned(),
-            condition => format!("if {condition}"),
-        };
-        let own = describe(&self.condition);
-        Err(match condition {
-            "" => format!("is for code {own}, but this is always compiled"),
-            condition => format!("is for code {own}, but this is only compiled if {condition}"),
-        })
+        Err(format!(
+            "has the condition `{}`, but its code has `{condition}`",
+            self.condition
+        ))
     }
 
     /// Fails if these lines have nothing to excuse, or something that was
@@ -176,24 +171,14 @@ impl Exception {
         let mut counts = file.lines.range(quoted.first..=quoted.last);
         let was_executed = counts.any(|(_, count)| *count > 0);
         let mut findings = file.findings.iter();
-        if !was_executed
-            && findings
-                .clone()
-                .any(|finding| self.excuses(quoted, *finding))
-        {
+        if !was_executed && findings.any(|finding| self.excuses(quoted, *finding)) {
             return Ok(());
         }
-        let part = findings.find(|finding| {
-            let Span { first, last } = finding.span;
-            finding.kind == self.kind && quoted.first <= last && first <= quoted.last
-        });
-        Err(match part {
-            Some(finding) if !was_executed => {
-                let Span { first, last } = finding.span;
-                format!("has to quote all of lines {first} to {last}")
-            }
-            _ => "no longer applies".to_owned(),
-        })
+        Err(
+            "no longer applies or is incomplete. It has to quote all lines of a finding of its \
+             kind, and none that is run"
+                .to_owned(),
+        )
     }
 
     fn excuses(&self, quoted: Span, finding: Finding) -> bool {
@@ -210,10 +195,7 @@ impl Exception {
         let windows = source.windows(text.len()).enumerate();
         let spans = windows
             .filter(|(_, window)| *window == text)
-            .map(|(index, _)| Span {
-                first: index + before + 1,
-                last: index + text.len(),
-            });
+            .map(|(index, _)| Span::new(index + before + 1, index + text.len()));
         spans
             .filter(|span| file.source.place(span.first) == self.function)
             .filter_map(|span| self.whole(file, span))
