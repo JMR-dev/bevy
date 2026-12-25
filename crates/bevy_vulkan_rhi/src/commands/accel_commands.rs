@@ -13,7 +13,7 @@ use super::CommandError;
 use crate::accel::{
     accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
     check_update, check_update_forms, functions, raw_geometries, AccelError, AccelerationStructure,
-    BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
+    BuildDesc, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -79,7 +79,8 @@ impl CommandRecorder<'_> {
         let device = self.device_shared();
         let fns = functions(device)?;
         self.require_own_build(build)?;
-        let (built, source) = check_build(device, build)?;
+        let built = check_build(device, build)?;
+        let source = build.mode.source();
         let scratch = build.scratch.address()?;
         let raw = raw_geometries(build.geometries)?;
         let destination = build.destination;
@@ -196,7 +197,7 @@ impl CommandRecorder<'_> {
     /// Refuses a build that names any other device's object.
     fn require_own_build(&self, build: &BuildDesc<'_>) -> Result<(), CommandError> {
         self.require_own_structure(build.destination)?;
-        if let BuildMode::Update { source } = build.mode {
+        if let Some(source) = build.mode.source() {
             self.require_own_structure(source)?;
         }
         for bottom in build.bottom_levels {
@@ -223,24 +224,17 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// Checks a build, returning what it leaves in its destination and, for
-/// an update, its source.
-fn check_build<'a>(
-    device: &DeviceShared,
-    build: &BuildDesc<'a>,
-) -> Result<(BuildRecord, Option<&'a Arc<AccelerationStructure>>), VulkanError> {
+/// Checks a build, returning what it leaves in its destination.
+fn check_build(device: &DeviceShared, build: &BuildDesc<'_>) -> Result<BuildRecord, VulkanError> {
     let destination = build.destination;
     let level = destination.level();
     let shapes: Vec<Shape> = build.geometries.iter().map(Geometry::shape).collect();
     let limits = accel_limits(device)?;
     check_bottom_levels(level, build.bottom_levels)?;
     let forms: Vec<Form> = build.geometries.iter().map(Form::new).collect();
-    let (source, updated) = match build.mode {
-        BuildMode::Build => (None, None),
-        BuildMode::Update { source } => (
-            Some(source),
-            Some(check_source(source, build.flags, &shapes, &forms)?),
-        ),
+    let updated = match build.mode.source() {
+        Some(source) => Some(check_source(source, build.flags, &shapes, &forms)?),
+        None => None,
     };
     let compacted_size = updated.as_ref().and_then(|record| record.compacted_size);
     let sizes = build_sizes(device, level, build.flags, build.geometries)?;
@@ -262,7 +256,7 @@ fn check_build<'a>(
     {
         return Err(AccelError::Invalid("scratch needs STORAGE_BUFFER usage").into());
     }
-    let needed = match source {
+    let needed = match updated {
         Some(_) => sizes.update_scratch,
         None => sizes.build_scratch,
     };
@@ -278,7 +272,7 @@ fn check_build<'a>(
         compacted_size,
         generation: generation_of(build, updated),
     };
-    Ok((built, source))
+    Ok(built)
 }
 
 /// What `build` leaves its destination reading: what it names, or what was
