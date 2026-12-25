@@ -33,7 +33,7 @@ RUSTC_WORKSPACE_WRAPPER="$PWD/target/debug/coverage-check" \
 
 Clean before each measurement, and delete the old record.
 Cargo doesn't compile again what it already has, and then the record lacks that build.
-What can lead to that are the options `--no-report` and `--no-clean`, since `cargo llvm-cov` cleans by itself without them.
+What can lead to that are the options `--no-report` and `--no-clean`, and a change of `--target`. In all other cases, `cargo llvm-cov` cleans by itself.
 A record with builds from an earlier run makes more code unclear.
 
 **Make one report for each set of features and each target.**
