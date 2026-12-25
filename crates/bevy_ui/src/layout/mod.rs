@@ -761,8 +761,8 @@ fn update_uinode_geometry_recursive(
             child_stack.extend(children);
             let end = child_stack.len();
 
-            // The node can have moved with nothing else about it changed, if its parent is or
-            // was a `GhostNode`. Its descendants have to follow it.
+            // The node can have moved with nothing else about it changed, if it left a
+            // `GhostNode` for the ghost's parent. Its descendants have to follow it.
             let inherited_force_update = force_update
                 || moved
                 || computed_layout.layout_dirty()

@@ -38,7 +38,8 @@ fn a_node_moved_out_of_a_ghost_takes_its_descendants_along() {
     ]);
 }
 
-/// The same the other way around.
+/// The other way around was right before the fix, and is here to stay so: the ghost's own
+/// children change, so it updates all that is below it.
 #[test]
 fn a_node_moved_into_a_ghost_takes_its_descendants_along() {
     assert_layouts_agree(&[
