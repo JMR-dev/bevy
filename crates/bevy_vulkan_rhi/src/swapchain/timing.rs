@@ -65,7 +65,9 @@ impl Swapchain {
             .present_wait
             .as_ref()
             .filter(|_| self.device.has(Feature::PRESENT_WAIT))
-            .ok_or(SwapchainError::FeatureNotEnabled("presentWait"))?;
+            .ok_or(SwapchainError::FeatureNotEnabled(
+                Feature::PRESENT_WAIT.name(),
+            ))?;
         self.present_ids.check_wait(id)?;
         // SAFETY: the swapchain is live and not retired, and a present with
         // `id` was made.
