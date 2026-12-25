@@ -22,7 +22,7 @@ In `bevy_shape`:
 
 In `bevy_mesh`:
 
-- **`RingMeshBuilder`** turns its triangles around if the outer outline goes clockwise, so that they always face +Z. Upstream's face -Z for two clockwise outlines. With `to_ring`, that didn't show for triangles, because the inner outline was the larger one. So this belongs to the fix of `Triangle2d::inset`: with only one of the two, flat rings of clockwise triangles disappear in 3D.
+- **`RingMeshBuilder`** turns its triangles around if the outer outline goes clockwise, so that they face +Z if the outer shape contains the inner one, as `Ring` asks for. Upstream's face -Z for two clockwise outlines. With `to_ring`, that didn't show for triangles, because the inner outline was the larger one. So this belongs to the fix of `Triangle2d::inset`: with only one of the two, flat rings of clockwise triangles disappear in 3D. The meshes of clockwise `ConvexPolygon`s are still inside out, as in upstream, and so are the walls of their extruded rings.
 
 The tests in the `src/tests/` folders of the three crates are new. They compare curves and shapes with formulas, numeric derivatives and points on their outlines, and check which way the triangles of rings face.
 
