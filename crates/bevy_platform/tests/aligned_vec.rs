@@ -1,4 +1,5 @@
 //! Tests for [`bevy_platform::collections::AlignedVec`]
+#![cfg(feature = "alloc")]
 #![expect(unsafe_code, reason = "The Test need to interact with raw memory")]
 #![expect(
     clippy::undocumented_unsafe_blocks,
