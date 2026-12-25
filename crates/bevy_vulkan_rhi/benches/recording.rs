@@ -5,6 +5,9 @@
 //! device, and prints what one command of each took. Nothing is submitted.
 //! `VK_DRIVER_FILES` picks the driver, and `taskset` a core to keep the
 //! numbers steady.
+//!
+//! `cargo test --benches` runs this too, to see that it still works. It
+//! records little then, and nothing where there is no device.
 
 #![expect(unsafe_code, reason = "records draws, whose state it vouches for")]
 #![expect(
@@ -27,6 +30,7 @@ use bevy_vulkan_rhi::commands::{CommandPool, CommandRecorder, QueueTimeline};
 use bevy_vulkan_rhi::descriptor::PipelineLayout;
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::device_request::DeviceRequest;
+use bevy_vulkan_rhi::error::VulkanError;
 use bevy_vulkan_rhi::image::{full_range, Image, ImageDesc, ImageView, ImageViewDesc};
 use bevy_vulkan_rhi::instance::{InstanceOptions, InstanceShared};
 use bevy_vulkan_rhi::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
@@ -43,10 +47,25 @@ const SIZE: u32 = 64;
 /// A position and a color, as the vertex shader reads them.
 const VERTEX_BYTES: u64 = 24;
 
-/// Commands in one list.
-const COMMANDS: u32 = 10_000;
-/// Lists recorded of each kind. The first warms up and isn't counted.
-const LISTS: usize = 11;
+/// How much to record.
+#[derive(Clone, Copy)]
+struct Size {
+    /// Commands in one list.
+    commands: u32,
+    /// Lists recorded of each kind. The first warms up and isn't counted.
+    lists: usize,
+}
+
+/// What `cargo bench` records, for its numbers.
+const FULL: Size = Size {
+    commands: 10_000,
+    lists: 11,
+};
+/// What `cargo test --benches` records.
+const ONCE: Size = Size {
+    commands: 10,
+    lists: 2,
+};
 
 /// What the draws need: a target, a pipeline for it and vertices.
 struct Scene {
@@ -177,21 +196,21 @@ fn viewport() -> vk::Viewport {
 
 /// Records the barrier between an upload and its first sampling, over and
 /// over.
-fn record_barriers(recorder: &mut CommandRecorder<'_>, _: &Scene) -> Duration {
+fn record_barriers(recorder: &mut CommandRecorder<'_>, _: &Scene, commands: u32) -> Duration {
     let before = [Access::TransferWrite];
     let after = [Access::ShaderSampledRead(Shader::Fragment)];
     let start = Instant::now();
-    for _ in 0..COMMANDS {
+    for _ in 0..commands {
         recorder.memory_barrier(&before, &after).unwrap();
     }
     start.elapsed()
 }
 
 /// Records draws of the triangle inside one rendering.
-fn record_draws(recorder: &mut CommandRecorder<'_>, scene: &Scene) -> Duration {
+fn record_draws(recorder: &mut CommandRecorder<'_>, scene: &Scene, commands: u32) -> Duration {
     scene.begin(recorder);
     let start = Instant::now();
-    for _ in 0..COMMANDS {
+    for _ in 0..commands {
         // SAFETY: `Scene::begin` bound all that the pipeline reads.
         unsafe { recorder.draw(3, 1, 0, 0) }.unwrap();
     }
@@ -201,26 +220,28 @@ fn record_draws(recorder: &mut CommandRecorder<'_>, scene: &Scene) -> Duration {
     elapsed
 }
 
-/// Records [`LISTS`] lists with `record` and prints the time one command
-/// took in the middle one and in the fastest.
+/// Records `size.lists` lists with `record` and prints the time one
+/// command took in the middle one and in the fastest.
 fn report(
     name: &str,
     timeline: &Arc<QueueTimeline>,
     scene: &Scene,
-    record: fn(&mut CommandRecorder<'_>, &Scene) -> Duration,
+    size: Size,
+    record: fn(&mut CommandRecorder<'_>, &Scene, u32) -> Duration,
 ) {
-    let mut times = Vec::with_capacity(LISTS);
-    for _ in 0..LISTS {
+    let mut times = Vec::with_capacity(size.lists);
+    for _ in 0..size.lists {
         let mut pool = CommandPool::new(timeline, name).unwrap();
         let mut recorder = pool.begin().unwrap();
-        times.push(record(&mut recorder, scene));
+        times.push(record(&mut recorder, scene, size.commands));
         drop(recorder.finish().unwrap());
     }
     let counted = &mut times[1..];
     counted.sort_unstable();
-    let each = |list: Duration| list.as_nanos() / u128::from(COMMANDS);
+    let commands = size.commands;
+    let each = |list: Duration| list.as_nanos() / u128::from(commands);
     println!(
-        "{name}: {} ns each (median of {} lists of {COMMANDS}), {} ns in the fastest",
+        "{name}: {} ns each (median of {} lists of {commands}), {} ns in the fastest",
         each(counted[counted.len() / 2]),
         counted.len(),
         each(counted[0]),
@@ -229,24 +250,40 @@ fn report(
 
 /// Prints what asking `features` for a name takes when nothing by that
 /// name is on, which goes through every struct the set holds.
-fn report_lookup(name: &str, features: &FeatureSet) {
+fn report_lookup(name: &str, features: &FeatureSet, lookups: u32) {
     let start = Instant::now();
-    for _ in 0..COMMANDS {
+    for _ in 0..lookups {
         let on = black_box(features).is_on(black_box("noSuchFeature"));
         assert!(!black_box(on));
     }
-    let each = start.elapsed().as_nanos() / u128::from(COMMANDS);
+    let each = start.elapsed().as_nanos() / u128::from(lookups);
     println!("lookups by name in {name}: {each} ns each");
 }
 
+/// The first Vulkan 1.3 device, without a window.
+fn open_device() -> Result<Arc<DeviceShared>, VulkanError> {
+    let instance = InstanceShared::new(InstanceOptions::default())?;
+    DeviceShared::new(&instance, &DeviceRequest::default(), None)
+}
+
 fn main() {
-    let instance = InstanceShared::new(InstanceOptions::default()).unwrap();
-    let device = DeviceShared::new(&instance, &DeviceRequest::default(), None).unwrap();
+    // Cargo passes `--bench` when it runs a benchmark for its numbers.
+    let measures = std::env::args().any(|argument| argument == "--bench");
+    let size = if measures { FULL } else { ONCE };
+    let device = match open_device() {
+        Ok(device) => device,
+        Err(error) => {
+            println!("nothing recorded: {error}");
+            return;
+        }
+    };
     println!("device: {}", device.name);
     let timeline = QueueTimeline::new(&device, QueueRole::Graphics).unwrap();
     let scene = Scene::new(&device);
-    report("barriers", &timeline, &scene, record_barriers);
-    report("draws", &timeline, &scene, record_draws);
-    report_lookup("the enabled features", device.enabled_features());
-    report_lookup("all the device offers", &device.support().features);
+    report("barriers", &timeline, &scene, size, record_barriers);
+    report("draws", &timeline, &scene, size, record_draws);
+    let enabled = device.enabled_features();
+    report_lookup("the enabled features", enabled, size.commands);
+    let offered = &device.support().features;
+    report_lookup("all the device offers", offered, size.commands);
 }
