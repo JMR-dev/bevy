@@ -2,7 +2,7 @@
 //!
 //! The renderer has batched each scene before, so what the systems leave behind is there already.
 //! That is why [`forget_3d`] and [`forget_2d`] come first: they bring the phases out of order and
-//! replace all buffers with new ones. Only what the systems did afterward can then be found.
+//! replace the buffers with new ones. Only what the systems did afterward can then be found.
 //!
 //! An upload is checked by the buffer that it creates on the GPU, not by the buffer's content.
 
@@ -36,15 +36,28 @@ use core::any::TypeId;
 type InstanceBuffers3d = BatchedInstanceBuffers<MeshUniform, MeshInputUniform>;
 
 /// Replaces the buffers that the systems for a 3D phase fill.
+///
+/// The buffers of the other phases stay. The systems visit them in each frame, although they are
+/// empty, and that is part of the measured time.
 pub fn forget_3d<I: PhaseItem>(render_world: &mut World) {
+    let phase = TypeId::of::<I>();
     render_world
         .resource_mut::<InstanceBuffers3d>()
         .phase_instance_buffers
-        .clear();
+        .remove(&phase);
     render_world.insert_resource(PhaseBatchedInstanceBuffers::<I, MeshUniform>::default());
-    render_world.insert_resource(IndirectParametersBuffers::default());
+    render_world
+        .resource_mut::<IndirectParametersBuffers>()
+        .remove(&phase);
     render_world.insert_resource(BuildIndirectParametersMetadata::default());
-    render_world.insert_resource(SceneUnpackingBuffers::default());
+
+    let new_buffers = SceneUnpackingBuffers::default();
+    let mut unpacking = render_world.resource_mut::<SceneUnpackingBuffers>();
+    unpacking.bin_unpacking_metadata = new_buffers.bin_unpacking_metadata;
+    unpacking.uniform_allocation_metadata = new_buffers.uniform_allocation_metadata;
+    unpacking
+        .view_phase_buffers
+        .retain(|key, _| key.phase != phase);
 
     let parameters = PhaseIndirectParametersBuffers::<I>::from_world(render_world);
     render_world.insert_resource(parameters);
