@@ -79,6 +79,8 @@ pub enum PartChange {
     IgnoreScroll(Option<BVec2>),
     Scroll(Vec2),
     Transform(UiTransform),
+    /// Gives a `TextFont`, or changes its size. No change takes one away: by design a node
+    /// then keeps the `EmSize` of the font it had, which a node from scratch never had.
     FontSize(f32),
     Content(Content),
 }
