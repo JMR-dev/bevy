@@ -7,10 +7,11 @@
 //! each other, and each keeps what it decided from frame to frame. So one
 //! scenario runs against each. What differs between them is in `kinds.rs`.
 //!
-//! After each step the entity must be where an entity is that was spawned in
-//! the same state just now, for which nothing is kept from earlier frames. Or
-//! it must be nowhere, if the step took it away. And frames in which nothing
-//! changes must leave nothing marked for more work.
+//! One frame after each step the entity must be where an entity is that was
+//! spawned in the same state just now, for which nothing is kept from earlier
+//! frames. Or it must be nowhere, if the step took it away. It must stay
+//! there, and frames in which nothing changes must leave nothing marked for
+//! more work.
 //!
 //! What a pipeline is made of isn't looked at. A pipeline that doesn't fit its
 //! pass any more, as after a change of the sample count, fails the frame.
@@ -25,7 +26,7 @@ use bevy_render::{
     render_asset::RenderAssetBytesPerFrame,
     view::Msaa,
 };
-use bevy_render_noop_tests::RenderTestApp;
+use bevy_render_noop_tests::{RenderFailure, RenderTestApp};
 
 use kinds::{Kind, Part, Place, LATE};
 use Edit::{CameraOn, Despawn, Load, Remove, Rewrite, Set, Show, Uploads, View};
@@ -191,15 +192,15 @@ impl Run {
         }
     }
 
-    /// Runs frames until nothing is left to prepare.
+    /// Runs one frame, or frames until nothing is left to prepare.
     ///
     /// # Panics
     ///
     /// If a frame fails. The message begins with the complaints so far.
-    fn settle(&mut self, step: &str) {
+    fn run(&mut self, step: &str, frames: fn(&mut RenderTestApp) -> Result<(), RenderFailure>) {
         let (kind, earlier) = (self.kind.name, self.complaints.join("\n"));
-        let settled = self.app.try_settle();
-        settled.unwrap_or_else(|failure| panic!("\n{earlier}\n{kind}, {step}: {failure}"));
+        let rendered = frames(&mut self.app);
+        rendered.unwrap_or_else(|failure| panic!("\n{earlier}\n{kind}, {step}: {failure}"));
     }
 
     fn places(&self, entity: Entity) -> Vec<Place> {
@@ -226,17 +227,17 @@ impl Run {
     }
 
     /// Spawns an entity with the mesh and the material that the scenario's
-    /// entity has, and returns a line if the two aren't in the same place.
+    /// entity has, and returns a line if the two aren't in the same place
+    /// one frame later. The frames of the next step take the entity away.
     fn compare_with_a_fresh_entity(&mut self, step: &str, found: &[Place]) -> Option<String> {
         let mut fresh = self.app.main_world_mut().spawn_empty();
         for (part, number) in self.parts.iter().zip(self.has) {
             (part.set)(&mut fresh, number);
         }
         let fresh = fresh.id();
-        self.settle(step);
+        self.run(step, RenderTestApp::try_frame);
         let expected = self.places(fresh);
         self.app.main_world_mut().despawn(fresh);
-        self.settle(step);
 
         if expected.len() != 1 {
             return Some(format!(
@@ -272,10 +273,15 @@ impl Run {
         for &edit in *edits {
             self.apply(edit);
         }
-        self.settle(name);
+        self.run(name, RenderTestApp::try_frame);
+        let first = self.places(self.entity);
+        self.run(name, RenderTestApp::try_settle);
         let found = self.places(self.entity);
 
         let mut complaints: Vec<String> = self.leftover_work().into_iter().collect();
+        if first != found {
+            complaints.push(format!("it is in {first:?} after one frame, and in {found:?} later"));
+        }
         if *expect == Gone && !found.is_empty() {
             complaints.push(format!("it should be gone, and is in {found:?}"));
         }
