@@ -212,7 +212,7 @@ reason = "Only the web has a canvas."
         .collect();
     assert_eq!(outcome.findings(), left, "{}", outcome.errors);
     assert!(
-        !outcome.output.contains("coverage exception"),
+        !outcome.output.contains(": exception in "),
         "{}",
         outcome.output
     );
