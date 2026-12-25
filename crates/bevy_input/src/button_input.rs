@@ -60,7 +60,7 @@ use {
 ///
 /// ## Window focus
 ///
-/// `ButtonInput<KeyCode>` is tied to window focus. For example, if the user holds a button
+/// `ButtonInput<KeyCode>` and `ButtonInput<Key>` are tied to window focus. For example, if the user holds a button
 /// while the window loses focus, [`ButtonInput::just_released`] will be triggered. Similarly if the window
 /// regains focus, [`ButtonInput::just_pressed`] will be triggered.
 ///

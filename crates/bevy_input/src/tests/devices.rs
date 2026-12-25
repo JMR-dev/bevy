@@ -2,7 +2,7 @@
 
 use super::{app, frame, idle_frame, spawn};
 use crate::{
-    keyboard::{Key, KeyCode, KeyboardInput},
+    keyboard::{Key, KeyCode, KeyboardFocusLost, KeyboardInput},
     mouse::{
         AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButton, MouseButtonInput, MouseMotion,
         MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel,
@@ -26,26 +26,40 @@ pub(super) fn french_a(state: ButtonState, window: Entity) -> KeyboardInput {
     }
 }
 
+/// Whether [`french_a`] was just pressed, is pressed, and was just released. Checks that its place
+/// and its meaning agree.
+fn state(app: &App) -> [bool; 3] {
+    let places = app.world().resource::<ButtonInput<KeyCode>>();
+    let place = KeyCode::KeyQ;
+    let meanings = app.world().resource::<ButtonInput<Key>>();
+    let meaning = || Key::Character("a".into());
+    assert!(!places.pressed(KeyCode::KeyA));
+    assert_eq!(places.pressed(place), meanings.pressed(meaning()));
+    assert_eq!(places.just_pressed(place), meanings.just_pressed(meaning()));
+    let released = meanings.just_released(meaning());
+    assert_eq!(places.just_released(place), released);
+    [
+        places.just_pressed(place),
+        places.pressed(place),
+        places.just_released(place),
+    ]
+}
+
+#[test]
+fn no_key_stays_pressed_without_focus() {
+    let mut app = app();
+    let window = spawn(&mut app);
+    frame(&mut app, [french_a(ButtonState::Pressed, window)]);
+    frame(&mut app, [KeyboardFocusLost]);
+    assert_eq!(state(&app), [false, false, true]);
+    idle_frame(&mut app);
+    assert_eq!(state(&app), [false; 3]);
+}
+
 #[test]
 fn key_is_known_by_its_place_and_by_its_meaning() {
     let mut app = app();
     let window = spawn(&mut app);
-    let state = |app: &App| {
-        let places = app.world().resource::<ButtonInput<KeyCode>>();
-        let place = KeyCode::KeyQ;
-        let meanings = app.world().resource::<ButtonInput<Key>>();
-        let meaning = || Key::Character("a".into());
-        assert!(!places.pressed(KeyCode::KeyA));
-        assert_eq!(places.pressed(place), meanings.pressed(meaning()));
-        assert_eq!(places.just_pressed(place), meanings.just_pressed(meaning()));
-        let released = meanings.just_released(meaning());
-        assert_eq!(places.just_released(place), released);
-        [
-            places.just_pressed(place),
-            places.pressed(place),
-            places.just_released(place),
-        ]
-    };
     frame(&mut app, [french_a(ButtonState::Pressed, window)]);
     assert_eq!(state(&app), [true, true, false]);
     idle_frame(&mut app);
