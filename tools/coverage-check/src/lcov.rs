@@ -155,7 +155,7 @@ mod tests {
             (10, true),
         ];
         assert_eq!(*names, Lines::from(expected));
-        assert_eq!(report.len(), 6);
+        assert_eq!(report.len(), 13);
     }
 
     #[test]

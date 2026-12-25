@@ -9,9 +9,9 @@ use std::{
 };
 
 const DEFAULT: &str = "default.lcov";
-const ROUNDING: &str = "rounding.lcov";
+const FEATURES: &str = "features.lcov";
 
-/// Everything the tool finds in the fixture when both reports are joined.
+/// Everything the tool finds in the crate `shapes` when both reports are joined.
 const ALL_FINDINGS: &[&str] = &[
     "crates/shapes/names/src/lib.rs:7: uncovered in name: 4 => \"rectangle\",",
     "crates/shapes/src/area.rs:16: uncovered in Rectangle::square: pub const fn square(side: f32) -> Self {",
@@ -91,11 +91,11 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
-/// Checks the whole fixture with both reports and these exceptions.
+/// Checks the crate `shapes` with both reports and these exceptions.
 fn check_with(name: &str, exceptions: &str) -> Outcome {
     let exceptions = temporary(name, exceptions);
-    let reports = [DEFAULT, ROUNDING].map(|report| fixtures().join(report));
-    check(&reports, &exceptions, &[])
+    let reports = [DEFAULT, FEATURES].map(|report| fixtures().join(report));
+    check(&reports, &exceptions, &["shapes"])
 }
 
 #[test]
@@ -110,13 +110,13 @@ fn joins_reports_by_line() {
     let exceptions = temporary("join.toml", "");
     let rounded = "crates/shapes/src/conditional.rs:17: not compiled in rounded: \
                    pub fn rounded(length: f32) -> f32 {";
-    let one = check(&[fixtures().join(DEFAULT)], &exceptions, &[]);
+    let one = check(&[fixtures().join(DEFAULT)], &exceptions, &["shapes"]);
     assert!(one.findings().contains(&rounded));
 
     // Either order, since the line is missing from one report only.
-    for names in [[DEFAULT, ROUNDING], [ROUNDING, DEFAULT]] {
+    for names in [[DEFAULT, FEATURES], [FEATURES, DEFAULT]] {
         let reports = names.map(|name| fixtures().join(name));
-        let both = check(&reports, &exceptions, &[]);
+        let both = check(&reports, &exceptions, &["shapes"]);
         assert_eq!(both.findings(), ALL_FINDINGS);
     }
 }
@@ -136,7 +136,7 @@ fn a_line_counts_if_any_report_ran_it() {
 #[test]
 fn checks_only_the_crates_it_is_told_to() {
     let exceptions = temporary("crates.toml", "");
-    let report = [fixtures().join(ROUNDING)];
+    let report = [fixtures().join(FEATURES)];
     let inner = check(&report, &exceptions, &["shapes/names"]);
     assert_eq!(inner.findings(), &ALL_FINDINGS[..1]);
 
@@ -286,7 +286,7 @@ fn an_exception_that_no_longer_applies_fails() {
 fn an_exception_for_a_missing_file_fails_if_its_crate_is_checked() {
     let entry = exception("canvas", "}", 1, "unreachable").replace("area.rs", "gone.rs");
     let exceptions = temporary("gone.toml", &entry);
-    let report = [fixtures().join(ROUNDING)];
+    let report = [fixtures().join(FEATURES)];
     let checked = check(&report, &exceptions, &["shapes"]);
     assert!(
         checked.output.contains("no longer applies"),
@@ -303,7 +303,7 @@ fn an_exception_for_a_missing_file_fails_if_its_crate_is_checked() {
 
 #[test]
 fn an_exception_for_no_crate_fails_whatever_is_checked() {
-    let report = [fixtures().join(ROUNDING)];
+    let report = [fixtures().join(FEATURES)];
     for file in ["crates/gone/src/lib.rs", "crate/shapes/src/area.rs"] {
         let entry = exception("corner", "}", 1, "unreachable");
         let entry = entry.replace("crates/shapes/src/area.rs", file);

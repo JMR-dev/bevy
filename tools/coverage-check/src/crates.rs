@@ -178,7 +178,10 @@ mod tests {
     #[test]
     fn a_file_belongs_to_the_innermost_crate() {
         let crates = sample();
-        assert_eq!(names(&crates), ["crates/shapes", "crates/shapes/names"]);
+        assert_eq!(
+            names(&crates),
+            ["crates/shapes", "crates/shapes/names", "crates/tricks"]
+        );
         let inner = &crates.0["crates/shapes/names"];
         assert_eq!(
             inner.iter().collect::<Vec<_>>(),
