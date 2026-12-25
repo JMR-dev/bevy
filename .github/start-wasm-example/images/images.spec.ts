@@ -1,0 +1,88 @@
+// Compares what each example in `examples.json` renders with the references.
+
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { runExample } from '../run_example';
+import { casesFor, projectOf } from './examples';
+import { currentRenderer, renderers } from './renderers';
+
+const references = join(__dirname, 'references');
+const renderer = currentRenderer();
+
+// Mistakes in the use of WebGL that don't change the images
+const knownErrors: Record<string, RegExp> = {
+  // `wgpu` copies the depth prepass in a way that WebGL doesn't allow
+  'webgl2/deferred_rendering': /Depth stencil texture in color attachment/,
+  // The scene `ViewportNode` fills a texture in the format BGRA, which WebGL doesn't have
+  'webgl2/testbed_ui': /texSubImage2D: invalid (texture )?format/,
+};
+
+for (const testCase of casesFor(renderer)) {
+  const { api, browser, example } = testCase;
+  test(`${example} with ${api} in ${browser}`, { tag: `@${projectOf(testCase)}` }, async ({ page }, testInfo) => {
+    const images = await render(page, `${api}/${example}`);
+    const folder = [renderer, browser, api, example];
+    if (isUpdate(testInfo)) {
+      rmSync(join(references, ...folder), { recursive: true, force: true });
+    }
+    for (const [name, image] of images) {
+      expect.soft(image).toMatchSnapshot([...folder, name]);
+    }
+    expect([...images.keys()].sort()).toEqual(filesIn(join(references, ...folder)));
+  });
+}
+
+test('every reference belongs to an example, and every example has some', ({}, testInfo) => {
+  test.skip(isUpdate(testInfo), 'the references are being written');
+
+  const expected = Object.keys(renderers).flatMap(name =>
+    casesFor(name).map(({ api, browser, example }) => join(name, browser, api, example)));
+  expect(foldersIn(references, 4)).toEqual(expected.sort());
+});
+
+/** Runs a build until it exits, and returns the images it took by their file names. */
+async function render(page: Page, build: string): Promise<Map<string, Buffer>> {
+  const downloads: Promise<[string, Buffer]>[] = [];
+  let taken = 0;
+  let adapter = '';
+  page.on('download', download => {
+    const name = download.suggestedFilename().replace(/^screenshot-/, '');
+    downloads.push(download.path().then(async path => [name, await readFile(path)]));
+  });
+  page.on('console', message => {
+    const text = message.text();
+    taken += text.includes('Screenshot saved to') ? 1 : 0;
+    adapter ||= text.match(/AdapterInfo \{ name: "([^"]*)"/)?.[1] ?? '';
+  });
+  expect(await runExample(page, `/?build=${build}`, knownErrors[build])).toEqual([]);
+
+  // WebKit names every renderer like this, and Chromium gives none with WebGPU
+  if (!['Apple GPU', ''].includes(adapter)) {
+    expect(adapter).toMatch(renderers[renderer].name);
+  }
+  expect(taken, 'the example takes images').toBeGreaterThan(0);
+  await expect.poll(() => downloads.length, 'every image arrives').toBe(taken);
+  const images = new Map(await Promise.all(downloads));
+  expect(images.size, 'no two images share a name').toBe(taken);
+  return images;
+}
+
+function isUpdate(testInfo: TestInfo) {
+  return testInfo.config.updateSnapshots !== 'none';
+}
+
+function filesIn(folder: string) {
+  return existsSync(folder) ? readdirSync(folder).sort() : [];
+}
+
+/** All folders this many levels below `folder`, relative to it. */
+function foldersIn(folder: string, levels: number): string[] {
+  let folders = [''];
+  for (let level = 0; level < levels; level++) {
+    folders = folders.flatMap(parent =>
+      filesIn(join(folder, parent)).map(name => join(parent, name)));
+  }
+  return folders.sort();
+}
