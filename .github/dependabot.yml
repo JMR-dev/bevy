@@ -16,8 +16,20 @@ updates:
           - "accesskit*"
     cooldown:
       default-days: 7
+  # The browser tests. This is also the name for pnpm
+  - package-ecosystem: npm
+    directory: /.github/start-wasm-example
+    schedule:
+      interval: weekly
+    labels:
+      - "C-Dependencies"
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
-    directory: /
+    # `/` only stands for the workflows
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     labels:

@@ -1,0 +1,20 @@
+# This action installs what `.github/start-wasm-example` needs to test an example in a browser: pnpm,
+# in the version that folder's `package.json` names, its packages, and Chromium and Firefox.
+
+name: Install Playwright
+description: Installs pnpm, Playwright, and the browsers that test Wasm examples.
+
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: .github/start-wasm-example/package.json
+
+    - name: Install Playwright
+      shell: bash
+      working-directory: .github/start-wasm-example
+      run: |
+        pnpm install --frozen-lockfile
+        pnpm exec playwright install --with-deps chromium firefox
