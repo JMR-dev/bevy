@@ -19,7 +19,7 @@ use crate::query::{QueryKind, QueryPool};
 
 /// A host-readable buffer for `size` serialized bytes, with room to start
 /// them on an aligned address.
-fn serial_buffer(scene: &Scene, size: u64) -> (Arc<Buffer>, u64) {
+pub(super) fn serial_buffer(scene: &Scene, size: u64) -> (Arc<Buffer>, u64) {
     let desc = BufferDesc {
         name: "serialized",
         size: size + SERIAL_ALIGNMENT,
@@ -36,15 +36,10 @@ fn serial_buffer(scene: &Scene, size: u64) -> (Arc<Buffer>, u64) {
 
 /// Builds `bottom` and returns its serialized size.
 fn build_and_measure(scene: &Scene, bottom: &Arc<AccelerationStructure>) -> u64 {
-    let device = scene.allocator.device();
-    let kind = QueryKind::AccelerationStructureSerializationSize;
-    let pool = QueryPool::new(device, "serialized size", kind, 1).unwrap();
     let triangle = [scene.triangle()];
     scene.run(|recorder| {
-        // SAFETY: the vertices were written before submission, and the
-        // barrier orders the build before the size query.
+        // SAFETY: the vertices were written before submission.
         unsafe {
-            recorder.reset_queries(&pool, 0, 1).unwrap();
             recorder
                 .build_acceleration_structure(&BuildDesc {
                     destination: bottom,
@@ -55,14 +50,23 @@ fn build_and_measure(scene: &Scene, bottom: &Arc<AccelerationStructure>) -> u64 
                     bottom_levels: &[],
                 })
                 .unwrap();
+        }
+    });
+    serialized_size(scene, bottom)
+}
+
+/// The serialized size of `structure`, which an earlier submission built.
+pub(super) fn serialized_size(scene: &Scene, structure: &Arc<AccelerationStructure>) -> u64 {
+    let device = scene.allocator.device();
+    let kind = QueryKind::AccelerationStructureSerializationSize;
+    let pool = QueryPool::new(device, "serialized size", kind, 1).unwrap();
+    scene.run(|recorder| {
+        // SAFETY: the host waited for the submission that built the
+        // structure.
+        unsafe {
+            recorder.reset_queries(&pool, 0, 1).unwrap();
             recorder
-                .memory_barrier(
-                    &[Access::AccelerationStructureWrite],
-                    &[Access::AccelerationStructureRead],
-                )
-                .unwrap();
-            recorder
-                .write_acceleration_structure_properties(&[bottom], &pool, 0)
+                .write_acceleration_structure_properties(&[structure], &pool, 0)
                 .unwrap();
         }
     });

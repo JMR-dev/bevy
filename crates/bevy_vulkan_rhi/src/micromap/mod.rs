@@ -17,6 +17,9 @@ mod other_device_tests;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records micromap commands that are refused")]
 mod refusal_device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "rebuilds and copies bottom levels")]
+mod release_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
