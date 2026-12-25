@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   compareImages,
   saveImages,
@@ -29,8 +30,12 @@ export interface Phone {
   restartBrowser(): Promise<void>;
   /** Tries what there is to get WebGPU without a real GPU, and says what that was. */
   allowWebGpu(): Promise<string>;
+  /** Opens a page without any control over the browser. */
+  show(url: string): Promise<string>;
   /** Takes an image of the screen, which shows dialogs that the page doesn't. */
   capture(file: string): Promise<string>;
+  /** What there is to know after a failure. */
+  diagnose(): Promise<string>;
   stop(): Promise<void>;
 }
 
@@ -45,7 +50,7 @@ const builds = [
 ];
 const secondsForExample = 150;
 /** For all, so that the job has time left to save the report. */
-const deadline = Date.now() + 11 * 60 * 1000;
+const deadline = Date.now() + 12 * 60 * 1000;
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -56,9 +61,32 @@ function report(title: string, text: string) {
   appendFileSync(join(out, 'report.md'), `## ${title}\n\n~~~~text\n${text}\n~~~~\n\n`);
 }
 
+/** Opens the browser, which gets a second chance. The first start can be slow. */
+async function openTwice(phone: Phone): Promise<BrowserPage> {
+  try {
+    return await phone.open();
+  } catch (error) {
+    report('The browser failed to open once', `${error}\n${await phone.diagnose()}`);
+    await phone.capture(join(out, 'not-opened.png'));
+    await phone.restartBrowser();
+    return phone.open();
+  }
+}
+
+/** Shows what the browser can do if nothing can control it. The images are the only answer. */
+async function showWithoutControl(phone: Phone) {
+  const pages = { probe: '/phone/probe.html', example: '/?build=webgl2/shader_material&native' };
+  for (const [name, path] of Object.entries(pages)) {
+    const shown = await phone.show(`${site}${path}`);
+    await sleep(30_000);
+    const captured = await phone.capture(join(out, `without-control-${name}.png`));
+    report(`${name}, without control`, `${shown}\n${captured}`);
+  }
+}
+
 /** Reports what the browser offers for graphics, and returns whether that includes WebGPU. */
 async function probe(phone: Phone, title: string): Promise<boolean> {
-  const page = await phone.open();
+  const page = await openTwice(phone);
   try {
     await page.goTo(`${site}/phone/probe.html`);
     let answer: { webgpu: unknown } | null = null;
@@ -136,7 +164,12 @@ async function runTrial(phone: Phone): Promise<boolean> {
     }
     return isFine;
   } catch (error) {
-    report(`FAILED: ${step}`, `${error}\nscreen: ${await phone.capture(join(out, 'failure.png'))}`);
+    report(`FAILED: ${step}`, String(error));
+    report('screen', await phone.capture(join(out, 'failure.png')));
+    report('What the phone says', await phone.diagnose());
+    if (step === 'probe of the browser') {
+      await showWithoutControl(phone);
+    }
     return false;
   }
 }
@@ -148,6 +181,8 @@ if (!Kind) {
 }
 const server = spawn(process.execPath, [join(import.meta.dirname, '../server.mts'), '8010'], { stdio: 'inherit' });
 const phone = new Kind(out);
-process.exitCode = await runTrial(phone) ? 0 : 1;
+const isFine = await runTrial(phone);
 await phone.stop();
 server.kill();
+// Node would wait for a driver or an emulator that is still there
+process.exit(isFine ? 0 : 1);

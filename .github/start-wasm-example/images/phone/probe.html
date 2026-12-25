@@ -7,7 +7,7 @@
     <title>Probe</title>
     <link rel="icon" href="data:," />
   </head>
-  <body></body>
+  <body style="font: 9px monospace; white-space: pre-wrap; word-break: break-all"></body>
   <script type="module">
     function probeWebGl() {
       const gl = document.createElement('canvas').getContext('webgl2');
@@ -65,5 +65,7 @@
       webgl2: probeWebGl(),
       webgpu: await probeWebGpu().catch(error => `failed: ${error}`),
     };
+    // For an image of the screen, if nothing can control the browser
+    document.body.textContent = JSON.stringify(window.probe, null, 1);
   </script>
 </html>
