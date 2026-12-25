@@ -227,6 +227,7 @@ fn the_default_device_loads_every_plugin_but_the_atmosphere() {
     let app = RenderTestApp::new();
 
     // The atmosphere can't load on the noop backend: see `DeviceProfile`.
+    // `software_device.rs` tests it on a real device.
     assert_eq!(plugins_not_loaded(&app), ["AtmospherePlugin"]);
     assert!(
         gpu_preprocessing(&app).is_culling_supported(),

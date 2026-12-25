@@ -21,11 +21,9 @@
 //! itself before it had the feature, and what stays for that reason is listed
 //! with each feature as kept.
 //!
-//! Not covered: `AtmosphereEnvironmentMapLight`, because the atmosphere
-//! plugin doesn't load on the noop backend (see `DeviceProfile`). It works
-//! through `GeneratedEnvironmentMapLight`, whose prepare systems put
-//! `IntermediateTextures` and `GeneratorBindGroups` on the view, and whose
-//! `Target` names neither. So by the code both stay behind.
+//! Not covered here: `AtmosphereEnvironmentMapLight`, because the atmosphere
+//! plugin doesn't load on the noop backend (see `DeviceProfile`). The test of
+//! it is in `software_device.rs`, and runs on a real device.
 
 extern crate alloc;
 

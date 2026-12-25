@@ -5,13 +5,13 @@ use bevy_asset::AssetPlugin;
 use bevy_diagnostic::{DiagnosticsPlugin, FrameCountPlugin};
 use bevy_input::InputPlugin;
 use bevy_pbr::PbrPlugin;
-use bevy_render::{renderer::RenderDevice, RenderPlugin};
+use bevy_render::{renderer::RenderDevice, settings::RenderCreation, RenderPlugin};
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool, TaskPoolBuilder};
 use bevy_time::TimePlugin;
 use bevy_transform::TransformPlugin;
 use bevy_window::{ExitCondition, WindowPlugin};
 
-use crate::device::{noop_render_creation, DeviceProfile, WgpuErrors};
+use crate::device::WgpuErrors;
 
 /// Makes the harness take the device's errors from the moment on at which
 /// other plugins can use the device.
@@ -45,7 +45,11 @@ impl Plugin for WatchWgpuErrors {
 /// - those of DLSS, which need a library that isn't part of Bevy.
 ///
 /// What `wgpu` reports from the first plugin's `finish` on goes to `wgpu_errors`.
-pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile, wgpu_errors: &WgpuErrors) {
+pub(crate) fn add_render_plugins(
+    app: &mut App,
+    render_creation: RenderCreation,
+    wgpu_errors: &WgpuErrors,
+) {
     init_task_pools();
     app.add_plugins((
         FrameCountPlugin,
@@ -60,7 +64,7 @@ pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile, wgpu_er
         },
         AssetPlugin::default(),
         RenderPlugin {
-            render_creation: noop_render_creation(profile),
+            render_creation,
             synchronous_pipeline_compilation: true,
             ..Default::default()
         },
