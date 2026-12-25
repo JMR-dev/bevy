@@ -2,6 +2,8 @@
 
 **Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `docs/linters.md`.
 
+New files that belong to this: `.github/scripts/miri-tests.sh`.
+
 ## What differs
 
 In `ci.yml`:
@@ -9,6 +11,7 @@ In `ci.yml`:
 - The tests go on for the other systems if they fail on one (`fail-fast: false`).
 - `rumdl` checks the markdown instead of super-linter, and skips generated pages.
 - It can be started by hand, to test the main branch. The markdown job checks nothing then, since it only looks at changes.
+- Miri runs in several jobs on Linux instead of one on macOS. The job `miri` only checks that all of them passed.
 
 In `update-caches.yml`:
 
@@ -21,6 +24,12 @@ In `update-caches.yml`:
 This repository belongs to a personal account. That has no merge queue, runs at most five macOS jobs at once, and gets 10 GB for caches.
 The three caches are for the slowest jobs. Those for the others take only a minute or two without one.
 
+Miri interprets a program on one processor, so upstream's job uses one of the runner's, for over half an hour.
+Upstream moved it to macOS because it was about two minutes faster there. Here it decided how long a pull request takes.
+`miri-tests.sh` starts one process for each processor, and the unit tests run on three runners.
+What that loses is Miri's view of the standard library's code for macOS, and of code for ARM processors, such as in `hashbrown`.
+`bevy_ecs` itself has no code for only one system or processor.
+
 ## What never runs here
 
 Upstream runs some jobs only in its merge queue: those for iOS, Android and browsers, for builds without default features, and for unused dependencies.
@@ -30,7 +39,8 @@ For browsers, `web-graphics.yml` runs one of the examples instead, as [Browser t
 ## In a merge
 
 - Keep upstream's new jobs, pinned versions and changed commands, but for these:
-  - In `ci.yml`, keep `fail-fast: false`, `workflow_dispatch` and the steps with `rumdl`.
+  - In `ci.yml`, keep `fail-fast: false`, `workflow_dispatch`, the steps with `rumdl` and the jobs for Miri.
+    If upstream changes its job `miri`, change the command and flags in `miri-tests.sh`.
   - In `update-caches.yml`, don't take over new entries of the matrix, and keep it off `push`.
 - GitHub turned `update-caches.yml` off in the fork, since it has a schedule. It has to be enabled there once.
 - The ruleset for the main branch names the checks that must pass. If upstream renames or removes a job, change the ruleset too, or no pull request can be merged.
