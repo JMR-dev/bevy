@@ -115,8 +115,10 @@ fn is_crate(root: &Path, folder: &str) -> bool {
     is_right_below_crates || root.join(folder).join("Cargo.toml").is_file()
 }
 
-/// Accepts `bevy_ecs/macros` as well as `crates/bevy_ecs/macros/`.
+/// Accepts `bevy_ecs/macros` as well as `crates/bevy_ecs/macros/`, and
+/// backslashes, which shells on Windows write.
 fn to_folder(name: &str) -> String {
+    let name = name.replace('\\', "/");
     let name = name.trim_end_matches('/');
     format!("{CRATES}{}", name.strip_prefix(CRATES).unwrap_or(name))
 }

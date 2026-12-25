@@ -66,6 +66,16 @@ fn nested_code_fits_on_the_stack_of_every_system() {
 }
 
 #[test]
+fn crates_can_be_named_with_backslashes() {
+    let exceptions = temporary("backslashes.toml", "");
+    let report = [fixtures().join(FEATURES)];
+    for name in ["shapes\\names", "crates\\shapes\\names\\"] {
+        let outcome = check(&report, &exceptions, &[name]);
+        assert_eq!(outcome.findings(), &ALL_FINDINGS[..1], "{}", outcome.errors);
+    }
+}
+
+#[test]
 fn a_checkout_without_crates_is_refused() {
     let outcome = check_files("empty", &[], "SF:a.rs\nend_of_record\n");
     assert_eq!(outcome.code, Some(2), "{}", outcome.output);
