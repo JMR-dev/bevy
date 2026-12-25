@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use ash::vk;
 use thiserror::Error;
 
+use crate::capabilities::capability::Feature;
 use crate::image::format::viewable;
 use crate::image::unmet_usage;
 
@@ -147,13 +148,13 @@ pub fn check_scaling(
     }
 }
 
-/// Checks that every feature `usage` needs `is_on`: a surface may offer
-/// usages whatever the device was opened with.
+/// Checks that every feature `usage` needs is on, as `has` says: a surface
+/// may offer usages whatever the device was opened with.
 pub fn check_usage_features(
     usage: vk::ImageUsageFlags,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Result<(), SwapchainError> {
-    match unmet_usage(usage, is_on) {
+    match unmet_usage(usage, has) {
         Some(gated) => Err(SwapchainError::FeatureNotEnabled(gated.feature())),
         None => Ok(()),
     }
@@ -163,12 +164,12 @@ pub fn check_usage_features(
 const FIFO_LATEST_READY: vk::PresentModeKHR = vk::PresentModeKHR::from_raw(1_000_361_000);
 
 /// Checks a swapchain can use every one of `modes`, all offered by its
-/// surface, given which features `is_on`.
+/// surface, given which features the device `has`.
 pub fn check_present_modes(
     modes: &[vk::PresentModeKHR],
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Result<(), SwapchainError> {
-    const FEATURE: &str = "presentModeFifoLatestReady";
+    const FEATURE: Feature = Feature::newer_than_tables("presentModeFifoLatestReady");
     let shared = |mode: &vk::PresentModeKHR| {
         [
             vk::PresentModeKHR::SHARED_DEMAND_REFRESH,
@@ -181,8 +182,8 @@ pub fn check_present_modes(
             "swapchains of one shared image aren't supported",
         ));
     }
-    if modes.contains(&FIFO_LATEST_READY) && !is_on(FEATURE) {
-        return Err(SwapchainError::FeatureNotEnabled(FEATURE));
+    if modes.contains(&FIFO_LATEST_READY) && !has(FEATURE) {
+        return Err(SwapchainError::FeatureNotEnabled(FEATURE.name()));
     }
     Ok(())
 }

@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use crate::capabilities::capability::Feature;
 use crate::capabilities::feature_info::{FeatureStructInfo, Provider};
 use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
 use crate::capabilities::raw_features::{
@@ -85,10 +86,11 @@ impl FeatureSet {
 
     /// Turns on the member `needed` of each held struct whose member
     /// `feature` is on.
-    pub(crate) fn enable_beside(&mut self, feature: &str, needed: &str) {
+    pub(crate) fn enable_beside(&mut self, feature: Feature, needed: Feature) {
         for (s_type, bools) in &mut self.structs {
             let members = info_for(*s_type).members;
-            let place = |name: &str| members.iter().position(|member| *member == name);
+            let place =
+                |feature: Feature| members.iter().position(|member| *member == feature.name());
             if let (Some(feature), Some(needed)) = (place(feature), place(needed))
                 && bools[feature] == vk::TRUE
             {
@@ -119,6 +121,15 @@ impl FeatureSet {
     /// Whether the feature named `member`, such as `wideLines`, is on in
     /// the core features or any held struct.
     pub fn is_on(&self, member: &str) -> bool {
+        self.holds_on(member)
+    }
+
+    /// Whether `feature` is on in the core features or any held struct.
+    pub(crate) fn has(&self, feature: Feature) -> bool {
+        self.holds_on(feature.name())
+    }
+
+    fn holds_on(&self, member: &str) -> bool {
         let on_in = |names: &[&str], bools: &[vk::Bool32]| {
             names
                 .iter()
@@ -130,6 +141,20 @@ impl FeatureSet {
                 .structs
                 .iter()
                 .any(|(s_type, bools)| on_in(info_for(*s_type).members, bools))
+    }
+
+    /// The name of each feature that is on, in the core features and in
+    /// every held struct. A name several held structs have on comes once
+    /// for each.
+    pub(crate) fn names_on(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let core = CORE_FEATURE_MEMBERS.iter().zip(&self.core);
+        let held = self
+            .structs
+            .iter()
+            .flat_map(|(s_type, bools)| info_for(*s_type).members.iter().zip(bools));
+        core.chain(held)
+            .filter(|(_, on)| **on == vk::TRUE)
+            .map(|(name, _)| *name)
     }
 
     /// The features enabled here that `supported` lacks, in a stable order.

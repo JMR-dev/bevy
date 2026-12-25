@@ -12,6 +12,7 @@ use super::state_rules::{any_dynamic_topology, check_state_rules, MultiviewLimit
 use super::tessellation::check_tessellation;
 use super::viewport_extras::{check_viewport_extras, ViewportExtraLimits};
 use super::{GraphicsState, PipelineError, ShaderStage, VertexInput};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::image::aspects;
 use crate::shading_rate::{
@@ -73,10 +74,10 @@ impl GraphicsLimits {
         let mesh_features = enabled.get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>();
         Self {
             features: enabled.core(),
-            multiview: enabled.is_on("multiview"),
+            multiview: enabled.has(Feature::MULTIVIEW),
             multiview_limits: MultiviewLimits::of(device),
-            list_restart: enabled.is_on("primitiveTopologyListRestart"),
-            patch_list_restart: enabled.is_on("primitiveTopologyPatchListRestart"),
+            list_restart: enabled.has(Feature::PRIMITIVE_TOPOLOGY_LIST_RESTART),
+            patch_list_restart: enabled.has(Feature::PRIMITIVE_TOPOLOGY_PATCH_LIST_RESTART),
             unrestricted_depth: device
                 .enabled_extensions()
                 .contains(&ash::ext::depth_range_unrestricted::NAME),

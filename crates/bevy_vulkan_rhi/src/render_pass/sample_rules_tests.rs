@@ -195,7 +195,7 @@ fn an_extensions_mixing_holds_whatever_else_is_on() {
         (vec![nvidia, amd], M::Amd),
     ];
     for (enabled, expected) in cases {
-        let picked = M::of(|name| enabled.contains(&name));
+        let picked = M::of(|needed| enabled.contains(&needed.name()));
         assert_eq!(picked, expected, "{enabled:?}");
     }
 }

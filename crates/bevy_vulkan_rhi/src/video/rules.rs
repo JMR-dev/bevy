@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::{VideoCapabilities, VideoCodec, VideoProfile, VideoSessionDesc};
+use crate::capabilities::capability::Feature;
 use crate::commands::CommandError;
 use crate::memory::MemoryUsage;
 
@@ -97,11 +98,11 @@ pub(crate) fn check_session(
 }
 
 /// Checks a session's flags are ones this crate knows, whose features
-/// are on, as `is_on` tells by name, and that its profile allows.
+/// are on, as `has` tells, and that its profile allows.
 pub(crate) fn check_session_flags(
     desc: &VideoSessionDesc<'_>,
     caps: &VideoCapabilities,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Result<(), CommandError> {
     use vk::VideoSessionCreateFlagsKHR as F;
     let known = F::PROTECTED_CONTENT | F::INLINE_QUERIES | F::ALLOW_ENCODE_PARAMETER_OPTIMIZATIONS;
@@ -109,11 +110,11 @@ pub(crate) fn check_session_flags(
         return Err(CommandError::Invalid("session flags are ones known here"));
     }
     for (flag, feature) in [
-        (F::PROTECTED_CONTENT, "protectedMemory"),
-        (F::INLINE_QUERIES, "videoMaintenance1"),
+        (F::PROTECTED_CONTENT, Feature::PROTECTED_MEMORY),
+        (F::INLINE_QUERIES, Feature::VIDEO_MAINTENANCE1),
     ] {
-        if desc.flags.contains(flag) && !is_on(feature) {
-            return Err(CommandError::FeatureNotEnabled(feature));
+        if desc.flags.contains(flag) && !has(feature) {
+            return Err(CommandError::FeatureNotEnabled(feature.name()));
         }
     }
     let protects = vk::VideoCapabilityFlagsKHR::PROTECTED_CONTENT;

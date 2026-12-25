@@ -20,6 +20,7 @@ use super::timeline::TimelineId;
 use super::transfer_rules::check_regions;
 use super::{CommandError, Completion, Submission};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::descriptor::buffer::DescriptorHeap;
 use crate::descriptor::DescriptorSet;
 use crate::device::{barrier_source_stage, fill_ranges};
@@ -348,8 +349,10 @@ impl<'pool> CommandRecorder<'pool> {
             && info
                 .flags
                 .contains(vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS);
-        if nests && !self.device_shared().has_enabled("nestedCommandBuffer") {
-            return Err(CommandError::FeatureNotEnabled("nestedCommandBuffer").into());
+        if nests && !self.device_shared().has(Feature::NESTED_COMMAND_BUFFER) {
+            return Err(
+                CommandError::FeatureNotEnabled(Feature::NESTED_COMMAND_BUFFER.name()).into(),
+            );
         }
         // SAFETY: outside rendering and video coding, on a graphics queue; the
         // caller vouches for the attachments.

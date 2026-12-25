@@ -11,6 +11,7 @@ use ash::vk::ShadingRatePaletteEntryNV as Entry;
 use super::queue_rules::GRAPHICS;
 use super::viewport::{check_slots, ViewportLimits};
 use super::{CommandError, CommandRecorder};
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 use crate::image::ImageView;
 use crate::shading_rate::{
@@ -37,7 +38,7 @@ impl CommandRecorder<'_> {
         let bind = self
             .shading_rate_image_fns()?
             .cmd_bind_shading_rate_image_nv;
-        self.require_feature("shadingRateImage")?;
+        self.require_feature(Feature::SHADING_RATE_IMAGE)?;
         if let Some(view) = view {
             self.require_own_image(view.image())?;
             check_rate_view(view)?;

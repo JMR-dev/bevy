@@ -9,6 +9,7 @@ use ash::vk;
 use super::compute::{create_compute, with_compute_info, Metadata};
 use super::{ComputePipelineDesc, Pipeline};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -25,9 +26,9 @@ pub(crate) fn compute_fns(
         .ok_or(CommandError::NeedsExtension(
             "VK_NV_device_generated_commands_compute",
         ))?;
-    let feature = "deviceGeneratedComputePipelines";
-    if !device.enabled_features().is_on(feature) {
-        return Err(CommandError::FeatureNotEnabled(feature));
+    let feature = Feature::DEVICE_GENERATED_COMPUTE_PIPELINES;
+    if !device.has(feature) {
+        return Err(CommandError::FeatureNotEnabled(feature.name()));
     }
     Ok(fns)
 }

@@ -13,6 +13,7 @@ use ash::vk;
 use super::rules::{check_build_flags, check_levels};
 use super::{usage_counts, MicromapError, MicromapLimits, MicromapTriangle};
 use crate::buffer::{Buffer, BufferDesc};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
@@ -180,7 +181,7 @@ pub fn micromap_build_sizes(
 pub(crate) fn functions(
     device: &DeviceShared,
 ) -> Result<&ash::ext::opacity_micromap::Device, MicromapError> {
-    if !device.enabled_features().is_on("micromap") {
+    if !device.has(Feature::MICROMAP) {
         return Err(MicromapError::NotEnabled);
     }
     device

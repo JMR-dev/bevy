@@ -8,6 +8,7 @@ use super::indirect_rules::check_args;
 use super::queue_rules::COMPUTE;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 use crate::ray_tracing::{
     check_extent, functions, ray_tracing_limits, RayTracingError, ShaderBindingTable, TraceLimits,
@@ -94,7 +95,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_own_buffer(table.buffer())?;
         let address = self.check_indirect_trace(
-            "rayTracingPipelineTraceRaysIndirect",
+            Feature::RAY_TRACING_PIPELINE_TRACE_RAYS_INDIRECT,
             (buffer, offset),
             INDIRECT_SIZE,
         )?;
@@ -128,7 +129,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.require_own_buffer(table.buffer())?;
         let address = self.check_indirect_trace(
-            "rayTracingPipelineTraceRaysIndirect2",
+            Feature::RAY_TRACING_PIPELINE_TRACE_RAYS_INDIRECT2,
             (buffer, offset),
             INDIRECT2_SIZE as u64,
         )?;
@@ -151,7 +152,7 @@ impl CommandRecorder<'_> {
     /// argument's address.
     fn check_indirect_trace(
         &self,
-        feature: &'static str,
+        feature: Feature,
         (buffer, offset): (&Buffer, u64),
         size: u64,
     ) -> Result<vk::DeviceAddress, VulkanError> {

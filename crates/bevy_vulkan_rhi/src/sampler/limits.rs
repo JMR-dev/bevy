@@ -4,6 +4,7 @@ use ash::vk;
 
 use super::cubic_rules::{check_cubic, CubicFiltering};
 use super::desc::{SamplerError, SamplerLimits};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 
 /// How many samplers a device allows at once.
@@ -62,8 +63,8 @@ pub(super) fn query(device: &DeviceShared) -> (SamplerLimits, SamplerCounts) {
         custom_border_colors: border.is_some_and(|f| f.custom_border_colors == vk::TRUE),
         border_color_without_format: border
             .is_some_and(|f| f.custom_border_color_without_format == vk::TRUE),
-        mirror_clamp_to_edge: features.is_on("samplerMirrorClampToEdge"),
-        cubic_range_clamp: features.is_on("cubicRangeClamp"),
+        mirror_clamp_to_edge: features.has(Feature::SAMPLER_MIRROR_CLAMP_TO_EDGE),
+        cubic_range_clamp: features.has(Feature::CUBIC_RANGE_CLAMP),
     };
     let counts = SamplerCounts {
         samplers: limits.max_sampler_allocation_count,

@@ -12,6 +12,7 @@ use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::viewport::{check_scissors, rect_fits, ViewportLimits};
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 
@@ -148,9 +149,9 @@ impl CommandRecorder<'_> {
         if !allowed.contains(aspects) {
             return Err(CommandError::Invalid("feedback loops are color, depth or stencil").into());
         }
-        self.require_feature("attachmentFeedbackLoopDynamicState")?;
+        self.require_feature(Feature::ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE)?;
         if !aspects.is_empty() {
-            self.require_feature("attachmentFeedbackLoopLayout")?;
+            self.require_feature(Feature::ATTACHMENT_FEEDBACK_LOOP_LAYOUT)?;
         }
         let set = self
             .device_shared()
@@ -189,7 +190,7 @@ impl CommandRecorder<'_> {
     }
 
     fn exclusive_fns(&self) -> Result<&ash::nv::scissor_exclusive::DeviceFn, CommandError> {
-        self.require_feature("exclusiveScissor")?;
+        self.require_feature(Feature::EXCLUSIVE_SCISSOR)?;
         self.device_shared()
             .extension_fns
             .scissor_exclusive

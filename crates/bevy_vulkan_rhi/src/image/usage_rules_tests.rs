@@ -85,7 +85,7 @@ fn some_usages_need_one_of_their_features() {
         let unmet = unmet_usage(plain | usage, |_| false).unwrap();
         assert_eq!(unmet.feature(), features[0], "{usage:?}");
         for feature in features {
-            let unmet = unmet_usage(plain | usage, |name| name == *feature);
+            let unmet = unmet_usage(plain | usage, |asked| asked.name() == *feature);
             assert!(unmet.is_none(), "{usage:?} with {feature}");
         }
     }
