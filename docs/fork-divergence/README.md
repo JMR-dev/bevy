@@ -28,5 +28,6 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [GitHub workflows](github-workflows.md)
 - [Reflection of `Moment`](moment-reflection.md)
 - [Threads in transform propagation](transform-threads.md)
+- [`Transform::align` with opposite second axes](transform-align.md)
 - [Vulkan backend](vulkan-backend.md)
 - [WESL compilation](wesl-compilation.md)

@@ -172,6 +172,17 @@ fn both_axes_are_aligned() {
     assert_aligned([Vec3::X, Vec3::Y], [Vec3::NEG_X, Vec3::Z]);
 }
 
+/// The half turn that is left after the main axis is aligned has to be around that axis.
+#[test]
+fn the_second_axis_can_point_the_other_way() {
+    assert_aligned([Vec3::X, Vec3::Y], [Vec3::X, Vec3::NEG_Y]);
+    assert_aligned([Vec3::Z, Vec3::X], [Vec3::Z, Vec3::NEG_X]);
+    let axes = [Vec3::new(1.0, 2.0, 2.0), Vec3::new(3.0, -1.0, 0.5)];
+    assert_aligned(axes, [axes[0], -axes[1]]);
+    // So close to the opposite that rounding makes it the same.
+    assert_aligned([Vec3::X, Vec3::Y], [Vec3::X, Vec3::new(0.0, -1.0, 1e-5)]);
+}
+
 #[test]
 fn missing_axes_are_replaced_as_documented() {
     let [mut transform, mut expected] = [SAMPLE; 2];
