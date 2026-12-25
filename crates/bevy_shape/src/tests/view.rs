@@ -1,6 +1,6 @@
 //! Rays, planes and what a camera sees.
 
-use super::assert_close;
+use super::{assert_close, moved_3d};
 use crate::{HalfSpace, InfinitePlane3d, Plane2d, Ray2d, Ray3d, ViewFrustum};
 use bevy_math::{vec2, vec3, vec4, Dir2, Dir3, Mat4, Vec2, Vec3, Vec3A};
 
@@ -21,6 +21,21 @@ fn rays_meet_planes() {
     let meeting = ray.plane_intersection_point(vec3(8.0, 8.0, 15.0), plane);
     assert_close(meeting.unwrap(), vec3(5.0, 8.0, 15.0), "meeting");
     assert_eq!(ray.plane_intersection_point(Vec3::ZERO, plane), None);
+}
+
+#[test]
+fn points_are_projected_onto_turned_planes() {
+    let plane = InfinitePlane3d::new(vec3(1.0, 2.0, -2.0));
+    let isometry = moved_3d();
+    let normal = isometry.rotation * *plane.normal;
+    let point = vec3(4.0, 7.0, -1.0);
+    let projected = plane.project_point(isometry, point);
+    let on_plane = Vec3::from(isometry.translation);
+    assert_close((projected - on_plane).dot(normal), 0.0, "height");
+    // The shortest way is along the normal.
+    assert_close((point - projected).cross(normal), Vec3::ZERO, "way");
+    let distance = plane.signed_distance(isometry, point);
+    assert_close((point - projected).dot(normal), distance, "distance");
 }
 
 #[test]
