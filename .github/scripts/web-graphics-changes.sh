@@ -27,6 +27,7 @@ exceptions=(
   .github/workflows/web-graphics.yml
   # The folders of the examples in `.github/start-wasm-example/images/examples.json`
   examples/3d
+  examples/gltf
   examples/shader
   examples/testbed
   examples/helpers

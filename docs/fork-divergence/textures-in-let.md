@@ -19,7 +19,7 @@ Native builds and WebGL2 aren't affected, since `naga` reads the shaders there.
 ## In a merge
 
 - Upstream's [pull request 26780](https://github.com/bevyengine/bevy/pull/26780) changes the three files in `render/` in the same way. If it is merged, take upstream's version of those.
-- If upstream adds a texture with `let` to any shader, name it directly. No test finds that: `naga` and Chromium accept it.
+- If upstream adds a texture with `let` to any shader, name it directly. `naga` and Chromium accept it. Only the job `safari` in `web-graphics.yml` finds it, and only in shaders that its examples use, such as those of `StandardMaterial`.
 
 ## Goes away when
 
