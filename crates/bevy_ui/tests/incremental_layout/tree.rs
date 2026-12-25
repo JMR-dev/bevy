@@ -233,16 +233,9 @@ impl Tree {
         ancestors
     }
 
-    /// The node, then its ancestors from its parent up.
-    pub fn with_ancestors(&self, id: Id) -> Vec<Id> {
-        let mut path = vec![id];
-        path.extend(self.ancestors(id));
-        path
-    }
-
     /// Whether `node` is `ancestor` or below it.
     fn is_inside(&self, node: Id, ancestor: Id) -> bool {
-        self.with_ancestors(node).contains(&ancestor)
+        node == ancestor || self.ancestors(node).contains(&ancestor)
     }
 
     /// Whether layout gets to the node, which it does through UI nodes only.

@@ -4,7 +4,6 @@ use bevy_math::{BVec2, Rot2, UVec2, Vec2};
 use bevy_ui::{UiTransform, Val, Val2};
 
 use super::{
-    known::is_welcome,
     rng::Rng,
     style::{random_style_change, StyleChange},
     tree::{Content, Edit, Id, PartChange, Parts, Target, Tree, IMAGE_SIZES},
@@ -67,7 +66,7 @@ pub fn random_edits(seed: u64, count: usize) -> Vec<Edit> {
 
 fn random_edit(rng: &mut Rng, tree: &Tree) -> Edit {
     for _ in 0..PROPOSALS {
-        if let Some(edit) = propose(rng, tree).filter(|edit| is_welcome(tree, edit)) {
+        if let Some(edit) = propose(rng, tree).filter(|edit| tree.accepts(edit)) {
             return edit;
         }
     }

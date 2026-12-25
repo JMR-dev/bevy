@@ -1,10 +1,17 @@
 # Incremental UI layout
 
-**Files:** `update_uinode_geometry_recursive` in `crates/bevy_ui/src/layout/mod.rs` and `update_clipping` in `crates/bevy_ui/src/layout/clipping.rs`.
+**Files:** in `crates/bevy_ui/src/layout/`, `update_uinode_geometry_recursive` in `mod.rs`, `update_clipping` in `clipping.rs` and `UiLayoutTree` in `layout_tree.rs`.
 
 New files that belong to this: `crates/bevy_ui/tests/incremental_layout.rs` and the folder `crates/bevy_ui/tests/incremental_layout/`.
 
 ## What differs, and why
+
+The tests are new.
+They lay out random trees twice, incrementally and from scratch, and compare the results.
+They and their review found the bugs below.
+`known_differences.rs` holds what else they found and what isn't fixed, each as a test that passes for as long as it is there.
+
+### Descendants of a node that left a ghost
 
 Both walks update a node's children if the node's `UiGlobalTransform` has changed.
 `update_clipping` also does if the node inherits another clip than before.
@@ -18,15 +25,22 @@ In upstream its descendants then stay where they were, and keep clip rects that 
 If the ghost has `OverrideClip`, the node is clipped from then on, and in upstream its descendants are not.
 The other way, from the parent into the ghost, the ghost's children change, and upstream updates all below it.
 
-The tests are new.
-They lay out random trees twice, incrementally and from scratch, and compare the results.
-They found this bug.
-`known_differences.rs` holds what else they found and what isn't fixed, each as a test that passes for as long as it is there.
+### Nodes that are out of flow and not displayed
+
+`UiLayoutTree::compute_hidden_layout` writes an empty rounded layout for a node that isn't displayed, and then calls taffy's function of the same name.
+Upstream calls taffy's function directly.
+
+Taffy's `round_layout` gets to a node that is out of flow only through its containing block's list of such nodes, and a node that isn't displayed is in no such list.
+In upstream, a node with `PositionType::Absolute` therefore keeps its rounded layout, and its size, when it or a node above it gets `Display::None`.
+A node that starts out like that has no rounded layout at all, so that its `ComputedNode` is never written, and it can stay without a place when it is displayed later.
+Taffy's own tree writes the layout at the same point.
 
 ## In a merge
 
 - Keep `moved` in `mod.rs`, and `transform.is_changed()` and `clip_changed` in `clipping.rs`, unless upstream updates the descendants too.
   Without one of them, a test of a node moved out of a ghost fails in `tests/incremental_layout/found.rs`.
+- Keep `UiLayoutTree::compute_hidden_layout` and its two calls in `layout_tree.rs`, unless upstream writes the rounded layout too.
+  Without one of the calls, a test of a node that is out of flow fails in `found.rs`.
 - The tests only use public API, so upstream's changes to layout shouldn't touch them.
   If a run fails after a merge, upstream's change is the first suspect. The failure names a seed and the fewest edits that show it.
 - If a test in `known_differences.rs` fails, upstream has fixed that difference. The test says what the runs no longer have to avoid.
@@ -34,4 +48,4 @@ They found this bug.
 
 ## Goes away when
 
-Upstream fixes the bug. The tests stay.
+Upstream fixes the bugs. The tests stay.

@@ -6,12 +6,12 @@
 use bevy_math::Vec2;
 use bevy_ui::{
     prelude::{ImageNode, Text},
-    Display, Overflow, PositionType, UiRect, Val,
+    Overflow, UiRect, Val,
 };
 
 use super::harness::{
-    case::{assert_layouts_still_differ, built, change, followed, spawn, tree_after},
-    style::{Edges, Length, StyleChange},
+    case::{built, change, followed, spawn, tree_after},
+    style::{Edges, StyleChange},
     tree::{Content, Id, PartChange, Tree, IMAGE_SIZES},
     world::{Outcome, UiWorld},
 };
@@ -94,56 +94,6 @@ fn a_removed_text_leaves_its_measure() {
         outcome(&incremental, &tree, 0).node.size,
         text,
         "The measure goes with the text now, so `remove_text_and_image` can leave it alone."
-    );
-}
-
-/// Rounding gets to a node that is out of flow through its containing block's list of
-/// such nodes, which layout only fills for nodes that are displayed. So a node that is
-/// hidden and out of flow is never rounded: it keeps the rounded layout that it had, and
-/// from scratch it has none.
-#[test]
-fn a_hidden_node_that_is_out_of_flow_keeps_its_size() {
-    let absolute_with_border = vec![
-        style(StyleChange::Position(PositionType::Absolute)),
-        style(StyleChange::Edges(Edges::Border, UiRect::all(Val::Px(8.)))),
-    ];
-    assert_layouts_still_differ(
-        &[
-            spawn(0, None, vec![]),
-            spawn(1, Some(0), absolute_with_border),
-            change(1, style(StyleChange::Display(Display::None))),
-        ],
-        &[
-            "node 1, ComputedNode",
-            "found: ComputedNode { size: Vec2(16.0, 16.0)",
-            "expected: ComputedNode { size: Vec2(0.0, 0.0)",
-        ],
-    );
-}
-
-/// The other end of the same cause. If showing the node leaves all layouts as they were
-/// before rounding, layout doesn't round again, and the node still has no rounded layout.
-/// Without one it gets no place.
-#[test]
-fn an_empty_node_that_is_out_of_flow_gets_no_place_when_it_is_shown() {
-    let hidden_and_absolute = vec![
-        style(StyleChange::Display(Display::None)),
-        style(StyleChange::Position(PositionType::Absolute)),
-    ];
-    let wide = vec![style(StyleChange::Length(Length::Width, Val::Px(40.)))];
-    assert_layouts_still_differ(
-        &[
-            spawn(0, None, vec![]),
-            spawn(1, Some(0), wide),
-            spawn(2, Some(0), vec![]),
-            spawn(3, Some(2), hidden_and_absolute),
-            change(3, style(StyleChange::Display(Display::Flex))),
-        ],
-        &[
-            "node 3, UiGlobalTransform",
-            "translation: Vec2(0.0, 0.0) })\n  expected:",
-            "translation: Vec2(40.0, 0.0) })",
-        ],
     );
 }
 

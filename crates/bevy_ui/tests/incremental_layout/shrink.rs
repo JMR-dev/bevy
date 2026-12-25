@@ -1,14 +1,28 @@
 //! Makes a failing list of edits short enough to read.
 
-use super::{known::are_welcome_in_turn, run::first_failure, tree::Edit};
+use super::{
+    run::first_failure,
+    tree::{Edit, Tree},
+};
 
 /// Each try builds new worlds, so this bounds how long a failure takes to report.
 const TRIES: usize = 400;
 
-/// Runs the edits if there are tries left, and says whether they fail. Edits that lead
-/// into a known difference don't count, or the report would be of that one.
+/// Whether each edit fits the tree that the edits before it leave.
+fn fit_in_turn(edits: &[Edit]) -> bool {
+    let mut tree = Tree::new();
+    for edit in edits {
+        if !tree.accepts(edit) {
+            return false;
+        }
+        tree.apply(edit);
+    }
+    true
+}
+
+/// Runs the edits if they fit and there are tries left, and says whether they fail.
 fn still_fails(edits: &[Edit], tries: &mut usize) -> bool {
-    if *tries == 0 || !are_welcome_in_turn(edits) {
+    if *tries == 0 || !fit_in_turn(edits) {
         return false;
     }
     *tries -= 1;

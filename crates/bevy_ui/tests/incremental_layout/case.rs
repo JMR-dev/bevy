@@ -27,21 +27,6 @@ pub fn assert_layouts_agree(edits: &[Edit]) {
     }
 }
 
-/// Panics unless the layouts differ after the last edit, and not before, with a report
-/// that has all of `expected` in it.
-pub fn assert_layouts_still_differ(edits: &[Edit], expected: &[&str]) {
-    let Some(failure) = first_failure(edits) else {
-        panic!(
-            "The layouts agree now. If the cause is gone, the random runs no longer have to \
-             stay clear of this: see the module `known`."
-        );
-    };
-    assert_eq!(failure.step + 1, edits.len(), "{}", failure.report);
-    for part in expected {
-        assert!(failure.report.contains(part), "{}", failure.report);
-    }
-}
-
 /// The tree that the edits leave, and a world that followed them with an update after each.
 pub fn followed(edits: &[Edit]) -> (Tree, UiWorld) {
     let mut tree = Tree::new();

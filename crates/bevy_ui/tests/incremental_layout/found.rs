@@ -1,11 +1,11 @@
 //! What the random runs and the review of them found, and what has been fixed since, each
 //! as the fewest edits.
 
-use bevy_ui::{Overflow, UiTransform, Val, Val2};
+use bevy_ui::{Display, Overflow, PositionType, UiRect, UiTransform, Val, Val2};
 
 use super::harness::{
-    case::{assert_layouts_agree, spawn},
-    style::{Length, StyleChange},
+    case::{assert_layouts_agree, change, spawn},
+    style::{Edges, Length, StyleChange},
     tree::{Edit, PartChange},
 };
 
@@ -76,5 +76,56 @@ fn a_node_moved_out_of_a_ghost_that_overrides_the_clip_passes_its_new_clip_on() 
         spawn(2, Some(1), vec![]),
         spawn(3, Some(2), vec![]),
         move_two_to_the_root(),
+    ]);
+}
+
+fn style(change: StyleChange) -> PartChange {
+    PartChange::Style(change)
+}
+
+fn hidden() -> PartChange {
+    style(StyleChange::Display(Display::None))
+}
+
+fn out_of_flow() -> PartChange {
+    style(StyleChange::Position(PositionType::Absolute))
+}
+
+/// Found by random runs. Rounding gets to a node that is out of flow through its
+/// containing block's list of such nodes, which layout only fills for nodes that are
+/// displayed. So this node kept the rounded layout, and the size, that it had before.
+#[test]
+fn a_node_that_is_out_of_flow_loses_its_size_when_it_is_hidden() {
+    let border = style(StyleChange::Edges(Edges::Border, UiRect::all(Val::Px(8.))));
+    assert_layouts_agree(&[
+        spawn(0, None, vec![]),
+        spawn(1, Some(0), vec![out_of_flow(), border]),
+        change(1, hidden()),
+    ]);
+}
+
+/// The other end of the same fault. From scratch such a node had no rounded layout at
+/// all, and so none of what comes from one, such as its scale factor.
+#[test]
+fn a_node_below_a_hidden_one_is_laid_out_when_it_goes_out_of_flow() {
+    assert_layouts_agree(&[
+        Edit::UiScale(2.),
+        spawn(0, None, vec![hidden()]),
+        spawn(1, Some(0), vec![]),
+        change(1, out_of_flow()),
+    ]);
+}
+
+/// What could be seen of it. Showing this node again leaves all layouts as they were
+/// before rounding, so layout didn't round again, and without a rounded layout the node
+/// got no place.
+#[test]
+fn an_empty_node_that_is_out_of_flow_gets_its_place_when_it_is_shown() {
+    assert_layouts_agree(&[
+        spawn(0, None, vec![]),
+        spawn(1, Some(0), vec![width(40.)]),
+        spawn(2, Some(0), vec![]),
+        spawn(3, Some(2), vec![hidden(), out_of_flow()]),
+        change(3, style(StyleChange::Display(Display::Flex))),
     ]);
 }
