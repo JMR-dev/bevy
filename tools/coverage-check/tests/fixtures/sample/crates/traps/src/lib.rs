@@ -1,6 +1,7 @@
 //! Code that made an earlier version of the tool draw wrong conclusions.
 
 pub mod removed;
+pub mod repeated;
 pub mod silent;
 pub mod sometimes;
 
@@ -37,7 +38,7 @@ pub(crate) mod cfg {
 
 #[cfg(test)]
 mod tests {
-    use crate::{removed, silent, sometimes};
+    use crate::{removed, repeated, silent, sometimes};
 
     #[test]
     fn runs_what_is_compiled() {
@@ -46,6 +47,7 @@ mod tests {
         assert_eq!(removed::with_test_code(), 3);
         assert_eq!(removed::chosen(), 8);
         assert_eq!(removed::named(), 8);
+        assert_eq!(repeated::adds(1) + repeated::adds(2), 4);
         assert_eq!(silent::silent(), 3);
         assert_eq!(sometimes::port(sometimes::Source::Local), 0);
     }

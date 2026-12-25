@@ -7,7 +7,7 @@ use crate::{
     source::Span,
 };
 use serde::Deserialize;
-use std::{fs, ops::Range, path::Path};
+use std::{fs, path::Path};
 use toml::Spanned;
 
 /// One approved exception.
@@ -22,10 +22,14 @@ pub struct Exception {
     /// don't matter.
     #[serde(default)]
     pub condition: String,
+    /// The lines right before the code, if it isn't the only one like it in the
+    /// function. They can be covered.
+    #[serde(default)]
+    pub after: String,
     /// The code, one or several whole lines. Indentation doesn't matter. For
     /// code that isn't compiled, all of it.
     pub code: String,
-    /// How often this code occurs there with nothing executing it.
+    /// How often this code occurs there, all without anything executing it.
     pub count: usize,
     /// Why nothing executes it.
     pub kind: Kind,
@@ -114,34 +118,29 @@ impl Exception {
     /// Takes the findings that this excuses out of the file. Fails if it
     /// doesn't apply as written.
     fn apply(&self, file: &mut CheckedFile) -> Result<(), String> {
-        let occurrences = self.occurrences(file);
-        if occurrences.is_empty() {
-            return Err(self.why_not(file));
+        let quoted = self.quoted(file);
+        if quoted.is_empty() {
+            return Err("no longer applies".to_owned());
         }
-        for lines in &occurrences {
-            let span = Span {
-                first: lines.start,
-                last: lines.end - 1,
-            };
-            self.check_condition(&file.source.condition(span))?;
+        if quoted.len() != self.count {
+            let lines: Vec<_> = quoted.iter().map(|span| span.first.to_string()).collect();
+            return Err(format!(
+                "expected {} times, found {} (line {}), covered or not. \
+                 `after` can tell them apart by the lines before",
+                self.count,
+                quoted.len(),
+                lines.join(", ")
+            ));
+        }
+        for span in &quoted {
+            self.check_condition(&file.source.condition(*span))?;
+            self.check_findings(file, *span)?;
         }
         let before = file.findings.len();
-        file.findings.retain(|finding| {
-            !occurrences
-                .iter()
-                .any(|lines| self.excuses(lines, *finding))
-        });
+        file.findings
+            .retain(|finding| !quoted.iter().any(|span| self.excuses(*span, *finding)));
         file.excused += before - file.findings.len();
-        if occurrences.len() == self.count {
-            return Ok(());
-        }
-        let lines: Vec<_> = occurrences.iter().map(|at| at.start.to_string()).collect();
-        Err(format!(
-            "expected {} times, found {} (line {})",
-            self.count,
-            occurrences.len(),
-            lines.join(", ")
-        ))
+        Ok(())
     }
 
     fn check_condition(&self, condition: &str) -> Result<(), String> {
@@ -160,56 +159,53 @@ impl Exception {
         })
     }
 
-    /// Says why there is nothing to excuse.
-    fn why_not(&self, file: &CheckedFile) -> String {
-        let quoted = self.quoted(file);
+    /// Fails if these lines have nothing to excuse, or something that was
+    /// executed.
+    fn check_findings(&self, file: &CheckedFile, quoted: Span) -> Result<(), String> {
+        let mut counts = file.lines.range(quoted.first..=quoted.last);
+        let was_executed = counts.any(|(_, count)| *count > 0);
         let mut findings = file.findings.iter();
+        if !was_executed
+            && findings
+                .clone()
+                .any(|finding| self.excuses(quoted, *finding))
+        {
+            return Ok(());
+        }
         let part = findings.find(|finding| {
             let Span { first, last } = finding.span;
-            let has_part = |lines: &Range<usize>| lines.start <= last && first < lines.end;
-            finding.kind == self.kind && quoted.iter().any(has_part)
+            finding.kind == self.kind && quoted.first <= last && first <= quoted.last
         });
-        match part {
-            Some(Finding { span, .. }) => {
-                let Span { first, last } = span;
+        Err(match part {
+            Some(finding) if !was_executed => {
+                let Span { first, last } = finding.span;
                 format!("has to quote all of lines {first} to {last}")
             }
-            None => "no longer applies".to_owned(),
-        }
+            _ => "no longer applies".to_owned(),
+        })
     }
 
-    fn excuses(&self, lines: &Range<usize>, finding: Finding) -> bool {
+    fn excuses(&self, quoted: Span, finding: Finding) -> bool {
         let Span { first, last } = finding.span;
-        finding.kind == self.kind && lines.contains(&first) && lines.contains(&last)
-    }
-
-    /// Where the quoted code is with something to excuse and nothing that was
-    /// executed.
-    fn occurrences(&self, file: &CheckedFile) -> Vec<Range<usize>> {
-        let mut quoted = self.quoted(file);
-        quoted.retain(|lines| self.applies(file, lines));
-        quoted
+        finding.kind == self.kind && quoted.contains(first) && quoted.contains(last)
     }
 
     /// Where the quoted code is in the function.
-    fn quoted(&self, file: &CheckedFile) -> Vec<Range<usize>> {
-        let quoted: Vec<_> = self.code.trim().lines().map(str::trim).collect();
+    fn quoted(&self, file: &CheckedFile) -> Vec<Span> {
+        let trimmed = |text| str::lines(str::trim(text)).map(str::trim);
+        let before = trimmed(&self.after).count();
+        let text: Vec<_> = trimmed(&self.after).chain(trimmed(&self.code)).collect();
         let source: Vec<_> = file.source.lines.iter().map(|line| line.trim()).collect();
-        let starts = source
-            .windows(quoted.len())
-            .enumerate()
-            .filter(|(_, window)| *window == quoted)
-            .map(|(index, _)| index + 1);
-        starts
-            .map(|start| start..start + quoted.len())
-            .filter(|lines| file.source.place(lines.start) == self.function)
+        let windows = source.windows(text.len()).enumerate();
+        let spans = windows
+            .filter(|(_, window)| *window == text)
+            .map(|(index, _)| Span {
+                first: index + before + 1,
+                last: index + text.len(),
+            });
+        spans
+            .filter(|span| file.source.place(span.first) == self.function)
             .collect()
-    }
-
-    fn applies(&self, file: &CheckedFile, lines: &Range<usize>) -> bool {
-        let was_executed = file.lines.range(lines.clone()).any(|(_, count)| *count > 0);
-        let mut findings = file.findings.iter();
-        !was_executed && findings.any(|finding| self.excuses(lines, *finding))
     }
 }
 

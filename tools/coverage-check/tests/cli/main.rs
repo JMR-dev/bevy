@@ -259,7 +259,7 @@ fn an_exception_quotes_all_of_what_was_not_compiled() {
         ("describe", "#[cfg(windows)]", "quote all of lines 28 to 29"),
         (
             "separator",
-            "pub fn separator() -> char {",
+            "pub fn separator() -> char {\n'\\\\'",
             "quote all of lines 5 to 7",
         ),
     ];
