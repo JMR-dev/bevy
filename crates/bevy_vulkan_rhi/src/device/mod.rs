@@ -3,6 +3,8 @@
 mod extension_fns;
 #[expect(unsafe_code, reason = "lists the driver's device extensions")]
 mod extension_versions;
+#[cfg(test)]
+mod lookup_tests;
 mod maintain;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "submits work to release")]
