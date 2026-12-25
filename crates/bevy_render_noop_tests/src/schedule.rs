@@ -59,6 +59,8 @@ impl OrderedSystem {
 pub struct ScheduleOrder {
     systems: Vec<OrderedSystem>,
     unordered: Vec<(usize, usize)>,
+    /// The places of all `systems`, in one order in which they may run.
+    sorted: Vec<usize>,
 }
 
 impl ScheduleOrder {
@@ -100,6 +102,17 @@ impl ScheduleOrder {
         self.systems
             .iter()
             .filter(move |system| system.reads(component))
+    }
+
+    /// The systems that may read the component, in one order in which the
+    /// scheduler may run them. Two of them that have an order between them
+    /// are in that order here. Two that have none may be either way round.
+    pub fn readers_in_order(&self, component: ComponentId) -> Vec<&OrderedSystem> {
+        self.sorted
+            .iter()
+            .map(|&place| &self.systems[place])
+            .filter(|system| system.reads(component))
+            .collect()
     }
 
     /// The pairs of systems that may both read the component and that may run
@@ -160,8 +173,23 @@ impl ScheduleBuildPass for CaptureOrder {
             .iter()
             .filter_map(|(first, second)| Some((index_of(first)?, index_of(second)?)))
             .collect();
+        let sorted: Vec<usize> = dependencies
+            .get_toposort()
+            .expect("the analysis has sorted the graph")
+            .iter()
+            .filter_map(index_of)
+            .collect();
+        assert_eq!(
+            sorted.len(),
+            keys.len(),
+            "the scheduler's graph holds every system once"
+        );
         let systems = keys.iter().map(|&key| ordered_system(graph, key)).collect();
-        let order = ScheduleOrder { systems, unordered };
+        let order = ScheduleOrder {
+            systems,
+            unordered,
+            sorted,
+        };
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(order);
         Ok(())
     }

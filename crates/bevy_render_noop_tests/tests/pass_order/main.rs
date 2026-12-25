@@ -8,10 +8,16 @@
 //! scheduler doesn't see the conflict, since both systems only read the
 //! `ViewTarget` component.
 //!
-//! The pairs that upstream leaves open today are listed here, each with what
-//! it means. A new pair fails the test, and so does a listed one that got an order.
+//! An order isn't enough, though: UI that is drawn after the image went to
+//! the camera's target has one. So the order itself is recorded too.
+//!
+//! `known.rs` has the recorded order and the pairs that upstream leaves open
+//! today, each with what it means. A pass that moved fails the test, and so
+//! do a new open pair and a listed one that got an order.
 
 extern crate alloc;
+
+mod known;
 
 use alloc::collections::BTreeSet;
 
@@ -24,113 +30,11 @@ use bevy_ecs::{
 };
 use bevy_render::view::ViewTarget;
 use bevy_render_noop_tests::{RenderTestApp, ScheduleOrder};
-
-/// Two passes without an order between them.
-struct OpenPair {
-    /// The short names of the two systems, in alphabetical order.
-    passes: (&'static str, &'static str),
-    /// What can happen, or why nothing can.
-    meaning: &'static str,
-}
-
-/// A system that can read the view target only because it takes the whole world.
-struct WorldReader {
-    /// The system's short name.
-    name: &'static str,
-    /// What it draws to instead.
-    draws_to: &'static str,
-}
-
-const BLUR_AFTER_ANTI_ALIASING: &str = "Both run after tonemapping, in the same set, and name \
-    nothing else. If a camera has both, the backdrop blur of UI nodes and this pass can each \
-    read the image before the other has written it.";
-
-/// Open in the schedules of 2D and of 3D cameras.
-const OPEN_IN_2D_AND_3D: &[OpenPair] = &[
-    OpenPair {
-        passes: ("blur_regions_pass<32>", "cas"),
-        meaning: BLUR_AFTER_ANTI_ALIASING,
-    },
-    OpenPair {
-        passes: ("blur_regions_pass<32>", "fxaa"),
-        meaning: BLUR_AFTER_ANTI_ALIASING,
-    },
-    OpenPair {
-        passes: ("blur_regions_pass<32>", "smaa"),
-        meaning: BLUR_AFTER_ANTI_ALIASING,
-    },
-    OpenPair {
-        passes: ("fxaa", "smaa"),
-        meaning: "Both only say that they run after tonemapping. A camera with both kinds of \
-            anti-aliasing is unusual, but nothing forbids it.",
-    },
-];
-
-/// Open in the schedule of 3D cameras only.
-const OPEN_IN_3D: &[OpenPair] = &[OpenPair {
-    passes: ("copy_deferred_lighting_id", "msaa_writeback"),
-    meaning: "Harmless. The first asks for the view target only so that it runs for views \
-        that have one. It copies from the deferred prepass to a depth texture of its own.",
-}];
-
-/// Open in the schedule of 3D cameras wherever the atmosphere plugin loads.
-/// On the noop backend it never does (see `DeviceProfile`), so this test
-/// can't see the pair. It is listed to be known, and counts as known only
-/// in a schedule that has both passes.
-const OPEN_WITH_THE_ATMOSPHERE: &[OpenPair] = &[OpenPair {
-    passes: ("main_transmissive_pass_3d", "render_sky"),
-    meaning: "Both run between the opaque and the transparent pass. A transmissive mesh \
-        shows a copy of what was drawn before it, so whether the sky is in that copy depends \
-        on which of the two the scheduler runs first.",
-}];
-
-/// The systems of the 3D schedule that draw mesh phases, for which they take the world.
-const WORLD_READERS_IN_3D: &[WorldReader] = &[
-    WorldReader {
-        name: "early_deferred_prepass",
-        draws_to: "the deferred prepass textures",
-    },
-    WorldReader {
-        name: "early_prepass",
-        draws_to: "the prepass textures",
-    },
-    WorldReader {
-        name: "late_deferred_prepass",
-        draws_to: "the deferred prepass textures",
-    },
-    WorldReader {
-        name: "late_prepass",
-        draws_to: "the prepass textures",
-    },
-    WorldReader {
-        name: "per_view_shadow_pass<false>",
-        draws_to: "a shadow map",
-    },
-    WorldReader {
-        name: "per_view_shadow_pass<true>",
-        draws_to: "a shadow map",
-    },
-    WorldReader {
-        name: "shared_shadow_pass<false>",
-        draws_to: "a shadow map",
-    },
-    WorldReader {
-        name: "shared_shadow_pass<true>",
-        draws_to: "a shadow map",
-    },
-];
+use known::{Known, OpenPair, WorldReader, KNOWN_2D, KNOWN_3D};
 
 /// Compares the order of a camera schedule with what is known about it, and
 /// returns a line for everything that differs.
-///
-/// A pair of `pairs_of_absent_passes` is known only if the schedule has both
-/// of its passes.
-fn complaints(
-    label: impl ScheduleLabel,
-    known_pairs: &[&OpenPair],
-    pairs_of_absent_passes: &[OpenPair],
-    known_world_readers: &[WorldReader],
-) -> Vec<String> {
+fn complaints(label: impl ScheduleLabel, known: &Known) -> Vec<String> {
     let mut app = RenderTestApp::new();
     // The startup schedule creates what the passes ask for when the schedule is built.
     app.frame();
@@ -140,15 +44,82 @@ fn complaints(
         .component_id::<ViewTarget>()
         .expect("a pass that was just built reads the view target");
     let has_pass = |name: &str| order.readers(target).any(|pass| pass.short_name == name);
-    let present = pairs_of_absent_passes
+    let present = known
+        .pairs_of_absent_passes
         .iter()
         .filter(|pair| has_pass(pair.passes.0) && has_pass(pair.passes.1));
-    let known_pairs: Vec<&OpenPair> = known_pairs.iter().copied().chain(present).collect();
+    let open: Vec<&OpenPair> = known
+        .open_pairs
+        .iter()
+        .copied()
+        .flatten()
+        .chain(present)
+        .collect();
 
     let mut complaints = passes_that_may_lose_their_place(&order, target);
-    complaints.extend(world_reader_changes(&order, target, known_world_readers));
-    complaints.extend(open_pair_changes(&order, target, &known_pairs));
+    complaints.extend(world_reader_changes(&order, target, known.world_readers));
+    complaints.extend(open_pair_changes(&order, target, &open));
+    complaints.extend(sequence_changes(&order, target, known.sequence, &open));
     complaints
+}
+
+/// Compares the order in which the passes run with the recorded one. If
+/// anything differs, the last line holds the order as it is now.
+fn sequence_changes(
+    order: &ScheduleOrder,
+    target: ComponentId,
+    recorded: &[&str],
+    open: &[&OpenPair],
+) -> Vec<String> {
+    let found: Vec<&str> = order
+        .readers_in_order(target)
+        .into_iter()
+        .filter(|pass| pass.reads_by_name(target))
+        .map(|pass| pass.short_name.as_str())
+        .collect();
+    let new = found
+        .iter()
+        .filter(|name| !recorded.contains(name))
+        .map(|name| format!("`{name}` uses the view target and isn't in the recorded order"));
+    let gone = recorded
+        .iter()
+        .filter(|name| !found.contains(name))
+        .map(|name| format!("`{name}` is in the recorded order and is no longer such a pass"));
+    let mut changes: Vec<String> = new.chain(gone).collect();
+    changes.extend(passes_that_moved(&found, recorded, open));
+    if !changes.is_empty() {
+        let lines: Vec<String> = found.iter().map(|name| format!("    {name:?},")).collect();
+        changes.push(format!(
+            "If the order changed on purpose, for example by a merge from upstream, record \
+            the new one. This is how the passes run now:\n{}",
+            lines.join("\n")
+        ));
+    }
+    changes
+}
+
+/// The pairs of passes that run the other way round than recorded. An open
+/// pair has no order, so it can't be the wrong way round.
+fn passes_that_moved(found: &[&str], recorded: &[&str], open: &[&OpenPair]) -> Vec<String> {
+    let place = |name: &str| found.iter().position(|found| *found == name);
+    let is_open = |first: &str, second: &str| {
+        let pair = (first.min(second), first.max(second));
+        open.iter().any(|open| open.passes == pair)
+    };
+    let mut moved = Vec::new();
+    for (index, earlier) in recorded.iter().enumerate() {
+        for later in &recorded[index + 1..] {
+            let (Some(earlier_place), Some(later_place)) = (place(earlier), place(later)) else {
+                continue;
+            };
+            if earlier_place > later_place && !is_open(earlier, later) {
+                moved.push(format!(
+                    "`{later}` now runs before `{earlier}`, and is recorded after it"
+                ));
+            }
+        }
+    }
+    moved
 }
 
 /// The readers whose place between the schedule's sets isn't sure, or whose
@@ -240,21 +211,34 @@ fn open_pair_changes(
 }
 
 #[test]
-fn passes_of_a_3d_camera_that_use_its_target_have_an_order() {
-    let known: Vec<&OpenPair> = OPEN_IN_2D_AND_3D.iter().chain(OPEN_IN_3D).collect();
-
-    let complaints = complaints(Core3d, &known, OPEN_WITH_THE_ATMOSPHERE, WORLD_READERS_IN_3D);
+fn passes_of_a_3d_camera_that_use_its_target_run_in_the_known_order() {
+    let complaints = complaints(Core3d, &KNOWN_3D);
 
     assert!(complaints.is_empty(), "\n{}\n", complaints.join("\n"));
 }
 
 #[test]
-fn passes_of_a_2d_camera_that_use_its_target_have_an_order() {
-    let known: Vec<&OpenPair> = OPEN_IN_2D_AND_3D.iter().collect();
-
-    let complaints = complaints(Core2d, &known, &[], &[]);
+fn passes_of_a_2d_camera_that_use_its_target_run_in_the_known_order() {
+    let complaints = complaints(Core2d, &KNOWN_2D);
 
     assert!(complaints.is_empty(), "\n{}\n", complaints.join("\n"));
+}
+
+#[test]
+fn a_pass_that_runs_before_one_that_it_is_recorded_after_is_named() {
+    let recorded = ["draw", "blur", "sharpen", "present"];
+    let found = ["draw", "sharpen", "present", "blur"];
+    let blur_and_sharpen = OpenPair {
+        passes: ("blur", "sharpen"),
+        meaning: "",
+    };
+
+    let moved = passes_that_moved(&found, &recorded, &[&blur_and_sharpen]);
+
+    assert_eq!(
+        moved,
+        ["`present` now runs before `blur`, and is recorded after it"]
+    );
 }
 
 #[derive(Component)]
@@ -320,6 +304,30 @@ fn an_order_between_sets_orders_their_readers() {
     let open = open_pairs(schedule);
 
     assert_eq!(open, [pair("painter<2>", "painter<3>")]);
+}
+
+#[test]
+fn readers_come_in_an_order_in_which_they_may_run() {
+    let mut world = World::new();
+    let mut schedule = Schedule::new(Paint);
+    // Added in the opposite order.
+    schedule.add_systems((
+        painter::<3>.after(painter::<2>),
+        painter::<2>.after(painter::<1>),
+        painter::<1>,
+        bystander,
+    ));
+    world.add_schedule(schedule);
+
+    let order = ScheduleOrder::of(&mut world, Paint);
+
+    let canvas = world.component_id::<Canvas>().expect("a painter reads it");
+    let names: Vec<&str> = order
+        .readers_in_order(canvas)
+        .into_iter()
+        .map(|reader| reader.short_name.as_str())
+        .collect();
+    assert_eq!(names, ["painter<1>", "painter<2>", "painter<3>"]);
 }
 
 #[test]

@@ -38,8 +38,10 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   If a new wgpu words them differently, every scene fails and says that no pass was logged.
 - `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".
   A plugin that is new in that list no longer has its passes tested. If the atmosphere plugin leaves the list, the limit above is gone: add a scene for it.
-- `pass_order` compares the camera schedules with a list of pairs of passes that have no order, and uses `ScheduleBuildPass` for it.
-  A new pass usually needs an order, not a line in the list. A listed pair that got an order fails the test too: take its line out.
+- `pass_order` compares the camera schedules with what `tests/pass_order/known.rs` records, and uses `ScheduleBuildPass` for it:
+  the order in which the passes on a view target run, and the pairs among them that have no order.
+  The failing test prints the order as it is now. Look at each pass that moved before the recorded order is replaced.
+  A new pass usually needs an order, not a line in the list of pairs. A listed pair that got an order fails the test too: take its line out.
 - `leftover_state` compares what stays in the render world, when a camera loses a feature, with a list in the test.
   A listed leftover that is gone fails the test too.
 - `shader_defs` compares the def names of Rust and of the shaders with the list in `tests/shader_defs/known.rs`.
