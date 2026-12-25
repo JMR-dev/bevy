@@ -19,6 +19,20 @@
   <script type="module">
     const build = new URLSearchParams(location.search).get('build');
     const { default: init } = await import(`/builds/${build}/wasm_example.js`);
+
+    // Right after it started, Chromium can find no GPU, but does a moment later. Bevy asks only once
+    async function findAdapter() {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await navigator.gpu?.requestAdapter()) {
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    if (build.startsWith('webgpu/')) {
+      await findAdapter();
+    }
+
     await init();
   </script>
 </html>
