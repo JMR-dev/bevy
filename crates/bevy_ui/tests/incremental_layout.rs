@@ -7,7 +7,10 @@
 //! the tree as it is by then, and both must agree on the `ComputedNode`,
 //! `UiGlobalTransform` and `CalculatedClip` of every UI node.
 //!
-//! The order in which nodes are drawn, `UiStack`, is not compared.
+//! Each update follows exactly one edit, apart from what a node is spawned with. What
+//! layout makes of several edits before one update is not compared here, and it is known
+//! to differ for some of them. The order in which nodes are drawn, `UiStack`, is not
+//! compared either.
 //!
 //! Where the two are known to differ, the runs stay clear, and a test in
 //! `known_differences` shows the difference instead. What the runs found and what was
