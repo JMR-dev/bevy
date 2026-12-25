@@ -1,0 +1,11 @@
+[package]
+name = "shapes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+rounding = []
+
+[dependencies]
+names = { path = "names" }

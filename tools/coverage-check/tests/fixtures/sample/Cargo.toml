@@ -1,0 +1,4 @@
+# A workspace of its own: Bevy's leaves it alone.
+[workspace]
+resolver = "3"
+members = ["crates/shapes", "crates/shapes/names"]
