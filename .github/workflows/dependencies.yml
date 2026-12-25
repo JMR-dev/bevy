@@ -37,6 +37,7 @@ jobs:
 
   check-bans:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +47,9 @@ jobs:
         run: cargo install cargo-deny
       - name: Check for banned and duplicated dependencies
         run: cargo deny check bans
+      # The check above only sees what the `bevy` package depends on
+      - name: Check for banned and duplicated dependencies of the Vulkan backend
+        run: cargo deny --manifest-path crates/bevy_vulkan/Cargo.toml check bans
 
   check-licenses:
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 # GitHub workflows
 
-**Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `docs/linters.md`.
+**Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `.github/workflows/dependencies.yml`,
+`deny.toml`, `docs/linters.md`.
 
 New files that belong to this: `.github/scripts/miri-tests.sh`, `crates/bevy_ptr/tests/pointer_contracts.rs`.
 
@@ -20,6 +21,11 @@ In `update-caches.yml`:
 - It builds three of upstream's twelve, once a day or by hand, and not after each push to the main branch.
 - It builds the whole workspace as the test job does, and leaves Bevy's own crates out of the cache. Upstream builds only the `bevy` package, whose dependencies have other features, so the test job built most of them again.
 
+In `dependencies.yml` and `deny.toml`:
+
+- No second version of `naga`, `wgpu-types` or `wgsl-types` is allowed.
+- The check for bans runs a second time for `bevy_vulkan`, because it only sees what the `bevy` package depends on.
+
 ## Why
 
 This repository belongs to a personal account. That has no merge queue, runs at most five macOS jobs at once, and gets 10 GB for caches.
@@ -30,6 +36,9 @@ Upstream moved it to macOS because it was about two minutes faster there. Here i
 `miri-tests.sh` starts one process for each processor, and the unit tests run on three runners.
 What that loses is Miri's view of the standard library's code for macOS, and of code for ARM processors, such as in `hashbrown`.
 `bevy_ecs` itself has no code for only one system or processor.
+
+`bevy_vulkan` and `bevy_shader` name the crates of wgpu and wesl themselves. After an update, they could go on with an old
+version beside the new one, and translate shaders with another `naga` than the rest of the engine.
 
 ## What never runs here
 
@@ -43,5 +52,7 @@ For browsers, `web-graphics.yml` runs one of the examples instead, as [Browser t
   - In `ci.yml`, keep `fail-fast: false`, `workflow_dispatch`, the steps with `rumdl` and the jobs for Miri.
     If upstream changes its job `miri`, change the command and flags in `miri-tests.sh`.
   - In `update-caches.yml`, don't take over new entries of the matrix, and keep it off `push`.
+- If `check-bans` fails after an update of wgpu, raise the versions in `crates/bevy_vulkan/Cargo.toml` too.
+  If upstream itself has two versions for a while, take the crate out of `deny.toml` until that is over.
 - GitHub turned `update-caches.yml` off in the fork, since it has a schedule. It has to be enabled there once.
 - The ruleset for the main branch names the checks that must pass. If upstream renames or removes a job, change the ruleset too, or no pull request can be merged.
