@@ -9,6 +9,7 @@ use super::known_values::check_bind_point;
 use super::write_check::{check_entries, template_data_is_aligned, template_data_size};
 use super::SetBacking;
 use super::{DescriptorError, PipelineLayout, SetLayout};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 
@@ -75,7 +76,7 @@ impl DescriptorUpdateTemplate {
     ) -> Result<Arc<Self>, VulkanError> {
         let set_layout = push_set_layout(layout, set)?;
         let features = set_layout.device().enabled_features();
-        check_bind_point(bind_point, features.is_on("rayTracingPipeline"))?;
+        check_bind_point(bind_point, features.has(Feature::RAY_TRACING_PIPELINE))?;
         let info = vk::DescriptorUpdateTemplateCreateInfo::default()
             .template_type(vk::DescriptorUpdateTemplateType::PUSH_DESCRIPTORS_KHR)
             .pipeline_bind_point(bind_point)

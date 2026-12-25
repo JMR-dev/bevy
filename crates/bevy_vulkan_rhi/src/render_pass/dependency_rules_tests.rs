@@ -35,8 +35,8 @@ fn check_with(
         view_mask,
         ..SubpassDesc::default()
     };
-    check_dependencies(&[dependency], &[subpass, subpass], |name| {
-        on.contains(&name)
+    check_dependencies(&[dependency], &[subpass, subpass], |needed| {
+        on.contains(&needed.name())
     })
 }
 

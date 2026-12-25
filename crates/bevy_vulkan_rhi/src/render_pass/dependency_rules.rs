@@ -10,6 +10,7 @@ use ash::vk::PipelineStageFlags2 as Stages;
 use super::rules::keeps;
 use super::{RenderPassError, SubpassDependency, SubpassDesc};
 use crate::barrier::{all_graphics, each_stage, unsupported_accesses, FRAMEBUFFER_SPACE};
+use crate::capabilities::capability::{Capability, Feature};
 use crate::commands::missing_stage_feature;
 
 /// The flags dependencies between subpasses may have.
@@ -22,21 +23,21 @@ const FLAGS: Flags = Flags::from_raw(
 
 /// Checks each of `dependencies` runs forward between `subpasses`, or from
 /// or to work outside the pass, with flags, stages and accesses that suit
-/// them, and that they reach what subpasses preserve. `is_on` says whether
+/// them, and that they reach what subpasses preserve. `has` says whether
 /// a feature or extension is enabled.
 pub(super) fn check_dependencies(
     dependencies: &[SubpassDependency],
     subpasses: &[SubpassDesc<'_>],
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), RenderPassError> {
     for dependency in dependencies {
         check_ends(dependency, subpasses.len())?;
-        check_feedback(dependency, &is_on)?;
+        check_feedback(dependency, &has)?;
         check_views(dependency, subpasses)?;
         check_own_stages(dependency)?;
         let (src, dst) = (dependency.src_subpass, dependency.dst_subpass);
-        check_scope(src, dependency.src_stages, dependency.src_accesses, &is_on)?;
-        check_scope(dst, dependency.dst_stages, dependency.dst_accesses, &is_on)?;
+        check_scope(src, dependency.src_stages, dependency.src_accesses, &has)?;
+        check_scope(dst, dependency.dst_stages, dependency.dst_accesses, &has)?;
     }
     check_preserved(dependencies, subpasses)
 }
@@ -86,11 +87,11 @@ fn check_ends(dependency: &SubpassDependency, subpasses: usize) -> Result<(), Re
 /// Checks feedback loops are on if `dependency` is for one.
 fn check_feedback(
     dependency: &SubpassDependency,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), RenderPassError> {
-    let feature = "attachmentFeedbackLoopLayout";
-    if dependency.flags.contains(Flags::FEEDBACK_LOOP_EXT) && !is_on(feature) {
-        return Err(RenderPassError::FeatureNotEnabled(feature));
+    let feature = Feature::ATTACHMENT_FEEDBACK_LOOP_LAYOUT;
+    if dependency.flags.contains(Flags::FEEDBACK_LOOP_EXT) && !has(feature.into()) {
+        return Err(RenderPassError::FeatureNotEnabled(feature.name()));
     }
     Ok(())
 }
@@ -155,13 +156,14 @@ fn check_scope(
     subpass: u32,
     stages: Stages,
     accesses: vk::AccessFlags2,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), RenderPassError> {
-    if let Some(feature) = missing_stage_feature(stages, &is_on) {
+    if let Some(feature) = missing_stage_feature(stages, &has) {
         return Err(RenderPassError::FeatureNotEnabled(feature));
     }
     let in_subpass = subpass != vk::SUBPASS_EXTERNAL;
-    let unsupported = unsupported_accesses(stages, accesses, is_on("rayQuery"));
+    let ray_queries = has(Feature::RAY_QUERY.into());
+    let unsupported = unsupported_accesses(stages, accesses, ray_queries);
     first_broken(&[
         (
             !in_subpass || all_graphics(stages & !Stages::ALL_COMMANDS),

@@ -8,14 +8,14 @@ use ash::vk;
 use ash::vk::DynamicState as S;
 
 use super::PipelineError;
+use crate::capabilities::capability::Feature;
 use crate::capabilities::feature_set::FeatureSet;
 
 /// What a dynamic state needs beyond Vulkan 1.3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Need {
     Core,
-    /// A feature, by its Vulkan member name.
-    Feature(&'static str),
+    Feature(Feature),
     /// Any one of these extensions.
     Extension(&'static [&'static CStr]),
 }
@@ -60,17 +60,20 @@ const RULES: [(S, Need); 71] = [
     (S::PRIMITIVE_RESTART_ENABLE, Need::Core),
     (
         S::LOGIC_OP_EXT,
-        Need::Feature("extendedDynamicState2LogicOp"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE2_LOGIC_OP),
     ),
     (
         S::PATCH_CONTROL_POINTS_EXT,
-        Need::Feature("extendedDynamicState2PatchControlPoints"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE2_PATCH_CONTROL_POINTS),
     ),
     (
         S::VERTEX_INPUT_EXT,
-        Need::Feature("vertexInputDynamicState"),
+        Need::Feature(Feature::VERTEX_INPUT_DYNAMIC_STATE),
     ),
-    (S::COLOR_WRITE_ENABLE_EXT, Need::Feature("colorWriteEnable")),
+    (
+        S::COLOR_WRITE_ENABLE_EXT,
+        Need::Feature(Feature::COLOR_WRITE_ENABLE),
+    ),
     (S::LINE_STIPPLE_KHR, Need::Extension(LINE_RASTERIZATION)),
     (S::SAMPLE_LOCATIONS_EXT, Need::Extension(SAMPLE_LOCATIONS)),
     (
@@ -94,138 +97,141 @@ const RULES: [(S, Need); 71] = [
         S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
         Need::Extension(SHADING_RATE_IMAGE),
     ),
-    (S::EXCLUSIVE_SCISSOR_NV, Need::Feature("exclusiveScissor")),
+    (
+        S::EXCLUSIVE_SCISSOR_NV,
+        Need::Feature(Feature::EXCLUSIVE_SCISSOR),
+    ),
     (
         S::EXCLUSIVE_SCISSOR_ENABLE_NV,
-        Need::Feature("exclusiveScissor"),
+        Need::Feature(Feature::EXCLUSIVE_SCISSOR),
     ),
     (
         S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
-        Need::Feature("attachmentFeedbackLoopDynamicState"),
+        Need::Feature(Feature::ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE),
     ),
     (
         S::TESSELLATION_DOMAIN_ORIGIN_EXT,
-        Need::Feature("extendedDynamicState3TessellationDomainOrigin"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_TESSELLATION_DOMAIN_ORIGIN),
     ),
     (
         S::DEPTH_CLAMP_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3DepthClampEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLAMP_ENABLE),
     ),
     (
         S::POLYGON_MODE_EXT,
-        Need::Feature("extendedDynamicState3PolygonMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_POLYGON_MODE),
     ),
     (
         S::RASTERIZATION_SAMPLES_EXT,
-        Need::Feature("extendedDynamicState3RasterizationSamples"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_RASTERIZATION_SAMPLES),
     ),
     (
         S::SAMPLE_MASK_EXT,
-        Need::Feature("extendedDynamicState3SampleMask"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_SAMPLE_MASK),
     ),
     (
         S::ALPHA_TO_COVERAGE_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3AlphaToCoverageEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_ALPHA_TO_COVERAGE_ENABLE),
     ),
     (
         S::ALPHA_TO_ONE_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3AlphaToOneEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_ALPHA_TO_ONE_ENABLE),
     ),
     (
         S::LOGIC_OP_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3LogicOpEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_LOGIC_OP_ENABLE),
     ),
     (
         S::COLOR_BLEND_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3ColorBlendEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_ENABLE),
     ),
     (
         S::COLOR_BLEND_EQUATION_EXT,
-        Need::Feature("extendedDynamicState3ColorBlendEquation"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_EQUATION),
     ),
     (
         S::COLOR_WRITE_MASK_EXT,
-        Need::Feature("extendedDynamicState3ColorWriteMask"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_WRITE_MASK),
     ),
     (
         S::RASTERIZATION_STREAM_EXT,
-        Need::Feature("extendedDynamicState3RasterizationStream"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_RASTERIZATION_STREAM),
     ),
     (
         S::CONSERVATIVE_RASTERIZATION_MODE_EXT,
-        Need::Feature("extendedDynamicState3ConservativeRasterizationMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_CONSERVATIVE_RASTERIZATION_MODE),
     ),
     (
         S::EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT,
-        Need::Feature("extendedDynamicState3ExtraPrimitiveOverestimationSize"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE),
     ),
     (
         S::DEPTH_CLIP_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3DepthClipEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLIP_ENABLE),
     ),
     (
         S::SAMPLE_LOCATIONS_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3SampleLocationsEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_SAMPLE_LOCATIONS_ENABLE),
     ),
     (
         S::COLOR_BLEND_ADVANCED_EXT,
-        Need::Feature("extendedDynamicState3ColorBlendAdvanced"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_ADVANCED),
     ),
     (
         S::PROVOKING_VERTEX_MODE_EXT,
-        Need::Feature("extendedDynamicState3ProvokingVertexMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_PROVOKING_VERTEX_MODE),
     ),
     (
         S::LINE_RASTERIZATION_MODE_EXT,
-        Need::Feature("extendedDynamicState3LineRasterizationMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_LINE_RASTERIZATION_MODE),
     ),
     (
         S::LINE_STIPPLE_ENABLE_EXT,
-        Need::Feature("extendedDynamicState3LineStippleEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_LINE_STIPPLE_ENABLE),
     ),
     (
         S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
-        Need::Feature("extendedDynamicState3DepthClipNegativeOneToOne"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE),
     ),
     (
         S::VIEWPORT_W_SCALING_ENABLE_NV,
-        Need::Feature("extendedDynamicState3ViewportWScalingEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_VIEWPORT_W_SCALING_ENABLE),
     ),
     (
         S::VIEWPORT_SWIZZLE_NV,
-        Need::Feature("extendedDynamicState3ViewportSwizzle"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_VIEWPORT_SWIZZLE),
     ),
     (
         S::COVERAGE_TO_COLOR_ENABLE_NV,
-        Need::Feature("extendedDynamicState3CoverageToColorEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_TO_COLOR_ENABLE),
     ),
     (
         S::COVERAGE_TO_COLOR_LOCATION_NV,
-        Need::Feature("extendedDynamicState3CoverageToColorLocation"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_TO_COLOR_LOCATION),
     ),
     (
         S::COVERAGE_MODULATION_MODE_NV,
-        Need::Feature("extendedDynamicState3CoverageModulationMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_MODE),
     ),
     (
         S::COVERAGE_MODULATION_TABLE_ENABLE_NV,
-        Need::Feature("extendedDynamicState3CoverageModulationTableEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_TABLE_ENABLE),
     ),
     (
         S::COVERAGE_MODULATION_TABLE_NV,
-        Need::Feature("extendedDynamicState3CoverageModulationTable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_TABLE),
     ),
     (
         S::COVERAGE_REDUCTION_MODE_NV,
-        Need::Feature("extendedDynamicState3CoverageReductionMode"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_REDUCTION_MODE),
     ),
     (
         S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
-        Need::Feature("extendedDynamicState3RepresentativeFragmentTestEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_REPRESENTATIVE_FRAGMENT_TEST_ENABLE),
     ),
     (
         S::SHADING_RATE_IMAGE_ENABLE_NV,
-        Need::Feature("extendedDynamicState3ShadingRateImageEnable"),
+        Need::Feature(Feature::EXTENDED_DYNAMIC_STATE3_SHADING_RATE_IMAGE_ENABLE),
     ),
 ];
 
@@ -253,7 +259,7 @@ const SECOND_VERSIONS: [(S, &CStr, &str); 3] = [
 /// how far its dynamic states reach.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DynamicFeatures {
-    features: Vec<&'static str>,
+    features: Vec<Feature>,
     extensions: Vec<&'static CStr>,
     /// The states of [`SECOND_VERSIONS`] whose extension is new enough.
     second_versions: Vec<S>,
@@ -273,9 +279,9 @@ impl DynamicFeatures {
         for (_, need) in RULES {
             match need {
                 Need::Core => {}
-                Need::Feature(name) => {
-                    if enabled.is_on(name) {
-                        on.features.push(name);
+                Need::Feature(feature) => {
+                    if enabled.has(feature) {
+                        on.features.push(feature);
                     }
                 }
                 Need::Extension(names) => on
@@ -302,7 +308,7 @@ impl DynamicFeatures {
         for (_, need) in RULES {
             match need {
                 Need::Core => {}
-                Need::Feature(name) => on.features.push(name),
+                Need::Feature(feature) => on.features.push(feature),
                 Need::Extension(names) => on.extensions.extend(names),
             }
         }
@@ -312,8 +318,8 @@ impl DynamicFeatures {
     fn meets(&self, need: Need) -> Result<(), PipelineError> {
         match need {
             Need::Core => Ok(()),
-            Need::Feature(name) if self.features.contains(&name) => Ok(()),
-            Need::Feature(name) => Err(PipelineError::FeatureNotEnabled(name)),
+            Need::Feature(feature) if self.features.contains(&feature) => Ok(()),
+            Need::Feature(feature) => Err(PipelineError::FeatureNotEnabled(feature.name())),
             Need::Extension(names) if names.iter().any(|n| self.extensions.contains(n)) => Ok(()),
             Need::Extension(names) => Err(PipelineError::NeedsExtension(
                 names

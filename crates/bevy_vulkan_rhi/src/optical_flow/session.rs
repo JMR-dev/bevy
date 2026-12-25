@@ -9,13 +9,14 @@ use ash::vk;
 
 use super::rules::{check_session, check_usage, OpticalFlowSupport};
 use super::OpticalFlowSessionDesc;
+use crate::capabilities::capability::Feature;
 use crate::commands::CommandError;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::ImageView;
 use crate::two_call::enumerate;
 
-const FEATURE: &str = "opticalFlow";
+const FEATURE: Feature = Feature::OPTICAL_FLOW;
 
 /// The extension's functions, if it and its feature are enabled.
 pub(crate) fn optical_flow_fns(
@@ -26,8 +27,8 @@ pub(crate) fn optical_flow_fns(
         .optical_flow
         .as_ref()
         .ok_or(CommandError::NeedsExtension("VK_NV_optical_flow"))?;
-    if !device.enabled_features().is_on(FEATURE) {
-        return Err(CommandError::FeatureNotEnabled(FEATURE));
+    if !device.has(FEATURE) {
+        return Err(CommandError::FeatureNotEnabled(FEATURE.name()));
     }
     Ok(fns.fp())
 }

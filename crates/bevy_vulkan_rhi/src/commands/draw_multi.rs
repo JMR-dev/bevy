@@ -5,6 +5,7 @@ use ash::vk;
 
 use super::indirect_rules::check_multi_draw_count;
 use super::{CommandError, CommandRecorder};
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 
@@ -76,7 +77,7 @@ impl CommandRecorder<'_> {
     /// Checks a multi-draw of `len` draws may record, and gives its count.
     fn check_multi_draw(&self, len: usize) -> Result<u32, VulkanError> {
         self.require_rendering()?;
-        self.require_feature("multiDraw")?;
+        self.require_feature(Feature::MULTI_DRAW)?;
         let max = extension_properties::<vk::PhysicalDeviceMultiDrawPropertiesEXT>(
             self.device_shared(),
             ash::ext::multi_draw::NAME,

@@ -13,6 +13,7 @@ use super::rules::{
 };
 use super::timing_rules::PresentIds;
 use super::{Swapchain, SwapchainDesc, SwapchainError};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
@@ -136,7 +137,7 @@ impl Swapchain {
 }
 
 fn maintenance1(device: &DeviceShared) -> bool {
-    device.enabled_features().is_on("swapchainMaintenance1")
+    device.has(Feature::SWAPCHAIN_MAINTENANCE1)
 }
 
 /// Chooses the format, mode, extent and image count, and checks them and
@@ -156,10 +157,10 @@ fn choose(
         .format
         .or_else(|| choose_surface_format(&support.formats))
         .ok_or(SwapchainError::Unsupported("format and color space"))?;
-    let is_on = |feature: &str| device.enabled_features().is_on(feature);
+    let has = |feature: Feature| device.has(feature);
     let mode = choose_present_mode(&support.present_modes, desc.present_mode);
-    check_present_modes(&[mode], is_on)?;
-    check_present_modes(desc.switchable_modes, is_on)?;
+    check_present_modes(&[mode], has)?;
+    check_present_modes(desc.switchable_modes, has)?;
     let (compatible_modes, scaling) = if desc.needs_maintenance1() {
         let mode_support = surface.mode_support(device, mode)?;
         (mode_support.compatible_modes, mode_support.scaling)
@@ -182,7 +183,7 @@ fn choose(
         .map(|&mode| surface.mode_support(device, mode))
         .collect::<Result<Vec<_>, _>>()?;
     check_scaling(desc.scaling, switchable.iter().map(|mode| mode.scaling))?;
-    check_usage_features(desc.usage, is_on)?;
+    check_usage_features(desc.usage, has)?;
     let limits = image_limits(device, format.format, desc.usage)?;
     check_image_limits(limits, extent)?;
     Ok(Some(Chosen {

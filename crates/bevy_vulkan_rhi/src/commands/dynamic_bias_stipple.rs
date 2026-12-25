@@ -11,6 +11,7 @@ use ash::vk::DynamicState as S;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 use crate::instance::InstanceShared;
 
@@ -87,7 +88,7 @@ impl CommandRecorder<'_> {
     /// `depthBiasControl`, and the feature each choice in `bias` names.
     pub fn set_depth_bias2(&mut self, bias: &DepthBias2) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("depthBiasControl")?;
+        self.require_feature(Feature::DEPTH_BIAS_CONTROL)?;
         for feature in depth_bias_features(bias)? {
             self.require_feature(feature)?;
         }
@@ -115,17 +116,17 @@ impl CommandRecorder<'_> {
 }
 
 /// The features `bias` uses beyond `depthBiasControl`.
-pub(super) fn depth_bias_features(bias: &DepthBias2) -> Result<Vec<&'static str>, CommandError> {
+pub(super) fn depth_bias_features(bias: &DepthBias2) -> Result<Vec<Feature>, CommandError> {
     let representation = match bias.representation {
         vk::DepthBiasRepresentationEXT::LEAST_REPRESENTABLE_VALUE_FORMAT => None,
         vk::DepthBiasRepresentationEXT::LEAST_REPRESENTABLE_VALUE_FORCE_UNORM => {
-            Some("leastRepresentableValueForceUnormRepresentation")
+            Some(Feature::LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_REPRESENTATION)
         }
-        vk::DepthBiasRepresentationEXT::FLOAT => Some("floatRepresentation"),
+        vk::DepthBiasRepresentationEXT::FLOAT => Some(Feature::FLOAT_REPRESENTATION),
         _ => return Err(CommandError::Invalid("unknown depth bias representation")),
     };
-    let clamp = (bias.clamp != 0.0).then_some("depthBiasClamp");
-    let exact = bias.exact.then_some("depthBiasExact");
+    let clamp = (bias.clamp != 0.0).then_some(Feature::DEPTH_BIAS_CLAMP);
+    let exact = bias.exact.then_some(Feature::DEPTH_BIAS_EXACT);
     Ok([representation, clamp, exact]
         .into_iter()
         .flatten()

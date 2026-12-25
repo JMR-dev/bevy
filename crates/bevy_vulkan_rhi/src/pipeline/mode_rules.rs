@@ -2,12 +2,14 @@
 //! recorder applies the same rules to dynamic state. No Vulkan calls.
 
 use alloc::vec::Vec;
+use core::ffi::CStr;
 
 use ash::vk;
 use ash::vk::BlendOp as Op;
 
 use super::graphics_check::at_most;
 use super::{ColorTarget, GraphicsState, PipelineError};
+use crate::capabilities::capability::{Capability, Feature};
 
 type Parts = vk::GraphicsPipelineLibraryFlagsEXT;
 /// What a device with `VK_EXT_blend_operation_advanced` allows of it.
@@ -17,8 +19,8 @@ type AdvancedLimits<'a> = vk::PhysicalDeviceBlendOperationAdvancedPropertiesEXT<
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PolygonNeed {
     Nothing,
-    Feature(&'static str),
-    Extension(&'static str),
+    Feature(Feature),
+    Extension(&'static CStr),
 }
 
 /// What drawing polygons in `mode` needs; `None` for a mode Vulkan doesn't
@@ -27,9 +29,11 @@ pub(crate) fn polygon_mode_need(mode: vk::PolygonMode) -> Option<PolygonNeed> {
     match mode {
         vk::PolygonMode::FILL => Some(PolygonNeed::Nothing),
         vk::PolygonMode::LINE | vk::PolygonMode::POINT => {
-            Some(PolygonNeed::Feature("fillModeNonSolid"))
+            Some(PolygonNeed::Feature(Feature::FILL_MODE_NON_SOLID))
         }
-        vk::PolygonMode::FILL_RECTANGLE_NV => Some(PolygonNeed::Extension("VK_NV_fill_rectangle")),
+        vk::PolygonMode::FILL_RECTANGLE_NV => {
+            Some(PolygonNeed::Extension(ash::nv::fill_rectangle::NAME))
+        }
         _ => None,
     }
 }
@@ -62,15 +66,15 @@ fn between(op: Op, first: Op, last: Op) -> bool {
 }
 
 /// Checks the polygon mode of `state`, and the blend operations its `parts`
-/// fix. `is_on` says whether a feature or extension is enabled, and
+/// fix. `has` says whether a feature or extension is enabled, and
 /// `advanced` is `None` without `VK_EXT_blend_operation_advanced`.
 pub(super) fn check_modes(
     state: &GraphicsState<'_>,
     parts: Parts,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
     advanced: Option<&AdvancedLimits<'_>>,
 ) -> Result<(), PipelineError> {
-    check_polygon_mode(state.rasterization.polygon_mode, is_on)?;
+    check_polygon_mode(state.rasterization.polygon_mode, has)?;
     let dynamic = state
         .dynamic_states
         .contains(&vk::DynamicState::COLOR_BLEND_EQUATION_EXT);
@@ -82,16 +86,16 @@ pub(super) fn check_modes(
 
 fn check_polygon_mode(
     mode: vk::PolygonMode,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), PipelineError> {
     match polygon_mode_need(mode) {
         None => Err(PipelineError::Invalid("unknown polygon mode")),
-        Some(PolygonNeed::Feature(name)) if !is_on(name) => {
-            Err(PipelineError::FeatureNotEnabled(name))
+        Some(PolygonNeed::Feature(feature)) if !has(feature.into()) => {
+            Err(PipelineError::FeatureNotEnabled(feature.name()))
         }
-        Some(PolygonNeed::Extension(name)) if !is_on(name) => {
-            Err(PipelineError::NeedsExtension(name))
-        }
+        Some(PolygonNeed::Extension(name)) if !has(Capability::Extension(name)) => Err(
+            PipelineError::NeedsExtension(Capability::Extension(name).name()),
+        ),
         Some(_) => Ok(()),
     }
 }

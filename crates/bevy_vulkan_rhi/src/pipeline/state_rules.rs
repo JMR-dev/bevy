@@ -6,6 +6,7 @@ use ash::vk;
 use super::graphics_check::{at_most, GraphicsLimits};
 use super::mesh::draws_meshes;
 use super::{ColorTarget, GraphicsState, PipelineError, ShaderStage};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, vulkan_1_1_properties, DeviceShared};
 
 type Parts = vk::GraphicsPipelineLibraryFlagsEXT;
@@ -36,9 +37,9 @@ impl MultiviewLimits {
             ash::ext::mesh_shader::NAME,
         );
         Self {
-            geometry: enabled.is_on("multiviewGeometryShader"),
-            tessellation: enabled.is_on("multiviewTessellationShader"),
-            mesh: enabled.is_on("multiviewMeshShader"),
+            geometry: enabled.has(Feature::MULTIVIEW_GEOMETRY_SHADER),
+            tessellation: enabled.has(Feature::MULTIVIEW_TESSELLATION_SHADER),
+            mesh: enabled.has(Feature::MULTIVIEW_MESH_SHADER),
             max_views: vulkan_1_1_properties(device).max_multiview_view_count,
             max_mesh_views: mesh.map_or(0, |mesh| mesh.max_mesh_multiview_view_count),
         }

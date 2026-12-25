@@ -6,38 +6,51 @@ use ash::vk;
 use super::format::aspects;
 use super::shape_rules::{first_broken, SPARSE_FLAGS};
 use super::{ImageDesc, ImageError};
+use crate::capabilities::capability::{Capability, Feature};
 
 type F = vk::ImageCreateFlags;
 
 /// Each flag an extension adds, with the feature that allows it, or the
 /// extension when no feature does.
-const EXTENSION_FLAGS: [(F, &str); 8] = [
-    (F::CORNER_SAMPLED_NV, "cornerSampledImage"),
+const EXTENSION_FLAGS: [(F, Capability); 8] = [
+    (
+        F::CORNER_SAMPLED_NV,
+        Capability::Feature(Feature::CORNER_SAMPLED_IMAGE),
+    ),
     (
         F::SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_EXT,
-        "VK_EXT_sample_locations",
+        Capability::Extension(ash::ext::sample_locations::NAME),
     ),
-    (F::SUBSAMPLED_EXT, "VK_EXT_fragment_density_map"),
+    (
+        F::SUBSAMPLED_EXT,
+        Capability::Extension(ash::ext::fragment_density_map::NAME),
+    ),
     (
         F::FRAGMENT_DENSITY_MAP_OFFSET_QCOM,
-        "fragmentDensityMapOffset",
+        Capability::Feature(Feature::FRAGMENT_DENSITY_MAP_OFFSET),
     ),
     (
         F::DESCRIPTOR_BUFFER_CAPTURE_REPLAY_EXT,
-        "descriptorBufferCaptureReplay",
+        Capability::Feature(Feature::DESCRIPTOR_BUFFER_CAPTURE_REPLAY),
     ),
-    (F::TYPE_2D_VIEW_COMPATIBLE_EXT, "VK_EXT_image_2d_view_of_3d"),
+    (
+        F::TYPE_2D_VIEW_COMPATIBLE_EXT,
+        Capability::Extension(ash::ext::image_2d_view_of_3d::NAME),
+    ),
     (
         F::MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_EXT,
-        "multisampledRenderToSingleSampled",
+        Capability::Feature(Feature::MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED),
     ),
-    (F::VIDEO_PROFILE_INDEPENDENT_KHR, "videoMaintenance1"),
+    (
+        F::VIDEO_PROFILE_INDEPENDENT_KHR,
+        Capability::Feature(Feature::VIDEO_MAINTENANCE1),
+    ),
 ];
 
 /// Checks each of `flags` is one any device here takes, or one whose feature or
-/// extension `is_on`. Splitting an image between instances needs a device made
-/// of several physical ones, which this crate doesn't open.
-pub(super) fn check_enabled(flags: F, is_on: impl Fn(&str) -> bool) -> Result<(), ImageError> {
+/// extension is on, as `has` says. Splitting an image between instances needs a
+/// device made of several physical ones, which this crate doesn't open.
+pub(super) fn check_enabled(flags: F, has: impl Fn(Capability) -> bool) -> Result<(), ImageError> {
     let core = SPARSE_FLAGS
         | F::MUTABLE_FORMAT
         | F::CUBE_COMPATIBLE
@@ -49,7 +62,7 @@ pub(super) fn check_enabled(flags: F, is_on: impl Fn(&str) -> bool) -> Result<()
         | F::DISJOINT;
     let allowed = EXTENSION_FLAGS
         .iter()
-        .filter(|(_, needed)| is_on(needed))
+        .filter(|(_, needed)| has(*needed))
         .fold(core, |allowed, (flag, _)| allowed | *flag);
     first_broken(&[(
         allowed.contains(flags),

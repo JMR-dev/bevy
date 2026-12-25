@@ -10,6 +10,7 @@ use super::indirect_rules::check_args;
 use super::queue_rules::SHADERS;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 
@@ -88,7 +89,7 @@ impl CommandRecorder<'_> {
             .memory_decompression
             .clone()
             .ok_or(missing)?;
-        self.require_feature("memoryDecompression")?;
+        self.require_feature(Feature::MEMORY_DECOMPRESSION)?;
         if self.rendering.is_some() {
             return Err(CommandError::InsideRendering("decompressions"));
         }

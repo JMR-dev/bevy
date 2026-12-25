@@ -9,6 +9,7 @@ use super::indirect_rules::check_args;
 use super::queue_rules::SHADERS;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {
@@ -28,7 +29,7 @@ impl CommandRecorder<'_> {
         inverted: bool,
     ) -> Result<(), VulkanError> {
         self.require_queue(SHADERS)?;
-        self.require_feature("conditionalRendering")?;
+        self.require_feature(Feature::CONDITIONAL_RENDERING)?;
         let begin = self.conditional_fns()?.cmd_begin_conditional_rendering_ext;
         self.require_usage(
             buffer,

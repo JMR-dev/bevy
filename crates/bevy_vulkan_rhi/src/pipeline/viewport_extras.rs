@@ -7,6 +7,7 @@
 use ash::vk;
 
 use super::PipelineError;
+use crate::capabilities::capability::Feature;
 use crate::commands::rect_fits;
 use crate::device::{extension_properties, DeviceShared};
 use crate::non_empty::non_empty;
@@ -48,7 +49,7 @@ impl ViewportExtraLimits {
             w_scaling: device
                 .enabled_extensions()
                 .contains(&ash::nv::clip_space_w_scaling::NAME),
-            exclusive_scissor: device.enabled_features().is_on("exclusiveScissor"),
+            exclusive_scissor: device.has(Feature::EXCLUSIVE_SCISSOR),
             max_viewports: device.limits().max_viewports,
         }
     }

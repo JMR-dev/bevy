@@ -5,13 +5,14 @@ use ash::vk;
 
 use super::shape_rules::{first_broken, SPARSE_FLAGS};
 use super::{ImageDesc, ImageError};
+use crate::capabilities::capability::Feature;
 
 /// An image usage that needs a feature.
 #[derive(Debug)]
 pub(crate) struct GatedUsage {
     usage: vk::ImageUsageFlags,
     /// The features that allow it, any one of which will do.
-    features: &'static [&'static str],
+    features: &'static [Feature],
     /// Why an image is refused without them.
     pub reason: &'static str,
 }
@@ -19,41 +20,44 @@ pub(crate) struct GatedUsage {
 impl GatedUsage {
     /// The feature to ask for.
     pub fn feature(&self) -> &'static str {
-        self.features[0]
+        self.features[0].name()
     }
 }
 
 const GATED_USAGES: [GatedUsage; 6] = [
     GatedUsage {
         usage: vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT,
-        features: &["attachmentFeedbackLoopLayout"],
+        features: &[Feature::ATTACHMENT_FEEDBACK_LOOP_LAYOUT],
         reason: "feedback loop images need the attachmentFeedbackLoopLayout feature",
     },
     GatedUsage {
         usage: vk::ImageUsageFlags::HOST_TRANSFER_EXT,
-        features: &["hostImageCopy"],
+        features: &[Feature::HOST_IMAGE_COPY],
         reason: "host transfer images need the hostImageCopy feature",
     },
     // The NVIDIA extension's shading rate images have the same usage bit.
     GatedUsage {
         usage: vk::ImageUsageFlags::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
-        features: &["attachmentFragmentShadingRate", "shadingRateImage"],
+        features: &[
+            Feature::ATTACHMENT_FRAGMENT_SHADING_RATE,
+            Feature::SHADING_RATE_IMAGE,
+        ],
         reason: "shading rate images need the attachmentFragmentShadingRate or \
                  shadingRateImage feature",
     },
     GatedUsage {
         usage: vk::ImageUsageFlags::FRAGMENT_DENSITY_MAP_EXT,
-        features: &["fragmentDensityMap"],
+        features: &[Feature::FRAGMENT_DENSITY_MAP],
         reason: "density map images need the fragmentDensityMap feature",
     },
     GatedUsage {
         usage: vk::ImageUsageFlags::SAMPLE_WEIGHT_QCOM,
-        features: &["textureSampleWeighted"],
+        features: &[Feature::TEXTURE_SAMPLE_WEIGHTED],
         reason: "sample weight images need the textureSampleWeighted feature",
     },
     GatedUsage {
         usage: vk::ImageUsageFlags::SAMPLE_BLOCK_MATCH_QCOM,
-        features: &["textureBlockMatch"],
+        features: &[Feature::TEXTURE_BLOCK_MATCH],
         reason: "block matching images need the textureBlockMatch feature",
     },
 ];
@@ -92,12 +96,12 @@ pub(super) fn check_usage_fits(
 }
 
 /// The first part of `usage` that needs a feature when none of those that
-/// allow it `is_on`.
+/// allow it is on, as `has` says.
 pub(crate) fn unmet_usage(
     usage: vk::ImageUsageFlags,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Option<&'static GatedUsage> {
     GATED_USAGES
         .iter()
-        .find(|gated| usage.contains(gated.usage) && !gated.features.iter().any(|name| is_on(name)))
+        .find(|gated| usage.contains(gated.usage) && !gated.features.iter().any(|one| has(*one)))
 }

@@ -11,6 +11,7 @@ use super::indirect_rules::{
 use super::queue_rules::COMPUTE;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 
 impl CommandRecorder<'_> {
@@ -193,7 +194,7 @@ impl CommandRecorder<'_> {
         let device = self.device_shared();
         let rules = IndirectRules {
             max_draw_count: device.limits().max_draw_indirect_count,
-            multi_draw_indirect: device.enabled_features().is_on("multiDrawIndirect"),
+            multi_draw_indirect: device.has(Feature::MULTI_DRAW_INDIRECT),
         };
         check_draws(draws, command_size, buffer.size(), rules)?;
         Ok(())
@@ -219,7 +220,7 @@ impl CommandRecorder<'_> {
         (count_buffer, count_offset): (&Buffer, u64),
         command_size: u32,
     ) -> Result<(), VulkanError> {
-        self.require_feature("drawIndirectCount")?;
+        self.require_feature(Feature::DRAW_INDIRECT_COUNT)?;
         for used in [buffer, count_buffer] {
             self.require_usage(
                 used,
