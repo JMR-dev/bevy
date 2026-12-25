@@ -26,13 +26,8 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.api }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [webgl2, webgpu]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,22 +42,18 @@ jobs:
           lockfile: .github/start-wasm-example/images/Cargo.lock
 
       - name: Build examples
-        env:
-          API: ${{ matrix.api }}
-        run: .github/start-wasm-example/images/build.sh "$API"
+        run: .github/start-wasm-example/images/build.sh webgpu
 
       - name: Save the builds
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-${{ matrix.api }}
+          name: builds
           path: target/web-images
           if-no-files-found: error
           retention-days: 3
 
   safari:
     needs: build
-    # One API gives an answer without the other
-    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -75,14 +66,17 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-*
+          name: builds
           path: target/web-images
-          merge-multiple: true
 
       - name: Run the examples in Safari
         # Leaves time to save the report. The trial itself stops before
-        timeout-minutes: 16
-        run: node .github/start-wasm-example/images/safari/trial.mts
+        timeout-minutes: 18
+        # The atmosphere froze the browser, so it comes last. `safari/recorder-webgpu.js` has the options
+        run: >-
+          node .github/start-wasm-example/images/safari/trial.mts
+          'webgpu/storage_buffer' 'webgpu/load_gltf' 'webgpu/volumetric_fog'
+          'webgpu/atmosphere' 'webgpu/atmosphere&paced' 'webgpu/atmosphere&twice'
 
       - name: Show the report
         if: always()

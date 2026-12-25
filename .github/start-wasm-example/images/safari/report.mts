@@ -17,6 +17,8 @@ export interface Result {
   lines: string[];
   /** The name and size of each image. */
   images: string[];
+  /** The last things that the page reported while it ran. */
+  events: string[];
 }
 
 export class Report {
@@ -66,12 +68,13 @@ function table(results: Result[]) {
   ].join('\n');
 }
 
-function details({ build, errors, images, lines }: Result) {
+function details({ build, errors, images, lines, events }: Result) {
   return [
     `## ${build}`,
     `Images: ${images.join(', ') || 'none'}`,
     `Errors:\n\n${block(errors.join('\n') || 'none')}`,
     `The end of the log:\n\n${block(lines.join('\n') || 'nothing')}`,
+    `The last events:\n\n${block(events.join('\n') || 'none')}`,
   ].join('\n\n');
 }
 

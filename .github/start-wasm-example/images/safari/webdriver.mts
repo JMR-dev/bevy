@@ -6,7 +6,7 @@ const second = 1000;
 export class NoAnswer extends Error {}
 
 /** Sends one command, and returns the value of the answer. An error that the driver reports throws. */
-async function send(method: string, url: string, body?: object, limit = 60 * second): Promise<any> {
+async function send(method: string, url: string, body?: object, limit = 35 * second): Promise<any> {
   const command = `${method} ${new URL(url).pathname}`;
   let status: number;
   let text: string;
@@ -78,6 +78,6 @@ export class Session {
 
   /** Closes the browser. */
   async close(): Promise<void> {
-    await send('DELETE', this.#url);
+    await send('DELETE', this.#url, undefined, 15 * second);
   }
 }

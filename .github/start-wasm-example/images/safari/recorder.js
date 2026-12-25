@@ -1,6 +1,7 @@
 // Records in the page what an example does, since Safari's WebDriver shows neither the console nor
 // downloads. `page.html` loads this before the example if its address has `record`.
 
+import { sendEvent } from './events.js';
 import { recordWebGpu } from './recorder-webgpu.js';
 
 const recording = {
@@ -21,6 +22,7 @@ window.recording = recording;
 function note(kind, text) {
   const seconds = (performance.now() / 1000).toFixed(2);
   recording.lines.push(`${seconds} ${kind} ${text}`);
+  sendEvent(`${kind} ${text.slice(0, 300)}`);
 }
 
 function noteError(kind, text) {
@@ -87,11 +89,16 @@ function keepImage(name, blob) {
 Object.defineProperty(window, 'devicePixelRatio', { value: 0.5 });
 delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
 
-const inlineLets = new URLSearchParams(location.search).has('inline-lets');
-recording.shaders = recordWebGpu(noteError, inlineLets);
+recording.shaders = recordWebGpu(noteError, new URLSearchParams(location.search));
 
+let lastFrame = performance.now();
 function countFrame() {
   recording.frames += 1;
+  const now = performance.now();
+  if (now - lastFrame > 250) {
+    sendEvent(`frame ${recording.frames} came after ${((now - lastFrame) / 1000).toFixed(2)} s`);
+  }
+  lastFrame = now;
   requestAnimationFrame(countFrame);
 }
 requestAnimationFrame(countFrame);

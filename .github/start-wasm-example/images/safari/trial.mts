@@ -1,19 +1,30 @@
 // Runs examples in Safari on a Mac, and reports how far each one gets. `build.sh` has to run before.
 //
-//   node trial.mts [--driver <address>] [<build>...]
+//   node trial.mts [--driver <address>] [<build>[&<option>...]...]
 //
 // A build is a folder in `target/web-images`, such as `webgl2/tonemapping`. Without any, all examples
-// run. With `--driver`, another WebDriver controls its browser, which works on every system.
+// run. `recorder-webgpu.js` has the options. With `--driver`, another WebDriver controls its browser,
+// which works on every system.
 // Everything goes to `target/safari-trial`. Fails if any example does.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { Browser, waitUntil } from './browser.mts';
 import * as mac from './mac.mts';
 import { Report, type Result } from './report.mts';
-import { NoAnswer, Session, isReady } from './webdriver.mts';
+import { NoAnswer, type Session } from './webdriver.mts';
 
 /** How far an example is, as `recorder.js` sees it. */
 interface Progress {
@@ -28,12 +39,13 @@ const root = join(import.meta.dirname, '../../../..');
 const builds = join(root, 'target/web-images');
 const out = join(root, 'target/safari-trial');
 const site = 'http://127.0.0.1:8010';
-const driverPort = 4445;
 
 const second = 1000;
-const exampleLimit = 180 * second;
+const exampleLimit = 120 * second;
+/** For examples that are known to need more. */
+const longerLimits: Record<string, number> = { 'webgpu/atmosphere': 220 * second };
 /** For everything, so that the job has time left to save the report. */
-const deadline = Date.now() + 14 * 60 * second;
+const deadline = Date.now() + 15 * 60 * second;
 /** How long an example can still finish after an error. Most don't. */
 const graceAfterError = 10 * second;
 
@@ -41,11 +53,12 @@ const { values, positionals } = parseArgs({
   options: { driver: { type: 'string' } },
   allowPositionals: true,
 });
-const isSafari = values.driver === undefined;
-const driver = values.driver ?? `http://localhost:${driverPort}`;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+/** What the pages reported while they ran, as `events.js` sent it to the server. */
+const eventLog = join(out, 'events.log');
 const report = new Report(out);
+const browser = new Browser(report, out, values.driver);
 
 /** All examples that `build.sh` built. */
 function findBuilds(): string[] {
@@ -55,47 +68,9 @@ function findBuilds(): string[] {
   });
 }
 
-/** Asks until the answer is yes, for a limited time. */
-async function waitUntil(isTrue: () => Promise<boolean>, seconds: number): Promise<boolean> {
-  for (let attempt = 0; attempt < seconds; attempt++) {
-    if (await isTrue()) {
-      return true;
-    }
-    await sleep(second);
-  }
-  return false;
-}
-
-/** Starts the browser. Its first start on a new computer can take longer than the driver waits. */
-async function openSession(): Promise<Session> {
-  const attempts = 3;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await Session.open(driver);
-    } catch (error) {
-      report.addFact(`start of the browser, attempt ${attempt} of ${attempts}`, `FAILED: ${error}`);
-      await captureScreen(`no-session-${attempt}`);
-      if (attempt === attempts) {
-        throw error;
-      }
-      await sleep(5 * second);
-    }
-  }
-}
-
-async function captureScreen(name: string) {
-  if (isSafari) {
-    report.addFact(`screen ${name}`, await mac.captureScreen(join(out, `${name}.png`)));
-  }
-}
-
-async function closeSession(session: Session) {
-  await session.close().catch(error => report.addFact('end of the browser', `FAILED: ${error}`));
-}
-
 /** Reports what the browser offers for graphics, and returns whether that includes WebGPU. */
 async function probe(name: string): Promise<boolean> {
-  const session = await openSession();
+  const session = await browser.open();
   try {
     await session.goTo(`${site}/safari/probe.html`);
     let answer: Record<string, unknown> | null = null;
@@ -110,7 +85,7 @@ async function probe(name: string): Promise<boolean> {
     report.addFact(name, `FAILED: ${error}`);
     return false;
   } finally {
-    await closeSession(session);
+    await browser.close(session);
   }
 }
 
@@ -135,11 +110,12 @@ function progressOf(session: Session): Promise<Progress | null> {
 }
 
 /** Waits until an example has ended or can't any more, and returns how it did. */
-async function watch(session: Session, limit: number): Promise<string> {
+async function watch(session: Session, limit: number, name: string): Promise<string> {
   const end = Date.now() + limit;
   let endAfterError = Infinity;
   let last = 'the page never ran';
   let progress: Progress | null | undefined;
+  let isInspected = false;
   while (Date.now() < Math.min(end, endAfterError)) {
     progress = await askProgress(session);
     if (progress?.finished && progress.saving === 0) {
@@ -148,12 +124,18 @@ async function watch(session: Session, limit: number): Promise<string> {
     if (progress) {
       last = `${progress.frames} frames and ${progress.images.length} images`;
     }
+    if (progress === undefined && !isInspected) {
+      isInspected = true;
+      await browser.inspect(`${name}-first`);
+    }
     if (progress?.errors.length) {
       endAfterError = Math.min(endAfterError, Date.now() + graceAfterError);
     }
     await sleep(second);
   }
   if (progress === undefined) {
+    // If the same threads still do the same, they are stuck, not slow
+    await browser.inspect(`${name}-last`);
     throw new Error(`The page doesn't answer. Before that: ${last}`);
   }
   return endAfterError < end ? 'failed' : `not finished after ${Math.round(limit / second)} s: ${last}`;
@@ -194,45 +176,54 @@ async function collect(session: Session, folder: string) {
   return { frames: progress?.frames ?? 0, errors: progress?.errors ?? [], lines: lines.slice(-25), images };
 }
 
-/** With `options`, which go into the page's address, the results have another name. */
-async function runExample(example: string, options = ''): Promise<Result> {
-  const build = `${example}${options}`;
+/** Writes the events since the last example to a file, and returns the end of them. */
+function collectEvents(build: string, folder: string): string[] {
+  const events = readFileSync(eventLog, 'utf8').split(`== ${build}\n`).at(-1) ?? '';
+  writeFileSync(join(folder, 'events.txt'), events);
+  return events.trimEnd().split('\n').slice(-40);
+}
+
+/** The options go into the page's address. */
+async function runExample(build: string): Promise<Result> {
   const folder = join(out, build);
   mkdirSync(folder, { recursive: true });
-  const result = { build, succeeded: false, seconds: 0, frames: 0, errors: [], lines: [], images: [] };
-  const limit = Math.min(exampleLimit, deadline - Date.now());
+  const nothing = { frames: 0, errors: [], lines: [], images: [] };
+  const [example] = build.split('&');
+  const limit = Math.min(longerLimits[example] ?? exampleLimit, deadline - Date.now());
   if (limit <= 0) {
-    return { ...result, outcome: 'not run, no time left' };
+    return { ...nothing, build, outcome: 'not run, no time left', succeeded: false, seconds: 0, events: [] };
   }
-  let session: Session;
-  try {
-    session = await openSession();
-  } catch (error) {
-    return { ...result, outcome: 'the browser did not start', errors: [String(error)] };
-  }
+  appendFileSync(eventLog, `== ${build}\n`);
   const start = Date.now();
-  const secondsSoFar = () => Math.round((Date.now() - start) / second);
+  const { outcome, ...found } = await observe(build, folder, limit)
+    .catch(error => ({ ...nothing, outcome: 'lost the browser', errors: [String(error)] }));
+  const seconds = Math.round((Date.now() - start) / second);
+  const events = collectEvents(build, folder);
+  return { ...found, build, outcome, succeeded: outcome === 'finished', seconds, events };
+}
+
+/** Opens an example, waits for its end, and collects what it leaves. */
+async function observe(build: string, folder: string, limit: number) {
+  const session = await browser.open();
+  const name = build.replace('/', '-');
   try {
     // The recorder sees why a page doesn't load, so go on without an answer
-    await session.goTo(`${site}/?build=${example}&record${options}`)
+    await session.goTo(`${site}/?build=${build}&record`)
       .catch(error => report.addFact(`${build}: loading the page`, `FAILED: ${error}`));
-    const outcome = await watch(session, limit);
-    const seconds = secondsSoFar();
+    const outcome = await watch(session, limit, name);
     if (outcome !== 'finished') {
-      await captureScreen(build.replace('/', '-'));
+      await browser.captureScreen(name);
     }
     writeFileSync(join(folder, 'window.png'), await session.screenshot());
     const found = await collect(session, folder);
     await collectShaders(session, folder);
-    if (outcome === 'finished' && found.images.length === 0) {
-      return { build, outcome: 'finished without an image', succeeded: false, seconds, ...found };
-    }
-    return { build, outcome, succeeded: outcome === 'finished', seconds, ...found };
+    const isEmpty = outcome === 'finished' && found.images.length === 0;
+    return { ...found, outcome: isEmpty ? 'finished without an image' : outcome };
   } catch (error) {
-    await captureScreen(build.replace('/', '-'));
-    return { ...result, outcome: 'lost the browser', seconds: secondsSoFar(), errors: [String(error)] };
+    await browser.captureScreen(name);
+    throw error;
   } finally {
-    await closeSession(session);
+    await browser.close(session);
   }
 }
 
@@ -245,7 +236,7 @@ async function prepareSafari() {
 
 async function probeAll() {
   const hasWebGpu = await probe('graphics in the browser');
-  if (isSafari && !hasWebGpu) {
+  if (browser.isSafari && !hasWebGpu) {
     report.addFact('WebKitAllowWebGPUOnVMs', await mac.allowWebGpuInVirtualMachine());
     await probe('graphics in the browser with WebKitAllowWebGPUOnVMs');
   }
@@ -253,45 +244,37 @@ async function probeAll() {
 
 async function runTrial(names: string[]) {
   const server = spawn(process.execPath, [join(import.meta.dirname, '../server.mts'), '8010'], {
-    stdio: 'inherit',
+    stdio: ['ignore', openSync(eventLog, 'a'), 'inherit'],
   });
-  const driverProcess = isSafari ? mac.startDriver(driverPort, join(out, 'safaridriver.log')) : undefined;
   try {
     const serves = () => fetch(site).then(response => response.ok, () => false);
     if (!await waitUntil(serves, 15)) {
       throw new Error(`Nothing answers at ${site}`);
     }
-    if (!await waitUntil(() => isReady(driver), 30)) {
-      throw new Error(`No driver is ready at ${driver}`);
-    }
+    await browser.startDriver();
     await probeAll();
     for (const name of names) {
-      const result = await runExample(name);
-      report.addResult(result);
-      if (name.startsWith('webgpu/') && !result.succeeded) {
-        report.addResult(await runExample(name, '&inline-lets'));
-      }
+      report.addResult(await runExample(name));
     }
   } finally {
-    driverProcess?.kill();
+    browser.stopDriver();
     server.kill();
   }
 }
 
 const names = positionals.length > 0 ? positionals : findBuilds();
 try {
-  if (isSafari) {
+  if (browser.isSafari) {
     await prepareSafari();
   }
   await runTrial(names);
 } catch (error) {
   report.addFact('the trial stopped', `FAILED: ${error}`);
 }
-if (isSafari) {
+if (browser.isSafari) {
   report.addFact('logs of safaridriver', mac.copyDriverLogs(join(out, 'webdriver-logs')));
+  report.addFact('errors of WebKit', await mac.saveWebKitErrors(join(out, 'webkit-errors.txt')));
 }
-// Without the repeats
-const succeeded = report.results
-  .filter(({ build, succeeded }) => succeeded && names.includes(build)).length;
+const succeeded = report.results.filter(result => result.succeeded).length;
 console.log(`${succeeded} of ${names.length} examples ran to their end`);
 process.exitCode = names.length > 0 && succeeded === names.length ? 0 : 1;

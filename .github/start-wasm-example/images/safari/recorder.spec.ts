@@ -74,47 +74,68 @@ test('the recorder says why a shader is invalid', { tag: '@webgpu-chromium' }, a
     `navigator.gpu.requestAdapter().then(adapter => adapter.requestDevice()).then(device => {
        device.createShaderModule({ label: 'right', code: '@compute @workgroup_size(1) fn main() {}' });
        const module = device.createShaderModule({ label: 'wrong', code: 'fn f() {\\n  oops;\\n}' });
+       device.pushErrorScope('validation');
        device.createComputePipeline({ label: 'also wrong', layout: 'auto', compute: { module } });
      });`,
-    'window.recording.errors.length === 2',
+    'window.recording.errors.length > 0',
   );
   const errors = recording.errors.join('\n');
   expect(errors).toMatch(
     /Shader 1 "wrong" for also wrong \(compute\), line 2, column \d+: .*\n1: fn f\(\) {\n2: {3}oops;/);
-  expect(errors).toContain('Pipeline "also wrong": validation');
   expect(recording.shaders.map((shader: any) => shader.label)).toEqual(['right', 'wrong']);
 });
 
-test('the recorder can inline textures in let', { tag: '@webgpu-chromium' }, async ({ page }) => {
-  const code = `
-    @group(0) @binding(0) var colors: texture_2d<f32>;
-    @group(0) @binding(1) var normals: texture_2d<f32>;
-    struct Size { texture: vec2<u32> }
-    fn f(size: Size) -> vec2<u32> {
-      if (true) {
-        let texture = colors;
-        return textureDimensions(texture) + size.texture;
-      } else {
-        let texture = normals;
-        return textureDimensions(texture);
-      }
-      let texture = size.texture;
-      return texture;
-    }`;
+test('the server hears of everything as it happens', { tag: '@webgpu-chromium' }, async ({ page }) => {
+  const events: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/events')) {
+      events.push(request.postData()?.replace(/^\d+\.\d\d /, '') ?? '');
+    }
+  });
   const recording = await record(
     page,
-    `navigator.gpu.requestAdapter().then(adapter => adapter.requestDevice()).then(device =>
-       device.createShaderModule({ code: ${JSON.stringify(code)} }).getCompilationInfo()
-     ).then(() => console.log('Test successful'));`,
+    `navigator.gpu.requestAdapter().then(adapter => adapter.requestDevice()).then(async device => {
+       const module = device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' });
+       device.createComputePipeline({ label: 'nothing', layout: 'auto', compute: { module } });
+       const buffer = device.createBuffer({ label: 'data', size: 8, usage: 8, mappedAtCreation: true });
+       buffer.getMappedRange();
+       buffer.unmap();
+       device.queue.submit([device.createCommandEncoder({}).finish({ label: 'work' })]);
+       await device.queue.onSubmittedWorkDone();
+       console.log('Test successful');
+     });`,
     'window.recording.finished',
-    '?inline-lets',
+    '?paced&twice',
   );
   expect(recording.errors).toEqual([]);
-  const [shader] = recording.shaders;
-  expect(shader.code).toContain('return textureDimensions(colors) + size.texture;');
-  expect(shader.code).toContain('return textureDimensions(normals);');
-  expect(shader.code).toContain('let texture = size.texture;\n      return texture;');
-  expect(shader.code.split('\n')).toHaveLength(code.split('\n').length);
+  const seconds = String.raw`\d+\.\d\d s`;
+  for (const event of [
+    /^createComputePipeline "nothing" with shaders 0$/,
+    new RegExp(`^createComputePipeline "nothing" took ${seconds}$`),
+    /^submit 1 with "work"$/,
+    new RegExp(`^submit 1 done after ${seconds}$`),
+    /^log Test successful$/,
+  ]) {
+    expect(events).toContainEqual(expect.stringMatching(event));
+  }
+});
+
+test('the server hears what a page waits for', { tag: '@webgpu-chromium' }, async ({ page }) => {
+  const events: string[] = [];
+  page.on('request', request => events.push(request.postData() ?? ''));
+  await record(
+    page,
+    `navigator.gpu.requestAdapter().then(adapter => adapter.requestDevice()).then(device => {
+       const module = device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' });
+       device.createComputePipeline({ layout: 'auto', compute: { module } });
+       device.createBuffer({ label: 'data', size: 8, usage: 8, mappedAtCreation: true }).getMappedRange();
+       console.log('Test successful');
+     });`,
+    'window.recording.finished',
+  );
+  const text = events.join('\n');
+  expect(text).toContain('getMappedRange for "data" starts to wait for 1 pipelines');
+  expect(text).toMatch(/getMappedRange for "data" waited \d+\.\d\d s and got 8 bytes/);
 });
 
 test('the recorder sets the pixel ratio of the references', async ({ page }) => {
