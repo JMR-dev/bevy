@@ -177,6 +177,14 @@ pub fn keyboard_input_system(
     keycode_input.bypass_change_detection().clear();
     key_input.bypass_change_detection().clear();
 
+    // Release all cached input to avoid having stuck input when switching between windows in os.
+    // This comes first, since a key that was pressed after the focus came back is held.
+    if !keyboard_focus_lost_reader.is_empty() {
+        keycode_input.release_all();
+        key_input.release_all();
+        keyboard_focus_lost_reader.clear();
+    }
+
     for event in keyboard_input_reader.read() {
         let KeyboardInput {
             key_code,
@@ -194,12 +202,6 @@ pub fn keyboard_input_system(
                 key_input.release(logical_key.clone());
             }
         }
-    }
-
-    // Release all cached input to avoid having stuck input when switching between windows in os
-    if !keyboard_focus_lost_reader.is_empty() {
-        keycode_input.release_all();
-        keyboard_focus_lost_reader.clear();
     }
 }
 

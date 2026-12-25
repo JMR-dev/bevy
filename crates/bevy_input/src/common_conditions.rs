@@ -100,7 +100,7 @@ where
     move |inputs: Res<ButtonInput<T>>| inputs.just_released(input.clone())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "keyboard"))]
 mod tests {
     use super::*;
     use crate::prelude::KeyCode;

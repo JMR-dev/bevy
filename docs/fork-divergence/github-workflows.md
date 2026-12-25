@@ -18,6 +18,7 @@ In `ci.yml`:
 In `tools/ci`, the command `test` also tests `bevy_platform` with its feature `rayon`, which nothing in the workspace turns on.
 The run always checks that the crate builds with the feature on all three systems, and that its other tests still pass.
 It checks what the feature adds, parallel iteration over `HashMap` and `HashSet`, only as far as the crate has tests for that.
+Another run tests the crate without its default features, which no other crate builds it with.
 
 In `update-caches.yml`:
 
