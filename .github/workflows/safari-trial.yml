@@ -1,0 +1,103 @@
+# A trial that answers whether the web examples run in Safari on GitHub's Mac runners. It only runs on
+# its own branch, and isn't meant to be merged.
+name: Safari trial
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - ci/safari-trial
+
+# There are few Mac runners, so a new push replaces the old run
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+# Environment variables must be kept in sync with all workflows that defines them.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # Keep in sync between all workflows
+  RUSTFLAGS: "-C debuginfo=0 -D warnings"
+
+jobs:
+  build:
+    name: build (${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # A simple example and a demanding one for each
+        include:
+          - api: webgl2
+            examples: shader_material testbed_3d
+          - api: webgpu
+            examples: storage_buffer atmosphere
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/install-rust
+        with:
+          target: wasm32-unknown-unknown
+
+      - uses: $/.github/actions/install-wasm-bindgen
+        with:
+          lockfile: .github/start-wasm-example/images/Cargo.lock
+
+      - name: Build examples
+        env:
+          API: ${{ matrix.api }}
+          EXAMPLES: ${{ matrix.examples }}
+        run: .github/start-wasm-example/images/build.sh "$API"
+
+      - name: Save the builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.api }}
+          path: target/web-images
+          if-no-files-found: error
+          retention-days: 3
+
+  safari:
+    needs: build
+    # One API gives an answer without the other
+    if: ${{ !cancelled() }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/start-wasm-example/images
+            assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: target/web-images
+          merge-multiple: true
+
+      - name: Run the examples in Safari
+        # Leaves time to save the report. The trial itself stops before
+        timeout-minutes: 16
+        run: node .github/start-wasm-example/images/safari/trial.mts
+
+      - name: Show the report
+        if: always()
+        run: cat target/safari-trial/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the report and the images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: safari-trial
+          path: target/safari-trial
+          if-no-files-found: error
