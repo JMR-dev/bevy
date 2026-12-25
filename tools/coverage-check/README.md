@@ -96,7 +96,7 @@ Otherwise it is reported as maybe not compiled, unless another report shows that
 - **Reports from several builds**, unless some code shows that a condition both held and didn't.
 - **Code that `include!` takes from a file without the ending `.rs`.** A report that mentions such a file is refused.
 
-Brackets may be nested up to 128 deep.
+Brackets may be nested up to 128 deep. Chains of operators have no such limit: 10,000 operands work, and 100,000 overflow the stack.
 
 ## Tests
 
