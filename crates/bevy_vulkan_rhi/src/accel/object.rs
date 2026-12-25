@@ -12,10 +12,16 @@ use super::{AccelError, AccelLimits, BuiltState, Form, Level, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
+use crate::kept::Kept;
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
 use crate::micromap::Micromap;
 
 /// A top- or bottom-level acceleration structure.
+///
+/// It keeps every bottom level and micromap that any of its builds named,
+/// until it is destroyed. One that is rebuilt in place for changing contents
+/// so holds on to ever more memory. To let go of what it no longer needs,
+/// build into a new structure now and then, and drop the old one.
 #[derive(Debug)]
 pub struct AccelerationStructure {
     raw: vk::AccelerationStructureKHR,
@@ -44,10 +50,10 @@ struct State {
     /// Every bottom level a build of this top level named, kept until it
     /// is destroyed, since a later build can't tell when the GPU stops
     /// tracing through an earlier one.
-    bottom_levels: Vec<Arc<AccelerationStructure>>,
+    bottom_levels: Kept<AccelerationStructure>,
     /// Every micromap a build of this bottom level attached, kept for
     /// the same reason.
-    micromaps: Vec<Arc<Micromap>>,
+    micromaps: Kept<Micromap>,
 }
 
 impl AccelerationStructure {
@@ -158,13 +164,7 @@ impl AccelerationStructure {
         let mut state = self.lock();
         state.built = Some(built);
         for bottom in bottom_levels {
-            if !state
-                .bottom_levels
-                .iter()
-                .any(|kept| Arc::ptr_eq(kept, bottom))
-            {
-                state.bottom_levels.push((*bottom).clone());
-            }
+            state.bottom_levels.keep(bottom);
         }
     }
 
@@ -172,26 +172,19 @@ impl AccelerationStructure {
     pub(crate) fn keep_micromaps<'a>(&self, micromaps: impl Iterator<Item = &'a Arc<Micromap>>) {
         let mut state = self.lock();
         for micromap in micromaps {
-            if !state
-                .micromaps
-                .iter()
-                .any(|kept| Arc::ptr_eq(kept, micromap))
-            {
-                state.micromaps.push(micromap.clone());
-            }
+            state.micromaps.keep(micromap);
         }
     }
 
     /// Notes a recorded copy from `source`, `compacting` or whole: its
     /// build, and the bottom levels and micromaps it keeps.
     pub(crate) fn note_copy(&self, source: &AccelerationStructure, compacting: bool) {
+        // Copied out, so that only one structure is locked at a time.
         let (built, bottom_levels, micromaps) = {
             let state = source.lock();
-            (
-                state.built.clone(),
-                state.bottom_levels.clone(),
-                state.micromaps.clone(),
-            )
+            let bottom_levels: Vec<_> = state.bottom_levels.iter().cloned().collect();
+            let micromaps: Vec<_> = state.micromaps.iter().cloned().collect();
+            (state.built.clone(), bottom_levels, micromaps)
         };
         let Some(mut built) = built else {
             return;
@@ -205,8 +198,8 @@ impl AccelerationStructure {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        // Each change is a whole assignment or push, so a poisoned lock
-        // still holds a consistent state.
+        // Each change is a whole assignment or insertion, so a poisoned
+        // lock still holds a consistent state.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

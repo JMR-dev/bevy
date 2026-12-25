@@ -56,6 +56,7 @@ pub mod image;
 #[expect(unsafe_code, reason = "Vulkan FFI through ash")]
 pub mod instance;
 pub mod instance_extensions;
+mod kept;
 pub mod memory;
 pub mod micromap;
 mod non_empty;

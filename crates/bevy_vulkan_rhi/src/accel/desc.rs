@@ -151,6 +151,7 @@ pub struct BuildDesc<'a> {
     /// Scratch memory, made with `STORAGE_BUFFER` usage.
     pub scratch: BufferSlice<'a>,
     /// For a top level, the bottom levels its instances name, which it
-    /// keeps alive; empty for a bottom level.
+    /// keeps alive until it is destroyed, even once it is built again
+    /// without them; empty for a bottom level.
     pub bottom_levels: &'a [&'a Arc<AccelerationStructure>],
 }

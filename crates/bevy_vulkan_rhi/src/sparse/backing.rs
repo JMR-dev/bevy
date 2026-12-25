@@ -11,6 +11,7 @@ use super::space::ReservedSpace;
 use super::{SparseError, SparseKind, SparseUse};
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
+use crate::kept::Kept;
 use crate::memory::{
     AllocationRequest, DedicatedRequirements, Lifetime, MemoryAllocator, MemoryBlock, MemoryTarget,
     MemoryUsage,
@@ -68,7 +69,7 @@ pub struct SparseMemory {
     pub(super) linear: bool,
     /// Every block ever bound, kept until the resource is destroyed, since
     /// a bind on the queue can't tell when an older one stops being used.
-    kept: Mutex<Vec<Arc<MemoryBlock>>>,
+    kept: Mutex<Kept<MemoryBlock>>,
     /// Given back after the resource is destroyed.
     _space: ReservedSpace,
     device: Arc<DeviceShared>,
@@ -86,7 +87,7 @@ impl SparseMemory {
             requirements,
             linear: kind == SparseKind::Buffer,
             image,
-            kept: Mutex::new(Vec::new()),
+            kept: Mutex::new(Kept::default()),
             _space: space,
             device: device.clone(),
         }
@@ -143,9 +144,9 @@ impl SparseMemory {
 
     /// Keeps `block` until the resource is destroyed.
     pub(crate) fn keep(&self, block: &Arc<MemoryBlock>) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if !kept.iter().any(|known| Arc::ptr_eq(known, block)) {
-            kept.push(block.clone());
-        }
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keep(block);
     }
 }
