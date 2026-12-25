@@ -16,6 +16,8 @@ In `ci.yml`:
   They also run the tests of `bevy_ptr`, which upstream tests under Miri only as far as `bevy_ecs` uses it.
 
 In `tools/ci`, the command `test` also tests `bevy_platform` with its feature `rayon`, which nothing in the workspace turns on.
+The run always checks that the crate builds with the feature on all three systems, and that its other tests still pass.
+It checks what the feature adds, parallel iteration over `HashMap` and `HashSet`, only as far as the crate has tests for that.
 
 In `update-caches.yml`:
 
