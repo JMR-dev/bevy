@@ -13,6 +13,7 @@ const SPEED: DiagnosticPath = DiagnosticPath::const_new("speed");
 const COUNT: DiagnosticPath = DiagnosticPath::const_new("test/count");
 const EMPTY: DiagnosticPath = DiagnosticPath::const_new("empty");
 const DISABLED: DiagnosticPath = DiagnosticPath::const_new("disabled");
+const NOT_FINITE: DiagnosticPath = DiagnosticPath::const_new("finite");
 
 /// Written by hand from the comments in the plugin: paths as wide as the longest, numbers with
 /// six digits, and an average only if there is a history.
@@ -27,6 +28,9 @@ fn app(plugin: LogDiagnosticsPlugin) -> App {
     let mut disabled = Diagnostic::new(DISABLED);
     measure(&mut disabled, 1.0, &[8.0]);
     disabled.is_enabled = false;
+    // It has a smoothed value from before, and no average.
+    let mut not_finite = Diagnostic::new(NOT_FINITE).with_max_history_length(2);
+    measure(&mut not_finite, 1.0, &[9.0, f64::NAN, f64::INFINITY]);
 
     let mut app = App::new();
     let mut time = Time::<Real>::default();
@@ -36,6 +40,7 @@ fn app(plugin: LogDiagnosticsPlugin) -> App {
         .register_diagnostic(speed)
         .register_diagnostic(count)
         .register_diagnostic(disabled)
+        .register_diagnostic(not_finite)
         .register_diagnostic(Diagnostic::new(EMPTY))
         .add_plugins(plugin)
         .edit_schedule(PostUpdate, |schedule| {

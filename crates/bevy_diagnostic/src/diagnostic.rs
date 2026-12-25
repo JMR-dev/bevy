@@ -127,7 +127,10 @@ pub struct Diagnostic {
     /// Suffix to use when logging measurements for this [`Diagnostic`], for example to show units.
     pub suffix: Cow<'static, str>,
     history: VecDeque<DiagnosticMeasurement>,
+    /// The sum of the finite values in the history.
     sum: f64,
+    /// How many values in the history are finite.
+    finite_count: usize,
     ema: f64,
     ema_smoothing_factor: f64,
     max_history_length: usize,
@@ -159,20 +162,18 @@ impl Diagnostic {
                 && removed_diagnostic.value.is_finite()
             {
                 self.sum -= removed_diagnostic.value;
-            }
-
-            if measurement.value.is_finite() {
-                self.sum += measurement.value;
+                self.finite_count -= 1;
             }
         } else {
             self.history.clear();
-            if measurement.value.is_nan() {
-                self.sum = 0.0;
-            } else {
-                self.sum = measurement.value;
-            }
+            self.sum = 0.0;
+            self.finite_count = 0;
         }
 
+        if measurement.value.is_finite() {
+            self.sum += measurement.value;
+            self.finite_count += 1;
+        }
         self.history.push_back(measurement);
     }
 
@@ -184,6 +185,7 @@ impl Diagnostic {
             history: VecDeque::with_capacity(DEFAULT_MAX_HISTORY_LENGTH),
             max_history_length: DEFAULT_MAX_HISTORY_LENGTH,
             sum: 0.0,
+            finite_count: 0,
             ema: 0.0,
             ema_smoothing_factor: 2.0 / 21.0,
             is_enabled: true,
@@ -245,9 +247,11 @@ impl Diagnostic {
 
     /// Return the simple moving average of this diagnostic's recent values.
     /// N.B. this is a cheap operation as the sum is cached.
+    ///
+    /// Values that are infinite or NaN are left out. Without any other, there is no average.
     pub fn average(&self) -> Option<f64> {
-        if !self.history.is_empty() {
-            Some(self.sum / self.history.len() as f64)
+        if self.finite_count > 0 {
+            Some(self.sum / self.finite_count as f64)
         } else {
             None
         }
@@ -301,6 +305,7 @@ impl Diagnostic {
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.sum = 0.0;
+        self.finite_count = 0;
         self.ema = 0.0;
     }
 }

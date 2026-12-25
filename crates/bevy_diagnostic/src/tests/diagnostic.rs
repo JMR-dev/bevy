@@ -80,6 +80,27 @@ fn history_without_length_keeps_only_the_latest_value() {
 }
 
 #[test]
+fn average_is_that_of_the_finite_values() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let average = |length, values: &[f64]| {
+            let mut diagnostic = Diagnostic::new(FIRST).with_max_history_length(length);
+            measure(&mut diagnostic, 1.0, values);
+            diagnostic.average()
+        };
+        assert_eq!(average(3, &[10.0, bad, 10.0]), Some(10.0));
+        assert_eq!(average(3, &[2.0, bad]), Some(2.0));
+        assert_eq!(average(3, &[bad, bad]), None);
+        // The finite value has left the history, and comes back.
+        assert_eq!(average(2, &[10.0, bad, bad]), None);
+        assert_eq!(average(2, &[10.0, bad, bad, 6.0]), Some(6.0));
+        for length in [0, 1] {
+            assert_eq!(average(length, &[10.0, bad]), None);
+            assert_eq!(average(length, &[10.0, bad, 6.0]), Some(6.0));
+        }
+    }
+}
+
+#[test]
 fn average_recovers_from_a_value_that_is_not_a_number() {
     let mut diagnostic = Diagnostic::new(FIRST).with_max_history_length(2);
     measure(&mut diagnostic, 1.0, &[4.0, f64::NAN, 2.0, 6.0]);

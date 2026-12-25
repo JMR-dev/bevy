@@ -1,10 +1,11 @@
 # Diagnostics
 
-**Files:** in `crates/bevy_diagnostic/`, `Diagnostic::add_measurement` in `src/diagnostic.rs`, and the declaration of `tests` in `src/lib.rs`.
+**Files:** in `crates/bevy_diagnostic/`, `Diagnostic` with `add_measurement`, `average` and `clear_history` in `src/diagnostic.rs`, and the declaration of `tests` in `src/lib.rs`.
 
 ## What differs, and why
 
 - **An infinite value** no longer spoils the average and the smoothed value. In upstream, the average is `-inf` from when the value leaves the history, since it isn't added to the sum but is subtracted from it, and the smoothed value stays NaN. Smoothing now leaves such values out, as it does with NaN.
+- **The average leaves out values that are infinite or NaN**, and there is none if the history has no others. In upstream, each counts as 0, so 10, infinity and 10 give 6.67. Everything in the repository that reads the average handles a missing one: the overlay shows "No sample", the remote protocol sends null, and the log skips the diagnostic.
 - **A smoothing factor of 0** disables smoothing for two measurements at the same time too. In upstream, the smoothed value is NaN from then on. The number of frames is measured this way, and clocks in browsers have a low resolution.
 - The tests in `src/tests/` are new.
 
