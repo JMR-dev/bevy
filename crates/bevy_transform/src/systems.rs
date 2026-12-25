@@ -629,6 +629,37 @@ mod test {
 
     use crate::systems::*;
 
+    /// Two threads could write the same [`GlobalTransform`] otherwise. The values would still be
+    /// right most of the time, so the other tests don't notice.
+    #[test]
+    fn no_propagation_source_is_below_another() {
+        fn check_sources(
+            mut params: ParamSet<(MarkDirtySubtreesParams, Query<&ChildOf>)>,
+            mut markers: SourceMarkers,
+            mut candidates: Local<Vec<Entity>>,
+            mut sources: Local<PropagationSources>,
+        ) {
+            mark_dirty_subtrees(params.p0(), &mut markers, &mut candidates, &mut sources);
+            let sources: Vec<Entity> = sources.drain().into_iter().collect();
+            assert!(!sources.is_empty());
+            let parents = params.p1();
+            for &source in &sources {
+                let mut ancestors = parents.iter_ancestors(source);
+                let above = ancestors.find(|ancestor| sources.contains(ancestor));
+                assert_eq!(above, None, "{source} is below another source");
+            }
+        }
+
+        ComputeTaskPool::get_or_init(TaskPool::default);
+        let mut world = World::new();
+        // All of them count as changed, and threads take 256 at a time.
+        let mut last = world.spawn(Transform::IDENTITY).id();
+        for _ in 0..600 {
+            last = world.spawn((Transform::IDENTITY, ChildOf(last))).id();
+        }
+        world.run_system_cached(check_sources).unwrap();
+    }
+
     #[test]
     fn correct_parent_removed() {
         ComputeTaskPool::get_or_init(TaskPool::default);
