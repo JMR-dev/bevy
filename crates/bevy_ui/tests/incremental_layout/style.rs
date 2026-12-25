@@ -149,9 +149,12 @@ const LENGTHS: [Val; 14] = [
     Val::Rem(1.5),
 ];
 
-/// Widths of padding and borders. None is a percentage: in a debug build, layout panics
-/// where one is resolved against a node that is narrower than its own padding and border.
-/// See `layout_panics_on_percent_padding_in_a_node_narrower_than_its_edges`.
+/// Widths of padding and borders. None is a percentage: in a debug build, taffy 0.16.1
+/// panics where one is resolved against a node that is narrower than its own padding and
+/// border. Three nodes show it, from scratch too: a root, below it a node with 8 px of
+/// padding and a right border of 5%, and below that a node with 5% of padding. The
+/// assertion `rect.left <= 0.0 && ..` in `ScrollableOverflow::new` fails then. With a
+/// taffy that lays these out, percentages can come back.
 const INSETS: [Val; 6] = [
     Val::Px(0.),
     Val::Px(0.),

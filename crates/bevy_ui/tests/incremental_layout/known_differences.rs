@@ -6,19 +6,15 @@
 use bevy_math::Vec2;
 use bevy_ui::{
     prelude::{ImageNode, Text},
-    Overflow, UiRect, Val,
+    Overflow,
 };
 
 use super::harness::{
-    case::{built, change, followed, spawn, tree_after},
-    style::{Edges, StyleChange},
+    case::{built, change, followed, spawn},
+    style::StyleChange,
     tree::{Content, Id, PartChange, Tree, IMAGE_SIZES},
     world::{Outcome, UiWorld},
 };
-
-fn style(change: StyleChange) -> PartChange {
-    PartChange::Style(change)
-}
 
 fn outcome(world: &UiWorld, tree: &Tree, id: Id) -> Outcome {
     world.outcomes(tree)[id]
@@ -30,12 +26,9 @@ fn outcome(world: &UiWorld, tree: &Tree, id: Id) -> Outcome {
 /// longer reaches, to take its clip away.
 #[test]
 fn a_node_that_leaves_the_ui_keeps_its_clip() {
+    let clipping = PartChange::Style(StyleChange::Overflow(Overflow::clip()));
     let (tree, incremental) = followed(&[
-        spawn(
-            0,
-            None,
-            vec![style(StyleChange::Overflow(Overflow::clip()))],
-        ),
+        spawn(0, None, vec![clipping]),
         spawn(1, Some(0), vec![]),
         // The child's parent is no UI node from here on.
         change(0, PartChange::RemoveNode),
@@ -95,30 +88,4 @@ fn a_removed_text_leaves_its_measure() {
         text,
         "The measure goes with the text now, so `remove_text_and_image` can leave it alone."
     );
-}
-
-/// Not a difference: both layouts panic, in a debug build. Taffy 0.16 asserts there that
-/// what a node holds doesn't end before the node's origin. A percentage of a negative
-/// width does, and the inner width of a node is negative if its padding and border, with
-/// a percentage among them, come to more than the width that it was given.
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "rect.left <= 0.0")]
-fn layout_panics_on_percent_padding_in_a_node_narrower_than_its_edges() {
-    let narrower_than_its_edges = vec![
-        style(StyleChange::Edges(Edges::Padding, UiRect::all(Val::Px(8.)))),
-        style(StyleChange::Edges(
-            Edges::Border,
-            UiRect::right(Val::Percent(5.)),
-        )),
-    ];
-    let percent_padding = style(StyleChange::Edges(
-        Edges::Padding,
-        UiRect::all(Val::Percent(5.)),
-    ));
-    built(&tree_after(&[
-        spawn(0, None, vec![]),
-        spawn(1, Some(0), narrower_than_its_edges),
-        spawn(2, Some(1), vec![percent_padding]),
-    ]));
 }
