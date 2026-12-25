@@ -14,6 +14,7 @@ In `update-caches.yml`:
 
 - It builds caches of this repository, not of upstream's.
 - It builds three of upstream's twelve, once a day or by hand, and not after each push to the main branch.
+- It builds the whole workspace as the test job does, and leaves Bevy's own crates out of the cache. Upstream builds only the `bevy` package, whose dependencies have other features, so the test job built most of them again.
 
 ## Why
 

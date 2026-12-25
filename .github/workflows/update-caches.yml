@@ -93,10 +93,19 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true' && matrix.target == ''
         run: cargo build --profile dev --package bevy
 
-      # Build Bevy for the test profile, used by test
+      # Build what the test job builds. A dependency is only reused if it was built
+      # with the same features, so the packages and features must be the same. The
+      # job's command for the benches needs no other dependencies.
+      # Keep in sync with tools/ci/src/commands/test.rs
       - name: Build test cache
         if: steps.cache.outputs.cache-hit != 'true' && matrix.target == ''
-        run: cargo build --profile test --package bevy
+        run: cargo test --workspace --lib --bins --tests --features bevy_ecs/track_location --no-run
+
+      # Bevy's own crates are built again after each checkout, so they'd only
+      # make the cache larger
+      - name: Remove Bevy's crates
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.target == ''
+        run: cargo clean --workspace
 
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
