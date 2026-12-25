@@ -9,7 +9,7 @@
 - In CI, `playwright.config.ts` starts Chromium with the software renderer that `images/renderers.ts` sets. Left to itself on a computer without a GPU, Chromium starts with Mesa's and changes to its own shortly after, and a page that already draws loses its WebGL context.
 - The CI installs the version of `wasm-bindgen-cli` that matches the crate Cargo resolved, not the newest one.
 - The builds for comparing images use a lockfile of their own, `.github/start-wasm-example/images/Cargo.lock`. It is the only one in git.
-- The steps for both are actions, `install-playwright` and `install-wasm-bindgen` in `.github/actions/`. They install Chromium and Firefox, but not WebKit, which no job uses.
+- The steps for both are actions, `install-playwright` and `install-wasm-bindgen` in `.github/actions/`. They install Chromium and Firefox, but not WebKit. Only the comparison of images uses that, and its container image has all three.
 - `build-wasm-example` has three more options, `--ci-testing-config`, `--out-dir` and `--folder-per-example`. It builds all examples in one Cargo call.
 - Dependabot also updates `.github/start-wasm-example` and the actions in `.github/actions/`.
 - `.github/workflows/web-graphics.yml` is new. On pull requests, it compares what twelve examples render in browsers with reference images, unless only files changed that can't affect them. The [README of the tests](../../.github/start-wasm-example/images/README.md) says how to run them, and how to change the references.
