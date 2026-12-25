@@ -179,6 +179,8 @@ impl CommandRecorder<'_> {
         for list in lists {
             self.buffers.extend(list.buffers.iter().cloned());
             self.sets.extend(list.sets.iter().cloned());
+            self.structure_writes
+                .extend(list.structure_writes.iter().cloned());
             self.retain(Arc::new(list));
         }
         self.forget_state();

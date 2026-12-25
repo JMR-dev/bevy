@@ -37,13 +37,21 @@ impl CommandRecorder<'_> {
     /// - The inputs must hold what the geometries describe: positions up to
     ///   `max_vertex`, indices below it, and instances naming only
     ///   `bottom_levels`, which must be built before this runs.
+    /// - An update must name either no `bottom_levels`, which keeps those
+    ///   of its source, or all that its instances name afterward. Any others
+    ///   are let go of.
+    /// - Every earlier use of `destination`, on any queue, must be ordered
+    ///   before this, rays traced through a top level that instances it
+    ///   included. What its old contents named is let go of once this has
+    ///   finished.
     /// - An instance may set `DISABLE_OPACITY_MICROMAPS_EXT` only if its
     ///   bottom level was built with `ALLOW_DISABLE_OPACITY_MICROMAPS_EXT`.
     ///   It may set that or `FORCE_OPACITY_MICROMAP_2_STATE_EXT` only if the
     ///   `micromap` feature is enabled.
     /// - When this runs, an update's source and each attached micromap must
     ///   hold what was last recorded into them before this, since the
-    ///   checks here go by that.
+    ///   checks here go by that. A list that was dropped or refused counts
+    ///   as recorded.
     /// - An attached micromap's indices, with its base triangle added,
     ///   must name its triangles or be special values. Without indices,
     ///   a micromap that was deserialized, or copied from one that was,
@@ -95,14 +103,10 @@ impl CommandRecorder<'_> {
             self.buffers.push(input.buffer.clone());
         }
         self.buffers.push(build.scratch.buffer.clone());
-        self.retain(destination.clone());
         if let Some(source) = source {
             self.retain(source.clone());
         }
-        destination.note_build(built);
-        for micromap in attached_micromaps(build.geometries) {
-            self.retain(micromap.clone());
-        }
+        self.note_structure_write(destination, built);
         Ok(())
     }
 
@@ -111,7 +115,13 @@ impl CommandRecorder<'_> {
     /// # Safety
     ///
     /// - When this runs, `source` must hold what was last recorded into it
-    ///   before this, since the checks here go by that.
+    ///   before this, since the checks here go by that, and so does what
+    ///   `destination` keeps alive. A list that was dropped or refused
+    ///   counts as recorded.
+    /// - Every earlier use of `destination`, on any queue, must be ordered
+    ///   before this, rays traced through a top level that instances it
+    ///   included. What its old contents named is let go of once this has
+    ///   finished.
     /// - A compacting copy's destination must be at least the compacted size
     ///   a query reported for the source.
     /// - Barriers must order the source's build before the copy, and the
@@ -137,9 +147,8 @@ impl CommandRecorder<'_> {
             .mode(raw_mode);
         // SAFETY: the copy was checked; the caller vouches for ordering.
         unsafe { fns.cmd_copy_acceleration_structure(self.raw(), &info) };
-        destination.note_build(copied);
+        self.note_structure_write(destination, copied);
         self.retain(source.clone());
-        self.retain(destination.clone());
         Ok(())
     }
 
