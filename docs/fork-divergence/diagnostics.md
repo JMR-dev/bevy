@@ -1,0 +1,18 @@
+# Diagnostics
+
+**Files:** in `crates/bevy_diagnostic/`, `Diagnostic::add_measurement` in `src/diagnostic.rs`, and the declaration of `tests` in `src/lib.rs`.
+
+## What differs, and why
+
+- **An infinite value** no longer spoils the average after it left the history. In upstream, the average is `-inf` from then on, since the value isn't added to the sum but is subtracted from it.
+- The tests in `src/tests/` are new.
+
+## In a merge
+
+- Keep this side for the fixes, unless upstream fixed the same bug. Then take upstream's.
+- If upstream changes how diagnostics are logged, `tests/log_plugin.rs` fails. Its two lines are written by hand, so change them by hand too.
+- To check the result, run `cargo test -p bevy_diagnostic --features sysinfo_plugin,serialize`. With `--all-features`, `dynamic_linking` leaves out the module for system information.
+
+## Goes away when
+
+Upstream fixes the bugs. The tests stay.

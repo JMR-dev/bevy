@@ -26,6 +26,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 
 - [Browser tests](browser-tests.md)
 - [Color conversions](color-conversions.md)
+- [Diagnostics](diagnostics.md)
 - [GitHub workflows](github-workflows.md)
 - [Input and window](input-and-window.md)
 - [Vulkan backend](vulkan-backend.md)

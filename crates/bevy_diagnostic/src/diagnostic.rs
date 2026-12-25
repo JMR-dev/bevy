@@ -151,7 +151,7 @@ impl Diagnostic {
         if self.max_history_length > 1 {
             if self.history.len() >= self.max_history_length
                 && let Some(removed_diagnostic) = self.history.pop_front()
-                && !removed_diagnostic.value.is_nan()
+                && removed_diagnostic.value.is_finite()
             {
                 self.sum -= removed_diagnostic.value;
             }
