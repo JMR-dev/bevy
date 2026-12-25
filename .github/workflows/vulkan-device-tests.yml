@@ -91,15 +91,16 @@ jobs:
             ${{ runner.temp }}/vulkan/lib
             ${{ runner.temp }}/vulkan/share
           key: ${{ steps.validation-layer.outputs.cache-primary-key }}
-      # Mesa's software driver shares memory between devices through this kernel module
-      - name: Allow DMA buffers, if the kernel can make them
+      # Mesa's software driver shares memory between devices through this kernel module. The
+      # runners' kernel has it built in, so `modprobe` finds no module to load there
+      - name: Allow DMA buffers
         run: |
           sudo modprobe udmabuf || true
           if [ -e /dev/udmabuf ]; then
             sudo chmod a+rw /dev/udmabuf
             ls -l /dev/udmabuf
           else
-            echo "This kernel has no /dev/udmabuf, so some tests will skip themselves"
+            echo "::warning::This kernel has no /dev/udmabuf. The tests of DMA buffers will skip themselves, and the job fails for it"
           fi
       - name: Run the device tests
         env:

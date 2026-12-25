@@ -29,3 +29,7 @@ They render through `ash` instead of wgpu. No other crate depends on them.
   Without the cache the job downloads the SDK, as before. With it or without, the two files are checked against checksums in the workflow.
 - For a new version, change `VULKAN_VERSION` and the checksums of the loader and of the SDK in the workflow.
   The first run then fails at the layer's checksums, after it has checked the SDK and printed those of the two files. Put them into the workflow too.
+- Eleven of the device tests share memory through DMA buffers, which Mesa's software driver makes through `/dev/udmabuf`.
+  GitHub's runners have that file, and the workflow lets the tests open it, so `vulkan-device-tests-skips.txt` has no lines for the case that they can't.
+  If a runner's kernel loses the file, they skip themselves, and the job fails for the skips that aren't listed.
+  A container needs `--device=/dev/udmabuf` to run the script without that failure.
