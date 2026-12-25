@@ -16,6 +16,7 @@ and `_release-content/migration-guides/shader_cache_error_compiler_unavailable.m
   `PipelineCache` and the example try again after it.
 - Hexadecimal floats are rewritten as decimal ones before parsing.
 - The module `nesting` is public. `bevy_vulkan` uses it too.
+- `wesl` and `wgsl-types` are pinned to exactly one version, since `Cargo.lock` isn't in git.
 
 Some of upstream's code moved:
 
@@ -34,7 +35,8 @@ Most of this works around bugs in `wesl` 0.6 and `lexical`.
   Keep our call to `on_own_stack` and `compile_wesl`, and our mapping of errors.
 - Apply upstream's changes to code that moved by hand in its new place.
 - If upstream matches on `ShaderCacheError` in a new place, treat `CompilerUnavailable` like `ShaderNotLoaded`.
-- If upstream updates `wesl`, update `wgsl-types` in `Cargo.toml` to the same version and features.
+- If upstream updates `wesl`, `Cargo.toml` conflicts. Take the new version for `wgsl-types` too, with the same features, and keep the `=`.
+  Then check `wesl_driver.rs`, which calls the single passes of `wesl`, against the new version.
 - Run `cargo test -p bevy_shader -p bevy_vulkan`.
 
 ## Goes away when
