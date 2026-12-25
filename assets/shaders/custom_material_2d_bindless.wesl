@@ -31,18 +31,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(BINDLESS) {
     let slot = mesh[in.instance_index].material_bind_group_slot;
     let base_color = material_color[materials[slot].material].base_color;
-    let texture = bindless_textures_2d[materials[slot].color_texture];
-    let color_sampler = bindless_samplers_filtering[materials[slot].color_texture_sampler];
-    }
-    @else {
-    let base_color = material_color.base_color;
-    let texture = material_color_texture;
-    let color_sampler = material_color_sampler;
-    }
     return base_color * textureSampleLevel(
-        texture,
-        color_sampler,
+        bindless_textures_2d[materials[slot].color_texture],
+        bindless_samplers_filtering[materials[slot].color_texture_sampler],
         in.uv,
         0.0
     );
+    }
+    @else {
+    let base_color = material_color.base_color;
+    return base_color * textureSampleLevel(
+        material_color_texture,
+        material_color_sampler,
+        in.uv,
+        0.0
+    );
+    }
 }

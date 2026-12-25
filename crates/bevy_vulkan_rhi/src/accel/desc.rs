@@ -137,6 +137,16 @@ pub enum BuildMode<'a> {
     },
 }
 
+impl<'a> BuildMode<'a> {
+    /// The structure an update starts from; `None` for a fresh build.
+    pub(crate) fn source(self) -> Option<&'a Arc<AccelerationStructure>> {
+        match self {
+            Self::Build => None,
+            Self::Update { source } => Some(source),
+        }
+    }
+}
+
 /// One acceleration structure build.
 #[derive(Clone, Copy, Debug)]
 pub struct BuildDesc<'a> {

@@ -5,14 +5,13 @@ use core::{ops::RangeInclusive, time::Duration};
 use crate::{Axis, ButtonInput, ButtonState};
 use alloc::string::String;
 #[cfg(feature = "bevy_reflect")]
-use bevy_ecs::prelude::ReflectComponent;
+use bevy_ecs::prelude::{ReflectComponent, ReflectMessage};
 use bevy_ecs::{
     change_detection::DetectChangesMut,
     component::Component,
     entity::Entity,
     message::{Message, MessageReader, MessageWriter},
     name::Name,
-    reflect::ReflectMessage,
     system::{Commands, Query},
 };
 use bevy_math::ops;
@@ -950,7 +949,7 @@ impl ButtonSettings {
         if (0.0..=self.press_threshold).contains(&value) {
             self.release_threshold = value;
             Ok(())
-        } else if !(0.0..1.0).contains(&value) {
+        } else if !(0.0..=1.0).contains(&value) {
             Err(ButtonSettingsError::ReleaseThresholdOutOfRange(value))
         } else {
             Err(
@@ -1283,7 +1282,7 @@ impl AxisSettings {
     /// be registered as a change, according to the [`AxisSettings`].
     fn should_register_change(&self, new_raw_value: f32, old_raw_value: Option<f32>) -> bool {
         match old_raw_value {
-            None => true,
+            None => !new_raw_value.is_nan(),
             Some(old_raw_value) => ops::abs(new_raw_value - old_raw_value) >= self.threshold,
         }
     }
@@ -1458,7 +1457,7 @@ impl ButtonAxisSettings {
     /// be registered as a change event, according to the specified settings.
     fn should_register_change(&self, new_raw_value: f32, old_raw_value: Option<f32>) -> bool {
         match old_raw_value {
-            None => true,
+            None => !new_raw_value.is_nan(),
             Some(old_raw_value) => ops::abs(new_raw_value - old_raw_value) >= self.threshold,
         }
     }

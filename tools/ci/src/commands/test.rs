@@ -44,6 +44,15 @@ impl Prepare for TestCommand {
                 ),
                 "Please fix failing tests in output above.",
             ),
+            PreparedCommand::new::<Self>(
+                cmd!(
+                    sh,
+                    // Without `std`, the crate has its own locks and clock. Other crates always
+                    // turn `std` on for it.
+                    "cargo test -p bevy_platform --lib --tests --no-default-features {no_fail_fast...} {jobs_ref...} -- {test_threads_ref...}"
+                ),
+                "Please fix failing tests in output above.",
+            ),
         ]
     }
 }

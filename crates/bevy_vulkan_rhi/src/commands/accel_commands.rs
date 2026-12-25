@@ -11,9 +11,10 @@ use super::queue_rules::COMPUTE;
 use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::accel::{
-    accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
-    check_update, check_update_forms, functions, raw_geometries, AccelError, AccelerationStructure,
-    BuildDesc, BuildMode, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
+    attached_micromaps, build_info, check_compaction, check_scratch, check_update,
+    check_update_forms, functions, sized_geometries, AccelError, AccelerationStructure,
+    BufferSlice, BuildDesc, BuildRecord, BuiltState, Form, Generation, Geometry, Level,
+    RawGeometries, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -79,25 +80,26 @@ impl CommandRecorder<'_> {
         let device = self.device_shared();
         let fns = functions(device)?;
         self.require_own_build(build)?;
-        let (built, source) = check_build(device, build)?;
-        let scratch = build.scratch.address()?;
-        let raw = raw_geometries(build.geometries)?;
+        let checked = check_build(device, build)?;
+        let source = build.mode.source();
         let destination = build.destination;
         let mode = match source {
             Some(_) => vk::BuildAccelerationStructureModeKHR::UPDATE,
             None => vk::BuildAccelerationStructureModeKHR::BUILD,
         };
+        let raw = &checked.raw;
         let mut info = build_info(destination.level(), build.flags, &raw.geometries)
             .mode(mode)
             .dst_acceleration_structure(destination.raw())
             .scratch_data(vk::DeviceOrHostAddressKHR {
-                device_address: scratch,
+                device_address: checked.scratch,
             });
         if let Some(source) = source {
             info = info.src_acceleration_structure(source.raw());
         }
         // SAFETY: the build was checked against the structures and the
-        // device; the caller vouches for the inputs and ordering.
+        // device, in the form recorded here; the caller vouches for the
+        // inputs and ordering.
         unsafe { fns.cmd_build_acceleration_structures(self.raw(), &[info], &[&raw.ranges]) };
         for input in build.geometries.iter().flat_map(Geometry::inputs) {
             self.buffers.push(input.buffer.clone());
@@ -106,7 +108,7 @@ impl CommandRecorder<'_> {
         if let Some(source) = source {
             self.retain(source.clone());
         }
-        self.note_structure_write(destination, built);
+        self.note_structure_write(destination, checked.record);
         Ok(())
     }
 
@@ -196,7 +198,7 @@ impl CommandRecorder<'_> {
     /// Refuses a build that names any other device's object.
     fn require_own_build(&self, build: &BuildDesc<'_>) -> Result<(), CommandError> {
         self.require_own_structure(build.destination)?;
-        if let BuildMode::Update { source } = build.mode {
+        if let Some(source) = build.mode.source() {
             self.require_own_structure(source)?;
         }
         for bottom in build.bottom_levels {
@@ -223,38 +225,80 @@ impl CommandRecorder<'_> {
     }
 }
 
-/// Checks a build, returning what it leaves in its destination and, for
-/// an update, its source.
+/// A build that passed its checks: what to record, and what that leaves.
+struct CheckedBuild<'a> {
+    /// The geometries, in the form they were checked in.
+    raw: RawGeometries<'a>,
+    scratch: vk::DeviceAddress,
+    /// What the build leaves in its destination.
+    record: BuildRecord,
+}
+
+/// Checks a build: its bottom levels, an update's source, the geometries,
+/// the destination's size and the scratch memory, in that order.
 fn check_build<'a>(
     device: &DeviceShared,
     build: &BuildDesc<'a>,
-) -> Result<(BuildRecord, Option<&'a Arc<AccelerationStructure>>), VulkanError> {
+) -> Result<CheckedBuild<'a>, VulkanError> {
     let destination = build.destination;
     let level = destination.level();
     let shapes: Vec<Shape> = build.geometries.iter().map(Geometry::shape).collect();
-    let limits = accel_limits(device)?;
     check_bottom_levels(level, build.bottom_levels)?;
     let forms: Vec<Form> = build.geometries.iter().map(Form::new).collect();
-    let (source, updated) = match build.mode {
-        BuildMode::Build => (None, None),
-        BuildMode::Update { source } => (
-            Some(source),
-            Some(check_source(source, build.flags, &shapes, &forms)?),
-        ),
+    let updated = match build.mode.source() {
+        Some(source) => Some(check_source(source, build.flags, &shapes, &forms)?),
+        None => None,
     };
     let compacted_size = updated.as_ref().and_then(|record| record.compacted_size);
-    let sizes = build_sizes(device, level, build.flags, build.geometries)?;
-    // Updating a compacted structure needs no more than its compacted size.
-    let needed = compacted_size.map_or(sizes.structure, |size| size.min(sizes.structure));
+    let sized = sized_geometries(device, level, build.flags, build.geometries)?;
+    check_structure_size(destination, sized.sizes.structure, compacted_size)?;
+    let needed = match updated {
+        Some(_) => sized.sizes.update_scratch,
+        None => sized.sizes.build_scratch,
+    };
+    let scratch = scratch_address(&build.scratch, needed, sized.scratch_alignment)?;
+    let state = BuiltState {
+        flags: build.flags,
+        shapes,
+    };
+    let record = BuildRecord {
+        state,
+        forms,
+        compacted_size,
+        generation: generation_of(build, updated),
+    };
+    Ok(CheckedBuild {
+        raw: sized.raw,
+        scratch,
+        record,
+    })
+}
+
+/// Checks `destination` holds a structure of `built_size` bytes. Updating
+/// a compacted structure needs no more than its `compacted_size`.
+fn check_structure_size(
+    destination: &AccelerationStructure,
+    built_size: u64,
+    compacted_size: Option<u64>,
+) -> Result<(), AccelError> {
+    let needed = compacted_size.map_or(built_size, |size| size.min(built_size));
     if destination.size() < needed {
         return Err(AccelError::TooSmall {
             what: "the structure",
             size: destination.size(),
             needed,
-        }
-        .into());
+        });
     }
-    let scratch = &build.scratch;
+    Ok(())
+}
+
+/// The address of `scratch`, after checking that it is storage memory on
+/// a multiple of `alignment` that holds the `needed` bytes.
+fn scratch_address(
+    scratch: &BufferSlice<'_>,
+    needed: u64,
+    alignment: u64,
+) -> Result<vk::DeviceAddress, VulkanError> {
     if !scratch
         .buffer
         .usage()
@@ -262,23 +306,9 @@ fn check_build<'a>(
     {
         return Err(AccelError::Invalid("scratch needs STORAGE_BUFFER usage").into());
     }
-    let needed = match source {
-        Some(_) => sizes.update_scratch,
-        None => sizes.build_scratch,
-    };
     let address = scratch.address()?;
-    check_scratch(address, scratch.len(), needed, limits.scratch_alignment)?;
-    let state = BuiltState {
-        flags: build.flags,
-        shapes,
-    };
-    let built = BuildRecord {
-        state,
-        forms,
-        compacted_size,
-        generation: generation_of(build, updated),
-    };
-    Ok((built, source))
+    check_scratch(address, scratch.len(), needed, alignment)?;
+    Ok(address)
 }
 
 /// What `build` leaves its destination reading: what it names, or what was

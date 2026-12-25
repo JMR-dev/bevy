@@ -44,12 +44,12 @@ fn irradiance_volume_light(
         }
 
         @if(MULTIPLE_LIGHT_PROBES_IN_ARRAY)
-        let irradiance_volume_texture = irradiance_volumes[query_result.texture_index];
+        let atlas_size = textureDimensions(irradiance_volumes[query_result.texture_index]);
         @else
-        let irradiance_volume_texture = irradiance_volume;
+        let atlas_size = textureDimensions(irradiance_volume);
 
-        let atlas_resolution = vec3<f32>(textureDimensions(irradiance_volume_texture));
-        let resolution = vec3<f32>(textureDimensions(irradiance_volume_texture) / vec3(1u, 2u, 3u));
+        let atlas_resolution = vec3<f32>(atlas_size);
+        let resolution = vec3<f32>(atlas_size / vec3(1u, 2u, 3u));
 
         // Make sure to clamp to the edges to avoid texture bleed.
         var unit_pos = (query_result.light_from_world * vec4(world_position, 1.0f)).xyz;
@@ -64,9 +64,16 @@ fn irradiance_volume_light(
         let uvw_y = uvw + vec3(0.0f, neg_offset.y, 1.0f / 3.0f);
         let uvw_z = uvw + vec3(0.0f, neg_offset.z, 2.0f / 3.0f);
 
-        let rgb_x = textureSampleLevel(irradiance_volume_texture, irradiance_volume_sampler, uvw_x, 0.0).rgb;
-        let rgb_y = textureSampleLevel(irradiance_volume_texture, irradiance_volume_sampler, uvw_y, 0.0).rgb;
-        let rgb_z = textureSampleLevel(irradiance_volume_texture, irradiance_volume_sampler, uvw_z, 0.0).rgb;
+        @if(MULTIPLE_LIGHT_PROBES_IN_ARRAY) {
+        let rgb_x = textureSampleLevel(irradiance_volumes[query_result.texture_index], irradiance_volume_sampler, uvw_x, 0.0).rgb;
+        let rgb_y = textureSampleLevel(irradiance_volumes[query_result.texture_index], irradiance_volume_sampler, uvw_y, 0.0).rgb;
+        let rgb_z = textureSampleLevel(irradiance_volumes[query_result.texture_index], irradiance_volume_sampler, uvw_z, 0.0).rgb;
+        }
+        @else {
+        let rgb_x = textureSampleLevel(irradiance_volume, irradiance_volume_sampler, uvw_x, 0.0).rgb;
+        let rgb_y = textureSampleLevel(irradiance_volume, irradiance_volume_sampler, uvw_y, 0.0).rgb;
+        let rgb_z = textureSampleLevel(irradiance_volume, irradiance_volume_sampler, uvw_z, 0.0).rgb;
+        }
 
         // Use Valve's formula to sample.
         let NN = N * N;

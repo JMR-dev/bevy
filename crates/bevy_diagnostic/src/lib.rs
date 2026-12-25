@@ -22,6 +22,8 @@ mod frame_time_diagnostics_plugin;
 mod log_diagnostics_plugin;
 #[cfg(feature = "sysinfo_plugin")]
 mod system_information_diagnostics_plugin;
+#[cfg(test)]
+mod tests;
 
 pub use diagnostic::*;
 

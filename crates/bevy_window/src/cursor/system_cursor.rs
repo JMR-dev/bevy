@@ -71,7 +71,7 @@
 #[cfg(feature = "bevy_reflect")]
 use bevy_reflect::{prelude::ReflectDefault, Reflect};
 
-#[cfg(feature = "serialize")]
+#[cfg(all(feature = "serialize", feature = "bevy_reflect"))]
 use bevy_reflect::{ReflectDeserialize, ReflectSerialize};
 
 /// The icon to display for a window.
