@@ -105,6 +105,18 @@ fn continued_curves_need_finite_ends() {
 }
 
 #[test]
+fn continued_curves_make_no_jump() {
+    // The second curve starts at 5, so its first value of 16 moves to 9, and everything with it.
+    let curve = square(1.0, 3.0).chain_continue(line(5.0, 7.0)).unwrap();
+    assert_eq!(curve.domain(), ivl(1.0, 5.0));
+    let samples: Vec<_> = curve.sample_iter([1.5, 3.0, 3.5, 5.0]).collect();
+    assert_eq!(samples, [Some(2.25), Some(9.0), Some(10.5), Some(15.0)]);
+
+    let endless = square(-INF, 3.0).chain_continue(line(5.0, INF)).unwrap();
+    assert_eq!(endless.sample(4.0), Some(12.0));
+}
+
+#[test]
 fn repetitions_start_over_at_the_start_of_the_domain() {
     let curve = square(1.0, 3.0).repeat(2).unwrap();
     assert_eq!(curve.domain(), ivl(1.0, 7.0));

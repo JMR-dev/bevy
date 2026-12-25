@@ -742,7 +742,7 @@ mod base {
             }
 
             let offset = self.sample_unchecked(self.domain().end())
-                - other.sample_unchecked(self.domain().start());
+                - other.sample_unchecked(other.domain().start());
 
             Ok(ContinuationCurve {
                 first: self,
