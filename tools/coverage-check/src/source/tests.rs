@@ -248,6 +248,22 @@ fn macro_tokens_that_only_look_like_functions_are_passed_over() {
 }
 
 #[test]
+fn nesting_is_followed_up_to_a_limit() {
+    let nested = |depth: usize| {
+        let (open, close) = ("(".repeat(depth), ")".repeat(depth));
+        Source::parse(
+            "crates/a/src/lib.rs",
+            &format!("fn a() -> u8 {{\n    {open}1{close}\n}}"),
+        )
+    };
+    // The function's own braces count too.
+    assert!(nested(MOST_NESTED - 1).is_ok());
+    let error = nested(MOST_NESTED).unwrap_err().to_string();
+    assert!(error.starts_with("crates/a/src/lib.rs:2: "), "{error}");
+    assert!(nested(100_000).is_err());
+}
+
+#[test]
 fn a_file_that_is_not_rust_is_named_with_the_line() {
     let error = Source::parse("crates/a/src/lib.rs", "fn a() {}\nfn {").unwrap_err();
     let error = error.to_string();

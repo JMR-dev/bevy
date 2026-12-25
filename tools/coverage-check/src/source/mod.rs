@@ -9,6 +9,11 @@ mod walk;
 mod tests;
 
 use crate::error::Error;
+use proc_macro2::{TokenStream, TokenTree};
+
+/// How deep brackets may be nested. Parsing and walking recurse as deep as
+/// the code is nested, and this keeps them far from the end of the stack.
+const MOST_NESTED: usize = 128;
 
 /// Lines of a file, counted from 1, both included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +29,26 @@ impl Span {
     pub fn contains(self, line: usize) -> bool {
         (self.first..=self.last).contains(&line)
     }
+}
+
+/// Refuses code whose brackets are nested too deep. Code that can't even be
+/// split into tokens passes, since parsing refuses it without going deep.
+fn check_nesting(path: &str, text: &str) -> Result<(), Error> {
+    let mut streams = vec![(text.parse::<TokenStream>().unwrap_or_default(), 0)];
+    while let Some((stream, depth)) = streams.pop() {
+        for tree in stream {
+            let TokenTree::Group(group) = tree else {
+                continue;
+            };
+            if depth == MOST_NESTED {
+                let line = group.span_open().start().line;
+                let problem = format!("more than {MOST_NESTED} nested brackets");
+                return Err(Error::malformed(path, line, problem));
+            }
+            streams.push((group.stream(), depth + 1));
+        }
+    }
+    Ok(())
 }
 
 /// What the check needs to know about one source file.
@@ -46,6 +71,7 @@ pub struct Source {
 impl Source {
     /// Parses the file at `path`, a path in the repository.
     pub fn parse(path: &str, text: &str) -> Result<Self, Error> {
+        check_nesting(path, text)?;
         let file = syn::parse_file(text).map_err(|error| {
             let line = error.span().start().line;
             Error::malformed(path, line, error.to_string())
