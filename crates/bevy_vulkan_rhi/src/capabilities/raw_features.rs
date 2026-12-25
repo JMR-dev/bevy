@@ -136,7 +136,8 @@ fn raw_struct(
     let bytes = HEADER_BYTES + size_of_val(bools);
     let mut words = alloc::vec![0_u64; bytes.div_ceil(size_of::<u64>())].into_boxed_slice();
     let base = words.as_mut_ptr().cast::<vk::BaseOutStructure<'static>>();
-    let first = words.as_mut_ptr().cast::<u8>().wrapping_add(HEADER_BYTES);
+    // From `base`, since borrowing `words` again would invalidate it.
+    let first = base.cast::<u8>().wrapping_add(HEADER_BYTES);
     // SAFETY: the buffer holds the header and `bools.len()` members after it, and
     // is 8-byte aligned, which covers both.
     unsafe {
