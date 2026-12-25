@@ -1,0 +1,21 @@
+//! What a Vulkan implementation offers, and what to ask it for.
+
+#[cfg(test)]
+pub(crate) mod command_set;
+pub mod extension_info;
+pub mod feature_info;
+pub(crate) mod feature_rules;
+pub mod feature_set;
+pub(crate) mod format_info;
+pub mod generated;
+#[expect(unsafe_code, reason = "enumerates layers' device extensions")]
+mod layer_extensions;
+#[expect(unsafe_code, reason = "queries the driver through ash")]
+pub mod query;
+#[expect(
+    unsafe_code,
+    reason = "the VkBool32 view of feature structs and raw pNext chains"
+)]
+pub(crate) mod raw_features;
+pub mod registry;
+pub mod resolver;

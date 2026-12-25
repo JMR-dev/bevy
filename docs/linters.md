@@ -20,18 +20,20 @@ Explanation:
 
 * `-D warnings`: No warnings are allowed in the codebase.
 
-## [super-linter](https://github.com/github/super-linter)
+## Markdown Linting with [rumdl](https://github.com/rvben/rumdl)
 
-`super-linter` provides easy access to many different Linters.
+CI checks the `.md` files that a pull request changes. To check a file yourself, run:
 
-### [markdownlint](https://github.com/DavidAnson/markdownlint)
+```bash
+rumdl check --config .github/linters/.markdown-lint.yml docs/linters.md
+```
 
-`markdownlint` is provided by `super-linter` and is responsible for `.md` files.
-Its configuration is saved in the [.markdown-lint.yml](../.github/linters/.markdown-lint.yml) file.
+`rumdl fmt` with the same arguments fixes most problems.
 
-The provided rules are documented [here](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md) and information about setting the config can be seen [here](https://github.com/DavidAnson/markdownlint#optionsconfig).
+`rumdl` has the rules of [markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md), and some of its own.
+It also reads the same configuration, which is saved in the [.markdown-lint.yml](../.github/linters/.markdown-lint.yml) file.
 
-#### Using [VS Code markdownlint](https://marketplace.visualstudio.com/items?itemName=DavidAnson.vscode-markdownlint)
+### Using [VS Code markdownlint](https://marketplace.visualstudio.com/items?itemName=DavidAnson.vscode-markdownlint)
 
 If you want to use the VS Code Extension with the rules defined in [.markdown-lint.yml](../.github/linters/.markdown-lint.yml), then you need to create a local config file in the root of the project with the configuration below.
 Currently, this is not needed as the extension already disables the rule `MD013` by default.
@@ -41,7 +43,3 @@ Currently, this is not needed as the extension already disables the rule `MD013`
   "extends": ".github/linters/.markdown-lint.yml"
 }
 ```
-
-### Other Linters provided by [super-linter](https://github.com/github/super-linter)
-
-All other linters not mentioned in this file are not activated and can be seen [here](https://github.com/github/super-linter#supported-linters).

@@ -1,0 +1,27 @@
+// Device-test shader: dst[i] = src[i] * multiplier + ADDEND, reading
+// through a descriptor set, a push constant and a specialization constant.
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const uint ADDEND = 0;
+
+layout(push_constant) uniform Push {
+    uint multiplier;
+} push;
+
+layout(set = 0, binding = 0) readonly buffer Source {
+    uint values[];
+} src;
+
+layout(set = 0, binding = 1) writeonly buffer Destination {
+    uint values[];
+} dst;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= src.values.length()) {
+        return;
+    }
+    dst.values[index] = src.values[index] * push.multiplier + ADDEND;
+}
