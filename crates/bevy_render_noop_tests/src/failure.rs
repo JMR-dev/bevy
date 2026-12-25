@@ -19,7 +19,8 @@ pub enum Problem {
         /// Each stage's shader file and the defs that were set for it.
         shaders: Vec<String>,
     },
-    /// A built-in asset, usually a shader file, didn't load.
+    /// An asset that something asked the asset server for didn't load: a
+    /// shader that doesn't parse, or a file that a plugin no longer embeds.
     AssetLoad {
         /// The asset's path.
         path: String,

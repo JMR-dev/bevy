@@ -18,7 +18,7 @@ use bevy_render::{
 };
 
 use crate::{
-    assets::EmbeddedAssets,
+    assets::AssetWatch,
     device::{DeviceProfile, WgpuErrors},
     failure::{Problem, RenderFailure},
     frame_log::listen_during,
@@ -60,7 +60,7 @@ fn count_render_run(mut runs: ResMut<RenderRuns>) {
 pub struct RenderTestApp {
     app: App,
     wgpu_errors: WgpuErrors,
-    embedded_assets: EmbeddedAssets,
+    assets: AssetWatch,
     plugins_not_loaded: Vec<String>,
     last_passes: Vec<EncodedPass>,
 }
@@ -96,11 +96,11 @@ impl RenderTestApp {
         plugins_not_loaded.retain(|warning| warning.contains(NOT_LOADED));
 
         let wgpu_errors = WgpuErrors::watch(app.world().resource::<RenderDevice>());
-        let embedded_assets = EmbeddedAssets::find(app.world().resource::<AssetServer>());
+        let assets = AssetWatch::new(app.world());
         Self {
             app,
             wgpu_errors,
-            embedded_assets,
+            assets,
             plugins_not_loaded,
             last_passes: Vec::new(),
         }
@@ -139,9 +139,9 @@ impl RenderTestApp {
     /// Runs one frame and reports everything that went wrong in it.
     ///
     /// A frame fails if `wgpu` reported an error during it, if an error was
-    /// logged, as Bevy does when a draw function fails, if a pipeline or a
-    /// built-in asset can't be created, if the app asked to exit, or if the
-    /// render schedule didn't run.
+    /// logged, as Bevy does when a draw function fails, if a pipeline can't be
+    /// created, if the asset server has announced that an asset didn't load,
+    /// if the app asked to exit, or if the render schedule didn't run.
     ///
     /// A frame that drew nothing doesn't fail by that: a scene says what it
     /// should draw with [`RenderTestApp::assert_passes`].
@@ -160,7 +160,7 @@ impl RenderTestApp {
         }
         problems.extend(self.wgpu_errors.take().into_iter().map(Problem::Wgpu));
         problems.extend(self.pipeline_states().failed);
-        problems.extend(self.embedded_assets.failed(self.asset_server()));
+        problems.extend(self.assets.failed(self.app.world()));
         RenderFailure::check(problems)
     }
 
@@ -278,7 +278,7 @@ impl RenderTestApp {
     }
 
     fn waiting_for(&self, pipelines: &PipelineStates) -> Vec<String> {
-        let mut waiting = self.embedded_assets.loading(self.asset_server());
+        let mut waiting = self.assets.loading(self.asset_server());
         waiting.extend(pipelines.waiting.iter().cloned());
         waiting
     }

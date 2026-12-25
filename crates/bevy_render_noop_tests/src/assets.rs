@@ -1,76 +1,102 @@
 //! The assets built into Bevy's crates: shaders and lookup tables.
 //!
 //! They load on another thread, so a test can't know after how many frames they
-//! are there. Asking each one for its state makes "everything is loaded" a fact
-//! that a test can wait for.
+//! are there. Asking each embedded file for its state makes "everything is
+//! loaded" a fact that a test can wait for.
+//!
+//! A file that a plugin asks for but no longer embeds isn't among them, and
+//! the asset server doesn't list what it was asked for. It does announce
+//! every load that failed, so those messages are where failures come from.
 
 use std::path::{Path, PathBuf};
 
 use bevy_asset::{
     io::{AssetSourceId, ErasedAssetReader},
-    AssetPath, AssetServer, LoadState,
+    AssetPath, AssetServer, LoadState, UntypedAssetLoadFailedEvent,
+};
+use bevy_ecs::{
+    message::{MessageCursor, Messages},
+    world::World,
 };
 use bevy_tasks::{block_on, futures_lite::StreamExt};
 
 use crate::failure::Problem;
 
-/// The paths of all files that plugins have embedded, loaded or not.
-pub(crate) struct EmbeddedAssets(Vec<AssetPath<'static>>);
+/// What the harness knows about the assets of an app.
+pub(crate) struct AssetWatch {
+    /// The paths of all files that plugins have embedded, loaded or not.
+    embedded: Vec<AssetPath<'static>>,
+    /// How far the announcements of failed loads have been read.
+    announced: MessageCursor<UntypedAssetLoadFailedEvent>,
+    /// Every load that failed so far, of any asset.
+    failed: Vec<Problem>,
+}
 
-impl EmbeddedAssets {
-    /// Lists the files. Call this once all plugins are built, since they embed the files.
-    pub(crate) fn find(server: &AssetServer) -> Self {
+impl AssetWatch {
+    /// Lists the embedded files. Call this once all plugins are built, since
+    /// they embed the files.
+    ///
+    /// # Panics
+    ///
+    /// If no file is found. Bevy's render plugins embed their shaders, so an
+    /// empty list means that the files are no longer where this looks, and
+    /// that no test would wait for them.
+    pub(crate) fn new(main_world: &World) -> Self {
+        let server = main_world.resource::<AssetServer>();
         let source = server
             .get_source(AssetSourceId::from("embedded"))
             .expect("the asset plugin adds the embedded source");
-        let embedded = AssetSourceId::from("embedded");
-        let paths = files_below_root(source.reader())
+        let embedded: Vec<_> = files_below_root(source.reader())
             .into_iter()
-            .map(|file| AssetPath::from(file).with_source(embedded.clone()))
+            .map(|file| AssetPath::from(file).with_source(AssetSourceId::from("embedded")))
             .collect();
-        Self(paths)
+        assert!(
+            !embedded.is_empty(),
+            "the embedded asset source lists no file, though the render plugins embed their shaders"
+        );
+        Self {
+            embedded,
+            announced: failed_loads(main_world).get_cursor(),
+            failed: Vec::new(),
+        }
     }
 
-    /// The files that something asked for and that are still on their way.
+    /// The embedded files that something asked for and that are still on their way.
     pub(crate) fn loading(&self, server: &AssetServer) -> Vec<String> {
-        self.in_state(server, |state| matches!(state, LoadState::Loading))
-            .map(|(path, _)| path.to_string())
-            .collect()
-    }
-
-    /// The files that something asked for and that couldn't be loaded.
-    pub(crate) fn failed(&self, server: &AssetServer) -> Vec<Problem> {
-        self.in_state(server, |state| matches!(state, LoadState::Failed(_)))
-            .map(|(path, state)| Problem::AssetLoad {
-                path: path.to_string(),
-                error: load_error(&state),
-            })
-            .collect()
-    }
-
-    fn in_state<'a>(
-        &'a self,
-        server: &'a AssetServer,
-        is_wanted: impl Fn(&LoadState) -> bool + 'a,
-    ) -> impl Iterator<Item = (&'a AssetPath<'static>, LoadState)> + 'a {
-        self.0
+        self.embedded
             .iter()
-            .flat_map(|path| {
-                server
-                    .get_path_ids(path)
-                    .into_iter()
-                    .map(move |id| (path, id))
-            })
-            .filter_map(|(path, id)| Some((path, server.get_load_state(id)?)))
-            .filter(move |(_, state)| is_wanted(state))
+            .filter(|path| is_loading(server, path))
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// Every load that the asset server has announced as failed, in this
+    /// frame or an earlier one.
+    ///
+    /// The server answers on another thread. A failure is here from the
+    /// frame on in which the server announces it, which is usually the first
+    /// one after the asset was asked for, but may be a later one.
+    pub(crate) fn failed(&mut self, main_world: &World) -> Vec<Problem> {
+        let announced = self.announced.read(failed_loads(main_world));
+        self.failed
+            .extend(announced.map(|failed| Problem::AssetLoad {
+                path: failed.path.to_string(),
+                error: failed.error.to_string(),
+            }));
+        self.failed.clone()
     }
 }
 
-fn load_error(state: &LoadState) -> String {
-    match state {
-        LoadState::Failed(error) => error.to_string(),
-        other => format!("{other:?}"),
-    }
+fn failed_loads(main_world: &World) -> &Messages<UntypedAssetLoadFailedEvent> {
+    main_world.resource::<Messages<UntypedAssetLoadFailedEvent>>()
+}
+
+fn is_loading(server: &AssetServer, path: &AssetPath<'static>) -> bool {
+    server
+        .get_path_ids(path)
+        .into_iter()
+        .filter_map(|id| server.get_load_state(id))
+        .any(|state| matches!(state, LoadState::Loading))
 }
 
 /// Walks the source's folders. They are in memory, so reading them never waits.

@@ -4,8 +4,9 @@
 //! Without these, a renderer test that passes could mean that nothing was checked.
 //!
 //! This file has the faults of shaders, pipelines and the device. Those of
-//! cameras and draws are in `draws.rs`.
+//! cameras and draws are in `draws.rs`, those of built-in files in `assets.rs`.
 
+mod assets;
 mod draws;
 
 use core::{mem, time::Duration};

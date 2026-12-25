@@ -30,6 +30,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   The test `the_engine_crate_list_is_sorted_and_matches_the_workspace` in `bevy_inspector` finds a missing name.
 - Run `cargo test -p bevy_render_noop_tests`. It needs no GPU and takes about two minutes.
 - A failure of `renderer` or `faults` is a fault in the merged renderer, or a change to the API that the crate's `src/` uses: `RenderCreation::manual` and `PipelineCache::pipelines`.
+- A frame also fails when the asset server announces a load that failed.
+  For a built-in file, that usually means that a plugin asks for it and no longer embeds it.
 - `renderer` compares the passes of each scene, and the number of draws in each, with the lists in `tests/renderer/expected.rs`.
   The failing test prints the new list. A pass that is gone, or that draws less, needs a reason before the list is replaced.
 - The crate reads passes and draws from the lines that wgpu logs when it encodes a command buffer, in `src/frame_log.rs`.
