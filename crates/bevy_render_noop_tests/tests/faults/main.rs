@@ -20,15 +20,15 @@ use bevy_color::LinearRgba;
 use bevy_ecs::{
     resource::Resource,
     schedule::IntoScheduleConfigs,
-    system::{Res, ResMut},
+    system::{Local, Res, ResMut},
 };
 use bevy_mesh::{Mesh, Mesh3d};
 use bevy_pbr::{Material, MaterialPlugin, MeshMaterial3d};
 use bevy_reflect::TypePath;
 use bevy_render::{
     render_resource::{
-        AsBindGroup, BufferDescriptor, BufferUsages, Extent3d, PollType, TextureDescriptor,
-        TextureDimension, TextureFormat, TextureUsages,
+        AsBindGroup, BufferDescriptor, BufferUsages, ComputePipelineDescriptor, Extent3d,
+        PipelineCache, PollType, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     },
     renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems},
     Render, RenderApp, RenderSystems,
@@ -193,6 +193,81 @@ fn a_pipeline_that_never_gets_its_shader_is_reported_and_not_waited_for_forever(
         failures.iter().all(Result::is_err),
         "a call settled: {failures:?}"
     );
+}
+
+/// A compute shader that does nothing.
+const IDLE_SHADER: Handle<Shader> = uuid_handle!("8d7fb051-6c94-4ead-af38-a4b5c6d7e8f9");
+const IDLE_SOURCE: &str = "
+@compute @workgroup_size(1)
+fn main() {}
+";
+
+/// Whether `ask_for_one_more_pipeline` is switched on.
+#[derive(Resource, Default)]
+struct KeepAsking(bool);
+
+/// Asks for one more pipeline in every frame. Each is created in its frame,
+/// so nothing ever waits, and the renderer never gets quiet either.
+fn ask_for_one_more_pipeline(
+    keep_asking: Res<KeepAsking>,
+    cache: Res<PipelineCache>,
+    mut asked: Local<usize>,
+) {
+    if !keep_asking.0 {
+        return;
+    }
+    *asked += 1;
+    cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some(format!("planted pipeline {}", *asked).into()),
+        shader: IDLE_SHADER,
+        entry_point: Some("main".into()),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn pipelines_that_never_stop_coming_are_the_reason_when_patience_runs_out() {
+    let mut app = RenderTestApp::with_setup(|app: &mut App| {
+        app.sub_app_mut(RenderApp)
+            .init_resource::<KeepAsking>()
+            .add_systems(
+                Render,
+                ask_for_one_more_pipeline.in_set(RenderSystems::Queue),
+            );
+    });
+    let mut shaders = app.main_world_mut().resource_mut::<Assets<Shader>>();
+    let added = shaders.insert(&IDLE_SHADER, Shader::from_wgsl(IDLE_SOURCE, file!()));
+    added.expect("an id that is made up of a UUID is always valid");
+    // First the built-in shaders and pipelines get ready, so that nothing waits.
+    app.settle();
+
+    app.render_world_mut().resource_mut::<KeepAsking>().0 = true;
+    // Without patience, each call runs one frame and says why it isn't enough.
+    let pipelines: Vec<usize> = (0..3)
+        .map(|_| pipelines_of_a_renderer_that_is_not_quiet(&mut app))
+        .collect();
+
+    let grows = pipelines.windows(2).all(|pair| pair[0] < pair[1]);
+    assert!(
+        grows,
+        "every frame should have brought a pipeline: {pipelines:?}"
+    );
+}
+
+/// Runs one frame without patience, and returns the number of pipelines that
+/// the failure gives as the reason.
+///
+/// # Panics
+///
+/// If the failure is anything else than "nothing waits, but it isn't quiet".
+fn pipelines_of_a_renderer_that_is_not_quiet(app: &mut RenderTestApp) -> usize {
+    let failure = app
+        .try_settle_within(Duration::ZERO)
+        .expect_err("one frame can't settle a renderer");
+    match failure.0.as_slice() {
+        [Problem::NotQuiet { pipelines, .. }] => *pipelines,
+        _ => panic!("the failure should say that nothing waits: {failure}"),
+    }
 }
 
 /// Set by a test in the frame in which a system should misuse `wgpu`.

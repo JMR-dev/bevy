@@ -33,6 +33,18 @@ pub enum Problem {
     NotRendered,
     /// Pipelines or assets weren't ready when the time to wait ran out.
     StillWaiting(Vec<String>),
+    /// The time to wait ran out while nothing was waited for, but the
+    /// renderer hadn't stayed quiet for long enough: a frame still brought
+    /// new pipelines, or too few frames had run.
+    NotQuiet {
+        /// How many pipelines there were before the last frame. `None` if
+        /// only one frame ran.
+        pipelines_before: Option<usize>,
+        /// How many pipelines there were after the last frame.
+        pipelines: usize,
+        /// How many frames in a row had changed nothing.
+        quiet_frames: usize,
+    },
 }
 
 impl Display for Problem {
@@ -55,6 +67,21 @@ impl Display for Problem {
             Problem::Exit(exit) => write!(f, "the app asked to exit: {exit}"),
             Problem::NotRendered => write!(f, "the render schedule didn't run"),
             Problem::StillWaiting(names) => write!(f, "still waiting for: {}", names.join(", ")),
+            Problem::NotQuiet {
+                pipelines_before,
+                pipelines,
+                quiet_frames,
+            } => {
+                let before = pipelines_before.map_or_else(
+                    || "this was the first frame".to_string(),
+                    |count| format!("{count} before it"),
+                );
+                write!(
+                    f,
+                    "nothing is waited for, but the renderer didn't stay quiet: {pipelines} \
+                    pipelines after the last frame, {before}, {quiet_frames} quiet frames in a row"
+                )
+            }
         }
     }
 }

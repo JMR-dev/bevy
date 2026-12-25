@@ -203,22 +203,38 @@ impl RenderTestApp {
 
     /// Like [`RenderTestApp::try_settle`], but gives up after `patience`. For a
     /// test of something that never gets ready.
+    ///
+    /// The frame that makes the renderer settled counts even if it ends
+    /// after `patience` has run out.
     pub fn try_settle_within(&mut self, patience: Duration) -> Result<(), RenderFailure> {
         let deadline = Instant::now() + patience;
         let mut quiet_frames = 0;
         let mut pipelines_before = None;
-        while quiet_frames < QUIET_FRAMES {
+        // Ends when the renderer is settled, when a frame fails, or with the
+        // first frame that ends after the deadline.
+        loop {
             self.try_frame()?;
             let pipelines = self.pipeline_states();
             let waiting = self.waiting_for(&pipelines);
             let is_quiet = waiting.is_empty() && pipelines_before == Some(pipelines.count);
             quiet_frames = if is_quiet { quiet_frames + 1 } else { 0 };
-            pipelines_before = Some(pipelines.count);
-            if Instant::now() > deadline {
-                return Err(RenderFailure(vec![Problem::StillWaiting(waiting)]));
+            if quiet_frames >= QUIET_FRAMES {
+                return Ok(());
             }
+            if Instant::now() > deadline {
+                let unsettled = if waiting.is_empty() {
+                    Problem::NotQuiet {
+                        pipelines_before,
+                        pipelines: pipelines.count,
+                        quiet_frames,
+                    }
+                } else {
+                    Problem::StillWaiting(waiting)
+                };
+                return Err(RenderFailure(vec![unsettled]));
+            }
+            pipelines_before = Some(pipelines.count);
         }
-        Ok(())
     }
 
     /// Runs frames until the renderer has nothing left to prepare.
