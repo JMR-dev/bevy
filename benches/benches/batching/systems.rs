@@ -101,7 +101,7 @@ fn transparent_3d(c: &mut Criterion) {
     bench_scenes(
         c,
         bench!("transparent_3d"),
-        &Sharing::ALL,
+        &ONE_OR_MANY_BATCHES,
         |entities, sharing| {
             let app = scene::transparent_3d(entities, sharing);
             let mut batching = Batching::new(app, sorted_3d_schedule());

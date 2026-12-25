@@ -1,7 +1,6 @@
 //! Runs the tasks of the asset system on the thread that measures them.
 //!
-//! With threads of their own, the time would depend on how fast the operating system wakes them,
-//! which varies much more than the work itself.
+//! With four I/O threads, most loading benchmarks differed more from run to run, by up to 15%.
 
 use bevy_tasks::{futures_lite::future::yield_now, ComputeTaskPool, IoTaskPool, TaskPoolBuilder};
 use core::future::Future;

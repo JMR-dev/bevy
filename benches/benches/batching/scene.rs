@@ -40,7 +40,9 @@ pub enum Sharing {
     Everything,
     /// A mesh each, but one material: many batches in a single multi-draw.
     Material,
-    /// One mesh, but a material each: nothing can be drawn together.
+    /// One mesh, but a material for only ten entities: many multi-draws of a single batch.
+    ///
+    /// With 10,000 materials instead of 1,000, the time differed by 20% from one run to the next.
     Mesh,
 }
 
@@ -64,7 +66,7 @@ impl Sharing {
 
     pub fn material_count(self, entities: usize) -> usize {
         match self {
-            Sharing::Mesh => entities,
+            Sharing::Mesh => entities.div_ceil(10),
             Sharing::Everything | Sharing::Material => 1,
         }
     }
