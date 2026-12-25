@@ -17,7 +17,7 @@ pub mod generated;
 #[expect(unsafe_code, reason = "enumerates layers' device extensions")]
 mod layer_extensions;
 #[cfg(test)]
-mod lookup_tests;
+pub(crate) mod lookup_tests;
 #[expect(unsafe_code, reason = "queries the driver through ash")]
 pub mod query;
 #[expect(

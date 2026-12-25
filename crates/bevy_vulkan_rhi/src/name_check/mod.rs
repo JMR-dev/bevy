@@ -23,8 +23,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use self::source::{Found, Names};
-use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
-use crate::capabilities::registry::{extensions, feature_structs};
+use crate::capabilities::lookup_tests::listed;
+use crate::capabilities::registry::extensions;
 
 /// Features of extensions newer than ash 0.38. No device here can have
 /// one on, but a rule may name one to refuse what needs it.
@@ -43,12 +43,7 @@ const OTHER_CONSTANTS: [&str; 6] = [
 
 /// Every feature the generated tables list, by its member's name.
 fn features() -> BTreeSet<&'static str> {
-    let in_structs = feature_structs().flat_map(|info| info.members.iter().copied());
-    CORE_FEATURE_MEMBERS
-        .iter()
-        .copied()
-        .chain(in_structs)
-        .collect()
+    listed().collect()
 }
 
 /// Every instance and device extension the generated tables list.

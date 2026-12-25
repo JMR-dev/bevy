@@ -1,4 +1,5 @@
-//! What a feature set answers when asked for a feature by its name.
+//! What a feature set answers when asked for a feature by its name, and
+//! the names and feature sets that the tests of lookups share.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -10,15 +11,21 @@ use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
 use crate::capabilities::raw_features::core_from_bools;
 use crate::capabilities::registry::feature_structs;
 
+/// Every feature name the generated tables list.
+pub(crate) fn listed() -> impl Iterator<Item = &'static str> {
+    let members = feature_structs().flat_map(|info| info.members.iter());
+    CORE_FEATURE_MEMBERS.iter().chain(members).copied()
+}
+
 /// `count` members, all off but the one at `index`.
-fn only(index: usize, count: usize) -> Vec<vk::Bool32> {
+pub(super) fn only(index: usize, count: usize) -> Vec<vk::Bool32> {
     let mut bools = vec![vk::FALSE; count];
     bools[index] = vk::TRUE;
     bools
 }
 
 /// A set with every core feature and every member of every struct on.
-fn everything() -> FeatureSet {
+pub(super) fn everything() -> FeatureSet {
     let core = core_from_bools(&vec![vk::TRUE; CORE_FEATURE_MEMBERS.len()]);
     let structs = feature_structs().map(|info| (info.s_type, vec![vk::TRUE; info.members.len()]));
     FeatureSet::from_raw(core, structs)
@@ -122,8 +129,7 @@ fn nothing_but_a_features_exact_name_is_on() {
 #[test]
 fn every_feature_is_on_when_everything_is() {
     let features = everything();
-    let members = feature_structs().flat_map(|info| info.members.iter());
-    for member in CORE_FEATURE_MEMBERS.iter().chain(members) {
+    for member in listed() {
         assert!(features.is_on(member), "{member}");
     }
 }

@@ -1,6 +1,5 @@
 //! Tests of features and capabilities as values.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 use ash::vk;
@@ -8,14 +7,9 @@ use ash::vk;
 use crate::capabilities::capability::{Capability, Feature, ResolvedFeatures};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
+use crate::capabilities::lookup_tests::{everything, listed, only};
 use crate::capabilities::raw_features::core_from_bools;
 use crate::capabilities::registry::feature_structs;
-
-/// Every feature name the generated tables list.
-fn listed() -> impl Iterator<Item = &'static str> {
-    let members = feature_structs().flat_map(|info| info.members.iter());
-    CORE_FEATURE_MEMBERS.iter().chain(members).copied()
-}
 
 #[test]
 fn every_listed_name_makes_a_feature_of_that_name() {
@@ -36,11 +30,9 @@ fn a_name_no_table_lists_makes_no_feature() {
 fn a_feature_newer_than_the_tables_has_its_name_and_is_never_on() {
     let newer = Feature::newer_than_tables("presentModeFifoLatestReady");
     assert_eq!(newer.name(), "presentModeFifoLatestReady");
-    let core = core_from_bools(&vec![vk::TRUE; CORE_FEATURE_MEMBERS.len()]);
-    let structs = feature_structs().map(|info| (info.s_type, vec![vk::TRUE; info.members.len()]));
-    let everything = FeatureSet::from_raw(core, structs);
-    assert!(everything.has(Feature::new("rayQuery")));
-    assert!(!everything.has(newer));
+    let features = everything();
+    assert!(features.has(Feature::new("rayQuery")));
+    assert!(!features.has(newer));
 }
 
 #[test]
@@ -54,8 +46,7 @@ fn a_listed_name_is_not_newer_than_the_tables() {
 fn a_feature_set_has_a_feature_when_it_is_on_by_name() {
     for info in feature_structs() {
         for (index, member) in info.members.iter().enumerate() {
-            let mut bools = vec![vk::FALSE; info.members.len()];
-            bools[index] = vk::TRUE;
+            let bools = only(index, info.members.len());
             let core = vk::PhysicalDeviceFeatures::default();
             let features = FeatureSet::from_raw(core, [(info.s_type, bools)].into_iter());
             for name in listed() {
@@ -82,16 +73,12 @@ fn resolved_features_answer_as_the_set_they_came_from() {
     let none = vk::PhysicalDeviceFeatures::default();
     assert_resolves(&FeatureSet::default(), &all);
     for index in 0..CORE_FEATURE_MEMBERS.len() {
-        let mut bools = vec![vk::FALSE; CORE_FEATURE_MEMBERS.len()];
-        bools[index] = vk::TRUE;
-        let core = core_from_bools(&bools);
+        let core = core_from_bools(&only(index, CORE_FEATURE_MEMBERS.len()));
         assert_resolves(&FeatureSet::from_raw(core, core::iter::empty()), &all);
     }
     for info in feature_structs() {
         for index in 0..info.members.len() {
-            let mut bools = vec![vk::FALSE; info.members.len()];
-            bools[index] = vk::TRUE;
-            let held = [(info.s_type, bools)].into_iter();
+            let held = [(info.s_type, only(index, info.members.len()))].into_iter();
             assert_resolves(&FeatureSet::from_raw(none, held), &all);
         }
     }
@@ -99,12 +86,10 @@ fn resolved_features_answer_as_the_set_they_came_from() {
 
 #[test]
 fn a_feature_newer_than_the_tables_never_resolves_as_on() {
-    let core = core_from_bools(&vec![vk::TRUE; CORE_FEATURE_MEMBERS.len()]);
-    let structs = feature_structs().map(|info| (info.s_type, vec![vk::TRUE; info.members.len()]));
-    let everything = ResolvedFeatures::of(&FeatureSet::from_raw(core, structs));
-    assert!(listed().all(|name| everything.has(Feature::new(name))));
+    let resolved = ResolvedFeatures::of(&everything());
+    assert!(listed().all(|name| resolved.has(Feature::new(name))));
     let newer = Feature::newer_than_tables("presentModeFifoLatestReady");
-    assert!(!everything.has(newer));
+    assert!(!resolved.has(newer));
     assert!(!ResolvedFeatures::of(&FeatureSet::default()).has(newer));
 }
 
