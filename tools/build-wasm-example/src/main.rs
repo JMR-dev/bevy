@@ -44,6 +44,10 @@ struct Args {
     /// Write the files for the browser to this folder. The tests only load the default one
     out_dir: PathBuf,
 
+    #[arg(long, conflicts_with = "test")]
+    /// Write the files of each example to a folder of its own in the output folder
+    folder_per_example: bool,
+
     #[arg(value_enum, short, long, default_value_t = WebApi::Webgl2)]
     /// Browser API to use for rendering
     api: WebApi,
@@ -62,6 +66,14 @@ struct Args {
 }
 
 impl Args {
+    fn out_dir_of(&self, example: &str) -> PathBuf {
+        if self.folder_per_example {
+            self.out_dir.join(example)
+        } else {
+            self.out_dir.clone()
+        }
+    }
+
     fn ci_testing_config(&self) -> Option<String> {
         if let Some(path) = &self.ci_testing_config {
             let config = fs::read_to_string(path)
@@ -93,37 +105,41 @@ fn main() {
         }
     }
 
-    let out_dir = &cli.out_dir;
-    let wasm_file = out_dir.join("wasm_example_bg.wasm");
-    let optimized_wasm_file = out_dir.join("wasm_example_bg.wasm.optimized");
+    let sh = Shell::new().unwrap();
+    let features_string = features.join(",");
+    let mut parameters = vec![];
+    if !default_features {
+        parameters.push("--no-default-features");
+    }
+    if !features.is_empty() {
+        parameters.push("--features");
+        parameters.push(&features_string);
+    }
+    // Cargo can compile several examples at the same time
+    for example in &cli.examples {
+        parameters.extend(["--example", example]);
+    }
 
-    for example in cli.examples {
-        let sh = Shell::new().unwrap();
-        let features_string = features.join(",");
-        let mut parameters = vec![];
-        if !default_features {
-            parameters.push("--no-default-features");
-        }
-        if !features.is_empty() {
-            parameters.push("--features");
-            parameters.push(&features_string);
-        }
+    let (profile, profile_dir) = if cli.debug {
+        ("dev", "debug")
+    } else if cli.optimize_size {
+        ("wasm-release", "wasm-release")
+    } else {
+        ("release", "release")
+    };
 
-        let (profile, profile_dir) = if cli.debug {
-            ("dev", "debug")
-        } else if cli.optimize_size {
-            ("wasm-release", "wasm-release")
-        } else {
-            ("release", "release")
-        };
+    let cmd = cmd!(
+        sh,
+        "cargo build {parameters...} --profile {profile} --target wasm32-unknown-unknown"
+    );
+    cmd.env("RUSTFLAGS", "--cfg getrandom_backend=\"wasm_js\"")
+        .run()
+        .expect("Error building example");
 
-        let cmd = cmd!(
-            sh,
-            "cargo build {parameters...} --profile {profile} --target wasm32-unknown-unknown --example {example}"
-        );
-        cmd.env("RUSTFLAGS", "--cfg getrandom_backend=\"wasm_js\"")
-            .run()
-            .expect("Error building example");
+    for example in &cli.examples {
+        let out_dir = cli.out_dir_of(example);
+        let wasm_file = out_dir.join("wasm_example_bg.wasm");
+        let optimized_wasm_file = out_dir.join("wasm_example_bg.wasm.optimized");
 
         cmd!(
             sh,

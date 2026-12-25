@@ -1,0 +1,7 @@
+// For the testbeds, which take an image of each of their scenes by themselves
+(
+    setup: (
+        fixed_frame_time: Some(0.05),
+        ready_timeout: Some(120.0),
+    ),
+)
