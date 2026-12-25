@@ -15,6 +15,7 @@ use core::time::Duration;
 use criterion::{criterion_main, Criterion};
 
 mod bins;
+mod checks;
 mod frame;
 mod headless;
 mod scene;

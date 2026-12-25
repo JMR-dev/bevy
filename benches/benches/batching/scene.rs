@@ -127,7 +127,7 @@ pub fn transparent_2d(entities: usize, sharing: Sharing) -> App {
 }
 
 /// How many mesh instances the last batching of a 3D phase made room for, over all views.
-pub fn instance_count_3d<I: PhaseItem>(render_world: &World) -> usize {
+fn instance_count_3d<I: PhaseItem>(render_world: &World) -> usize {
     render_world
         .resource::<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>()
         .phase_instance_buffers

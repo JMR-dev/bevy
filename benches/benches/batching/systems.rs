@@ -1,11 +1,12 @@
 //! The systems that sort, batch and upload one render phase, and nothing else.
 //!
 //! The real renderer fills the phase first. Then these systems run on it again and again, as they
-//! do in each frame of a scene in which nothing changes.
+//! do in each frame of a scene in which nothing changes. [`checks`] looks at the first run.
 
 use crate::{
+    checks::{self, forget_2d, forget_3d, reverse_bins, reverse_items},
     config,
-    scene::{self, instance_count_3d, Drawing, Sharing},
+    scene::{self, Drawing, Sharing},
 };
 use benches::bench;
 use bevy_app::App;
@@ -17,23 +18,17 @@ use bevy_ecs::prelude::*;
 use bevy_math::Quat;
 use bevy_pbr::MeshPipeline;
 use bevy_render::{
-    batching::{
-        gpu_preprocessing::{self, IndirectParametersBuffers},
-        no_gpu_preprocessing::{self, BatchedInstanceBuffer},
-        sort_binned_render_phase,
-    },
+    batching::{gpu_preprocessing, no_gpu_preprocessing, sort_binned_render_phase},
     render_phase::{
-        sort_phase_system, BinnedPhaseItem, PhaseItem, ViewBinnedRenderPhases,
-        ViewSortedRenderPhases,
+        sort_phase_system, BinnedPhaseItem, ViewBinnedRenderPhases, ViewSortedRenderPhases,
     },
-    render_resource::GpuArrayBuffer,
     renderer::RenderQueue,
     view::ExtractedView,
     RenderApp,
 };
-use bevy_sprite_render::{Mesh2dPipeline, Mesh2dUniform};
+use bevy_sprite_render::Mesh2dPipeline;
 use bevy_transform::components::{GlobalTransform, Transform};
-use core::{any::TypeId, time::Duration};
+use core::time::Duration;
 use criterion::{criterion_group, BenchmarkId, Criterion, Throughput};
 use std::{cell::LazyCell, time::Instant};
 
@@ -63,14 +58,10 @@ fn opaque_3d_indirect(c: &mut Criterion) {
         |entities, sharing| {
             let app = scene::opaque_3d(entities, sharing, Drawing::Indirect);
             let mut batching = Batching::new(app, binned_3d_schedule::<Opaque3d>());
+            forget_3d::<Opaque3d>(batching.world());
+            reverse_bins::<Opaque3d>(batching.world());
             batching.run();
-            let world = batching.world();
-            assert_eq!(instance_count_3d::<Opaque3d>(world), entities);
-            let counts = (
-                sharing.batch_count(entities),
-                sharing.material_count(entities),
-            );
-            assert_eq!(indirect_counts::<Opaque3d>(world), counts);
+            checks::check_opaque_3d(batching.world(), entities, sharing, Drawing::Indirect);
             batching
         },
     );
@@ -86,10 +77,10 @@ fn opaque_3d_direct(c: &mut Criterion) {
         |entities, sharing| {
             let app = scene::opaque_3d(entities, sharing, Drawing::Direct);
             let mut batching = Batching::new(app, binned_3d_schedule::<Opaque3d>());
+            forget_3d::<Opaque3d>(batching.world());
+            reverse_bins::<Opaque3d>(batching.world());
             batching.run();
-            let world = batching.world();
-            assert_eq!(instance_count_3d::<Opaque3d>(world), entities);
-            assert_eq!(indirect_counts::<Opaque3d>(world), (0, 0));
+            checks::check_opaque_3d(batching.world(), entities, sharing, Drawing::Direct);
             batching
         },
     );
@@ -106,11 +97,9 @@ fn transparent_3d(c: &mut Criterion) {
             let app = scene::transparent_3d(entities, sharing);
             let mut batching = Batching::new(app, sorted_3d_schedule());
             batching.before_each = turn_views;
+            forget_3d::<Transparent3d>(batching.world());
             batching.run();
-            let world = batching.world();
-            assert_eq!(instance_count_3d::<Transparent3d>(world), entities);
-            let batches = sharing.batch_count(entities);
-            assert_eq!(indirect_counts::<Transparent3d>(world).0, batches);
+            checks::check_transparent_3d(batching.world(), entities, sharing);
             batching
         },
     );
@@ -125,10 +114,10 @@ fn opaque_2d(c: &mut Criterion) {
         |entities, sharing| {
             let app = scene::opaque_2d(entities, sharing);
             let mut batching = Batching::new(app, opaque_2d_schedule());
+            forget_2d(batching.world());
+            reverse_bins::<Opaque2d>(batching.world());
             batching.run();
-            let world = batching.world();
-            assert_eq!(instance_count_2d(world), entities);
-            assert_eq!(bin_count_2d(world), sharing.batch_count(entities));
+            checks::check_opaque_2d(batching.world(), entities);
             batching
         },
     );
@@ -143,10 +132,10 @@ fn transparent_2d(c: &mut Criterion) {
         |entities, sharing| {
             let app = scene::transparent_2d(entities, sharing);
             let mut batching = Batching::new(app, transparent_2d_schedule());
+            forget_2d(batching.world());
+            reverse_items::<Transparent2d>(batching.world());
             batching.run();
-            let world = batching.world();
-            assert_eq!(instance_count_2d(world), entities);
-            assert_eq!(sorted_draw_count_2d(world), sharing.batch_count(entities));
+            checks::check_transparent_2d(batching.world(), entities, sharing);
             batching
         },
     );
@@ -189,8 +178,9 @@ impl Batching {
     }
 
     fn run(&mut self) -> Duration {
+        let before_each = self.before_each;
+        before_each(self.world());
         let world = self.app.sub_app_mut(RenderApp).world_mut();
-        (self.before_each)(world);
 
         let start = Instant::now();
         self.schedule.run(world);
@@ -201,8 +191,8 @@ impl Batching {
         elapsed
     }
 
-    fn world(&self) -> &World {
-        self.app.sub_app(RenderApp).world()
+    fn world(&mut self) -> &mut World {
+        self.app.sub_app_mut(RenderApp).world_mut()
     }
 }
 
@@ -311,51 +301,4 @@ fn turn_views(world: &mut World) {
             turned
         };
     }
-}
-
-/// The numbers of draws and of batch sets that the last batching of a phase prepared.
-fn indirect_counts<I: PhaseItem>(render_world: &World) -> (usize, usize) {
-    render_world
-        .resource::<IndirectParametersBuffers>()
-        .get(&TypeId::of::<I>())
-        .map_or((0, 0), |buffers| {
-            (buffers.indexed.batch_count(), buffers.batch_set_count(true))
-        })
-}
-
-fn instance_count_2d(render_world: &World) -> usize {
-    match &render_world
-        .resource::<BatchedInstanceBuffer<Mesh2dUniform>>()
-        .0
-    {
-        GpuArrayBuffer::Storage(buffer) => buffer.len(),
-        GpuArrayBuffer::Uniform(_) => panic!("the device supports storage buffers"),
-    }
-}
-
-/// The number of bins of opaque 2D meshes, each of which becomes one draw.
-fn bin_count_2d(render_world: &World) -> usize {
-    render_world
-        .resource::<ViewBinnedRenderPhases<Opaque2d>>()
-        .values()
-        .map(|phase| phase.batchable_meshes.len())
-        .sum()
-}
-
-/// The number of draws for transparent 2D meshes. The first item of each batch has the range of
-/// the whole batch, and rendering skips the others.
-fn sorted_draw_count_2d(render_world: &World) -> usize {
-    let mut draws = 0;
-    for phase in render_world
-        .resource::<ViewSortedRenderPhases<Transparent2d>>()
-        .values()
-    {
-        let mut index = 0;
-        while let Some((_, item)) = phase.items.get_index(index) {
-            assert!(!item.batch_range().is_empty(), "an item wasn't batched");
-            index += item.batch_range().len();
-            draws += 1;
-        }
-    }
-    draws
 }
