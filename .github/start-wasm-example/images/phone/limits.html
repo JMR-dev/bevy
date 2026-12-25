@@ -1,0 +1,180 @@
+<!doctype html>
+<!--
+  Separates faults of a phone from faults of Bevy: does without Bevy what Bevy failed at. Leaves what it
+  found in `window.limits`, step by step, so that a lost context doesn't take the earlier answers along.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Limits</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body style="font: 9px monospace; white-space: pre-wrap"></body>
+  <script type="module">
+    const mebibyte = 1 << 20;
+    const start = performance.now();
+    const limits = { steps: [], finished: false };
+    window.limits = limits;
+
+    function note(text) {
+      limits.steps.push(`${((performance.now() - start) / 1000).toFixed(1)} s: ${text}`);
+      document.body.textContent = limits.steps.join('\n');
+    }
+
+    function createContext(name) {
+      const canvas = document.createElement('canvas');
+      canvas.addEventListener('webglcontextlost', () => {
+        if (!canvas.isReleased) {
+          note(`${name}: the browser lost the context`);
+        }
+      });
+      return canvas.getContext('webgl2');
+    }
+
+    /** Gives back what a context holds, before the next step. */
+    function release(gl) {
+      gl.canvas.isReleased = true;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+
+    /** Asks the GPU for an answer, and returns the error and how long the answer took. */
+    function check(gl) {
+      const before = performance.now();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      const error = gl.isContextLost() ? 'context lost' : gl.getError();
+      return { isFine: error === gl.NO_ERROR, text: `error ${error}, answer in ${Math.round(performance.now() - before)} ms` };
+    }
+
+    function compile(gl, type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      return shader;
+    }
+
+    /** Draws a point whose color comes from the last vector of each block, and from the plain uniform. */
+    function drawWithBlocks(gl, sizes, hasPlain) {
+      const blocks = sizes.map((size, index) =>
+        `layout(std140) uniform Block${index} { vec4 values${index}[${size}]; };`);
+      // The compiler can't know the index, so it has to keep the whole array
+      const factors = sizes.map((size, index) => `values${index}[${size - 1} - gl_VertexID]`);
+      const program = gl.createProgram();
+      gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, `#version 300 es
+        ${hasPlain ? 'uniform uint plain;' : ''}
+        ${blocks.join('\n')}
+        out vec4 color;
+        void main() {
+          gl_PointSize = 1.0;
+          gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+          color = ${factors.join(' * ')}${hasPlain ? ' * float(plain)' : ''};
+        }`));
+      gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        in vec4 color;
+        out vec4 result;
+        void main() { result = color; }`));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        return `FAILED to link: ${gl.getProgramInfoLog(program)}`;
+      }
+      gl.useProgram(program);
+      if (hasPlain) {
+        gl.uniform1ui(gl.getUniformLocation(program, 'plain'), 1);
+      }
+      sizes.forEach((size, index) => {
+        const data = new Float32Array(size * 4);
+        data.set([0, 1, 0, 1], (size - 1) * 4);
+        gl.bindBufferBase(gl.UNIFORM_BUFFER, index, gl.createBuffer());
+        gl.bufferData(gl.UNIFORM_BUFFER, data, gl.STATIC_DRAW);
+        gl.uniformBlockBinding(program, gl.getUniformBlockIndex(program, `Block${index}`), index);
+      });
+      gl.clearColor(1, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.POINTS, 0, 1);
+      const pixel = new Uint8Array(4);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return `${`${pixel}` === '0,255,0,255' ? 'fine' : 'FAILED'}, color ${pixel}, error ${gl.getError()}`;
+    }
+
+    function tryUniforms() {
+      const gl = createContext('uniforms');
+      gl.canvas.width = gl.canvas.height = 1;
+      gl.viewport(0, 0, 1, 1);
+      note(`MAX_VERTEX_UNIFORM_VECTORS ${gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS)}`);
+      const cases = [[200], [300], [200, 100], [4, 253, 49]];
+      for (const hasPlain of [false, true]) {
+        for (const sizes of cases) {
+          const name = `blocks of ${sizes.join(' + ')} vectors${hasPlain ? ', and a plain uniform' : ''}`;
+          note(`${name}: ${drawWithBlocks(gl, sizes, hasPlain)}`);
+        }
+      }
+      release(gl);
+    }
+
+    /** The render targets that Bevy makes for a camera with four samples, cleared like `createTexture`. */
+    function createTargets(gl, width, height) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      const targets = [[gl.SRGB8_ALPHA8, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT32F, gl.DEPTH_ATTACHMENT]];
+      for (const [format, attachment] of targets) {
+        const buffer = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, format, width, height);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer);
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      // `check` can't read from a framebuffer with samples
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    function createBuffer(gl, bytes) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(bytes), gl.DYNAMIC_DRAW);
+    }
+
+    /** Clears the texture, since a driver may not allocate one that nothing uses. */
+    function createTexture(gl, size) {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, size, size);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    /** Repeats a step until it fails. Each kind gets a context of its own. */
+    async function repeat(name, count, step) {
+      const gl = createContext(name);
+      if (!gl) {
+        note(`${name}: FAILED, no context`);
+        return;
+      }
+      for (let index = 1; index <= count; index++) {
+        step(gl, index);
+        const { isFine, text } = check(gl);
+        // The first ones, each doubling, and the last one
+        if (!isFine || Number.isInteger(Math.log2(index)) || index === count) {
+          note(`${name}, ${index} of ${count}: ${isFine ? 'fine' : 'FAILED'}, ${text}`);
+        }
+        if (!isFine) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve));
+      }
+      release(gl);
+    }
+
+    async function run() {
+      tryUniforms();
+      await repeat('buffer of 64 KiB', 16, gl => createBuffer(gl, mebibyte / 16));
+      await repeat('buffer of 1 MiB', 64, gl => createBuffer(gl, mebibyte));
+      await repeat('targets of 640x360', 1, gl => createTargets(gl, 640, 360));
+      await repeat('targets of the whole screen', 1, gl =>
+        createTargets(gl, Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)));
+      await repeat('texture of 16 MiB', 32, gl => createTexture(gl, 2048));
+    }
+
+    await run().catch(error => note(`FAILED: ${error}`));
+    limits.finished = true;
+  </script>
+</html>

@@ -7,6 +7,7 @@
 
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -102,6 +103,27 @@ async function probe(phone: Phone, title: string): Promise<boolean> {
   }
 }
 
+/** Does without Bevy what Bevy can fail at. Its failures are the phone's, and don't fail the job. */
+async function tryLimits(phone: Phone) {
+  const page = await phone.open();
+  const ask = () => page.run<{ steps: string[]; finished: boolean } | null>('return window.limits ?? null;');
+  let steps = ['nothing'];
+  try {
+    await page.goTo(`${site}/phone/limits.html`);
+    await waitUntil(async () => {
+      const limits = await ask();
+      steps = limits?.steps ?? steps;
+      return limits?.finished ?? false;
+    }, 150, 'The page');
+  } catch (error) {
+    steps.push(String(error));
+  } finally {
+    report('limits, without Bevy', steps.join('\n'));
+    await phone.capture(join(out, 'limits.png'));
+    await page.close().catch(() => phone.restartBrowser());
+  }
+}
+
 /** Runs an example, and returns what is wrong with it. */
 async function runExample(phone: Phone, build: string): Promise<string[]> {
   const folder = join(out, build);
@@ -139,7 +161,8 @@ async function tryExample(phone: Phone, build: string, hasWebGpu: boolean): Prom
   const start = Date.now();
   const problems = await runExample(phone, build).catch(error => [String(error)]);
   const seconds = Math.round((Date.now() - start) / 1000);
-  report(build, [`${problems.length === 0 ? 'Fine' : 'FAILED'} after ${seconds} s`, ...problems].join('\n'));
+  const load = `load ${loadavg()[0].toFixed(1)}`;
+  report(build, [`${problems.length === 0 ? 'Fine' : 'FAILED'} after ${seconds} s, ${load}`, ...problems].join('\n'));
   return problems.length === 0;
 }
 
@@ -157,6 +180,8 @@ async function runTrial(phone: Phone): Promise<boolean> {
       report('WebGPU without a real GPU', await phone.allowWebGpu());
       hasWebGpu = await probe(phone, 'browser, second try');
     }
+    step = 'page without Bevy';
+    await tryLimits(phone);
     step = 'examples';
     let isFine = true;
     for (const build of builds) {
