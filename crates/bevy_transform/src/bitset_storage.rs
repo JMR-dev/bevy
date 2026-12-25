@@ -149,3 +149,6 @@ impl BitsetStorage {
         bits.set(row)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -30,6 +30,9 @@ bevy_math = { path = "../bevy_math", version = "0.20.0-dev", default-features = 
 ] }
 approx = "0.5.1"
 ron = "0.12"
+tracing-subscriber = { version = "0.3.20", default-features = false, features = [
+  "fmt",
+] }
 
 [features]
 # Turning off default features leaves you with a barebones
