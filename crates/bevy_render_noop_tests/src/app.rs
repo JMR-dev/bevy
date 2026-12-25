@@ -21,6 +21,8 @@ use crate::{
     assets::EmbeddedAssets,
     device::{DeviceProfile, WgpuErrors},
     failure::{Problem, RenderFailure},
+    frame_log::listen_during,
+    passes::{self, EncodedPass, PassWork},
     pipelines::PipelineStates,
     plugins::{add_render_plugins, finish_plugins},
 };
@@ -55,6 +57,7 @@ pub struct RenderTestApp {
     app: App,
     wgpu_errors: WgpuErrors,
     embedded_assets: EmbeddedAssets,
+    last_passes: Vec<EncodedPass>,
 }
 
 impl Default for RenderTestApp {
@@ -91,6 +94,7 @@ impl RenderTestApp {
             app,
             wgpu_errors,
             embedded_assets,
+            last_passes: Vec::new(),
         }
     }
 
@@ -116,14 +120,20 @@ impl RenderTestApp {
 
     /// Runs one frame and reports everything that went wrong in it.
     ///
-    /// A frame fails if `wgpu` reported an error during it, if a pipeline or a
+    /// A frame fails if `wgpu` reported an error during it, if an error was
+    /// logged, as Bevy does when a draw function fails, if a pipeline or a
     /// built-in asset can't be created, if the app asked to exit, or if the
     /// render schedule didn't run.
+    ///
+    /// A frame that drew nothing doesn't fail by that: a scene says what it
+    /// should draw with [`RenderTestApp::assert_passes`].
     pub fn try_frame(&mut self) -> Result<(), RenderFailure> {
         let runs_before = self.render_runs();
-        self.app.update();
+        let heard = listen_during(|| self.app.update());
+        self.last_passes = heard.passes;
 
         let mut problems: Vec<Problem> = Vec::new();
+        problems.extend(heard.errors.into_iter().map(Problem::ErrorLogged));
         if let Some(exit) = self.app.should_exit() {
             problems.push(Problem::Exit(format!("{exit:?}")));
         }
@@ -183,6 +193,40 @@ impl RenderTestApp {
     pub fn settle(&mut self) {
         self.try_settle()
             .unwrap_or_else(|failure| panic!("{failure}"));
+    }
+
+    /// The passes that `wgpu` encoded in the last frame, with the draws of each.
+    pub fn passes(&self) -> &[EncodedPass] {
+        &self.last_passes
+    }
+
+    /// Compares the passes of the last frame with the work that a scene
+    /// should cause, and returns a line for each label that differs: one that
+    /// is missing, one that isn't expected, and one with other numbers.
+    pub fn pass_complaints(&self, expected: &[PassWork<'_>]) -> Vec<String> {
+        passes::complaints(&self.last_passes, expected)
+    }
+
+    /// Checks that the last frame did the work that a scene should cause.
+    ///
+    /// A pass that Bevy skips is silent: its system returns when a view has
+    /// lost a component that the pass asks for, and a draw function may skip
+    /// its item. So a scene lists every pass with its draws.
+    ///
+    /// # Panics
+    ///
+    /// If [`RenderTestApp::pass_complaints`] returns a line. The message
+    /// holds the list as it would have to be.
+    #[track_caller]
+    pub fn assert_passes(&self, expected: &[PassWork<'_>]) {
+        let complaints = self.pass_complaints(expected);
+        assert!(
+            complaints.is_empty(),
+            "the last frame didn't do the work of the scene:\n{}\n\nIf Bevy's passes changed \
+            on purpose, for example by a merge from upstream, this is the scene's new list:\n{}",
+            complaints.join("\n"),
+            passes::table(&self.last_passes)
+        );
     }
 
     /// The labels of the pipelines that are created and usable, sorted. A label

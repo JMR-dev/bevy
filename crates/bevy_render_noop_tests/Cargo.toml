@@ -83,6 +83,10 @@ bevy_window = { path = "../bevy_window", version = "0.20.0-dev" }
 
 # A parameter of the trait that reads a schedule's graph while it is built.
 indexmap = { version = "2.5.0", default-features = false }
+# `wgpu` logs every pass and draw through `log`, and Bevy its errors through
+# `tracing`. The harness listens to both.
+log = { version = "0.4", default-features = false }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 # The noop backend lets `wgpu` validate every call without a GPU.
 wgpu = { version = "31", default-features = false, features = ["noop"] }
 

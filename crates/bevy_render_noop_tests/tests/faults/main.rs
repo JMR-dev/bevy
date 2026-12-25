@@ -2,6 +2,11 @@
 //! that it is reported, in the frame that it happens in.
 //!
 //! Without these, a renderer test that passes could mean that nothing was checked.
+//!
+//! This file has the faults of shaders, pipelines and the device. Those of
+//! cameras and draws are in `draws.rs`.
+
+mod draws;
 
 use core::{mem, time::Duration};
 

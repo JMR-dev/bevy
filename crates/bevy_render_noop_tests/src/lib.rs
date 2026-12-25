@@ -3,11 +3,18 @@
 //! The noop backend draws nothing, but `wgpu` still validates every call. So a
 //! test on it checks what the renderer asks of a GPU, not what a GPU answers:
 //! that schedules build, that shaders compile, that pipelines and bind groups
-//! fit their shaders, and that draw calls are valid.
+//! fit their shaders, that draw calls are valid, and which passes a frame
+//! has, each with how many draws.
 //!
 //! It can't check a pixel, nor what a driver makes of a shader. And it checks
 //! only what a test's scene asks for: a shader is compiled with the defs of
 //! the pipelines that the scene uses, and code that those leave out isn't seen.
+//!
+//! The passes and draws are heard from `wgpu`'s log, and a failed draw
+//! function from Bevy's, since neither is counted anywhere. For that, the
+//! harness installs a logger and a log subscriber in the test process, and
+//! lets only one app run a frame at a time: see `frame_log.rs`. A test that
+//! installs its own can't use the harness.
 //!
 //! # How to use it
 //!
@@ -17,7 +24,8 @@
 //! let mut app = RenderTestApp::new();
 //! // Fill `app.main_world_mut()` with a camera and something to draw.
 //! app.settle();
-//! // Assert on `app.render_world()` or `app.ready_pipelines()`.
+//! // List what the last frame should have drawn. Nothing, without a camera.
+//! app.assert_passes(&[]);
 //! ```
 //!
 //! [`RenderTestApp::frame`] and [`RenderTestApp::settle`] panic with the reason
@@ -34,6 +42,8 @@ mod app;
 mod assets;
 mod device;
 mod failure;
+mod frame_log;
+mod passes;
 mod pipelines;
 mod plugins;
 mod schedule;
@@ -41,4 +51,5 @@ mod schedule;
 pub use app::RenderTestApp;
 pub use device::{noop_render_creation, DeviceProfile};
 pub use failure::{Problem, RenderFailure};
+pub use passes::{EncodedPass, PassWork};
 pub use schedule::{OrderedSystem, ScheduleOrder};

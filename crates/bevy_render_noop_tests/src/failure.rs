@@ -7,6 +7,9 @@ use core::fmt::{self, Display, Formatter};
 pub enum Problem {
     /// `wgpu` refused a call. Holds its message.
     Wgpu(String),
+    /// An error was logged while the frame ran. Holds its message. Bevy's
+    /// passes only log it when a draw function fails.
+    ErrorLogged(String),
     /// A pipeline can't be created, usually because its shader doesn't compile.
     Pipeline {
         /// The pipeline's label, or a placeholder if it has none.
@@ -35,6 +38,7 @@ impl Display for Problem {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Problem::Wgpu(message) => write!(f, "wgpu reported: {message}"),
+            Problem::ErrorLogged(message) => write!(f, "an error was logged: {message}"),
             Problem::Pipeline {
                 label,
                 error,
@@ -73,6 +77,13 @@ impl RenderFailure {
         self.0
             .iter()
             .any(|problem| matches!(problem, Problem::Wgpu(message) if message.contains(text)))
+    }
+
+    /// Whether an error was logged whose message contains `text`.
+    pub fn has_logged_error(&self, text: &str) -> bool {
+        self.0.iter().any(
+            |problem| matches!(problem, Problem::ErrorLogged(message) if message.contains(text)),
+        )
     }
 
     /// Whether a pipeline whose label contains `label` failed with an error that contains `text`.

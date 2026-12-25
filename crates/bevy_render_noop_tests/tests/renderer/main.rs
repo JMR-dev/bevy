@@ -1,9 +1,16 @@
 //! Runs the renderer on a scene of each kind and checks what a GPU isn't needed for.
 //!
-//! A scene passes if every frame is clean: `wgpu` accepts every call, and every
-//! pipeline that the scene asks for is created, so its shaders compile and fit
-//! their bind groups. Each scene also names pipelines that must be there, so
-//! that it can't pass because nothing was drawn.
+//! A scene passes if every frame is clean and its last frame did the scene's
+//! work. Clean means that `wgpu` accepts every call, that no error is logged,
+//! and that every pipeline that the scene asks for is created, so its shaders
+//! compile and fit their bind groups. The work is the list of passes that
+//! `wgpu` encoded, each with its number of draws: see `expected.rs`.
+//!
+//! The lists are what tells a scene that draws from one that only prepares to.
+//! Bevy skips a pass without a word when a view lacks something the pass asks
+//! for, and a draw function may skip its item.
+
+mod expected;
 
 use bevy_anti_alias::{
     contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa, smaa::Smaa,
@@ -13,9 +20,6 @@ use bevy_asset::{Assets, Handle};
 use bevy_camera::{Camera2d, Camera3d, Hdr};
 use bevy_color::Color;
 use bevy_core_pipeline::{
-    core_2d::{Opaque2d, Transparent2d},
-    core_3d::{AlphaMask3d, Opaque3d, Transparent3d},
-    deferred::Opaque3dDeferred,
     prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass},
     schedule::{Core2d, Core3d},
 };
@@ -32,7 +36,7 @@ use bevy_material::{AlphaMode, OpaqueRendererMethod};
 use bevy_math::Vec3;
 use bevy_mesh::{Mesh, Mesh2d, Mesh3d, Meshable};
 use bevy_pbr::{
-    DistanceFog, MeshMaterial3d, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections, Shadow,
+    DistanceFog, MeshMaterial3d, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections,
     StandardMaterial,
 };
 use bevy_post_process::{
@@ -41,14 +45,7 @@ use bevy_post_process::{
     effect_stack::{ChromaticAberration, Vignette},
     motion_blur::MotionBlur,
 };
-use bevy_render::{
-    render_phase::{
-        BinnedPhaseItem, SortedPhaseItem, ViewBinnedRenderPhases, ViewSortedRenderPhases,
-    },
-    renderer::RenderGraph,
-    view::Msaa,
-    ExtractSchedule, Render, RenderStartup,
-};
+use bevy_render::{renderer::RenderGraph, view::Msaa, ExtractSchedule, Render, RenderStartup};
 use bevy_render_noop_tests::{DeviceProfile, RenderTestApp};
 use bevy_shape::{Circle, Cuboid, Plane3d, Rectangle, Sphere};
 use bevy_sprite::{Sprite, Text2d};
@@ -58,7 +55,7 @@ use bevy_ui::{
     widget::{ImageNode, Text},
     BackgroundColor, BorderColor, BoxShadow, Node, UiTargetCamera, Val,
 };
-use bevy_ui_render::{extract_layout::ExtractedUiLayout, TransparentUi};
+use bevy_ui_render::extract_layout::ExtractedUiLayout;
 
 fn spawn_camera_3d(app: &mut RenderTestApp, effects: impl Bundle) -> Entity {
     let target = app.render_target();
@@ -141,41 +138,6 @@ fn spawn_lights(app: &mut RenderTestApp) {
     world.spawn((spot, above));
 }
 
-/// Panics unless a ready pipeline has each of the labels.
-fn assert_pipelines(app: &RenderTestApp, expected: &[&str]) {
-    let ready = app.ready_pipelines();
-    let missing: Vec<_> = expected
-        .iter()
-        .filter(|label| !ready.iter().any(|ready| ready == *label))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "no pipeline for {missing:?} among {ready:#?}"
-    );
-}
-
-fn assert_has_view_target(app: &RenderTestApp, camera: Entity) {
-    let components = app.render_components(camera);
-    assert!(
-        components.contains("ViewTarget"),
-        "the camera has nothing to draw to, so no pass ran: {components:?}"
-    );
-}
-
-/// Whether a view has something to draw in the phase, in the last frame.
-fn draws_binned<P: BinnedPhaseItem>(app: &RenderTestApp) -> bool {
-    let phases = app.render_world().resource::<ViewBinnedRenderPhases<P>>();
-    phases.values().any(|phase| !phase.is_empty())
-}
-
-/// Whether a view has something to draw in the phase, in the last frame.
-fn draws_sorted<P: SortedPhaseItem>(app: &RenderTestApp) -> bool {
-    let phases = app.render_world().resource::<ViewSortedRenderPhases<P>>();
-    phases
-        .values()
-        .any(|phase| phase.iter_entities().next().is_some())
-}
-
 #[test]
 fn every_schedule_of_the_render_world_builds() {
     let mut app = RenderTestApp::new();
@@ -217,57 +179,31 @@ fn every_schedule_of_the_render_world_builds() {
     }
 }
 
-/// Draws meshes of each kind under lights of each kind, with shadows, and
-/// gives the app back for more checks.
-fn assert_lit_3d_scene_renders(mut app: RenderTestApp) -> RenderTestApp {
-    let camera = spawn_camera_3d(&mut app, ());
-    spawn_meshes_3d(&mut app, OpaqueRendererMethod::Forward);
-    spawn_lights(&mut app);
+/// Meshes of each kind under lights of each kind, with shadows.
+fn settle_lit_3d_scene(app: &mut RenderTestApp) {
+    spawn_camera_3d(app, ());
+    spawn_meshes_3d(app, OpaqueRendererMethod::Forward);
+    spawn_lights(app);
 
     app.settle();
-
-    assert_has_view_target(&app, camera);
-    assert!(draws_binned::<Opaque3d>(&app), "the floor isn't drawn");
-    assert!(draws_binned::<AlphaMask3d>(&app), "the ball isn't drawn");
-    assert!(draws_sorted::<Transparent3d>(&app), "the box isn't drawn");
-    assert!(draws_binned::<Shadow>(&app), "no shadow is drawn");
-    assert_pipelines(
-        &app,
-        &[
-            "pbr_opaque_mesh_pipeline",
-            "pbr_alpha_blend_mesh_pipeline",
-            "pbr_prepass_pipeline",
-            "tonemapping pipeline",
-        ],
-    );
-    app
 }
-
-/// A pipeline that exists only on a device with more storage textures than
-/// WebGPU promises: ambient occlusion switches itself off without them.
-const AMBIENT_OCCLUSION: &str = "ssao_preprocess_depth_pipeline";
 
 #[test]
 fn a_lit_3d_scene_renders() {
-    let app = assert_lit_3d_scene_renders(RenderTestApp::new());
+    let mut app = RenderTestApp::new();
 
-    assert_pipelines(&app, &[AMBIENT_OCCLUSION]);
+    settle_lit_3d_scene(&mut app);
+
+    app.assert_passes(expected::LIT_3D);
 }
 
 #[test]
 fn a_lit_3d_scene_renders_on_a_device_without_optional_features() {
-    let app = RenderTestApp::on_device(&DeviceProfile::minimal(), |_| {});
+    let mut app = RenderTestApp::on_device(&DeviceProfile::minimal(), |_| {});
 
-    let app = assert_lit_3d_scene_renders(app);
+    settle_lit_3d_scene(&mut app);
 
-    let has_ambient_occlusion = app
-        .ready_pipelines()
-        .iter()
-        .any(|label| label == AMBIENT_OCCLUSION);
-    assert!(
-        !has_ambient_occlusion,
-        "this device shouldn't take the paths of a desktop GPU"
-    );
+    app.assert_passes(expected::LIT_3D_ON_A_MINIMAL_DEVICE);
 }
 
 #[test]
@@ -288,19 +224,14 @@ fn a_3d_scene_with_prepasses_and_effects_renders() {
         ContrastAdaptiveSharpening::default(),
         ScreenSpaceAmbientOcclusion::default(),
     );
-    let camera = spawn_camera_3d(&mut app, (Hdr, prepasses, post_process, anti_alias));
-    let multisampled = spawn_camera_3d(&mut app, (Msaa::Sample4, Fxaa::default()));
+    spawn_camera_3d(&mut app, (Hdr, prepasses, post_process, anti_alias));
+    spawn_camera_3d(&mut app, (Msaa::Sample4, Fxaa::default()));
     spawn_meshes_3d(&mut app, OpaqueRendererMethod::Forward);
     spawn_lights(&mut app);
 
     app.settle();
 
-    assert_has_view_target(&app, camera);
-    assert_has_view_target(&app, multisampled);
-    assert_pipelines(
-        &app,
-        &["bloom_downsampling_pipeline", "fxaa", "taa_pipeline"],
-    );
+    app.assert_passes(expected::EFFECTS_3D);
 }
 
 #[test]
@@ -314,7 +245,7 @@ fn a_deferred_3d_scene_with_fog_renders() {
         DistanceFog::default(),
         VolumetricFog::default(),
     );
-    let camera = spawn_camera_3d(&mut app, effects);
+    spawn_camera_3d(&mut app, effects);
     spawn_meshes_3d(&mut app, OpaqueRendererMethod::Deferred);
     spawn_lights(&mut app);
     app.main_world_mut().spawn((
@@ -324,25 +255,13 @@ fn a_deferred_3d_scene_with_fog_renders() {
 
     app.settle();
 
-    assert_has_view_target(&app, camera);
-    assert!(
-        draws_binned::<Opaque3dDeferred>(&app),
-        "the floor isn't drawn"
-    );
-    assert_pipelines(
-        &app,
-        &[
-            "deferred_lighting_pipeline",
-            "SSR pipeline",
-            "volumetric lighting pipeline",
-        ],
-    );
+    app.assert_passes(expected::DEFERRED_3D);
 }
 
 #[test]
 fn a_2d_scene_renders() {
     let mut app = RenderTestApp::new();
-    let camera = spawn_camera_2d(&mut app, ());
+    spawn_camera_2d(&mut app, ());
     let image = add_image(&mut app);
     let shapes = [
         add_mesh(&mut app, Rectangle::default()),
@@ -359,16 +278,7 @@ fn a_2d_scene_renders() {
 
     app.settle();
 
-    assert_has_view_target(&app, camera);
-    assert!(
-        draws_binned::<Opaque2d>(&app),
-        "the opaque shape isn't drawn"
-    );
-    assert!(
-        draws_sorted::<Transparent2d>(&app),
-        "neither sprite, text nor the blended shape is drawn"
-    );
-    assert_pipelines(&app, &["sprite_pipeline", "opaque_mesh2d_pipeline"]);
+    app.assert_passes(expected::SHAPES_2D);
 }
 
 #[test]
@@ -404,13 +314,11 @@ fn a_ui_scene_renders() {
 
     app.settle();
 
-    assert_has_view_target(&app, camera);
     let layout = app.render_world().resource::<ExtractedUiLayout>();
     assert_eq!(
         layout.layout.len(),
         3,
         "not every node reached the renderer"
     );
-    assert!(draws_sorted::<TransparentUi>(&app), "no node is drawn");
-    assert_pipelines(&app, &["ui_pipeline", "box_shadow_pipeline"]);
+    app.assert_passes(expected::UI);
 }
