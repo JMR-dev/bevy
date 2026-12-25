@@ -12,7 +12,7 @@
 - `build-wasm-example` has three more options, `--ci-testing-config`, `--out-dir` and `--folder-per-example`. It builds all examples in one Cargo call.
 - Dependabot also updates `.github/start-wasm-example` and the actions in `.github/actions/`.
 - `.github/workflows/web-graphics.yml` is new. On pull requests, it compares what twelve examples render in browsers with reference images, unless only files changed that can't affect them. The [README of the tests](../../.github/start-wasm-example/images/README.md) says how to run them, and how to change the references.
-- CI testing has a new option, `ready_timeout`. With it, events and time wait until assets have loaded and pipelines are compiled. The testbeds then take their images after 20 frames, not 100.
+- CI testing has a new option, `ready_timeout`. With it, events, time and `FrameCount` wait until assets have loaded and pipelines are compiled. The testbeds then take their images after 20 frames, not 100.
 - `AssetServer::loading_ids` is new, and tells CI testing what is still loading.
 - With WebGPU, `WgpuSettings::default()` doesn't ask for `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, and generating mipmaps doesn't use subgroups. Without these two changes, no example starts with WebGPU in a browser with a GPU.
 

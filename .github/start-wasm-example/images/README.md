@@ -40,7 +40,7 @@ A new version of Playwright brings other browsers and another Mesa. Change `pack
 
 ## How the images stay the same
 
-- The configs `example.ron` and `testbed.ron` set `ready_timeout`. Time stands still until all assets have loaded and all pipelines are compiled, and an example that takes too long fails and names what it waits for.
+- The configs `example.ron` and `testbed.ron` set `ready_timeout`. Neither time nor frames count until all assets have loaded and all pipelines are compiled, and an example that takes too long fails and names what it waits for.
 - Each frame takes the same time, and Bevy takes the image itself, in a fixed frame.
 - The canvas is 1280x720 at half a pixel for each pixel of the page. So the images are 640x360, but show the whole layout.
 - `renderers.ts` says how to start Chromium, so that it doesn't choose or change its renderer by itself.

@@ -8,6 +8,7 @@ use bevy_asset::{
     prelude::*,
     AssetLoader, LoadContext,
 };
+use bevy_diagnostic::{FrameCount, FrameCountPlugin};
 use bevy_ecs::prelude::*;
 use bevy_reflect::TypePath;
 use bevy_render::view::screenshot::{Captured, Screenshot};
@@ -83,18 +84,19 @@ impl AssetLoader for TextLoader {
     }
 }
 
-/// The time at which each event arrived.
+/// The time and the frame in which each event arrived.
 #[derive(Resource, Default)]
-struct Arrivals(Vec<f32>);
+struct Arrivals(Vec<(f32, u32)>);
 
 fn record_arrivals(
     mut events: MessageReader<CiTestingCustomEvent>,
     mut arrivals: ResMut<Arrivals>,
     time: Res<Time>,
+    frame: Res<FrameCount>,
 ) {
     arrivals
         .0
-        .extend(events.read().map(|_| time.elapsed_secs()));
+        .extend(events.read().map(|_| (time.elapsed_secs(), frame.0)));
 }
 
 /// An app with an event on [`EVENT_FRAME`], and with an asset that loads once the gate opens.
@@ -115,6 +117,7 @@ fn app(ready_timeout: Option<f32>) -> (App, Gate) {
     .add_plugins((
         TaskPoolPlugin::default(),
         TimePlugin,
+        FrameCountPlugin,
         AssetPlugin::default(),
     ))
     .init_asset::<Text>()
@@ -131,7 +134,7 @@ fn app(ready_timeout: Option<f32>) -> (App, Gate) {
     })
     .add_plugins(CiTestingPlugin)
     .init_resource::<Arrivals>()
-    .add_systems(Last, record_arrivals);
+    .add_systems(PostUpdate, record_arrivals);
     (app, gate)
 }
 
@@ -141,7 +144,7 @@ fn update(app: &mut App, frames: usize) {
     }
 }
 
-fn arrivals(app: &App) -> &[f32] {
+fn arrivals(app: &App) -> &[(f32, u32)] {
     &app.world().resource::<Arrivals>().0
 }
 
@@ -177,23 +180,25 @@ fn events_and_time_wait_for_assets() {
     assert!(frames.is_some());
 }
 
-/// However long an asset takes, the event comes at the same time of the app.
+/// However long an asset takes, the event comes at the same time and in the same frame of the app.
+/// Temporal effects depend on the frame.
 #[test]
-fn waiting_does_not_change_the_time_of_events() {
-    let time_with_wait = |frames: usize| {
+fn waiting_does_not_change_the_moment_of_events() {
+    let moment_with_wait = |frames: usize| {
         let (mut app, gate) = app(Some(1_000.0));
         let _loading: Handle<Text> = app.world().resource::<AssetServer>().load(PATH);
         update(&mut app, frames);
         gate.open();
         for _ in 0..MANY_FRAMES {
-            if let Some(time) = arrivals(&app).first() {
-                return *time;
+            if let Some(moment) = arrivals(&app).first() {
+                return *moment;
             }
             app.update();
         }
         panic!("the event never came");
     };
-    assert_eq!(time_with_wait(0), time_with_wait(57));
+    assert_eq!(moment_with_wait(0), moment_with_wait(57));
+    assert_eq!(moment_with_wait(0).1, EVENT_FRAME);
 }
 
 /// A scene takes a few frames to spawn and to ask for its pipelines after its file has loaded.

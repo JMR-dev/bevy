@@ -30,12 +30,12 @@ pub struct CiTestingSetup {
     /// the app says what it is waiting for, and exits with an error.
     ///
     /// The app is ready once no asset is loading, no pipeline is waiting to be compiled and no
-    /// screenshot is being taken, for a few frames in a row. Until then, the frames of all events
-    /// move back, and with [`fixed_frame_time`](Self::fixed_frame_time) time stands still. So
-    /// events come at the same time of the app, however long loading takes.
+    /// screenshot is being taken. After a load, that has to last for a few frames. Frames before that
+    /// don't count, neither for events nor in [`FrameCount`], and with
+    /// [`fixed_frame_time`](Self::fixed_frame_time) time stands still. So events come at the same
+    /// moment of the app, however long loading takes.
     ///
-    /// Use [`CiTestingEvent::NamedScreenshot`] with this, as the names of other screenshots contain
-    /// the frame.
+    /// [`FrameCount`]: bevy_diagnostic::FrameCount
     #[serde(default)]
     pub ready_timeout: Option<f32>,
 }

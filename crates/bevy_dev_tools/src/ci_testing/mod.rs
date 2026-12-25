@@ -92,6 +92,7 @@ impl Plugin for CiTestingPlugin {
                     .before(trigger_screenshots)
                     .before(bevy_window::close_when_requested)
                     .in_set(EventSenderSystems)
+                    .run_if(not(readiness::is_waiting))
                     .ambiguous_with_all(),
             );
 

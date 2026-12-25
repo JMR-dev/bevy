@@ -2,6 +2,7 @@
 
 use bevy_app::{prelude::*, AppExit};
 use bevy_asset::{AssetServer, UntypedAssetId};
+use bevy_diagnostic::{update_frame_count, FrameCount};
 use bevy_ecs::prelude::*;
 use bevy_platform::time::Instant;
 use bevy_render::{
@@ -21,10 +22,31 @@ pub(super) const SETTLED_FRAMES: u32 = 10;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<PendingPipelines>()
-        .add_systems(First, wait_until_ready.before(TimeSystems));
+        .init_resource::<Waiting>()
+        .add_systems(First, wait_until_ready.before(TimeSystems))
+        .add_systems(
+            Last,
+            hold_frame_count
+                .after(update_frame_count)
+                .run_if(is_waiting),
+        );
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app.add_systems(ExtractSchedule, count_pending_pipelines);
     }
+}
+
+/// Whether the app isn't ready in this frame.
+#[derive(Resource, Default)]
+pub(super) struct Waiting(bool);
+
+pub(super) fn is_waiting(waiting: Option<Res<Waiting>>) -> bool {
+    waiting.is_some_and(|waiting| waiting.0)
+}
+
+/// Undoes the count of this frame. Temporal effects depend on it, and the frames of events have to
+/// stay in step with it.
+fn hold_frame_count(mut frame_count: ResMut<FrameCount>) {
+    frame_count.0 = frame_count.0.wrapping_sub(1);
 }
 
 /// How many pipelines the renderer had not compiled after its last frame.
@@ -48,7 +70,8 @@ struct Progress {
 
 fn wait_until_ready(
     mut progress: Local<Progress>,
-    mut config: ResMut<CiTestingConfig>,
+    mut waiting: ResMut<Waiting>,
+    config: Res<CiTestingConfig>,
     mut time: ResMut<TimeUpdateStrategy>,
     mut exit: MessageWriter<AppExit>,
     asset_server: Option<Res<AssetServer>>,
@@ -72,6 +95,7 @@ fn wait_until_ready(
     }
 
     let ready = progress.settled_frames > SETTLED_FRAMES && pending.screenshots == 0;
+    waiting.0 = !ready;
     if let Some(frame_time) = config.setup.fixed_frame_time {
         *time = TimeUpdateStrategy::ManualDuration(if ready {
             Duration::from_secs_f32(frame_time)
@@ -84,9 +108,6 @@ fn wait_until_ready(
         return;
     }
 
-    for event in &mut config.events {
-        event.0 += 1;
-    }
     let waited = progress
         .waiting_since
         .get_or_insert_with(Instant::now)
