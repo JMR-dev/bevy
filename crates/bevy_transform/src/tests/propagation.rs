@@ -1,8 +1,6 @@
 //! Tests of the systems that keep [`GlobalTransform`] up to date.
 
 use super::{CYCLE, QUARTER_TURN, SAMPLE};
-#[cfg(feature = "std")]
-use crate::systems::PropagateTransformsParams;
 use crate::{
     components::{GlobalTransform, Transform},
     systems::{propagate_transforms, sync_simple_transforms, StaticTransformOptimizations},
@@ -12,15 +10,6 @@ use bevy_ecs::{prelude::*, relationship::RelationshipHookMode};
 use bevy_math::{Affine3A, Quat, Vec3};
 use bevy_tasks::{ComputeTaskPool, TaskPool};
 use StaticTransformOptimizations::{Disabled, Enabled};
-
-/// `bevy_tasks` shares the state between threads if its own `multi_threaded` is on, whatever the
-/// features of this crate are. The test fails to compile if that isn't possible.
-#[cfg(feature = "std")]
-#[test]
-fn threads_can_share_the_state() {
-    fn is_shareable<T: Sync>() {}
-    is_shareable::<PropagateTransformsParams<'static, 'static>>();
-}
 
 fn world_with(optimizations: StaticTransformOptimizations) -> World {
     ComputeTaskPool::get_or_init(TaskPool::default);

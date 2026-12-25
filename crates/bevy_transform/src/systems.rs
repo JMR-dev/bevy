@@ -9,6 +9,7 @@ use crate::{
     bitset_storage::BitsetStorage,
     components::{GlobalTransform, Transform},
     helper::TransformHelper,
+    task_state::{ListPerThread, ThreadLocals},
 };
 
 use alloc::vec::Vec;
@@ -115,34 +116,15 @@ impl StaticTransformOptimizations {
 }
 
 #[derive(Default)]
-struct PropagationSources(
-    #[cfg(feature = "std")] bevy_utils::Parallel<Vec<Entity>>,
-    #[cfg(not(feature = "std"))] core::cell::RefCell<Vec<Entity>>,
-);
+struct PropagationSources(ThreadLocals<Vec<Entity>>);
 
 impl PropagationSources {
     fn borrow_local_mut(&self) -> RefMut<'_, Vec<Entity>> {
-        #[cfg(feature = "std")]
-        {
-            self.0.borrow_local_mut()
-        }
-
-        #[cfg(not(feature = "std"))]
-        {
-            self.0.borrow_mut()
-        }
+        self.0.current_mut()
     }
 
     fn drain(&mut self) -> impl IntoIterator<Item = Entity> {
-        #[cfg(feature = "std")]
-        {
-            self.0.iter_mut().flat_map(|v| v.drain(..))
-        }
-
-        #[cfg(not(feature = "std"))]
-        {
-            self.0.get_mut().drain(..)
-        }
+        self.0.drain_all()
     }
 }
 
