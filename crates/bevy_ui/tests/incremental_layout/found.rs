@@ -1,6 +1,7 @@
 //! What the random runs and the review of them found, and what has been fixed since, each
 //! as the fewest edits.
 
+use bevy_text::FontSize;
 use bevy_ui::{Display, Overflow, PositionType, UiRect, UiTransform, Val, Val2};
 
 use super::harness::{
@@ -127,5 +128,19 @@ fn an_empty_node_that_is_out_of_flow_gets_its_place_when_it_is_shown() {
         spawn(2, Some(0), vec![]),
         spawn(3, Some(2), vec![hidden(), out_of_flow()]),
         change(3, style(StyleChange::Display(Display::Flex))),
+    ]);
+}
+
+/// Found by random runs, once font sizes could depend on the viewport. The viewport
+/// changed while this node had no `Node`, and with its `Node` back it kept the `EmSize`
+/// of the old one.
+#[test]
+fn a_node_that_is_one_again_resolves_its_font_size_for_the_viewport_of_now() {
+    assert_layouts_agree(&[
+        spawn(0, None, vec![]),
+        spawn(1, Some(0), vec![PartChange::FontSize(FontSize::Vw(3.))]),
+        change(1, PartChange::RemoveNode),
+        Edit::UiScale(0.5),
+        change(1, PartChange::InsertNode(vec![])),
     ]);
 }

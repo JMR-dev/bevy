@@ -1,6 +1,6 @@
 # Incremental UI layout
 
-**Files:** in `crates/bevy_ui/src/layout/`, `update_uinode_geometry_recursive` in `mod.rs`, `update_clipping` in `clipping.rs` and `UiLayoutTree` in `layout_tree.rs`.
+**Files:** in `crates/bevy_ui/src/layout/`, `update_uinode_geometry_recursive` and `sync_font_size_to_em_size` in `mod.rs`, `update_clipping` in `clipping.rs` and `UiLayoutTree` in `layout_tree.rs`.
 In `crates/bevy_ui/src/ui_transform.rs`, `UiGlobalTransform::try_inverse` and the declaration of `tests`.
 
 New files that belong to this: `crates/bevy_ui/tests/incremental_layout.rs`, the folder `crates/bevy_ui/tests/incremental_layout/`, and `crates/bevy_ui/src/ui_transform/tests.rs`.
@@ -36,6 +36,13 @@ In upstream, a node with `PositionType::Absolute` therefore keeps its rounded la
 A node that starts out like that has no rounded layout at all, so that its `ComputedNode` is never written, and it can stay without a place when it is displayed later.
 Taffy's own tree writes the layout at the same point.
 
+### The font size of an entity that gets its `Node`
+
+`sync_font_size_to_em_size` also resolves an entity's `TextFont` into its `EmSize` when the entity gets its `Node`.
+Upstream only does when the font, the render target or the `RemSize` changes, and only looks at entities with a `Node`.
+An entity that keeps its `TextFont` while its `Node` is removed misses such a change.
+With a font size in `Rem` or a viewport unit, and its `Node` back, it then keeps the `EmSize` of the old viewport or root font size.
+
 ### `UiGlobalTransform::try_inverse`
 
 It computes the inverse only if there is one.
@@ -48,6 +55,8 @@ With glam's assertions on, as with the feature `debug_glam_assert`, glam panics 
   Without one of them, a test of a node moved out of a ghost fails in `tests/incremental_layout/found.rs`.
 - Keep `UiLayoutTree::compute_hidden_layout` and its two calls in `layout_tree.rs`, unless upstream writes the rounded layout too.
   Without one of the calls, a test of a node that is out of flow fails in `found.rs`.
+- Keep `node.is_added()` in `sync_font_size_to_em_size`.
+  Without it, the test of a node that is one again fails in `found.rs`.
 - Keep `then(|| ..)` in `try_inverse`.
   `cargo test -p bevy_ui --lib --features bevy_math/debug_glam_assert` fails without it, and passes otherwise.
 - The tests only use public API, so upstream's changes to layout shouldn't touch them.
