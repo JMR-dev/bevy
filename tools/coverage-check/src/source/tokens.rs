@@ -44,6 +44,52 @@ pub(super) fn functions(tokens: TokenStream) -> Vec<Function> {
     found
 }
 
+/// Whether the rules of a `macro_rules!` have branches outside of functions, or
+/// conditions. Reports count such code where the macro is called, but the
+/// functions line by line.
+pub(super) fn hides_code(rules: TokenStream) -> bool {
+    let functions = functions(rules.clone());
+    let trees: Vec<_> = rules.into_iter().collect();
+    // What comes before `=>` isn't code.
+    let bodies = trees.windows(3).filter_map(|trees| match trees {
+        [equals, greater, TokenTree::Group(body)] => {
+            (is_punct(equals, '=') && is_punct(greater, '>')).then(|| body.stream())
+        }
+        _ => None,
+    });
+    let mut streams: Vec<_> = bodies.collect();
+    while let Some(stream) = streams.pop() {
+        for tree in stream {
+            let line = tree.span().start().line;
+            let is_in_function = || {
+                functions
+                    .iter()
+                    .any(|function| function.span.contains(line))
+            };
+            match tree {
+                TokenTree::Group(group) => streams.push(group.stream()),
+                TokenTree::Ident(word) if is_conditional(&word) => return true,
+                TokenTree::Ident(word) if is_branching(&word) && !is_in_function() => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Of `for`, only loops have `in`.
+fn is_branching(word: &Ident) -> bool {
+    ["if", "else", "match", "while", "in"]
+        .iter()
+        .any(|other| word == other)
+}
+
+fn is_conditional(word: &Ident) -> bool {
+    ["cfg", "cfg_attr", "cfg_if", "cfg_select"]
+        .iter()
+        .any(|other| word == other)
+}
+
 /// Whether what follows these tokens is the argument of a quoting macro.
 fn are_quoting(before: &[TokenTree]) -> bool {
     match before {

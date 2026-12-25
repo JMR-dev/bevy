@@ -1,6 +1,7 @@
 //! Runs the tool on a small workspace that was really measured.
 
 mod exceptions;
+mod notes;
 mod traps;
 mod tricks;
 mod usage;

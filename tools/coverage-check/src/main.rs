@@ -110,6 +110,11 @@ fn run(args: &Args) -> Result<bool, Error> {
     for failure in &failures {
         println!("{}:{failure}", list.display());
     }
+    for (path, file) in &files {
+        for (line, name) in &file.source.hiding_macros {
+            println!("{path}:{line}: note: {name}! has branches or conditions, so read it");
+        }
+    }
     for (name, paths) in crates.iter() {
         println!("{}", summarize(name, paths, &files));
     }

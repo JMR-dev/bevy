@@ -112,6 +112,7 @@ If no line of a file is in a report, nothing in the file counts as compiled ther
 
 ## What it can't find
 
+- **Code in the body of a `macro_rules!`**, unless it is in a function there. Reports count it where the macro is called, all of it as one line. So `pick!(true)` is covered even if the macro is `if $a { .. } else { .. }` and nothing ever ran the second part. For each crate it checks, the tool lists its macros that have `if`, `else`, `match`, `while` or `for` outside of functions, or any condition. Somebody has to read them, but these notes don't fail.
 - **Conditional code in the arguments of other macros**, such as `vec![]` or Bevy's list of default plugins in `plugin_group!`, unless it is a function. Functions in `quote!` and its relatives are passed over too, since these don't compile them there.
 - **Conditional code that shares a line with other code.** The tool goes by lines.
 - **Functions in the arguments of macros, inside of an expression** that a report marks as described above. They count as compiled.

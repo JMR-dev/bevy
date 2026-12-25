@@ -17,3 +17,14 @@ pub fn value() -> usize {
 fn has_a_value() {
     assert_eq!(value(), 2);
 }
+
+/// Counts as covered wherever it is called.
+#[macro_export]
+macro_rules! pick {
+    ($which:expr) => {
+        match $which {
+            true => 1,
+            false => 2,
+        }
+    };
+}

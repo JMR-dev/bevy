@@ -304,6 +304,11 @@ impl<'ast> Visit<'ast> for Walk {
     fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
         match &item.ident {
             Some(name) => self.item(&item.attrs, item, format!("{name}!"), |walk| {
+                let is_for_tests = Condition::all(walk.conditions.clone()).needs_test();
+                if !is_for_tests && tokens::hides_code(item.mac.tokens.clone()) {
+                    let line = lines(&item.mac).first;
+                    walk.source.hiding_macros.push((line, name.to_string()));
+                }
                 walk.macro_functions(&item.mac);
             }),
             None => self.outer_macro(&item.attrs, item, &item.mac, |walk, item: &Item| {

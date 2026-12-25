@@ -102,6 +102,9 @@ pub struct Source {
     pub tests: Vec<Span>,
     /// The modules in files of their own that this one declares.
     pub modules: Vec<Module>,
+    /// Macros with code that reports only count where they are called, and
+    /// their lines.
+    pub hiding_macros: Vec<(usize, String)>,
     /// What the modules around the file need to be compiled.
     condition: Condition,
     /// Functions and other items with their names.
