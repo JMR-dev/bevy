@@ -130,7 +130,9 @@ fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<Measured>, Err
         let report = lcov::read(path, |file| crates.locate(file))?;
         let name = path.display().to_string();
         let mut builds: BTreeMap<String, Vec<_>> = BTreeMap::new();
-        for build in record::read(Path::new(&format!("{name}.builds")))? {
+        let record = record::read(Path::new(&format!("{name}.builds")))?;
+        record::refuse_missing_builds(&name, &report, &record)?;
+        for build in record {
             let root = crates.locate(&build.root).map_err(Error::Mismatch)?;
             if let Some(crate_name) = root.and_then(|root| crates.owner(&root)) {
                 builds.entry(crate_name).or_default().push(build.conditions);

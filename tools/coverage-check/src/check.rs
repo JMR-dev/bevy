@@ -94,7 +94,7 @@ impl Measured {
         source: &Source,
         crates: &Crates,
     ) -> Result<(Lines, Vec<Verdict>), Error> {
-        let mut lines = self.report.get(path).cloned().unwrap_or_default();
+        let mut lines = self.report.files.get(path).cloned().unwrap_or_default();
         let length = source.lines.len();
         if lines.range(length + 1..).next().is_some() {
             return Err(Error::Mismatch(format!(

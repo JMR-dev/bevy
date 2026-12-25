@@ -48,7 +48,7 @@ cargo run -p coverage-check -- --lcov target/default.lcov --lcov target/all.lcov
 
 - Repeat `--lcov` to join reports. A line counts if any of them has it as executed.
 - Name crates by their folder below `crates/`, such as `bevy_ecs` or `bevy_ecs/macros`. A folder includes the crates inside it. Without a name, all crates are checked.
-- The exit code is 0 if everything passed, 1 if something was found, and 2 if the arguments or files can't be used. A missing record, or one without a build of a crate that the report has lines of, is such an error.
+- The exit code is 0 if everything passed, 1 if something was found, and 2 if the arguments or files can't be used. A missing record, or one that lacks a build that the report is from, is such an error.
 
 A finding has the name of the function, the condition of the code if it has one, and the code's first line:
 
@@ -122,7 +122,7 @@ If no line of a file is in a report, nothing in the file counts as compiled ther
 - **Parts of a line.** One with `?` counts as covered even if there never was an error.
 - **Which type a generic function or macro ran with.** One type is enough.
 - **Reports from another commit**, unless a file is missing or shorter than the report says.
-- **A record that lacks some of a crate's builds**, or that is from another run. Only a record without any build of a crate is noticed.
+- **A record from another run**, unless it lacks a build. The tool counts the builds of each crate that function names in the report tell of, and refuses a record with fewer.
 - **Macros with a misleading name.** Every macro in a module called `cfg` counts as one of Bevy's conditions, and two such modules in different crates count as the same.
 - **Code that `include!` takes from a file without the ending `.rs`.** A report that mentions such a file is refused.
 

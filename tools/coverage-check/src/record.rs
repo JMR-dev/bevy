@@ -4,7 +4,7 @@
 //! it. It then asks rustc what holds with the arguments of that call, notes it
 //! in the file that `COVERAGE_CHECK_RECORD` names, and lets rustc do its work.
 
-use crate::error::Error;
+use crate::{error::Error, lcov::Report};
 use alloc::collections::BTreeSet;
 use std::{
     ffi::OsString,
@@ -20,6 +20,8 @@ pub const VARIABLE: &str = "COVERAGE_CHECK_RECORD";
 /// One call of rustc for a crate of the workspace.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Build {
+    /// The crate's name.
+    pub crate_name: String,
     /// The file that the crate starts with, as Cargo names it.
     pub root: String,
     /// All conditions that hold, such as `unix` and `feature="a"`.
@@ -49,9 +51,12 @@ pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     status.map_err(Error::unreadable(rustc))
 }
 
-/// The entry for a call: the crate's first file, and a line for each condition.
+/// The entry for a call: the crate's name and first file, and a line for each
+/// condition.
 fn describe(rustc: &Path, arguments: &[OsString]) -> Result<String, Error> {
     let mut names = arguments.iter().map(|name| name.to_string_lossy());
+    let mut from_name = names.clone().skip_while(|name| name != "--crate-name");
+    let crate_name = from_name.nth(1).unwrap_or_default();
     let root = names.find(|name| name.ends_with(".rs") && !name.starts_with('-'));
     let root = root.ok_or_else(|| Error::Mismatch("Cargo named no source file".to_owned()))?;
     let output = Command::new(rustc)
@@ -67,7 +72,29 @@ fn describe(rustc: &Path, arguments: &[OsString]) -> Result<String, Error> {
         )));
     }
     let lines = conditions.lines().map(|line| format!("  {line}\n"));
-    Ok(format!("{root}\n{}", lines.collect::<String>()))
+    Ok(format!(
+        "{crate_name} {root}\n{}",
+        lines.collect::<String>()
+    ))
+}
+
+/// Refuses a record without all builds that the report's function names tell
+/// of. It can have more, as not every build leaves functions in the report.
+pub fn refuse_missing_builds(name: &str, report: &Report, record: &[Build]) -> Result<(), Error> {
+    for (crate_name, hashes) in &report.builds {
+        let recorded = record
+            .iter()
+            .filter(|build| build.crate_name == *crate_name);
+        let (recorded, reported) = (recorded.count(), hashes.len());
+        // Those without any aren't from this workspace, or are missed later.
+        if recorded > 0 && recorded < reported {
+            return Err(Error::Mismatch(format!(
+                "{name} is from {reported} builds of {crate_name}, but its record has {recorded}. \
+                 Measure again after `cargo llvm-cov clean`"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Reads the record at `path`.
@@ -88,14 +115,19 @@ fn parse(path: &str, text: &str) -> Result<Vec<Build>, Error> {
             (Some(condition), Some(build)) => {
                 build.conditions.insert(condition.to_owned());
             }
-            _ => builds.push(Build {
-                root: line.to_owned(),
-                conditions: BTreeSet::new(),
-            }),
+            _ => {
+                let (crate_name, root) = line.split_once(' ').unwrap_or_default();
+                builds.push(Build {
+                    crate_name: crate_name.to_owned(),
+                    root: root.to_owned(),
+                    conditions: BTreeSet::new(),
+                });
+            }
         }
     }
     // Something always holds, so one without conditions was cut off.
-    if builds.iter().any(|build| build.conditions.is_empty()) {
+    let is_damaged = |build: &Build| build.crate_name.is_empty() || build.conditions.is_empty();
+    if builds.iter().any(is_damaged) {
         let problem = format!("{path} is damaged, so measure again");
         return Err(Error::Mismatch(problem));
     }
@@ -108,10 +140,12 @@ mod tests {
 
     #[test]
     fn reads_builds_with_what_holds() {
-        let text = "crates/a/src/lib.rs\n  feature=\"b\"\n  unix\ncrates/a/src/lib.rs\n  test\n";
+        let text =
+            "a crates/a/src/lib.rs\n  feature=\"b\"\n  unix\na crates/a/src/lib.rs\n  test\n";
         let builds = parse("a.builds", text).unwrap();
         let conditions = |names: &[&str]| names.iter().map(ToString::to_string).collect();
         let build = |names| Build {
+            crate_name: "a".to_owned(),
             root: "crates/a/src/lib.rs".to_owned(),
             conditions: conditions(names),
         };
@@ -123,7 +157,12 @@ mod tests {
 
     #[test]
     fn a_damaged_record_is_refused() {
-        let cases = ["  unix\n", "a.rs\nb.rs\n  unix\n", "a.rs\n  unix\nb.rs\n"];
+        let cases = [
+            "  unix\n",
+            "a a.rs\nb b.rs\n  unix\n",
+            "a a.rs\n  unix\nb b.rs\n",
+            "a.rs\n  unix\n",
+        ];
         for text in cases {
             let error = parse("a.builds", text).unwrap_err().to_string();
             assert_eq!(error, "a.builds is damaged, so measure again");

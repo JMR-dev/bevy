@@ -76,7 +76,8 @@ function measure() {
 #######################################
 # How: Copy the workspace, and measure it with its features, without tests
 #      outside of the library, and without features. Then measure it once more
-#      with features, without cleaning, for a report of several builds.
+#      with features, without cleaning, for a report of several builds. The
+#      last record lacks a build, since Cargo had it from the run before.
 # Globals:
 #   COPY, FEATURES, FIXTURES, REPOSITORY (read)
 # Returns:
@@ -95,6 +96,11 @@ function main() {
   cp "${FIXTURES}/default.lcov.builds" "${FIXTURES}/merged.lcov.builds"
   run_tests merged.lcov --workspace --features "${FEATURES}"
   write_report merged.lcov
+  cargo llvm-cov clean --workspace --manifest-path "${COPY}/Cargo.toml"
+  run_tests earlier.lcov --package traps --test all
+  rm "${FIXTURES}/earlier.lcov.builds"
+  run_tests late.lcov --package traps
+  write_report late.lcov
 }
 
 main

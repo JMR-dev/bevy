@@ -126,6 +126,15 @@ fn what_a_build_script_sets_counts_only_for_its_crate() {
 }
 
 #[test]
+fn a_record_that_lacks_one_of_the_builds_is_refused() {
+    let exceptions = temporary("late.toml", "");
+    let outcome = check(&[fixtures().join("late.lcov")], &exceptions, &["traps"]);
+    assert_eq!(outcome.code, Some(2), "{}", outcome.output);
+    let expected = "late.lcov is from 2 builds of traps, but its record has 1";
+    assert!(outcome.errors.contains(expected), "{}", outcome.errors);
+}
+
+#[test]
 fn a_report_needs_a_record_of_its_builds() {
     let exceptions = temporary("record.toml", "");
     let text = fs::read_to_string(fixtures().join(DEFAULT)).unwrap();
@@ -142,8 +151,15 @@ fn a_report_needs_a_record_of_its_builds() {
     );
 
     let builds = fs::read_to_string(fixtures().join("default.lcov.builds")).unwrap();
-    let (other, _) = builds.split_once("crates/plain").unwrap();
-    temporary("unrecorded.lcov.builds", other);
+    let mut is_other = true;
+    let others = builds.split_inclusive('\n').filter(|line| {
+        is_other = match line.starts_with("  ") {
+            true => is_other,
+            false => !line.starts_with("plain "),
+        };
+        is_other
+    });
+    temporary("unrecorded.lcov.builds", &others.collect::<String>());
     let incomplete = check(&report, &exceptions, &["plain"]);
     assert_eq!(incomplete.code, Some(2));
     assert!(

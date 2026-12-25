@@ -1,19 +1,29 @@
 //! Reads LCOV reports and joins them by line.
 
 use crate::error::Error;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use std::{collections::HashMap, fs, path::Path};
 
 /// How often each line that a report mentions was executed, by line number.
 pub type Lines = BTreeMap<usize, u64>;
 
-/// The lines of each file, by its path in the repository.
-pub type Report = HashMap<String, Lines>;
+/// What a report says.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// The lines of each file, by its path in the repository.
+    pub files: HashMap<String, Lines>,
+    /// The hashes of the builds that the report is from, by the crate's name.
+    pub builds: BTreeMap<String, BTreeSet<String>>,
+}
 
-/// Records with nothing the check needs: functions, branches and totals.
+/// Records with nothing the check needs: counts of functions, branches and
+/// totals.
 const IGNORED: &[&str] = &[
-    "TN", "VER", "FN", "FNDA", "FNF", "FNH", "FNL", "FNA", "BRDA", "BRF", "BRH", "LF", "LH",
+    "TN", "VER", "FNDA", "FNF", "FNH", "FNL", "FNA", "BRDA", "BRF", "BRH", "LF", "LH",
 ];
+
+/// How long the hash of a build can be: 64 bits in base 62.
+const LONGEST_HASH: usize = 11;
 
 /// Adds counts to those of the same lines.
 pub fn add(sum: &mut Lines, lines: Lines) {
@@ -50,7 +60,7 @@ fn parse(
     text: &str,
     locate: impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Report, Error> {
-    let mut report = Report::new();
+    let mut report = Report::default();
     let mut section = Section::None;
     for (index, line) in text.lines().enumerate() {
         section = read_record(line, section, &locate, &mut report)
@@ -81,7 +91,7 @@ fn read_record(
         ("end_of_record", Section::None) => Err("a file ends that never started".to_owned()),
         ("end_of_record", Section::Skipped) => Ok(Section::None),
         ("end_of_record", Section::Checked(path, lines)) => {
-            add(report.entry(path).or_default(), lines);
+            add(report.files.entry(path).or_default(), lines);
             Ok(Section::None)
         }
         ("DA", Section::None) => Err("a line without a file".to_owned()),
@@ -90,8 +100,34 @@ fn read_record(
             Ok(Section::Checked(path, lines))
         }
         ("DA", Section::Skipped) => Ok(Section::Skipped),
+        ("FN", section) => {
+            note_builds(value, &mut report.builds);
+            Ok(section)
+        }
         (key, section) if IGNORED.contains(&key) => Ok(section),
         _ => Err(format!("unknown record `{text}`")),
+    }
+}
+
+/// Notes the crates in a function's name, such as
+/// `_RNvCs9SNuAVELh8v_5plain4same`. `Cs` starts the hash of a build, and the
+/// crate's name follows with its length.
+fn note_builds(mut name: &str, builds: &mut BTreeMap<String, BTreeSet<String>>) {
+    while let Some((_, rest)) = name.split_once("Cs") {
+        name = rest;
+        let Some((hash, rest)) = rest.split_once('_') else {
+            return;
+        };
+        let text = rest.trim_start_matches(|character: char| character.is_ascii_digit());
+        let length = rest[..rest.len() - text.len()].parse().ok();
+        let crate_name = length.and_then(|length: usize| text.get(..length));
+        let is_hash = hash.len() <= LONGEST_HASH && hash.chars().all(char::is_alphanumeric);
+        if let Some(crate_name) = crate_name.filter(|_| is_hash && !hash.is_empty()) {
+            let hashes = builds.entry(crate_name.to_owned()).or_default();
+            hashes.insert(hash.to_owned());
+            // The hash itself can have `Cs` in it.
+            name = text;
+        }
     }
 }
 
@@ -116,8 +152,32 @@ mod tests {
         Ok(Some(path.to_owned()))
     }
 
-    fn parse(text: &str) -> Result<Report, Error> {
-        super::parse("a.lcov", text, keep_all)
+    fn parse(text: &str) -> Result<HashMap<String, Lines>, Error> {
+        super::parse("a.lcov", text, keep_all).map(|report| report.files)
+    }
+
+    #[test]
+    fn names_of_functions_tell_the_builds() {
+        let mut builds = BTreeMap::new();
+        let names = [
+            "3,_RNvCs9SNuAVELh8v_5plain4same",
+            "8,_RNvCs9SNuAVELh8v_5plain5value",
+            // `Cs` in the hash, and at the end of a name before the next one.
+            "9,_RINvNtCsgTCsNk4m3Yc_6shapes6drawCsNtCsiNekjdl96nZ_4core3u32E",
+            "9,_RNvCsAb_5plain5value",
+            // Not a build.
+            "9,runCs_all",
+            "9,runCs_5plain",
+            "9,main",
+        ];
+        for name in names {
+            note_builds(name, &mut builds);
+        }
+        let hashes = |name: &str| builds[name].iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(hashes("plain"), ["9SNuAVELh8v", "Ab"]);
+        assert_eq!(hashes("shapes"), ["gTCsNk4m3Yc"]);
+        assert_eq!(hashes("core"), ["iNekjdl96nZ"]);
+        assert_eq!(builds.len(), 3);
     }
 
     fn problem(text: &str) -> String {

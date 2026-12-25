@@ -1,4 +1,4 @@
-crates/traps/src/lib.rs
+traps crates/traps/src/lib.rs
   coverage
   debug_assertions
   panic="unwind"

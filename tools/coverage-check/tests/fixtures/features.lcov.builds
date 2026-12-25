@@ -1,4 +1,83 @@
-crates/traps/src/lib.rs
+names crates/shapes/names/src/lib.rs
+  coverage
+  debug_assertions
+  panic="unwind"
+  target_abi=""
+  target_arch="x86_64"
+  target_endian="little"
+  target_env="gnu"
+  target_family="unix"
+  target_feature="fxsr"
+  target_feature="sse"
+  target_feature="sse2"
+  target_has_atomic="16"
+  target_has_atomic="32"
+  target_has_atomic="64"
+  target_has_atomic="8"
+  target_has_atomic="ptr"
+  target_has_atomic_primitive_alignment="16"
+  target_has_atomic_primitive_alignment="32"
+  target_has_atomic_primitive_alignment="64"
+  target_has_atomic_primitive_alignment="8"
+  target_has_atomic_primitive_alignment="ptr"
+  target_os="linux"
+  target_pointer_width="64"
+  target_vendor="unknown"
+  test
+  unix
+build_script_build crates/scripted/build.rs
+  coverage
+  debug_assertions
+  panic="unwind"
+  target_abi=""
+  target_arch="x86_64"
+  target_endian="little"
+  target_env="gnu"
+  target_family="unix"
+  target_feature="fxsr"
+  target_feature="sse"
+  target_feature="sse2"
+  target_has_atomic="16"
+  target_has_atomic="32"
+  target_has_atomic="64"
+  target_has_atomic="8"
+  target_has_atomic="ptr"
+  target_has_atomic_primitive_alignment="16"
+  target_has_atomic_primitive_alignment="32"
+  target_has_atomic_primitive_alignment="64"
+  target_has_atomic_primitive_alignment="8"
+  target_has_atomic_primitive_alignment="ptr"
+  target_os="linux"
+  target_pointer_width="64"
+  target_vendor="unknown"
+  unix
+names crates/shapes/names/src/lib.rs
+  coverage
+  debug_assertions
+  panic="unwind"
+  target_abi=""
+  target_arch="x86_64"
+  target_endian="little"
+  target_env="gnu"
+  target_family="unix"
+  target_feature="fxsr"
+  target_feature="sse"
+  target_feature="sse2"
+  target_has_atomic="16"
+  target_has_atomic="32"
+  target_has_atomic="64"
+  target_has_atomic="8"
+  target_has_atomic="ptr"
+  target_has_atomic_primitive_alignment="16"
+  target_has_atomic_primitive_alignment="32"
+  target_has_atomic_primitive_alignment="64"
+  target_has_atomic_primitive_alignment="8"
+  target_has_atomic_primitive_alignment="ptr"
+  target_os="linux"
+  target_pointer_width="64"
+  target_vendor="unknown"
+  unix
+traps crates/traps/src/lib.rs
   coverage
   debug_assertions
   feature="lines"
@@ -24,142 +103,8 @@ crates/traps/src/lib.rs
   target_os="linux"
   target_pointer_width="64"
   target_vendor="unknown"
-  test
   unix
-crates/shapes/names/src/lib.rs
-  coverage
-  debug_assertions
-  panic="unwind"
-  target_abi=""
-  target_arch="x86_64"
-  target_endian="little"
-  target_env="gnu"
-  target_family="unix"
-  target_feature="fxsr"
-  target_feature="sse"
-  target_feature="sse2"
-  target_has_atomic="16"
-  target_has_atomic="32"
-  target_has_atomic="64"
-  target_has_atomic="8"
-  target_has_atomic="ptr"
-  target_has_atomic_primitive_alignment="16"
-  target_has_atomic_primitive_alignment="32"
-  target_has_atomic_primitive_alignment="64"
-  target_has_atomic_primitive_alignment="8"
-  target_has_atomic_primitive_alignment="ptr"
-  target_os="linux"
-  target_pointer_width="64"
-  target_vendor="unknown"
-  unix
-crates/shapes/names/src/lib.rs
-  coverage
-  debug_assertions
-  panic="unwind"
-  target_abi=""
-  target_arch="x86_64"
-  target_endian="little"
-  target_env="gnu"
-  target_family="unix"
-  target_feature="fxsr"
-  target_feature="sse"
-  target_feature="sse2"
-  target_has_atomic="16"
-  target_has_atomic="32"
-  target_has_atomic="64"
-  target_has_atomic="8"
-  target_has_atomic="ptr"
-  target_has_atomic_primitive_alignment="16"
-  target_has_atomic_primitive_alignment="32"
-  target_has_atomic_primitive_alignment="64"
-  target_has_atomic_primitive_alignment="8"
-  target_has_atomic_primitive_alignment="ptr"
-  target_os="linux"
-  target_pointer_width="64"
-  target_vendor="unknown"
-  test
-  unix
-crates/traps/src/lib.rs
-  coverage
-  debug_assertions
-  feature="lines"
-  panic="unwind"
-  target_abi=""
-  target_arch="x86_64"
-  target_endian="little"
-  target_env="gnu"
-  target_family="unix"
-  target_feature="fxsr"
-  target_feature="sse"
-  target_feature="sse2"
-  target_has_atomic="16"
-  target_has_atomic="32"
-  target_has_atomic="64"
-  target_has_atomic="8"
-  target_has_atomic="ptr"
-  target_has_atomic_primitive_alignment="16"
-  target_has_atomic_primitive_alignment="32"
-  target_has_atomic_primitive_alignment="64"
-  target_has_atomic_primitive_alignment="8"
-  target_has_atomic_primitive_alignment="ptr"
-  target_os="linux"
-  target_pointer_width="64"
-  target_vendor="unknown"
-  unix
-crates/scripted/build.rs
-  coverage
-  debug_assertions
-  panic="unwind"
-  target_abi=""
-  target_arch="x86_64"
-  target_endian="little"
-  target_env="gnu"
-  target_family="unix"
-  target_feature="fxsr"
-  target_feature="sse"
-  target_feature="sse2"
-  target_has_atomic="16"
-  target_has_atomic="32"
-  target_has_atomic="64"
-  target_has_atomic="8"
-  target_has_atomic="ptr"
-  target_has_atomic_primitive_alignment="16"
-  target_has_atomic_primitive_alignment="32"
-  target_has_atomic_primitive_alignment="64"
-  target_has_atomic_primitive_alignment="8"
-  target_has_atomic_primitive_alignment="ptr"
-  target_os="linux"
-  target_pointer_width="64"
-  target_vendor="unknown"
-  unix
-crates/plain/src/lib.rs
-  coverage
-  debug_assertions
-  panic="unwind"
-  target_abi=""
-  target_arch="x86_64"
-  target_endian="little"
-  target_env="gnu"
-  target_family="unix"
-  target_feature="fxsr"
-  target_feature="sse"
-  target_feature="sse2"
-  target_has_atomic="16"
-  target_has_atomic="32"
-  target_has_atomic="64"
-  target_has_atomic="8"
-  target_has_atomic="ptr"
-  target_has_atomic_primitive_alignment="16"
-  target_has_atomic_primitive_alignment="32"
-  target_has_atomic_primitive_alignment="64"
-  target_has_atomic_primitive_alignment="8"
-  target_has_atomic_primitive_alignment="ptr"
-  target_os="linux"
-  target_pointer_width="64"
-  target_vendor="unknown"
-  test
-  unix
-crates/tricks/src/lib.rs
+tricks crates/tricks/src/lib.rs
   coverage
   debug_assertions
   feature="remote"
@@ -187,10 +132,9 @@ crates/tricks/src/lib.rs
   target_vendor="unknown"
   test
   unix
-crates/shapes/src/lib.rs
+plain crates/plain/src/lib.rs
   coverage
   debug_assertions
-  feature="rounding"
   panic="unwind"
   target_abi=""
   target_arch="x86_64"
@@ -215,7 +159,7 @@ crates/shapes/src/lib.rs
   target_vendor="unknown"
   test
   unix
-crates/traps/tests/all.rs
+traps crates/traps/src/lib.rs
   coverage
   debug_assertions
   feature="lines"
@@ -243,7 +187,63 @@ crates/traps/tests/all.rs
   target_vendor="unknown"
   test
   unix
-crates/scripted/src/lib.rs
+shapes crates/shapes/src/lib.rs
+  coverage
+  debug_assertions
+  feature="rounding"
+  panic="unwind"
+  target_abi=""
+  target_arch="x86_64"
+  target_endian="little"
+  target_env="gnu"
+  target_family="unix"
+  target_feature="fxsr"
+  target_feature="sse"
+  target_feature="sse2"
+  target_has_atomic="16"
+  target_has_atomic="32"
+  target_has_atomic="64"
+  target_has_atomic="8"
+  target_has_atomic="ptr"
+  target_has_atomic_primitive_alignment="16"
+  target_has_atomic_primitive_alignment="32"
+  target_has_atomic_primitive_alignment="64"
+  target_has_atomic_primitive_alignment="8"
+  target_has_atomic_primitive_alignment="ptr"
+  target_os="linux"
+  target_pointer_width="64"
+  target_vendor="unknown"
+  test
+  unix
+all crates/traps/tests/all.rs
+  coverage
+  debug_assertions
+  feature="lines"
+  panic="unwind"
+  target_abi=""
+  target_arch="x86_64"
+  target_endian="little"
+  target_env="gnu"
+  target_family="unix"
+  target_feature="fxsr"
+  target_feature="sse"
+  target_feature="sse2"
+  target_has_atomic="16"
+  target_has_atomic="32"
+  target_has_atomic="64"
+  target_has_atomic="8"
+  target_has_atomic="ptr"
+  target_has_atomic_primitive_alignment="16"
+  target_has_atomic_primitive_alignment="32"
+  target_has_atomic_primitive_alignment="64"
+  target_has_atomic_primitive_alignment="8"
+  target_has_atomic_primitive_alignment="ptr"
+  target_os="linux"
+  target_pointer_width="64"
+  target_vendor="unknown"
+  test
+  unix
+scripted crates/scripted/src/lib.rs
   coverage
   debug_assertions
   panic="unwind"
