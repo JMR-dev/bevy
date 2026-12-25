@@ -50,11 +50,14 @@ enum ViewChange {
     Multisampling,
 }
 
+/// Switches the feature on. Multisampling is switched off again if it is on.
 fn change_view(camera: &mut EntityWorldMut, change: ViewChange) {
+    let is_multisampled = camera.get::<Msaa>() != Some(&Msaa::Off);
     match change {
         NormalPrepass => camera.insert(prepass::NormalPrepass),
         NoTonemapping => camera.insert(Tonemapping::None),
         Hdr => camera.insert(bevy_camera::Hdr),
+        Multisampling if is_multisampled => camera.insert(Msaa::Off),
         Multisampling => camera.insert(Msaa::Sample4),
     };
 }
@@ -117,6 +120,9 @@ const SCENARIO: &[Step] = &[
     ("gets a mesh again", &[Set(MESH, 1)], Drawn),
     ("its material changes in place", &[Rewrite(MATERIAL)], Drawn),
     ("its mesh changes in place", &[Rewrite(MESH)], Drawn),
+    ("is hidden again", &[Show(Hidden)], Gone),
+    ("multisampling is switched off while it is hidden", &[View(Multisampling)], Gone),
+    ("is shown once more", &[Show(Visible)], Drawn),
     ("is despawned", &[Despawn], Gone),
 ];
 
