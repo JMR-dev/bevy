@@ -142,7 +142,12 @@ impl Diagnostic {
             // Skip calculating the moving average.
         } else if let Some(previous) = self.measurement() {
             let delta = (measurement.time - previous.time).as_secs_f64();
-            let alpha = (delta / self.ema_smoothing_factor).clamp(0.0, 1.0);
+            let alpha = if self.ema_smoothing_factor == 0.0 {
+                // The division would give NaN for two measurements at the same time.
+                1.0
+            } else {
+                (delta / self.ema_smoothing_factor).clamp(0.0, 1.0)
+            };
             self.ema += alpha * (measurement.value - self.ema);
         } else {
             self.ema = measurement.value;

@@ -5,6 +5,7 @@
 ## What differs, and why
 
 - **An infinite value** no longer spoils the average after it left the history. In upstream, the average is `-inf` from then on, since the value isn't added to the sum but is subtracted from it.
+- **A smoothing factor of 0** disables smoothing for two measurements at the same time too. In upstream, the smoothed value is NaN from then on. The number of frames is measured this way, and clocks in browsers have a low resolution.
 - The tests in `src/tests/` are new.
 
 ## In a merge

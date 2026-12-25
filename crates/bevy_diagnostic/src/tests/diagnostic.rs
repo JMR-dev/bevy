@@ -125,6 +125,16 @@ fn store_hands_out_measurements_of_enabled_diagnostics() {
     assert!(store.get(&DiagnosticPath::new("other")).is_none());
 }
 
+/// Clocks with a low resolution, as in browsers, can give two frames the same time.
+#[test]
+fn values_at_the_same_time_are_not_smoothed_without_a_factor() {
+    let mut diagnostic = Diagnostic::new(FIRST).with_smoothing_factor(0.0);
+    measure(&mut diagnostic, 0.0, &[10.0, 20.0]);
+    assert_eq!(diagnostic.smoothed(), Some(20.0));
+    measure(&mut diagnostic, 1.0, &[30.0]);
+    assert_eq!(diagnostic.smoothed(), Some(30.0));
+}
+
 fn measure_both(mut diagnostics: Diagnostics) {
     diagnostics.add_measurement(&FIRST, || 1.0);
     diagnostics.add_measurement(&SECOND, || unreachable!("it's disabled"));
