@@ -239,7 +239,8 @@ fn copies_carry_how_their_source_was_built() {
     let triangle = [scene.triangle()];
     let full = scene.structure(Level::Bottom, COMPACTABLE, triangle[0]);
     let (size, compacted_size) = (full.size(), full.size() - 8);
-    let clone = bottom_level(&scene, size);
+    let [clone, exact] = [(); 2].map(|()| bottom_level(&scene, size));
+    let roomy = bottom_level(&scene, size + 8);
     let [compact, compact_clone, target] = [(); 3].map(|()| bottom_level(&scene, compacted_size));
     let kind = QueryKind::AccelerationStructureCompactedSize;
     let pool = QueryPool::new(&test.device, "compacted", kind, 1).unwrap();
@@ -282,8 +283,22 @@ fn copies_carry_how_their_source_was_built() {
             too_small,
         );
         trial.refuses_build("a build into that size", &into_target, too_small);
+        // A compacted size above the build's own doesn't raise what an
+        // update needs.
+        let roomier = [&full, &roomy];
+        trial.accepts_copy(
+            "compacting into more than a build needs",
+            roomier,
+            CopyMode::Compact,
+        );
+        let into_exact = build(&scene, &triangle, &exact, COMPACTABLE);
+        trial.accepts_build(
+            "an update from that copy into the build's size",
+            &update_of(&roomy, into_exact),
+        );
     });
-    drop((pool, target, compact_clone, compact, clone, full, scene));
+    drop((pool, exact, roomy, target, compact_clone, compact, clone));
+    drop((full, scene));
     test.finish();
 }
 
