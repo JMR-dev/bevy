@@ -20,6 +20,13 @@ pub fn change(node: Id, change: PartChange) -> Edit {
     Edit::Part { node, change }
 }
 
+/// Panics if incremental layout differs from layout from scratch after one of the edits.
+pub fn assert_layouts_agree(edits: &[Edit]) {
+    if let Some(failure) = first_failure(edits) {
+        panic!("After edit {}: {}", failure.step + 1, failure.report);
+    }
+}
+
 /// Panics unless the layouts differ after the last edit, and not before, with a report
 /// that has all of `expected` in it.
 pub fn assert_layouts_still_differ(edits: &[Edit], expected: &[&str]) {

@@ -6,13 +6,13 @@
 use bevy_math::Vec2;
 use bevy_ui::{
     prelude::{ImageNode, Text},
-    Display, Overflow, PositionType, UiRect, UiTransform, Val, Val2,
+    Display, Overflow, PositionType, UiRect, Val,
 };
 
 use super::harness::{
     case::{assert_layouts_still_differ, built, change, followed, spawn, tree_after},
     style::{Edges, Length, StyleChange},
-    tree::{Content, Edit, Id, PartChange, Tree, IMAGE_SIZES},
+    tree::{Content, Id, PartChange, Tree, IMAGE_SIZES},
     world::{Outcome, UiWorld},
 };
 
@@ -171,33 +171,4 @@ fn layout_panics_on_percent_padding_in_a_node_narrower_than_its_edges() {
         spawn(1, Some(0), narrower_than_its_edges),
         spawn(2, Some(1), vec![percent_padding]),
     ]));
-}
-
-/// A ghost's children count as its parent's. So when a node moves from a ghost to the
-/// ghost's parent, that parent's children are the same as before, and only the node itself
-/// is seen to have changed. What is below it stays where it was.
-#[test]
-fn a_node_moved_out_of_a_ghost_leaves_its_descendants_behind() {
-    let shifted_ghost = vec![
-        PartChange::Ghost(true),
-        PartChange::Transform(UiTransform::from_translation(Val2::px(10., -5.))),
-    ];
-    assert_layouts_still_differ(
-        &[
-            spawn(0, None, vec![]),
-            spawn(1, Some(0), shifted_ghost),
-            spawn(2, Some(1), vec![]),
-            spawn(3, Some(2), vec![]),
-            Edit::Move {
-                node: 2,
-                parent: Some(0),
-                index: 0,
-            },
-        ],
-        &[
-            "node 3, UiGlobalTransform",
-            "translation: Vec2(10.0, -5.0) })\n  expected:",
-            "translation: Vec2(0.0, 0.0) })",
-        ],
-    );
 }

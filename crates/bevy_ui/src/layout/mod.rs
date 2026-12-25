@@ -683,7 +683,8 @@ fn update_uinode_geometry_recursive(
         local_transform.translation += local_center;
         inherited_transform *= local_transform;
 
-        if inherited_transform != **global_transform {
+        let moved = inherited_transform != **global_transform;
+        if moved {
             *global_transform = inherited_transform.into();
         }
 
@@ -760,8 +761,12 @@ fn update_uinode_geometry_recursive(
             child_stack.extend(children);
             let end = child_stack.len();
 
-            let inherited_force_update =
-                force_update || computed_layout.layout_dirty() || computed_layout.self_dirty();
+            // The node can have moved with nothing else about it changed, if its parent is or
+            // was a `GhostNode`. Its descendants have to follow it.
+            let inherited_force_update = force_update
+                || moved
+                || computed_layout.layout_dirty()
+                || computed_layout.self_dirty();
             for child_index in start..end {
                 update_uinode_geometry_recursive(
                     root,

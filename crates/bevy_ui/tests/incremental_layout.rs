@@ -7,13 +7,17 @@
 //! the tree as it is by then, and both must agree on the `ComputedNode`,
 //! `UiGlobalTransform` and `CalculatedClip` of every UI node.
 //!
-//! The order in which nodes are drawn is left out. It is by design that the stack differs.
+//! The order in which nodes are drawn, `UiStack`, is not compared.
 //!
 //! Where the two are known to differ, the runs stay clear, and a test in
-//! `known_differences` shows the difference instead.
+//! `known_differences` shows the difference instead. What the runs found and what was
+//! fixed since is in `found`.
 
 #[path = "incremental_layout/mod.rs"]
 mod harness;
+
+#[path = "incremental_layout/found.rs"]
+mod found;
 
 #[path = "incremental_layout/known_differences.rs"]
 mod known_differences;
