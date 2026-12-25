@@ -89,9 +89,14 @@ fn average_recovers_from_a_value_that_is_not_a_number() {
 
 #[test]
 fn average_recovers_from_an_infinite_value() {
-    let mut diagnostic = Diagnostic::new(FIRST).with_max_history_length(2);
-    measure(&mut diagnostic, 1.0, &[f64::INFINITY, 2.0, 6.0]);
-    assert_eq!(diagnostic.average(), Some(4.0));
+    for smoothing_factor in [0.0, 0.5] {
+        let mut diagnostic = Diagnostic::new(FIRST)
+            .with_max_history_length(2)
+            .with_smoothing_factor(smoothing_factor);
+        measure(&mut diagnostic, 1.0, &[8.0, f64::INFINITY, 2.0, 6.0]);
+        assert_eq!(diagnostic.average(), Some(4.0));
+        assert_eq!(diagnostic.smoothed(), Some(6.0));
+    }
 }
 
 /// The documentation of `with_smoothing_factor` says that values further apart than the factor

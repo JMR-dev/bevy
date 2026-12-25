@@ -138,8 +138,8 @@ pub struct Diagnostic {
 impl Diagnostic {
     /// Add a new value as a [`DiagnosticMeasurement`].
     pub fn add_measurement(&mut self, measurement: DiagnosticMeasurement) {
-        if measurement.value.is_nan() {
-            // Skip calculating the moving average.
+        if !measurement.value.is_finite() {
+            // Skip calculating the moving average, which would never become finite again.
         } else if let Some(previous) = self.measurement() {
             let delta = (measurement.time - previous.time).as_secs_f64();
             let alpha = if self.ema_smoothing_factor == 0.0 {
