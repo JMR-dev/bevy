@@ -1,10 +1,11 @@
 //! How long recording a command takes, checks included:
 //! `cargo bench -p bevy_vulkan_rhi --bench recording`.
 //!
-//! Records lists of memory barriers and of draws on the first Vulkan 1.3
-//! device, and prints what one command of each took. Nothing is submitted.
-//! `VK_DRIVER_FILES` picks the driver, and `taskset` a core to keep the
-//! numbers steady.
+//! Records lists of memory barriers and of draws, and prints what one
+//! command of each took. Nothing is submitted. The device is the one that
+//! `DeviceShared::new` picks: the one `BEVY_VULKAN_ADAPTER_NAME` names, or
+//! else the best by its type. `VK_DRIVER_FILES` picks the driver, and
+//! `taskset` a core to keep the numbers steady.
 //!
 //! `cargo test --benches` runs this too, to see that it still works. It
 //! records little then, and nothing where there is no device.
@@ -260,7 +261,8 @@ fn report_lookup(name: &str, features: &FeatureSet, lookups: u32) {
     println!("lookups by name in {name}: {each} ns each");
 }
 
-/// The first Vulkan 1.3 device, without a window.
+/// The device that [`DeviceShared::new`] picks for a default request,
+/// without a window.
 fn open_device() -> Result<Arc<DeviceShared>, VulkanError> {
     let instance = InstanceShared::new(InstanceOptions::default())?;
     DeviceShared::new(&instance, &DeviceRequest::default(), None)
