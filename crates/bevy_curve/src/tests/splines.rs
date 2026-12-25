@@ -279,6 +279,15 @@ fn splines_have_derivatives() {
     check_derivatives(segment, 0.6, "rational segment");
 }
 
+#[test]
+fn derivatives_of_nurbs_respect_the_length_of_segments() {
+    // In the middle of the three segments, which are 1/2, 2/3 and 1/2 long.
+    let curve = uneven_nurbs();
+    for t in [0.25, 0.8, 1.4] {
+        check_derivatives(&curve, t, "uneven knots");
+    }
+}
+
 /// Bernstein's formula for a Bézier curve, and its first two derivatives.
 fn bernstein([a, b, c, d]: [Vec2; 4], t: f32) -> [Vec2; 3] {
     let s = 1.0 - t;
