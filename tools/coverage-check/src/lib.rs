@@ -6,3 +6,4 @@ extern crate alloc;
 pub mod crates;
 pub mod error;
 pub mod lcov;
+pub mod source;
