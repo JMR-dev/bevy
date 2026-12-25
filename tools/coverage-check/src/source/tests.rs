@@ -1,4 +1,5 @@
 use super::*;
+use crate::condition::Facts;
 
 /// Parses a file of the measured workspace.
 macro_rules! sample {
@@ -90,6 +91,41 @@ fn an_arm_starts_with_its_condition() {
          }",
     );
     assert_eq!(piece_lines(&source), [(1, 9), (4, 6), (7, 7)]);
+}
+
+#[test]
+fn an_arm_needs_its_own_condition_and_none_of_the_earlier_ones() {
+    let holds = |code: &str, facts: &[(&str, bool)]| -> Vec<Option<bool>> {
+        let mut known = Facts::default();
+        for (condition, value) in facts {
+            known.learn(&Condition::read(condition.parse().unwrap()), *value);
+        }
+        // The first piece is the function itself.
+        let source = parse(&format!("fn a() {{ {code} }}"));
+        let arms = source.pieces.iter().skip(1);
+        arms.map(|piece| known.holds(&piece.condition)).collect()
+    };
+    let (yes, no) = (Some(true), Some(false));
+
+    let select = "cfg_select! { unix => { b() } feature = \"c\" => { d() } _ => { e() } }";
+    assert_eq!(holds(select, &[("unix", true)]), [yes, no, no]);
+    assert_eq!(holds(select, &[("unix", false)]), [no, None, None]);
+
+    let chain = "cfg_if! { if #[cfg(unix)] { b() } else if #[cfg(windows)] { c() } else { d() } }";
+    assert_eq!(
+        holds(chain, &[("unix", false), ("windows", true)]),
+        [no, yes, no]
+    );
+    assert_eq!(
+        holds(chain, &[("any(unix, windows)", false)]),
+        [no, no, yes]
+    );
+
+    let alias = "crate::cfg::std! { if { b() } else { c() } } cfg::std! { d() }";
+    assert_eq!(holds(alias, &[("cfg::std", true)]), [yes, no, yes]);
+    let switch = "cfg::switch! {{ #[cfg(unix)] => { b() } cfg::std => { c() } }}";
+    let facts = [("unix", false), ("cfg::std", true)];
+    assert_eq!(holds(switch, &facts), [no, yes]);
 }
 
 #[test]

@@ -84,7 +84,7 @@ Otherwise it is reported as maybe not compiled, unless another report shows that
 
 ## What it can't find
 
-- **Conditional code in the arguments of other macros**, such as `vec![]`, unless it is a function.
+- **Conditional code in the arguments of other macros**, such as `vec![]`, unless it is a function. Those in `quote!` and its relatives are passed over too, since these don't compile them there.
 - **Conditional functions declared inside an expression**, if a report marks that expression as described above.
 - **Functions that do nothing with a value that can't exist:** those of an `impl` for `!` that take `self`, and those with nothing but `match self {}`. The compiler leaves them out even if they were compiled.
 - **Code that a derive or another procedural macro writes.** Reports count it at the attribute, all of it as one line.
