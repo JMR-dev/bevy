@@ -25,6 +25,17 @@ impl Feature {
         Self { name }
     }
 
+    /// A feature of an extension newer than the generated tables, which no
+    /// device here has on. A rule may name one to refuse what needs it.
+    /// Fails like [`Self::new`] once the tables list `name`.
+    pub(crate) const fn newer_than_tables(name: &'static str) -> Self {
+        assert!(
+            !is_listed(name),
+            "the generated tables list this feature now"
+        );
+        Self { name }
+    }
+
     /// The member's name, as Vulkan spells it.
     pub(crate) const fn name(self) -> &'static str {
         self.name

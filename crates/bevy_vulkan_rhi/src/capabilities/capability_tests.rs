@@ -7,6 +7,7 @@ use ash::vk;
 use crate::capabilities::capability::{Capability, Feature};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
+use crate::capabilities::raw_features::core_from_bools;
 use crate::capabilities::registry::feature_structs;
 
 /// Every feature name the generated tables list.
@@ -28,6 +29,24 @@ fn every_listed_name_makes_a_feature_of_that_name() {
 fn a_name_no_table_lists_makes_no_feature() {
     let misspelled = "rayQery";
     let _ = Feature::new(misspelled);
+}
+
+#[test]
+fn a_feature_newer_than_the_tables_has_its_name_and_is_never_on() {
+    let newer = Feature::newer_than_tables("presentModeFifoLatestReady");
+    assert_eq!(newer.name(), "presentModeFifoLatestReady");
+    let core = core_from_bools(&vec![vk::TRUE; CORE_FEATURE_MEMBERS.len()]);
+    let structs = feature_structs().map(|info| (info.s_type, vec![vk::TRUE; info.members.len()]));
+    let everything = FeatureSet::from_raw(core, structs);
+    assert!(everything.has(Feature::new("rayQuery")));
+    assert!(!everything.has(newer));
+}
+
+#[test]
+#[should_panic(expected = "the generated tables list this feature now")]
+fn a_listed_name_is_not_newer_than_the_tables() {
+    let listed = "rayQuery";
+    let _ = Feature::newer_than_tables(listed);
 }
 
 #[test]

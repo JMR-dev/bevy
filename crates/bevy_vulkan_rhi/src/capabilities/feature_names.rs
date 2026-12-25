@@ -15,6 +15,7 @@ impl Feature {
     pub(crate) const BRESENHAM_LINES: Self = Self::new("bresenhamLines");
     pub(crate) const COLOR_WRITE_ENABLE: Self = Self::new("colorWriteEnable");
     pub(crate) const CONDITIONAL_RENDERING: Self = Self::new("conditionalRendering");
+    pub(crate) const CORNER_SAMPLED_IMAGE: Self = Self::new("cornerSampledImage");
     pub(crate) const COVERAGE_REDUCTION_MODE: Self = Self::new("coverageReductionMode");
     pub(crate) const CUBIC_RANGE_CLAMP: Self = Self::new("cubicRangeClamp");
     pub(crate) const DEPTH_BIAS_CLAMP: Self = Self::new("depthBiasClamp");
@@ -32,6 +33,8 @@ impl Feature {
     pub(crate) const DESCRIPTOR_BINDING_UNIFORM_TEXEL_BUFFER_UPDATE_AFTER_BIND: Self =
         Self::new("descriptorBindingUniformTexelBufferUpdateAfterBind");
     pub(crate) const DESCRIPTOR_BUFFER: Self = Self::new("descriptorBuffer");
+    pub(crate) const DESCRIPTOR_BUFFER_CAPTURE_REPLAY: Self =
+        Self::new("descriptorBufferCaptureReplay");
     pub(crate) const DEVICE_GENERATED_COMMANDS: Self = Self::new("deviceGeneratedCommands");
     pub(crate) const DEVICE_GENERATED_COMPUTE: Self = Self::new("deviceGeneratedCompute");
     pub(crate) const DEVICE_GENERATED_COMPUTE_PIPELINES: Self =
@@ -112,8 +115,10 @@ impl Feature {
     pub(crate) const FORMAT_RGBA10X6_WITHOUT_Y_CB_CR_SAMPLER: Self =
         Self::new("formatRgba10x6WithoutYCbCrSampler");
     pub(crate) const FRAGMENT_DENSITY_MAP: Self = Self::new("fragmentDensityMap");
+    pub(crate) const FRAGMENT_DENSITY_MAP_OFFSET: Self = Self::new("fragmentDensityMapOffset");
     pub(crate) const GEOMETRY_SHADER: Self = Self::new("geometryShader");
     pub(crate) const GRAPHICS_PIPELINE_LIBRARY: Self = Self::new("graphicsPipelineLibrary");
+    pub(crate) const HOST_IMAGE_COPY: Self = Self::new("hostImageCopy");
     pub(crate) const IMAGE2_D_VIEW_OF3_D: Self = Self::new("image2DViewOf3D");
     pub(crate) const IMAGE_CUBE_ARRAY: Self = Self::new("imageCubeArray");
     pub(crate) const INDEX_TYPE_UINT8: Self = Self::new("indexTypeUint8");
@@ -153,6 +158,7 @@ impl Feature {
         Self::new("primitiveTopologyListRestart");
     pub(crate) const PRIMITIVE_TOPOLOGY_PATCH_LIST_RESTART: Self =
         Self::new("primitiveTopologyPatchListRestart");
+    pub(crate) const PROTECTED_MEMORY: Self = Self::new("protectedMemory");
     pub(crate) const PROVOKING_VERTEX_LAST: Self = Self::new("provokingVertexLast");
     pub(crate) const RAY_QUERY: Self = Self::new("rayQuery");
     pub(crate) const RAY_TRACING_MAINTENANCE1: Self = Self::new("rayTracingMaintenance1");
@@ -180,6 +186,8 @@ impl Feature {
     pub(crate) const SHADER_IMAGE_INT64_ATOMICS: Self = Self::new("shaderImageInt64Atomics");
     pub(crate) const SHADER_MODULE_IDENTIFIER: Self = Self::new("shaderModuleIdentifier");
     pub(crate) const SHADER_OBJECT: Self = Self::new("shaderObject");
+    pub(crate) const SHADER_STORAGE_IMAGE_MULTISAMPLE: Self =
+        Self::new("shaderStorageImageMultisample");
     pub(crate) const SHADER_TILE_IMAGE_COLOR_READ_ACCESS: Self =
         Self::new("shaderTileImageColorReadAccess");
     pub(crate) const SHADER_TILE_IMAGE_DEPTH_READ_ACCESS: Self =
@@ -195,11 +203,15 @@ impl Feature {
         Self::new("sparseImageFloat32AtomicMinMax");
     pub(crate) const SPARSE_IMAGE_INT64_ATOMICS: Self = Self::new("sparseImageInt64Atomics");
     pub(crate) const SUBPASS_SHADING: Self = Self::new("subpassShading");
+    pub(crate) const SWAPCHAIN_MAINTENANCE1: Self = Self::new("swapchainMaintenance1");
     pub(crate) const TASK_SHADER: Self = Self::new("taskShader");
     pub(crate) const TESSELLATION_SHADER: Self = Self::new("tessellationShader");
+    pub(crate) const TEXTURE_BLOCK_MATCH: Self = Self::new("textureBlockMatch");
+    pub(crate) const TEXTURE_SAMPLE_WEIGHTED: Self = Self::new("textureSampleWeighted");
     pub(crate) const TRANSFORM_FEEDBACK: Self = Self::new("transformFeedback");
     pub(crate) const VARIABLE_POINTERS: Self = Self::new("variablePointers");
     pub(crate) const VARIABLE_POINTERS_STORAGE_BUFFER: Self =
         Self::new("variablePointersStorageBuffer");
     pub(crate) const VERTEX_INPUT_DYNAMIC_STATE: Self = Self::new("vertexInputDynamicState");
+    pub(crate) const VIDEO_MAINTENANCE1: Self = Self::new("videoMaintenance1");
 }

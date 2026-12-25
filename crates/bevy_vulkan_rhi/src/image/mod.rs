@@ -79,6 +79,7 @@ use self::usage_rules::check_usage_fits;
 pub(crate) use self::usage_rules::unmet_usage;
 pub use self::view::{ImageView, ImageViewDesc};
 use self::view_rules::ImageFacts;
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
 use crate::memory::{
@@ -392,18 +393,18 @@ pub fn full_range(image: &Image) -> vk::ImageSubresourceRange {
 
 /// Checks `desc`'s flags suit an image `device` binds to memory whole.
 pub(crate) fn check_whole(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
-    let protected_memory = device.enabled_features().is_on("protectedMemory");
+    let protected_memory = device.has(Feature::PROTECTED_MEMORY);
     check_whole_flags(desc.flags, protected_memory)
 }
 
 /// Checks `desc`'s usages fit it, and `device` has on what they and its flags
 /// need.
 fn check_usage(device: &DeviceShared, desc: &ImageDesc<'_>) -> Result<(), ImageError> {
-    let is_on = |name: &str| device.has_enabled(name);
-    check_enabled(desc.flags, is_on)?;
-    match unmet_usage(desc.usage, is_on) {
+    check_enabled(desc.flags, |needed| device.has(needed))?;
+    let multisampled_storage = device.has(Feature::SHADER_STORAGE_IMAGE_MULTISAMPLE);
+    match unmet_usage(desc.usage, |feature| device.has(feature)) {
         Some(gated) => Err(ImageError::Invalid(gated.reason)),
-        None => check_usage_fits(desc, is_on("shaderStorageImageMultisample")),
+        None => check_usage_fits(desc, multisampled_storage),
     }
 }
 
