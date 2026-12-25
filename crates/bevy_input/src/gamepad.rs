@@ -950,7 +950,7 @@ impl ButtonSettings {
         if (0.0..=self.press_threshold).contains(&value) {
             self.release_threshold = value;
             Ok(())
-        } else if !(0.0..1.0).contains(&value) {
+        } else if !(0.0..=1.0).contains(&value) {
             Err(ButtonSettingsError::ReleaseThresholdOutOfRange(value))
         } else {
             Err(

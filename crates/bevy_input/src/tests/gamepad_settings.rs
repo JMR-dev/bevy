@@ -39,6 +39,17 @@ fn button_thresholds_can_meet_but_not_cross() {
     assert_eq!(settings.release_threshold(), 0.5);
 }
 
+/// 1.0 is a valid threshold, so the error isn't its range.
+#[test]
+fn highest_release_threshold_is_above_the_one_for_presses() {
+    let mut settings = ButtonSettings::new(0.6, 0.5).unwrap();
+    let crossed = ButtonSettingsError::ReleaseThresholdGreaterThanPressThreshold {
+        press_threshold: 0.6,
+        release_threshold: 1.0,
+    };
+    assert_eq!(settings.try_set_release_threshold(1.0), Err(crossed));
+}
+
 /// Each case breaks one restriction, and the message names the value that breaks it.
 #[test]
 fn axis_settings_name_the_restriction_that_is_broken() {
