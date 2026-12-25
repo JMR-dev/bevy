@@ -123,10 +123,25 @@ impl Facts {
                 let mut open = parts.iter().filter(|part| self.holds(part) != Some(!holds));
                 match (open.next(), open.next()) {
                     (Some(only), None) => self.learn(only, holds),
+                    (None, _) => self.contradict(parts, holds),
                     _ => self.note(&format!("{condition:?}"), holds),
                 }
             }
         }
+    }
+
+    /// Notes that one of the conditions has this value, though all of them are
+    /// known to have the other one. Builds in one report rather differ in
+    /// their features than in their target.
+    fn contradict(&mut self, parts: &[Condition], holds: bool) {
+        let has_feature = |part: &&Condition| is_of_crate(&format!("{part:?}"));
+        let features: Vec<_> = parts.iter().filter(has_feature).cloned().collect();
+        let blamed = if features.is_empty() {
+            parts
+        } else {
+            &features
+        };
+        self.learn_each(blamed, holds);
     }
 
     fn note(&mut self, name: &str, holds: bool) {
@@ -155,12 +170,18 @@ impl Facts {
     }
 
     fn key(&self, name: &str) -> String {
-        if name.contains("feature") || name.contains("::") {
+        if is_of_crate(name) {
             format!("{}: {name}", self.crate_name)
         } else {
             name.to_owned()
         }
     }
+}
+
+/// Whether a condition depends on a crate's features, itself or by an alias
+/// like `cfg::std`.
+fn is_of_crate(name: &str) -> bool {
+    name.contains("feature") || name.contains("::")
 }
 
 #[cfg(test)]
@@ -218,6 +239,17 @@ mod tests {
             facts.learn(&read("feature = \"a\""), holds);
         }
         assert_eq!(facts.holds(&read("feature = \"a\"")), None);
+        assert_eq!(facts.contradiction(), Some("feature = \"a\""));
+    }
+
+    #[test]
+    fn a_contradiction_inside_a_condition_is_blamed_on_features() {
+        let mut facts = Facts::default();
+        facts.learn(&read("all(not(windows), feature = \"a\")"), true);
+        // Also compiled, so another build had the feature off.
+        facts.learn(&read("any(windows, not(feature = \"a\"))"), true);
+        assert_eq!(facts.holds(&read("feature = \"a\"")), None);
+        assert_eq!(facts.holds(&read("windows")), Some(false));
         assert_eq!(facts.contradiction(), Some("feature = \"a\""));
     }
 

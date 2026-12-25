@@ -57,12 +57,13 @@ pub fn judge(facts: &Facts, source: &Source, lines: &mut Lines) -> Vec<Verdict> 
 }
 
 fn verdict(facts: &Facts, piece: &Piece, lines: &Lines) -> Verdict {
-    match (facts.holds(&piece.condition), has_lines(piece, lines)) {
-        (Some(false), _) => Verdict::NotCompiled,
-        (_, false) if piece.role != Role::Part => Verdict::NotCompiled,
-        (Some(true), _) => Verdict::Compiled,
-        (None, true) if !may_be_wrapped(piece, lines) => Verdict::Compiled,
-        (None, _) => Verdict::Unclear,
+    match (has_lines(piece, lines), facts.holds(&piece.condition)) {
+        // What the report shows directly counts more than what was learned.
+        (true, _) if !may_be_wrapped(piece, lines) => Verdict::Compiled,
+        (false, _) if piece.role != Role::Part => Verdict::NotCompiled,
+        (_, Some(true)) => Verdict::Compiled,
+        (_, Some(false)) => Verdict::NotCompiled,
+        (_, None) => Verdict::Unclear,
     }
 }
 
@@ -79,4 +80,47 @@ fn may_be_wrapped(piece: &Piece, lines: &Lines) -> bool {
     let mut all = (piece.span.first..=piece.span.last).map(|line| lines.get(&line));
     let first = all.next().flatten();
     piece.role != Role::Whole && first.is_some() && all.all(|line| line == first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::condition::Condition;
+
+    const CODE: &str = "fn a() {\n    #[cfg(unix)]\n    {\n        b();\n    }\n}\n";
+
+    /// Judges the statement in `CODE` if only these lines were executed, and
+    /// this is known about its condition.
+    fn verdict_for(lines: &[usize], unix: Option<bool>) -> (Verdict, usize) {
+        let source = Source::parse("crates/a/src/lib.rs", CODE).unwrap();
+        let mut facts = Facts::default();
+        if let Some(holds) = unix {
+            facts.learn(&Condition::read("unix".parse().unwrap()), holds);
+        }
+        let mut lines: Lines = lines.iter().map(|line| (*line, true)).collect();
+        let verdicts = judge(&facts, &source, &mut lines);
+        (verdicts[1], lines.len())
+    }
+
+    #[test]
+    fn lines_of_its_own_prove_that_code_was_compiled() {
+        for unix in [None, Some(true), Some(false)] {
+            assert_eq!(verdict_for(&[1, 4, 6], unix), (Verdict::Compiled, 3));
+        }
+    }
+
+    #[test]
+    fn without_lines_it_was_not_compiled() {
+        for unix in [None, Some(true), Some(false)] {
+            assert_eq!(verdict_for(&[1, 6], unix), (Verdict::NotCompiled, 2));
+        }
+    }
+
+    #[test]
+    fn in_an_expression_that_is_marked_whole_the_condition_decides() {
+        let all = [1, 2, 3, 4, 5, 6];
+        assert_eq!(verdict_for(&all, None), (Verdict::Unclear, 2));
+        assert_eq!(verdict_for(&all, Some(true)), (Verdict::Compiled, 6));
+        assert_eq!(verdict_for(&all, Some(false)), (Verdict::NotCompiled, 2));
+    }
 }
