@@ -3,30 +3,25 @@ import { test, expect, type ConsoleMessage, type Page } from '@playwright/test';
 test.describe('Wasm example', () => {
   // The limit for the whole test is `timeout` in `playwright.config.ts`
   test('Wait for success', async ({ page }, testInfo) => {
-    const errors: string[] = [];
-
-    // Listen before the page loads, to miss nothing
-    const finished = new Promise<void>(resolve => {
-      page.on('pageerror', error => {
-        errors.push(String(error));
-        resolve();
-      });
+    // Listen before the page loads, to miss nothing. The first error or success decides: once the
+    // example has exited, the browser can still report errors about what it closed, such as audio
+    const finished = new Promise<string[]>(resolve => {
+      page.on('pageerror', error => resolve([String(error)]));
       page.on('console', message => {
         const text = message.text();
         console.log(text);
         if (isError(message)) {
-          errors.push(text);
-          resolve();
+          resolve([text]);
         } else if (text.includes('Test successful')) {
-          resolve();
+          resolve([]);
         }
       });
     });
 
     await page.goto('http://localhost:8000/');
-    await finished;
+    const errors = await finished;
     if (await hasLostContext(page)) {
-      errors.unshift('The browser lost the WebGL context. Any errors below are likely a result of that');
+      errors.unshift('The browser lost the WebGL context. An error below is likely a result of that');
     }
     expect(errors).toEqual([]);
 
