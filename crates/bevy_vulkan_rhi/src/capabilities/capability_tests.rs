@@ -28,8 +28,8 @@ fn every_listed_name_makes_a_feature_of_that_name() {
 #[test]
 #[should_panic(expected = "no generated feature struct has a member of this name")]
 fn a_name_no_table_lists_makes_no_feature() {
-    let misspelled = "rayQery";
-    let _ = Feature::new(misspelled);
+    let unlisted = "rayQueries";
+    let _ = Feature::new(unlisted);
 }
 
 #[test]
