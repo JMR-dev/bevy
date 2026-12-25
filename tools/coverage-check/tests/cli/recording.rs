@@ -69,6 +69,19 @@ fn a_record_of_rustc_tells_what_was_compiled() {
     assert_eq!(outcome.findings(), [expected], "{}", outcome.errors);
 }
 
+/// Cargo does that if there are too many for one call, which is soon the case
+/// on Windows.
+#[test]
+fn arguments_can_be_in_a_file() {
+    let sample = Sample::new("argument-file", CODE);
+    let file = temporary("arguments.txt", &sample.arguments().join("\n"));
+    let compiled = sample.compile(&[format!("@{}", file.to_str().unwrap())]);
+    assert_eq!(compiled.code, Some(0), "{}", compiled.errors);
+    let record = fs::read_to_string(&sample.record).unwrap();
+    assert!(record.starts_with("a crates"), "{record}");
+    assert!(record.contains("\n  feature=\"b\"\n"), "{record}");
+}
+
 #[test]
 fn errors_of_rustc_are_passed_on() {
     let sample = Sample::new("broken", "fn a( {}\n");

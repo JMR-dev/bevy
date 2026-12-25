@@ -36,13 +36,11 @@ pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     let rustc = Path::new(rustc);
     let status = Command::new(rustc).args(arguments).status();
     let status = status.map_err(Error::unreadable(rustc))?;
+    let names = names(arguments)?;
     // Cargo also asks for the version, and for facts about no real crate.
-    let has = |option: &str| {
-        let mut names = arguments.iter().map(|name| name.to_string_lossy());
-        names.any(|name| name.starts_with(option))
-    };
+    let has = |option: &str| names.iter().any(|name| name.starts_with(option));
     if status.success() && has("--crate-name") && !has("--print") {
-        let entry = describe(rustc, arguments)?;
+        let entry = describe(rustc, arguments, &names)?;
         let file = OpenOptions::new().create(true).append(true).open(record);
         // One write for each entry, since Cargo runs several calls at a time.
         file.and_then(|mut file| file.write_all(entry.as_bytes()))
@@ -51,12 +49,30 @@ pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     Ok(status)
 }
 
+/// The arguments with those from files that are given as `@path`, one in each
+/// line. Cargo does that if there are too many for one call, for which Windows
+/// has the lowest limit.
+fn names(arguments: &[OsString]) -> Result<Vec<String>, Error> {
+    let mut names = Vec::new();
+    for argument in arguments {
+        let name = argument.to_string_lossy();
+        match name.strip_prefix('@') {
+            Some(path) => {
+                let text = fs::read_to_string(path).map_err(Error::unreadable(Path::new(path)))?;
+                names.extend(text.lines().map(str::to_owned));
+            }
+            None => names.push(name.into_owned()),
+        }
+    }
+    Ok(names)
+}
+
 /// The entry for a call: the crate's name and first file, and a line for each
 /// condition.
-fn describe(rustc: &Path, arguments: &[OsString]) -> Result<String, Error> {
-    let mut names = arguments.iter().map(|name| name.to_string_lossy());
-    let mut from_name = names.clone().skip_while(|name| name != "--crate-name");
-    let crate_name = from_name.nth(1).unwrap_or_default();
+fn describe(rustc: &Path, arguments: &[OsString], names: &[String]) -> Result<String, Error> {
+    let mut names = names.iter();
+    let mut from_name = names.clone().skip_while(|name| *name != "--crate-name");
+    let crate_name = from_name.nth(1).map_or("", String::as_str);
     let root = names.find(|name| name.ends_with(".rs") && !name.starts_with('-'));
     let root = root.ok_or_else(|| Error::Mismatch("Cargo named no source file".to_owned()))?;
     let output = Command::new(rustc)
