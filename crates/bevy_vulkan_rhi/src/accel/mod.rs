@@ -61,7 +61,7 @@ pub(crate) use self::attached::attached_micromaps;
 pub use self::desc::{BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Triangles};
 pub(crate) use self::form::{check_update_forms, Form};
 pub(crate) use self::generation::{Generation, Live};
-pub(crate) use self::geometry::{build_info, raw_geometries};
+pub(crate) use self::geometry::{build_info, sized_geometries, RawGeometries};
 pub use self::geometry::{build_sizes, BuildSizes};
 pub use self::object::AccelerationStructure;
 pub(crate) use self::object::{accel_limits, functions, BuildRecord};

@@ -36,10 +36,31 @@ pub fn build_sizes(
     flags: vk::BuildAccelerationStructureFlagsKHR,
     geometries: &[Geometry<'_>],
 ) -> Result<BuildSizes, VulkanError> {
+    Ok(sized_geometries(device, level, flags, geometries)?.sizes)
+}
+
+/// A build's geometries in Vulkan's form, as they were checked, and the
+/// memory the device needs for the build.
+pub(crate) struct SizedGeometries<'a> {
+    pub raw: RawGeometries<'a>,
+    pub sizes: BuildSizes,
+    /// What the address of the scratch memory must be a multiple of.
+    pub scratch_alignment: u64,
+}
+
+/// Checks a build of `geometries` into a `level` structure with `flags`
+/// against the device, and asks it what the build needs.
+pub(crate) fn sized_geometries<'a>(
+    device: &DeviceShared,
+    level: Level,
+    flags: vk::BuildAccelerationStructureFlagsKHR,
+    geometries: &[Geometry<'a>],
+) -> Result<SizedGeometries<'a>, VulkanError> {
     let fns = functions(device)?;
     check_flags(device, flags)?;
     let shapes: Vec<Shape> = geometries.iter().map(Geometry::shape).collect();
-    check_shapes(level, &shapes, &accel_limits(device)?)?;
+    let limits = accel_limits(device)?;
+    check_shapes(level, &shapes, &limits)?;
     geometries
         .iter()
         .try_for_each(|geometry| check_layout(device, geometry))?;
@@ -61,10 +82,15 @@ pub fn build_sizes(
             &mut sizes,
         );
     }
-    Ok(BuildSizes {
+    let sizes = BuildSizes {
         structure: sizes.acceleration_structure_size,
         build_scratch: sizes.build_scratch_size,
         update_scratch: sizes.update_scratch_size,
+    };
+    Ok(SizedGeometries {
+        raw,
+        sizes,
+        scratch_alignment: limits.scratch_alignment,
     })
 }
 
@@ -135,9 +161,7 @@ pub(crate) struct RawGeometries<'a> {
 
 /// Each geometry in Vulkan's form, with its primitive count, after
 /// checking its inputs' usage and alignment.
-pub(crate) fn raw_geometries<'a>(
-    geometries: &[Geometry<'a>],
-) -> Result<RawGeometries<'a>, VulkanError> {
+fn raw_geometries<'a>(geometries: &[Geometry<'a>]) -> Result<RawGeometries<'a>, VulkanError> {
     let mut raw = Vec::with_capacity(geometries.len());
     let mut ranges = Vec::with_capacity(geometries.len());
     let mut attachments = Vec::new();
