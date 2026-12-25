@@ -93,14 +93,18 @@ fn back_functions_overshoot() {
     check_formula(BackIn, back);
     check_formula(BackOut, |t| 1.0 - back(1.0 - t));
 
-    // How far the third one overshoots isn't documented, only that it does so at both ends.
-    let both = |t| BackInOut.sample(t).unwrap();
-    for t in TIMES {
-        assert_close(both(t) + both(1.0 - t), 1.0, TOLERANCE, "symmetry");
-    }
-    assert_close(both(0.0), 0.0, TOLERANCE, "start");
-    assert_close(both(0.5), 0.5, TOLERANCE, "middle");
-    assert!(both(0.2) < -0.05 && both(0.8) > 1.05);
+    // Code and documentation disagree about the third one. Halves of the two above, as documented,
+    // would have the factor 1.70158, and https://easings.net/#easeInOutBack has 1.70158 * 1.525.
+    // The code adds the two numbers. This only records that, so that a change gets noticed.
+    let factor = 1.70158 + 1.525;
+    let steeper = |t: f32| (factor + 1.0) * t * t * t - factor * t * t;
+    check_formula(BackInOut, |t| {
+        if t < 0.5 {
+            steeper(2.0 * t) / 2.0
+        } else {
+            1.0 - steeper(2.0 - 2.0 * t) / 2.0
+        }
+    });
 }
 
 /// A ball that loses 70% of its height each time it touches the ground, which is at 1.
