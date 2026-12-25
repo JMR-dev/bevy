@@ -171,8 +171,15 @@ impl CheckedFile {
             "" => "no item",
             place => place,
         };
+        let condition = match self.source.condition(finding.span).as_str() {
+            "" => String::new(),
+            condition => format!(" if {condition}"),
+        };
         let code = self.source.lines[first - 1].trim();
-        format!("{}:{lines}: {problem} in {place}: {code}", self.path)
+        format!(
+            "{}:{lines}: {problem} in {place}{condition}: {code}",
+            self.path
+        )
     }
 }
 

@@ -91,6 +91,8 @@ pub struct Source {
     pub tests: Vec<Span>,
     /// The modules in files of their own that this one declares.
     pub modules: Vec<Module>,
+    /// What the modules around the file need to be compiled.
+    condition: Condition,
     /// Functions and other items with their names.
     places: Vec<(Span, String)>,
 }
@@ -109,8 +111,22 @@ impl Source {
         Ok(source)
     }
 
+    /// What has to hold for the code at these lines to be compiled, with what
+    /// is around it. Empty if it always is.
+    pub fn condition(&self, span: Span) -> String {
+        let around =
+            |piece: &&Piece| piece.span.contains(span.first) && piece.span.contains(span.last);
+        let pieces = self.pieces.iter().rev().filter(around);
+        let innermost = pieces.min_by_key(|piece| piece.span.last - piece.span.first);
+        match innermost.map_or(&self.condition, |piece| &piece.condition) {
+            always if *always == Condition::ALWAYS => String::new(),
+            condition => condition.to_string(),
+        }
+    }
+
     /// Notes what the modules around the file need to be compiled.
     pub fn require(&mut self, condition: &Condition) {
+        self.condition = condition.clone();
         for piece in &mut self.pieces {
             let own = piece.condition.clone();
             piece.condition = Condition::all(vec![condition.clone(), own]);

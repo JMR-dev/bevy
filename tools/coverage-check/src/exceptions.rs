@@ -18,6 +18,10 @@ pub struct Exception {
     pub file: String,
     /// The function or item, as the tool names it.
     pub function: String,
+    /// What has to hold for the code to be compiled, as the tool says it. Spaces
+    /// don't matter.
+    #[serde(default)]
+    pub condition: String,
     /// The code, one or several whole lines. Indentation doesn't matter. For
     /// code that isn't compiled, all of it.
     pub code: String,
@@ -114,6 +118,13 @@ impl Exception {
         if occurrences.is_empty() {
             return Err(self.why_not(file));
         }
+        for lines in &occurrences {
+            let span = Span {
+                first: lines.start,
+                last: lines.end - 1,
+            };
+            self.check_condition(&file.source.condition(span))?;
+        }
         let before = file.findings.len();
         file.findings.retain(|finding| {
             !occurrences
@@ -131,6 +142,22 @@ impl Exception {
             occurrences.len(),
             lines.join(", ")
         ))
+    }
+
+    fn check_condition(&self, condition: &str) -> Result<(), String> {
+        let same = |text: &str| text.split_whitespace().collect::<String>();
+        if same(condition) == same(&self.condition) {
+            return Ok(());
+        }
+        let describe = |condition: &str| match condition {
+            "" => "without a condition".to_owned(),
+            condition => format!("if {condition}"),
+        };
+        let own = describe(&self.condition);
+        Err(match condition {
+            "" => format!("is for code {own}, but this is always compiled"),
+            condition => format!("is for code {own}, but this is only compiled if {condition}"),
+        })
     }
 
     /// Says why there is nothing to excuse.

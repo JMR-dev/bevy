@@ -1,5 +1,6 @@
 //! Runs the tool on a small workspace that was really measured.
 
+mod exceptions;
 mod traps;
 mod tricks;
 mod usage;
@@ -34,19 +35,19 @@ const ALL_FINDINGS: &[&str] = &[
     "crates/shapes/src/area.rs:60: uncovered in <(f32, f32) as From<Rectangle>>::from: (rectangle.width, rectangle.height)",
     "crates/shapes/src/area.rs:61: uncovered in <(f32, f32) as From<Rectangle>>::from: }",
     "crates/shapes/src/area.rs:69: uncovered in larger: second.area()",
-    "crates/shapes/src/conditional.rs:5-7: not compiled in separator: pub fn separator() -> char {",
-    "crates/shapes/src/conditional.rs:24-27: not compiled in describe: #[cfg(target_arch = \"wasm32\")]",
-    "crates/shapes/src/conditional.rs:28-29: not compiled in describe: #[cfg(windows)]",
-    "crates/shapes/src/conditional.rs:33-34: not compiled in describe: #[cfg(target_os = \"android\")]",
-    "crates/shapes/src/generated.rs:16: uncovered in impl_sides!::corners: pub fn corners(&self) -> u32 {",
-    "crates/shapes/src/generated.rs:17: uncovered in impl_sides!::corners: self.sides()",
-    "crates/shapes/src/generated.rs:18: uncovered in impl_sides!::corners: }",
-    "crates/shapes/src/generated.rs:35-37: not compiled in on_the_web!::window_sides: pub fn window_sides() -> u32 {",
-    "crates/shapes/src/platform.rs:9-11: not compiled in canvas_title: target_arch = \"wasm32\" => {",
-    "crates/shapes/src/platform.rs:17-19: not compiled in canvas_title: windows => {",
-    "crates/shapes/src/platform.rs:48-51: not compiled in TITLE: #[cfg(windows)]",
-    "crates/shapes/src/platform.rs:60: not compiled in CLOSE_KEY: pub static CLOSE_KEY: LazyLock<String> = LazyLock::new(|| String::from(\"Alt F4\"));",
-    "crates/shapes/src/web.rs:4-6: not compiled in canvas_pixels: pub fn canvas_pixels(width: u32, height: u32) -> u32 {",
+    "crates/shapes/src/conditional.rs:5-7: not compiled in separator if windows: pub fn separator() -> char {",
+    "crates/shapes/src/conditional.rs:24-27: not compiled in describe if target_arch = \"wasm32\": #[cfg(target_arch = \"wasm32\")]",
+    "crates/shapes/src/conditional.rs:28-29: not compiled in describe if windows: #[cfg(windows)]",
+    "crates/shapes/src/conditional.rs:33-34: not compiled in describe if target_os = \"android\": #[cfg(target_os = \"android\")]",
+    "crates/shapes/src/generated.rs:16: uncovered in impl_sides!::corners if ?: pub fn corners(&self) -> u32 {",
+    "crates/shapes/src/generated.rs:17: uncovered in impl_sides!::corners if ?: self.sides()",
+    "crates/shapes/src/generated.rs:18: uncovered in impl_sides!::corners if ?: }",
+    "crates/shapes/src/generated.rs:35-37: not compiled in on_the_web!::window_sides if ?: pub fn window_sides() -> u32 {",
+    "crates/shapes/src/platform.rs:9-11: not compiled in canvas_title if target_arch = \"wasm32\": target_arch = \"wasm32\" => {",
+    "crates/shapes/src/platform.rs:17-19: not compiled in canvas_title if windows: windows => {",
+    "crates/shapes/src/platform.rs:48-51: not compiled in TITLE if windows: #[cfg(windows)]",
+    "crates/shapes/src/platform.rs:60: not compiled in CLOSE_KEY if windows: pub static CLOSE_KEY: LazyLock<String> = LazyLock::new(|| String::from(\"Alt F4\"));",
+    "crates/shapes/src/web.rs:4-6: not compiled in canvas_pixels if target_arch = \"wasm32\": pub fn canvas_pixels(width: u32, height: u32) -> u32 {",
 ];
 
 struct Outcome {
@@ -118,8 +119,8 @@ fn names_every_uncovered_line_and_all_code_that_was_not_compiled() {
 #[test]
 fn joins_reports_by_line() {
     let exceptions = temporary("join.toml", "");
-    let rounded = "crates/shapes/src/conditional.rs:17-19: not compiled in rounded: \
-                   pub fn rounded(length: f32) -> f32 {";
+    let rounded = "crates/shapes/src/conditional.rs:17-19: not compiled in rounded if \
+                   feature = \"rounding\": pub fn rounded(length: f32) -> f32 {";
     let one = check(&[fixtures().join(DEFAULT)], &exceptions, &["shapes"]);
     assert!(one.findings().contains(&rounded));
 
@@ -212,6 +213,7 @@ reason = "Several lines in a row can be quoted at once."
 [[exception]]
 file = "crates/shapes/src/web.rs"
 function = "canvas_pixels"
+condition = 'target_arch = "wasm32"'
 code = """
 pub fn canvas_pixels(width: u32, height: u32) -> u32 {
     width * height
@@ -250,7 +252,7 @@ reason = "Only the web has a canvas."
 #[test]
 fn an_exception_quotes_all_of_what_was_not_compiled() {
     let attempt = |function: &str, code: &str| {
-        let entry = exception(function, code, 1, "not-compiled");
+        let entry = exception(function, code, 1, "not-compiled") + "condition = 'windows'\n";
         check_with("whole.toml", &entry.replace("area.rs", "conditional.rs"))
     };
     let parts = [

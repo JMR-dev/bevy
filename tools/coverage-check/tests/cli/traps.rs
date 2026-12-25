@@ -20,13 +20,13 @@ fn findings(reports: &[&str], file: &str) -> Vec<String> {
 #[test]
 fn removed_code_proves_nothing_about_itself() {
     let expected = [
-        "8-14: not compiled in with_function: #[cfg(feature = \"n1\")]",
-        "22-23: not compiled in elsewhere: #[cfg(feature = \"n1\")]",
-        "31-36: not compiled in with_test_code: #[cfg(feature = \"n2\")]",
-        "45-47: not compiled in chosen: if #[cfg(windows)] {",
-        "47-49: not compiled in chosen: } else if #[cfg(feature = \"n3\")] {",
-        "59-61: maybe not compiled in named: if {",
-        "61-63: maybe not compiled in named: } else {",
+        "8-14: not compiled in with_function if feature = \"n1\": #[cfg(feature = \"n1\")]",
+        "22-23: not compiled in elsewhere if feature = \"n1\": #[cfg(feature = \"n1\")]",
+        "31-36: not compiled in with_test_code if feature = \"n2\": #[cfg(feature = \"n2\")]",
+        "45-47: not compiled in chosen if windows: if #[cfg(windows)] {",
+        "47-49: not compiled in chosen if all(not(windows), feature = \"n3\"): } else if #[cfg(feature = \"n3\")] {",
+        "59-61: maybe not compiled in named if crate::cfg::sound: if {",
+        "61-63: maybe not compiled in named if not(crate::cfg::sound): } else {",
     ];
     assert_eq!(
         findings(&[DEFAULT, FEATURES], "traps/src/removed.rs"),
@@ -37,11 +37,11 @@ fn removed_code_proves_nothing_about_itself() {
 #[test]
 fn code_that_only_some_builds_of_a_run_have_is_unclear_if_wrapped() {
     let file = "traps/src/sometimes.rs";
-    let unclear = "18-22: maybe not compiled in port: #[cfg(any(test, feature = \"remote\"))]";
+    let unclear = "18-22: maybe not compiled in port if any(test, feature = \"remote\"): #[cfg(any(test, feature = \"remote\"))]";
     assert_eq!(findings(&[DEFAULT], file), [unclear]);
     let uncovered = [
-        "20: uncovered in port: log(\"remote\");",
-        "21: uncovered in port: port",
+        "20: uncovered in port if any(test, feature = \"remote\"): log(\"remote\");",
+        "21: uncovered in port if any(test, feature = \"remote\"): port",
     ];
     assert_eq!(findings(&[LIBRARY], file), uncovered);
     assert_eq!(findings(&[DEFAULT, LIBRARY], file), uncovered);
@@ -53,9 +53,9 @@ fn compiled_code_needs_no_lines() {
     let file = "traps/src/silent.rs";
     assert_eq!(findings(&[FEATURES], file), [""; 0]);
     let without = [
-        "11-12: not compiled in silent: #[cfg(feature = \"lines\")]",
-        "13-16: not compiled in silent: #[cfg(feature = \"lines\")]",
-        "23-24: not compiled in after_panic: #[cfg(feature = \"lines\")]",
+        "11-12: not compiled in silent if feature = \"lines\": #[cfg(feature = \"lines\")]",
+        "13-16: not compiled in silent if feature = \"lines\": #[cfg(feature = \"lines\")]",
+        "23-24: not compiled in after_panic if feature = \"lines\": #[cfg(feature = \"lines\")]",
     ];
     assert_eq!(findings(&[DEFAULT], file), without);
     assert_eq!(findings(&[DEFAULT, FEATURES], file), [""; 0]);
@@ -63,7 +63,7 @@ fn compiled_code_needs_no_lines() {
 
 #[test]
 fn what_a_build_script_sets_counts_only_for_its_crate() {
-    let expected = ["10-11: not compiled in value: #[cfg(special)]"];
+    let expected = ["10-11: not compiled in value if special: #[cfg(special)]"];
     assert_eq!(findings(&[DEFAULT], "plain/src/lib.rs"), expected);
     assert_eq!(findings(&[DEFAULT], "scripted/src/lib.rs"), [""; 0]);
     // The script itself runs, but no report has its lines.
