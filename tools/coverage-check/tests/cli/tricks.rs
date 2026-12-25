@@ -50,6 +50,19 @@ fn macros_with_code_instead_of_arms_are_conditional() {
 }
 
 #[test]
+fn arms_outside_of_functions_are_walked_like_other_items() {
+    let outcome = check_tricks(&[DEFAULT, FEATURES]);
+    let mut findings = findings_in(&outcome, "arms.rs");
+    findings.retain(|finding| !finding.contains("counted"));
+    let expected = [
+        "5: not compiled in cfg_select!::NAME: pub static NAME: \
+         std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {",
+        "15: not compiled in cfg_select!::name: #[cfg(target_os = \"android\")]",
+    ];
+    assert_eq!(findings, expected);
+}
+
+#[test]
 fn tests_that_a_macro_writes_are_test_code() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     assert_eq!(findings_in(&outcome, "test_macro.rs"), [""; 0]);

@@ -198,10 +198,13 @@ mod tests {
             (
                 "a/src/lib.rs",
                 "#[cfg(test)] #[path = \"b.rs\"] mod c; mod b;
+                 #[cfg(test)] #[path = \"web.rs\"] mod f;
+                 cfg_select! { unix => { mod web; } _ => {} }
                  #[cfg(test)] #[path = \"./x/../d.rs\"] mod e;",
             ),
             ("a/src/b.rs", ""),
             ("a/src/d.rs", ""),
+            ("a/src/web.rs", ""),
         ];
         assert_eq!(test_files_of(&files), ["a/src/d.rs"]);
     }

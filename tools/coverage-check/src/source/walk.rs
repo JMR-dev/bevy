@@ -6,6 +6,7 @@ use super::{
 };
 use quote::ToTokens;
 use syn::{
+    parse::Parse,
     visit::{self, Visit},
     Arm, Attribute, Block, Expr, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
     ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro,
@@ -84,6 +85,29 @@ impl Walk {
         self.source.pieces.push(Span {
             first: lines(signature).first,
             last: lines(block).last,
+        });
+    }
+
+    /// Notes a macro outside of functions, whose arms hold items of the kind
+    /// `T` if it is conditional.
+    fn outer_macro<T: Parse>(
+        &mut self,
+        attrs: &[Attribute],
+        item: &impl ToTokens,
+        name: String,
+        mac: &Macro,
+        visit: impl Fn(&mut Self, &T),
+    ) {
+        self.item(attrs, item, name.clone(), |walk| {
+            if !is_conditional(&mac.path) {
+                walk.macro_functions(mac);
+                return;
+            }
+            for arm in arms::arms(mac) {
+                let items = arm.items();
+                let items = walk.expect(items.map_err(|error| in_macro(&name, &error)));
+                items.iter().for_each(|item| visit(walk, item));
+            }
         });
     }
 
@@ -219,22 +243,22 @@ impl<'ast> Visit<'ast> for Walk {
             Some(name) => format!("{name}!"),
             None => format!("{}!", names::compact(&item.mac.path)),
         };
-        self.item(&item.attrs, item, name, |walk| {
-            walk.macro_functions(&item.mac);
+        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
+            Visit::visit_item(walk, item);
         });
     }
 
     fn visit_impl_item_macro(&mut self, item: &'ast ImplItemMacro) {
         let name = format!("{}!", names::compact(&item.mac.path));
-        self.item(&item.attrs, item, name, |walk| {
-            walk.macro_functions(&item.mac);
+        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
+            Visit::visit_impl_item(walk, item);
         });
     }
 
     fn visit_trait_item_macro(&mut self, item: &'ast TraitItemMacro) {
         let name = format!("{}!", names::compact(&item.mac.path));
-        self.item(&item.attrs, item, name, |walk| {
-            walk.macro_functions(&item.mac);
+        self.outer_macro(&item.attrs, item, name, &item.mac, |walk, item| {
+            Visit::visit_trait_item(walk, item);
         });
     }
 
@@ -263,7 +287,7 @@ impl<'ast> Visit<'ast> for Walk {
             return;
         }
         for arm in arms::arms(mac) {
-            let statements = arm.parse(Block::parse_within);
+            let statements = arm.statements();
             let statements = self.expect(statements.map_err(|error| in_macro(&name, &error)));
             if statements.iter().any(is_executable) {
                 self.conditional(arm.span);

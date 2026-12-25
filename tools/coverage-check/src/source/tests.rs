@@ -103,6 +103,20 @@ fn macros_that_only_ask_for_a_condition_have_no_arms() {
 }
 
 #[test]
+fn conditional_macros_in_impls_and_traits_are_walked() {
+    let source = parse(
+        "impl A {
+             cfg::alloc! { fn b(&self) { #[cfg(unix)] c(); } }
+         }
+         trait D {
+             cfg::std! { if { fn e() {} } else { fn e(); } }
+         }",
+    );
+    assert_eq!(piece_lines(&source), [(2, 2), (2, 2), (5, 5)]);
+    assert_eq!(source.place(5), "D::cfg::std!::e");
+}
+
+#[test]
 fn arms_need_no_braces() {
     let source = parse(
         "fn a() {

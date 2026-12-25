@@ -6,7 +6,10 @@ use super::{
     Span,
 };
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
-use syn::{parse::Parser, Macro, Path};
+use syn::{
+    parse::{Parse, ParseStream, Parser},
+    Block, Macro, Path, Stmt,
+};
 
 /// Code that a macro compiles under some condition.
 pub(super) struct Arm {
@@ -16,11 +19,24 @@ pub(super) struct Arm {
 }
 
 impl Arm {
+    /// The code as statements.
+    pub(super) fn statements(&self) -> Result<Vec<Stmt>, (usize, syn::Error)> {
+        self.parse(Block::parse_within)
+    }
+
+    /// The code as items of one kind, such as those in an impl.
+    pub(super) fn items<T: Parse>(&self) -> Result<Vec<T>, (usize, syn::Error)> {
+        self.parse(|input: ParseStream| {
+            let mut items = Vec::new();
+            while !input.is_empty() {
+                items.push(input.parse()?);
+            }
+            Ok(items)
+        })
+    }
+
     /// Parses the code. An error comes with its line.
-    pub(super) fn parse<T>(
-        &self,
-        parser: impl Parser<Output = T>,
-    ) -> Result<T, (usize, syn::Error)> {
+    fn parse<T>(&self, parser: impl Parser<Output = T>) -> Result<T, (usize, syn::Error)> {
         parser.parse2(self.code.clone()).map_err(|error| {
             let line = error.span().start().line;
             // An error at the end of the code has no place of its own.

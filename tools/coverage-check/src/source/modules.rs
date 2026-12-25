@@ -1,9 +1,9 @@
 //! Finds the files of the modules that a file declares.
 
-use super::attributes;
+use super::{arms, attributes};
 use syn::{
     visit::{self, Visit},
-    Expr, File, ItemMod, Lit, Meta,
+    Expr, File, Item, ItemMacro, ItemMod, Lit, Meta,
 };
 
 /// A module in a file of its own.
@@ -63,6 +63,17 @@ impl<'ast> Visit<'ast> for Declarations {
         };
         visit::visit_item_mod(&mut inner, item);
         self.found.append(&mut inner.found);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast ItemMacro) {
+        if !arms::is_conditional(&item.mac.path) {
+            return;
+        }
+        for arm in arms::arms(&item.mac) {
+            // Walking the file reports an arm that can't be read.
+            let items: Vec<Item> = arm.items().unwrap_or_default();
+            items.iter().for_each(|item| Visit::visit_item(self, item));
+        }
     }
 }
 
