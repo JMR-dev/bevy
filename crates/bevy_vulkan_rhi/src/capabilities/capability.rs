@@ -80,7 +80,7 @@ impl From<Feature> for Capability {
 
 /// Which features are on, looked up by name once, so that asking for a
 /// [`Feature`] while recording compares no strings.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ResolvedFeatures {
     /// Whether the feature of each slot is on. Slots past the end are off.
     on: Vec<bool>,
