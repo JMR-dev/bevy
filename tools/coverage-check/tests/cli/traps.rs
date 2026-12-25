@@ -50,6 +50,28 @@ fn code_that_only_some_builds_of_a_run_have_is_unclear_if_wrapped() {
 }
 
 #[test]
+fn conditions_can_hold_true_and_false() {
+    let mut found = findings(&[DEFAULT], "traps/src/spelled.rs");
+    found.retain(|finding| finding.contains(" in literals "));
+    let expected = [
+        "8-9: not compiled in literals if all(true, windows): #[cfg(all(true, windows))]",
+        "10-11: not compiled in literals if all(unix, false): #[cfg(all(unix, false))]",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_condition_that_a_macro_is_given_is_unknown() {
+    let found = findings(&[DEFAULT], "traps/src/spelled.rs");
+    let gated: Vec<_> = found
+        .iter()
+        .filter(|line| line.contains("gated!"))
+        .collect();
+    // It has lines, so it was compiled.
+    assert_eq!(gated, [""; 0]);
+}
+
+#[test]
 fn compiled_code_needs_no_lines() {
     let file = "traps/src/silent.rs";
     assert_eq!(findings(&[FEATURES], file), [""; 0]);

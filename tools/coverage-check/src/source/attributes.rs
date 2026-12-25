@@ -3,7 +3,11 @@
 use crate::condition::Condition;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::{parse::Parser, punctuated::Punctuated, Attribute, Meta, MetaList, Token};
+use syn::{
+    parse::{ParseStream, Parser},
+    punctuated::Punctuated,
+    Attribute, Meta, MetaList, Token,
+};
 
 /// Attributes that change neither whether code is compiled nor whether it is
 /// measured, and tools with attributes of their own. `coverage` isn't one of
@@ -39,13 +43,16 @@ pub(super) fn condition<'a>(attributes: impl IntoIterator<Item = &'a Meta>) -> C
 /// first one holds. Recurses as deep as parentheses are nested, which parsing
 /// has limited.
 fn of_cfg_attr(list: &MetaList) -> Condition {
-    let parts = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
-    let Ok(parts) = parts else {
+    let parts = list.parse_args_with(|input: ParseStream| {
+        let first: Condition = input.parse()?;
+        input.parse::<Option<Token![,]>>()?;
+        let others = Punctuated::<Meta, Token![,]>::parse_terminated(input)?;
+        Ok((first, others))
+    });
+    let Ok((first, others)) = parts else {
         return Condition::unknown();
     };
-    let mut parts = parts.iter();
-    let first = parts.next().map_or(Condition::ALWAYS, Condition::from_meta);
-    let inner = condition(parts);
+    let inner = condition(&others);
     if inner == Condition::ALWAYS {
         inner
     } else {
@@ -72,7 +79,7 @@ pub(super) fn before(code: &impl ToTokens) -> syn::Result<Vec<Attribute>> {
     if !matches!(first, Some(TokenTree::Punct(first)) if first.as_char() == '#') {
         return Ok(Vec::new());
     }
-    let read = |input: syn::parse::ParseStream| {
+    let read = |input: ParseStream| {
         let attributes = input.call(Attribute::parse_outer)?;
         input.parse::<TokenStream>()?;
         Ok(attributes)

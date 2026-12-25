@@ -4,7 +4,11 @@ use crate::source::compact;
 use alloc::collections::BTreeSet;
 use core::fmt;
 use proc_macro2::TokenStream;
-use syn::{punctuated::Punctuated, Meta, Token};
+use syn::{
+    parse::{Parse, ParseStream},
+    punctuated::Punctuated,
+    LitBool, Meta, Token,
+};
 
 /// A condition such as `all(unix, not(feature = "a"))`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,28 +27,10 @@ impl Condition {
     /// Always holds.
     pub const ALWAYS: Self = Self::All(Vec::new());
 
-    /// Reads what is in the parentheses of `cfg(...)`.
+    /// Reads what is in the parentheses of `cfg(...)`. Unknown if any part of it
+    /// can't be read, such as a variable of a macro.
     pub fn read(tokens: TokenStream) -> Self {
-        match syn::parse2(tokens.clone()) {
-            Ok(meta) => Self::from_meta(&meta),
-            Err(_) => Self::Is(compact(tokens)),
-        }
-    }
-
-    /// Recurses as deep as parentheses are nested, which parsing has limited.
-    pub fn from_meta(meta: &Meta) -> Self {
-        let Meta::List(list) = meta else {
-            return Self::Is(compact(meta));
-        };
-        let parts = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
-        let mut parts: Vec<_> = parts.iter().flatten().map(Self::from_meta).collect();
-        let name = list.path.get_ident().map(ToString::to_string);
-        match name.as_deref() {
-            Some("all") => Self::all(parts),
-            Some("any") => Self::Any(parts),
-            Some("not") if parts.len() == 1 => parts.remove(0).negated(),
-            _ => Self::Is(compact(meta)),
-        }
+        syn::parse2(tokens).unwrap_or_else(|_| Self::unknown())
     }
 
     /// Holds if all of these do, without nesting where none is needed.
@@ -105,6 +91,33 @@ impl Condition {
     }
 }
 
+impl Parse for Condition {
+    /// Recurses as deep as parentheses are nested, which `Source::parse` limits.
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.peek(LitBool) {
+            return Ok(Self::Is(input.parse::<LitBool>()?.value.to_string()));
+        }
+        let meta: Meta = input.parse()?;
+        let Meta::List(list) = &meta else {
+            return Ok(Self::Is(compact(&meta)));
+        };
+        let parts = || list.parse_args_with(Punctuated::<Self, Token![,]>::parse_terminated);
+        let name = list.path.get_ident().map(ToString::to_string);
+        Ok(match name.as_deref() {
+            Some("all") => Self::all(parts()?.into_iter().collect()),
+            Some("any") => Self::Any(parts()?.into_iter().collect()),
+            Some("not") => {
+                let mut parts = parts()?.into_iter();
+                match (parts.next(), parts.next()) {
+                    (Some(part), None) => part.negated(),
+                    _ => return Err(input.error("`not` needs one condition")),
+                }
+            }
+            _ => Self::Is(compact(&meta)),
+        })
+    }
+}
+
 impl Default for Condition {
     fn default() -> Self {
         Self::ALWAYS
@@ -149,6 +162,13 @@ mod tests {
             ("any(windows, target_os = \"linux\")", Some(true)),
             ("all()", Some(true)),
             ("any()", Some(false)),
+            ("all(true, windows)", Some(false)),
+            ("all(unix, false)", Some(false)),
+            ("any(true, windows)", Some(true)),
+            ("not(true)", Some(false)),
+            ("all(unix, 5)", None),
+            ("not(unix, windows)", None),
+            ("unix windows", None),
             ("crate::cfg::std", None),
             ("all(crate::cfg::std, windows)", Some(false)),
             ("all(crate::cfg::std, unix)", None),
