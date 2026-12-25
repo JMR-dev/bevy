@@ -23,6 +23,9 @@ mod release_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "records into lists that are never submitted")]
+mod test_checks;
 
 pub use self::desc::{AttachedMicromap, MicromapBuildDesc};
 pub(crate) use self::object::{functions, micromap_limits, MicromapRecord};

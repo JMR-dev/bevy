@@ -9,6 +9,7 @@ use super::device_tests::{
     attached_triangle, build_micromap, micromap_device, Flags, Inputs, INPUTS_SIZE, OPAQUE,
     TRIANGLES, TRIANGLE_ARRAY_OFFSET,
 };
+use super::test_checks::{check_attached_micromaps_and_indices, check_what_deserializing_leaves};
 use super::{
     micromap_build_sizes, micromap_limits, usage_counts, AttachedMicromap, Micromap,
     MicromapBuildDesc, MicromapError, MicromapSizes, OpacityFormat,
@@ -68,18 +69,22 @@ fn refuses_attachments_past_the_devices_levels() {
             past("a four-state triangle's subdivision level", four),
         ),
     ];
+    // A level is named whether or not the micromap is built.
+    let unbuilt = Micromap::new(&scene.allocator, "unbuilt", micromap.size()).unwrap();
     for (usage_counts, expected) in cases {
-        let attached = AttachedMicromap {
-            micromap: &micromap,
-            indices: None,
-            base_triangle: 0,
-            usage_counts: &usage_counts,
-        };
-        let geometry = [attached_triangle(&scene, attached)];
-        let sizes = build_sizes(&test.device, Level::Bottom, BUILD, &geometry);
-        assert_refused(sizes, expected);
+        for micromap in [&micromap, &unbuilt] {
+            let attached = AttachedMicromap {
+                micromap,
+                indices: None,
+                base_triangle: 0,
+                usage_counts: &usage_counts,
+            };
+            let geometry = [attached_triangle(&scene, attached)];
+            let sizes = build_sizes(&test.device, Level::Bottom, BUILD, &geometry);
+            assert_refused(sizes, expected);
+        }
     }
-    drop((micromap, inputs, scene));
+    drop((unbuilt, micromap, inputs, scene));
     test.finish();
 }
 
@@ -226,6 +231,18 @@ fn refuses_copies_their_micromaps_rule_out() {
             CopyMode::Compact,
             "compaction needs a source built with ALLOW_COMPACTION",
         ),
+        (
+            &unbuilt,
+            &built,
+            CopyMode::Compact,
+            "a copy needs a built source",
+        ),
+        (
+            &unbuilt,
+            &unbuilt,
+            CopyMode::Compact,
+            "a copy's source and destination differ",
+        ),
     ];
     scene.run(|recorder| {
         build_plain(recorder, &scene, &inputs, &built);
@@ -257,7 +274,26 @@ fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
     let serialized = pool(QueryKind::MicromapSerializationSize);
     let (one, two, half_built) = ([&built], [&built, &built], [&built, &unbuilt]);
     let past = "the queries run past the pool";
-    let cases: [(&[&Arc<Micromap>], _, u32, &str); 7] = [
+    let cases: [(&[&Arc<Micromap>], _, u32, &str); 11] = [
+        (
+            &[],
+            &occlusion,
+            0,
+            "the pool doesn't hold micromap properties",
+        ),
+        (
+            &[],
+            &serialized,
+            3,
+            "a property query names at least one micromap",
+        ),
+        (&half_built, &serialized, 1, past),
+        (
+            &half_built[1..],
+            &compacted,
+            0,
+            "a property query needs a built micromap",
+        ),
         (
             &[],
             &serialized,
@@ -330,8 +366,14 @@ fn refuses_serialization_its_micromap_or_memory_rule_out() {
                 recorder.deserialize_micromap(misaligned, &unbuilt),
                 unaligned,
             );
+            // Unbuilt, and to a misaligned address: the micromap is named.
+            assert_refused(
+                recorder.serialize_micromap(&unbuilt, misaligned),
+                MicromapError::Invalid("only a built micromap serializes"),
+            );
         }
     });
+    check_what_deserializing_leaves(&test, &scene, &inputs);
     drop((unbuilt, built, inputs, scene));
     test.finish();
 }
@@ -410,6 +452,7 @@ fn refuses_attachments_past_the_micromaps_triangles() {
             MicromapError::Invalid("without indices, an attachment's triangles are the micromap's"),
         );
     }
+    check_attached_micromaps_and_indices(&test, &scene, &inputs, &micromap);
     drop((copy, micromap, inputs, scene));
     test.finish();
 }

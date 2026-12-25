@@ -7,6 +7,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::test_checks::check_a_list_keeps_what_its_commands_use;
 use super::{
     attached_usage_counts, index_bytes, micromap_build_sizes, micromap_limits, triangle_bytes,
     AttachedMicromap, Micromap, MicromapBuildDesc, MicromapError, MicromapTriangle, OpacityFormat,
@@ -89,6 +90,11 @@ impl Inputs {
             buffer: &self.buffer,
             offset: self.start + offset,
         }
+    }
+
+    /// The buffer that holds them all.
+    pub(super) fn buffer(&self) -> &Arc<Buffer> {
+        &self.buffer
     }
 
     pub(super) fn build<'a>(
@@ -260,6 +266,7 @@ fn compacts_copies_and_sizes_micromaps() {
         };
         assert_eq!(trace_attached(&test, &scene, attached), HITS);
     }
+    check_a_list_keeps_what_its_commands_use(&test, &scene);
     drop((clone, compacted, compacted_pool, serial_pool, inputs, scene));
     test.finish();
 }

@@ -152,6 +152,15 @@ fn a_transfer_queue_refuses_graphics_and_compute_commands() {
     );
     // SAFETY: the dispatch is refused before it records.
     assert_eq!(needed(unsafe { recorder.dispatch(1, 1, 1) }), COMPUTE);
+    // SAFETY: both are refused for the queue before anything else is
+    // looked at, as every acceleration structure and micromap command is.
+    let sized = unsafe {
+        [
+            recorder.write_acceleration_structure_properties(&[], &queries, 0),
+            recorder.write_micromap_properties(&[], &queries, 0),
+        ]
+    };
+    assert_eq!(sized.map(needed), [COMPUTE; 2]);
 
     recorder
         .memory_barrier(&[Access::HostWrite], &[Access::TransferRead])
