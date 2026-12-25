@@ -280,7 +280,8 @@ impl Run {
 
         let mut complaints: Vec<String> = self.leftover_work().into_iter().collect();
         if first != found {
-            complaints.push(format!("it is in {first:?} after one frame, and in {found:?} later"));
+            let late = format!("it is in {first:?} after one frame, and in {found:?} later");
+            complaints.push(late);
         }
         if *expect == Gone && !found.is_empty() {
             complaints.push(format!("it should be gone, and is in {found:?}"));
