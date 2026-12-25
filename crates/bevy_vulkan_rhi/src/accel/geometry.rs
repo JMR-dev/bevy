@@ -99,12 +99,11 @@ fn check_flags(
     flags: vk::BuildAccelerationStructureFlagsKHR,
 ) -> Result<(), AccelError> {
     check_build_flags(flags)?;
-    let features = device.enabled_features();
     match build_flag_features(flags)
         .into_iter()
-        .find(|name| !features.is_on(name))
+        .find(|feature| !device.has(*feature))
     {
-        Some(missing) => Err(AccelError::FeatureNotEnabled(missing)),
+        Some(missing) => Err(AccelError::FeatureNotEnabled(missing.name())),
         None => Ok(()),
     }
 }

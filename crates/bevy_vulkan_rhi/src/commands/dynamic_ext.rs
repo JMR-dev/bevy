@@ -12,6 +12,7 @@ use super::dynamic_support::check_setter;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 use crate::image::all_features;
 use crate::pipeline::{check_attribute_formats, check_vertex_input, GraphicsLimits, VertexInput};
@@ -21,7 +22,7 @@ impl CommandRecorder<'_> {
     /// `shaderObject`.
     pub fn set_logic_op(&mut self, op: vk::LogicOp) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_setter("extendedDynamicState2LogicOp")?;
+        self.require_setter(Feature::EXTENDED_DYNAMIC_STATE2_LOGIC_OP)?;
         let functions = self.eds2()?;
         // SAFETY: what allows the setter is on.
         unsafe { functions.cmd_set_logic_op(self.raw(), op) };
@@ -34,7 +35,7 @@ impl CommandRecorder<'_> {
     /// `extendedDynamicState2PatchControlPoints` or `shaderObject`.
     pub fn set_patch_control_points(&mut self, points: u32) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_setter("extendedDynamicState2PatchControlPoints")?;
+        self.require_setter(Feature::EXTENDED_DYNAMIC_STATE2_PATCH_CONTROL_POINTS)?;
         let device = self.device_shared();
         let max = device.limits().max_tessellation_patch_size;
         if points == 0 || points > max {
@@ -58,7 +59,7 @@ impl CommandRecorder<'_> {
     /// `vertexInputDynamicState` or `shaderObject`.
     pub fn set_vertex_input(&mut self, input: &VertexInput<'_>) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_setter("vertexInputDynamicState")?;
+        self.require_setter(Feature::VERTEX_INPUT_DYNAMIC_STATE)?;
         let device = self.device_shared();
         check_vertex_input(input, &GraphicsLimits::of(device))?;
         check_attribute_formats(input.attributes, |format| all_features(device, format))?;
@@ -102,7 +103,7 @@ impl CommandRecorder<'_> {
     /// attachment. Needs `colorWriteEnable`.
     pub fn set_color_write_enable(&mut self, enables: &[bool]) -> Result<(), VulkanError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("colorWriteEnable")?;
+        self.require_feature(Feature::COLOR_WRITE_ENABLE)?;
         let device = self.device_shared();
         let max = device.limits().max_color_attachments;
         let count = u32::try_from(enables.len()).unwrap_or(u32::MAX);
@@ -129,19 +130,19 @@ impl CommandRecorder<'_> {
         Ok(())
     }
 
-    /// Checks the feature named `name`, such as `wideLines`, is on.
-    pub(super) fn require_feature(&self, name: &'static str) -> Result<(), CommandError> {
-        if self.device_shared().enabled_features().is_on(name) {
+    /// Checks `feature` is on.
+    pub(super) fn require_feature(&self, feature: Feature) -> Result<(), CommandError> {
+        if self.device_shared().has(feature) {
             Ok(())
         } else {
-            Err(CommandError::FeatureNotEnabled(name))
+            Err(CommandError::FeatureNotEnabled(feature.name()))
         }
     }
 
     /// Checks the setter whose own feature is `feature` may be called.
-    pub(super) fn require_setter(&self, feature: &'static str) -> Result<(), CommandError> {
+    pub(super) fn require_setter(&self, feature: Feature) -> Result<(), CommandError> {
         let device = self.device_shared();
-        check_setter(feature, |name| device.has_enabled(name))
+        check_setter(feature, |needed| device.has(needed))
     }
 
     fn eds2(&self) -> Result<&ash::ext::extended_dynamic_state2::Device, CommandError> {

@@ -11,6 +11,7 @@ use ash::vk;
 use super::object::PipelineTraits;
 use super::stage::{RawStages, StageSupport};
 use super::{GraphicsState, Pipeline, PipelineError, ShaderStage};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 
@@ -32,9 +33,9 @@ pub(super) fn check_shader_groups(
     if state.shader_groups.is_empty() {
         return Ok(vk::PipelineCreateFlags2KHR::empty());
     }
-    let feature = "deviceGeneratedCommands";
-    if !device.enabled_features().is_on(feature) {
-        return Err(PipelineError::FeatureNotEnabled(feature));
+    let feature = Feature::DEVICE_GENERATED_COMMANDS;
+    if !device.has(feature) {
+        return Err(PipelineError::FeatureNotEnabled(feature.name()));
     }
     if library {
         return Err(PipelineError::Invalid(

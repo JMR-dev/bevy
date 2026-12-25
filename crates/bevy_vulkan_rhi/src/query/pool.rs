@@ -11,6 +11,7 @@ use super::kind::{
     widen_status_words, QueryFeatures, QueryKind, TimestampClock,
 };
 use super::QueryError;
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::video::capabilities::{check_codec, family_videos};
@@ -246,8 +247,8 @@ pub fn query_features(device: &DeviceShared) -> QueryFeatures {
         host_reset: on(v12.host_query_reset),
         transform_feedback: on(feedback.transform_feedback),
         acceleration_structure: on(structures.acceleration_structure),
-        ray_tracing_maintenance1: features.is_on("rayTracingMaintenance1"),
-        micromap: features.is_on("micromap"),
+        ray_tracing_maintenance1: features.has(Feature::RAY_TRACING_MAINTENANCE1),
+        micromap: features.has(Feature::MICROMAP),
         mesh_queries: features
             .get::<vk::PhysicalDeviceMeshShaderFeaturesEXT>()
             .is_some_and(|f| f.mesh_shader_queries == vk::TRUE),

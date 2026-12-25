@@ -12,6 +12,7 @@ use super::binary::ShaderBinary;
 use super::rules::{
     check_create_flags, check_link, check_next_stage, missing_stage_feature, LinkEntry,
 };
+use crate::capabilities::capability::Feature;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::{VkResultExt, VulkanError};
@@ -186,8 +187,10 @@ impl Drop for ShaderObject {
 pub(crate) fn shader_object_fns(
     device: &DeviceShared,
 ) -> Result<&ash::ext::shader_object::Device, PipelineError> {
-    if !device.enabled_features().is_on("shaderObject") {
-        return Err(PipelineError::FeatureNotEnabled("shaderObject"));
+    if !device.has(Feature::SHADER_OBJECT) {
+        return Err(PipelineError::FeatureNotEnabled(
+            Feature::SHADER_OBJECT.name(),
+        ));
     }
     device
         .extension_fns
@@ -264,13 +267,12 @@ fn check_desc(
 ) -> Result<(), PipelineError> {
     let refusal = PipelineError::Invalid("shaders made together share a device");
     device.require_same(desc.layout.device(), refusal)?;
-    let features = device.enabled_features();
-    let is_on = |name: &str| features.is_on(name);
+    let has = |needed| device.has(needed);
     check_next_stage(desc.stage, desc.next_stage)?;
-    if let Some(feature) = missing_stage_feature(desc.stage | desc.next_stage, is_on) {
+    if let Some(feature) = missing_stage_feature(desc.stage | desc.next_stage, has) {
         return Err(PipelineError::FeatureNotEnabled(feature));
     }
-    check_create_flags(desc.stage, desc.flags, is_on)?;
+    check_create_flags(desc.stage, desc.flags, has)?;
     match desc.code {
         ShaderObjectCode::Spirv(words) => check_spirv(words),
         ShaderObjectCode::Binary(binary) if binary.bytes().is_empty() => {

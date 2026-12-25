@@ -5,6 +5,7 @@ use super::rules::{
     check_scratch, check_shapes, check_stride, check_update, instance, instance_bytes,
     vertex_alignment, AccelError, AccelLimits, BuiltState, Level, Shape,
 };
+use crate::capabilities::capability::Feature;
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
 
@@ -309,10 +310,9 @@ fn strides_fit_32_bits() {
 #[test]
 fn names_the_features_build_flags_need() {
     assert!(build_flag_features(Flags::PREFER_FAST_TRACE | Flags::ALLOW_UPDATE).is_empty());
-    assert_eq!(
-        build_flag_features(Flags::ALLOW_DATA_ACCESS),
-        ["rayTracingPositionFetch"]
-    );
+    let features = build_flag_features(Flags::ALLOW_DATA_ACCESS);
+    let names: Vec<_> = features.into_iter().map(Feature::name).collect();
+    assert_eq!(names, ["rayTracingPositionFetch"]);
 }
 
 #[test]

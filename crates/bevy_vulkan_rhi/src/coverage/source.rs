@@ -114,8 +114,9 @@ fn is_crate_code(path: &Path) -> bool {
     !is_test && name != "triangle_scene" && path.extension().is_some_and(|kind| kind == "rs")
 }
 
-fn rust_files(root: &Path) -> Vec<PathBuf> {
-    let skipped = ["generated", "coverage"].map(String::from);
+/// The files under `root` that hold a crate's own code.
+pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
+    let skipped = ["generated", "coverage", "name_check"].map(String::from);
     let mut pending = vec![root.to_path_buf()];
     let mut files = Vec::new();
     // Bounded by the directories under src/, which has no symlinks.

@@ -5,6 +5,7 @@ use core::ffi::CStr;
 
 use ash::vk;
 
+use crate::capabilities::capability::{Capability, Feature};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::resolver::ResolvedExtensions;
 
@@ -41,20 +42,32 @@ const VULKAN_12_FEATURES: [(&CStr, EnableVulkan12); 5] = [
 /// -multiviewTessellationShader-00581,
 /// VUID-VkPhysicalDeviceVariablePointersFeatures-variablePointers-01431 and
 /// VUID-VkPhysicalDeviceRayTracingPipelineFeaturesKHR-rayTracingPipelineShaderGroupHandleCaptureReplayMixed-03575).
-const NEEDED_BESIDE: [(&str, &str); 8] = [
-    ("sparseImageInt64Atomics", "shaderImageInt64Atomics"),
-    ("sparseImageFloat32Atomics", "shaderImageFloat32Atomics"),
-    ("sparseImageFloat32AtomicAdd", "shaderImageFloat32AtomicAdd"),
+const NEEDED_BESIDE: [(Feature, Feature); 8] = [
     (
-        "sparseImageFloat32AtomicMinMax",
-        "shaderImageFloat32AtomicMinMax",
+        Feature::SPARSE_IMAGE_INT64_ATOMICS,
+        Feature::SHADER_IMAGE_INT64_ATOMICS,
     ),
-    ("multiviewGeometryShader", "multiview"),
-    ("multiviewTessellationShader", "multiview"),
-    ("variablePointers", "variablePointersStorageBuffer"),
     (
-        "rayTracingPipelineShaderGroupHandleCaptureReplayMixed",
-        "rayTracingPipelineShaderGroupHandleCaptureReplay",
+        Feature::SPARSE_IMAGE_FLOAT32_ATOMICS,
+        Feature::SHADER_IMAGE_FLOAT32_ATOMICS,
+    ),
+    (
+        Feature::SPARSE_IMAGE_FLOAT32_ATOMIC_ADD,
+        Feature::SHADER_IMAGE_FLOAT32_ATOMIC_ADD,
+    ),
+    (
+        Feature::SPARSE_IMAGE_FLOAT32_ATOMIC_MIN_MAX,
+        Feature::SHADER_IMAGE_FLOAT32_ATOMIC_MIN_MAX,
+    ),
+    (Feature::MULTIVIEW_GEOMETRY_SHADER, Feature::MULTIVIEW),
+    (Feature::MULTIVIEW_TESSELLATION_SHADER, Feature::MULTIVIEW),
+    (
+        Feature::VARIABLE_POINTERS,
+        Feature::VARIABLE_POINTERS_STORAGE_BUFFER,
+    ),
+    (
+        Feature::RAY_TRACING_PIPELINE_SHADER_GROUP_HANDLE_CAPTURE_REPLAY_MIXED,
+        Feature::RAY_TRACING_PIPELINE_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
     ),
 ];
 
@@ -62,16 +75,19 @@ const NEEDED_BESIDE: [(&str, &str); 8] = [
 /// (VUID-VkPhysicalDeviceRobustness2FeaturesKHR-robustBufferAccess2-04000,
 /// VUID-VkPhysicalDeviceMeshShaderFeaturesEXT-multiviewMeshShader-07032 and
 /// -primitiveFragmentShadingRateMeshShader-07033).
-const NEEDED_ELSEWHERE: [(&str, fn(&mut FeatureSet)); 3] = [
-    ("robustBufferAccess2", |features| {
+const NEEDED_ELSEWHERE: [(Feature, fn(&mut FeatureSet)); 3] = [
+    (Feature::ROBUST_BUFFER_ACCESS2, |features| {
         features.enable_core(|f| f.robust_buffer_access(true));
     }),
-    ("multiviewMeshShader", enable_multiview),
-    ("primitiveFragmentShadingRateMeshShader", |features| {
-        features.enable(|f: vk::PhysicalDeviceFragmentShadingRateFeaturesKHR| {
-            f.primitive_fragment_shading_rate(true)
-        });
-    }),
+    (Feature::MULTIVIEW_MESH_SHADER, enable_multiview),
+    (
+        Feature::PRIMITIVE_FRAGMENT_SHADING_RATE_MESH_SHADER,
+        |features| {
+            features.enable(|f: vk::PhysicalDeviceFragmentShadingRateFeaturesKHR| {
+                f.primitive_fragment_shading_rate(true)
+            });
+        },
+    ),
 ];
 
 /// Turns multiview on in the Vulkan 1.1 struct if `features` holds that, or
@@ -91,18 +107,39 @@ fn enable_multiview(features: &mut FeatureSet) {
 /// (VUID-VkDeviceCreateInfo-ppEnabledExtensionNames-03328, -None-08095,
 /// -shadingRateImage-04478 to -04480 and -fragmentDensityMap-04481 to
 /// -04483).
-const EXCLUSIVE: [(&str, &str); 8] = [
+const EXCLUSIVE: [(Capability, Capability); 8] = [
     (
-        "VK_KHR_buffer_device_address",
-        "VK_EXT_buffer_device_address",
+        Capability::Extension(ash::khr::buffer_device_address::NAME),
+        Capability::Extension(ash::ext::buffer_device_address::NAME),
     ),
-    ("descriptorBuffer", "VK_AMD_shader_fragment_mask"),
-    ("shadingRateImage", "pipelineFragmentShadingRate"),
-    ("shadingRateImage", "primitiveFragmentShadingRate"),
-    ("shadingRateImage", "attachmentFragmentShadingRate"),
-    ("fragmentDensityMap", "pipelineFragmentShadingRate"),
-    ("fragmentDensityMap", "primitiveFragmentShadingRate"),
-    ("fragmentDensityMap", "attachmentFragmentShadingRate"),
+    (
+        Capability::Feature(Feature::DESCRIPTOR_BUFFER),
+        Capability::Extension(ash::amd::shader_fragment_mask::NAME),
+    ),
+    (
+        Capability::Feature(Feature::SHADING_RATE_IMAGE),
+        Capability::Feature(Feature::PIPELINE_FRAGMENT_SHADING_RATE),
+    ),
+    (
+        Capability::Feature(Feature::SHADING_RATE_IMAGE),
+        Capability::Feature(Feature::PRIMITIVE_FRAGMENT_SHADING_RATE),
+    ),
+    (
+        Capability::Feature(Feature::SHADING_RATE_IMAGE),
+        Capability::Feature(Feature::ATTACHMENT_FRAGMENT_SHADING_RATE),
+    ),
+    (
+        Capability::Feature(Feature::FRAGMENT_DENSITY_MAP),
+        Capability::Feature(Feature::PIPELINE_FRAGMENT_SHADING_RATE),
+    ),
+    (
+        Capability::Feature(Feature::FRAGMENT_DENSITY_MAP),
+        Capability::Feature(Feature::PRIMITIVE_FRAGMENT_SHADING_RATE),
+    ),
+    (
+        Capability::Feature(Feature::FRAGMENT_DENSITY_MAP),
+        Capability::Feature(Feature::ATTACHMENT_FRAGMENT_SHADING_RATE),
+    ),
 ];
 
 /// Turns on the features that `extensions` and the features already on need.
@@ -117,7 +154,7 @@ pub(crate) fn enable_needed_features(features: &mut FeatureSet, extensions: &Res
         features.enable_beside(feature, needed);
     }
     for (feature, enable) in NEEDED_ELSEWHERE {
-        if features.is_on(feature) {
+        if features.has(feature) {
             enable(features);
         }
     }
@@ -164,15 +201,14 @@ pub(crate) fn exclusive_pair(
     if extensions.contains(&ash::amd::negative_viewport_height::NAME) {
         return Some(("VK_AMD_negative_viewport_height", "Vulkan 1.1"));
     }
-    let is_on = |name: &str| {
-        features.is_on(name)
-            || extensions
-                .iter()
-                .any(|extension| extension.to_bytes() == name.as_bytes())
+    let has = |capability: Capability| match capability {
+        Capability::Feature(feature) => features.has(feature),
+        Capability::Extension(name) => extensions.contains(&name),
     };
     EXCLUSIVE
         .into_iter()
-        .find(|(first, second)| is_on(first) && is_on(second))
+        .find(|&(first, second)| has(first) && has(second))
+        .map(|(first, second)| (first.name(), second.name()))
 }
 
 /// `robustBufferAccess` and a feature that updates buffers after binding,
@@ -183,19 +219,20 @@ pub(crate) fn unrobust_update(
     features: &FeatureSet,
     updates_stay_robust: bool,
 ) -> Option<(&'static str, &'static str)> {
-    const BUFFER_UPDATES: [&str; 4] = [
-        "descriptorBindingUniformBufferUpdateAfterBind",
-        "descriptorBindingStorageBufferUpdateAfterBind",
-        "descriptorBindingUniformTexelBufferUpdateAfterBind",
-        "descriptorBindingStorageTexelBufferUpdateAfterBind",
+    const BUFFER_UPDATES: [Feature; 4] = [
+        Feature::DESCRIPTOR_BINDING_UNIFORM_BUFFER_UPDATE_AFTER_BIND,
+        Feature::DESCRIPTOR_BINDING_STORAGE_BUFFER_UPDATE_AFTER_BIND,
+        Feature::DESCRIPTOR_BINDING_UNIFORM_TEXEL_BUFFER_UPDATE_AFTER_BIND,
+        Feature::DESCRIPTOR_BINDING_STORAGE_TEXEL_BUFFER_UPDATE_AFTER_BIND,
     ];
-    if updates_stay_robust || !features.is_on("robustBufferAccess") {
+    let robust = Feature::ROBUST_BUFFER_ACCESS;
+    if updates_stay_robust || !features.has(robust) {
         return None;
     }
     BUFFER_UPDATES
         .into_iter()
-        .find(|update| features.is_on(update))
-        .map(|update| ("robustBufferAccess", update))
+        .find(|update| features.has(*update))
+        .map(|update| (robust.name(), update.name()))
 }
 
 #[cfg(test)]

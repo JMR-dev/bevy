@@ -103,7 +103,7 @@ fn check_flags(
         flags: capability_flags,
         ..capabilities()
     };
-    check_session_flags(&desc, &caps, |feature| enabled.contains(&feature))
+    check_session_flags(&desc, &caps, |feature| enabled.contains(&feature.name()))
 }
 
 #[test]
