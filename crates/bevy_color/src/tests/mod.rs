@@ -3,6 +3,7 @@
 mod components;
 mod conversions;
 mod operations;
+mod palettes;
 #[cfg(feature = "bevy_reflect")]
 mod reflection;
 #[cfg(any(feature = "encase", feature = "wgpu-types"))]
