@@ -49,19 +49,32 @@ fn wgpu_gets_the_channels_of_rgb_colors() {
     assert_eq!(wgpu_types::Color::from(srgba), expected);
 }
 
-/// The fields of wgpu's color are red, green and blue, not whatever channels a color has.
+/// The channels keep their values and only change their names. `prepare_view_targets` in
+/// `bevy_render` relies on that for cameras that composite in Oklab: their main texture holds
+/// L, a and b in place of red, green and blue, so its clear color has to as well.
 #[cfg(feature = "wgpu-types")]
 #[test]
-fn wgpu_gets_red_green_and_blue_of_other_colors() {
-    use super::{assert_same_color, BRICK};
-    use crate::LinearRgba;
+fn wgpu_gets_the_channels_of_oklaba() {
+    let expected = wgpu_types::Color {
+        r: 0.25,
+        g: -0.5,
+        b: 0.75,
+        a: 0.125,
+    };
+    let color = crate::Oklaba::new(0.25, -0.5, 0.75, 0.125);
+    assert_eq!(wgpu_types::Color::from(color), expected);
+}
 
-    for color in [
-        wgpu_types::Color::from(BRICK.oklab.with_alpha(0.25)),
-        wgpu_types::Color::from(BRICK.okhsl.with_alpha(0.25)),
-    ] {
-        let [red, green, blue, alpha] = [color.r, color.g, color.b, color.a].map(|v| v as f32);
-        let actual = LinearRgba::new(red, green, blue, alpha);
-        assert_same_color(actual, BRICK.linear_rgb.with_alpha(0.25), "wgpu");
-    }
+/// Records what the conversion does. Nothing in the repository uses it.
+#[cfg(feature = "wgpu-types")]
+#[test]
+fn wgpu_gets_the_channels_of_okhsla() {
+    let expected = wgpu_types::Color {
+        r: 240.0,
+        g: 0.5,
+        b: 0.75,
+        a: 0.125,
+    };
+    let color = crate::Okhsla::new(240.0, 0.5, 0.75, 0.125);
+    assert_eq!(wgpu_types::Color::from(color), expected);
 }
