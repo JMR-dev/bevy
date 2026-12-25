@@ -13,7 +13,7 @@ use super::CommandError;
 use crate::accel::{
     accel_limits, attached_micromaps, build_info, build_sizes, check_compaction, check_scratch,
     check_update, check_update_forms, functions, raw_geometries, AccelError, AccelerationStructure,
-    BuildDesc, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
+    BufferSlice, BuildDesc, BuildRecord, BuiltState, Form, Generation, Geometry, Level, Shape,
 };
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -238,30 +238,12 @@ fn check_build(device: &DeviceShared, build: &BuildDesc<'_>) -> Result<BuildReco
     };
     let compacted_size = updated.as_ref().and_then(|record| record.compacted_size);
     let sizes = build_sizes(device, level, build.flags, build.geometries)?;
-    // Updating a compacted structure needs no more than its compacted size.
-    let needed = compacted_size.map_or(sizes.structure, |size| size.min(sizes.structure));
-    if destination.size() < needed {
-        return Err(AccelError::TooSmall {
-            what: "the structure",
-            size: destination.size(),
-            needed,
-        }
-        .into());
-    }
-    let scratch = &build.scratch;
-    if !scratch
-        .buffer
-        .usage()
-        .contains(vk::BufferUsageFlags::STORAGE_BUFFER)
-    {
-        return Err(AccelError::Invalid("scratch needs STORAGE_BUFFER usage").into());
-    }
+    check_structure_size(destination, sizes.structure, compacted_size)?;
     let needed = match updated {
         Some(_) => sizes.update_scratch,
         None => sizes.build_scratch,
     };
-    let address = scratch.address()?;
-    check_scratch(address, scratch.len(), needed, limits.scratch_alignment)?;
+    check_scratch_memory(&build.scratch, needed, limits.scratch_alignment)?;
     let state = BuiltState {
         flags: build.flags,
         shapes,
@@ -273,6 +255,43 @@ fn check_build(device: &DeviceShared, build: &BuildDesc<'_>) -> Result<BuildReco
         generation: generation_of(build, updated),
     };
     Ok(built)
+}
+
+/// Checks `destination` holds a structure of `built_size` bytes. Updating
+/// a compacted structure needs no more than its `compacted_size`.
+fn check_structure_size(
+    destination: &AccelerationStructure,
+    built_size: u64,
+    compacted_size: Option<u64>,
+) -> Result<(), AccelError> {
+    let needed = compacted_size.map_or(built_size, |size| size.min(built_size));
+    if destination.size() < needed {
+        return Err(AccelError::TooSmall {
+            what: "the structure",
+            size: destination.size(),
+            needed,
+        });
+    }
+    Ok(())
+}
+
+/// Checks `scratch` is storage memory on a multiple of `alignment` that
+/// holds the `needed` bytes.
+fn check_scratch_memory(
+    scratch: &BufferSlice<'_>,
+    needed: u64,
+    alignment: u64,
+) -> Result<(), VulkanError> {
+    if !scratch
+        .buffer
+        .usage()
+        .contains(vk::BufferUsageFlags::STORAGE_BUFFER)
+    {
+        return Err(AccelError::Invalid("scratch needs STORAGE_BUFFER usage").into());
+    }
+    let address = scratch.address()?;
+    check_scratch(address, scratch.len(), needed, alignment)?;
+    Ok(())
 }
 
 /// What `build` leaves its destination reading: what it names, or what was
