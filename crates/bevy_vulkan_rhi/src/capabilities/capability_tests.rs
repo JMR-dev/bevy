@@ -1,10 +1,11 @@
 //! Tests of features and capabilities as values.
 
 use alloc::vec;
+use alloc::vec::Vec;
 
 use ash::vk;
 
-use crate::capabilities::capability::{Capability, Feature};
+use crate::capabilities::capability::{Capability, Feature, ResolvedFeatures};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::generated::CORE_FEATURE_MEMBERS;
 use crate::capabilities::raw_features::core_from_bools;
@@ -63,6 +64,48 @@ fn a_feature_set_has_a_feature_when_it_is_on_by_name() {
             }
         }
     }
+}
+
+/// Checks that `features`, once resolved, have exactly what they have on
+/// by name.
+fn assert_resolves(features: &FeatureSet, all: &[Feature]) {
+    let resolved = ResolvedFeatures::of(features);
+    for feature in all {
+        let on = features.is_on(feature.name());
+        assert_eq!(resolved.has(*feature), on, "{}", feature.name());
+    }
+}
+
+#[test]
+fn resolved_features_answer_as_the_set_they_came_from() {
+    let all: Vec<Feature> = listed().map(Feature::new).collect();
+    let none = vk::PhysicalDeviceFeatures::default();
+    assert_resolves(&FeatureSet::default(), &all);
+    for index in 0..CORE_FEATURE_MEMBERS.len() {
+        let mut bools = vec![vk::FALSE; CORE_FEATURE_MEMBERS.len()];
+        bools[index] = vk::TRUE;
+        let core = core_from_bools(&bools);
+        assert_resolves(&FeatureSet::from_raw(core, core::iter::empty()), &all);
+    }
+    for info in feature_structs() {
+        for index in 0..info.members.len() {
+            let mut bools = vec![vk::FALSE; info.members.len()];
+            bools[index] = vk::TRUE;
+            let held = [(info.s_type, bools)].into_iter();
+            assert_resolves(&FeatureSet::from_raw(none, held), &all);
+        }
+    }
+}
+
+#[test]
+fn a_feature_newer_than_the_tables_never_resolves_as_on() {
+    let core = core_from_bools(&vec![vk::TRUE; CORE_FEATURE_MEMBERS.len()]);
+    let structs = feature_structs().map(|info| (info.s_type, vec![vk::TRUE; info.members.len()]));
+    let everything = ResolvedFeatures::of(&FeatureSet::from_raw(core, structs));
+    assert!(listed().all(|name| everything.has(Feature::new(name))));
+    let newer = Feature::newer_than_tables("presentModeFifoLatestReady");
+    assert!(!everything.has(newer));
+    assert!(!ResolvedFeatures::of(&FeatureSet::default()).has(newer));
 }
 
 #[test]

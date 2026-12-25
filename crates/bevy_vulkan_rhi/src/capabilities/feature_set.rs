@@ -143,6 +143,20 @@ impl FeatureSet {
                 .any(|(s_type, bools)| on_in(info_for(*s_type).members, bools))
     }
 
+    /// The name of each feature that is on, in the core features and in
+    /// every held struct. A name several held structs have on comes once
+    /// for each.
+    pub(crate) fn names_on(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let core = CORE_FEATURE_MEMBERS.iter().zip(&self.core);
+        let held = self
+            .structs
+            .iter()
+            .flat_map(|(s_type, bools)| info_for(*s_type).members.iter().zip(bools));
+        core.chain(held)
+            .filter(|(_, on)| **on == vk::TRUE)
+            .map(|(name, _)| *name)
+    }
+
     /// The features enabled here that `supported` lacks, in a stable order.
     pub fn missing_from(&self, supported: &FeatureSet) -> Vec<MissingFeature> {
         let mut missing = missing_members(

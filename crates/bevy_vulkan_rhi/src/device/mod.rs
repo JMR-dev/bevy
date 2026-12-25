@@ -40,7 +40,7 @@ pub(crate) use self::properties::driver_properties;
 pub(crate) use self::properties::{extension_properties, vulkan_1_1_properties};
 pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
-use crate::capabilities::capability::{Capability, Feature};
+use crate::capabilities::capability::{Capability, Feature, ResolvedFeatures};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
 use crate::debug_names::with_c_name;
@@ -61,6 +61,9 @@ pub struct DeviceShared {
     queues: Vec<Queue>,
     pub(crate) extension_fns: ExtensionFns,
     enabled: ValidatedRequest,
+    /// The enabled features again, for [`Self::has`] to answer from while
+    /// commands are recorded.
+    features_on: ResolvedFeatures,
     extension_versions: extension_versions::ExtensionVersions,
     support: DeviceSupport,
     workarounds: Workarounds,
@@ -175,7 +178,7 @@ impl DeviceShared {
     /// enabled, or a device extension.
     pub(crate) fn has(&self, capability: impl Into<Capability>) -> bool {
         match capability.into() {
-            Capability::Feature(feature) => self.enabled_features().has(feature),
+            Capability::Feature(feature) => self.features_on.has(feature),
             Capability::Extension(name) => self.enabled_extensions().contains(&name),
         }
     }

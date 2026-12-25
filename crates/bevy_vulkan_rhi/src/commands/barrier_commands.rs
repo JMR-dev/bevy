@@ -163,10 +163,10 @@ impl CommandRecorder<'_> {
     }
 
     fn local_reads(&self) -> LocalReads {
-        let features = self.device_shared().enabled_features();
-        if features.has(Feature::DYNAMIC_RENDERING_LOCAL_READ) {
+        let device = self.device_shared();
+        if device.has(Feature::DYNAMIC_RENDERING_LOCAL_READ) {
             LocalReads::On
-        } else if TILE_IMAGE_READS.iter().any(|read| features.has(*read)) {
+        } else if TILE_IMAGE_READS.iter().any(|read| device.has(*read)) {
             LocalReads::TileImages
         } else {
             LocalReads::Off
