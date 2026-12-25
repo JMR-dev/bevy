@@ -8,10 +8,10 @@ use super::device_tests::{
 };
 use super::{
     attached_usage_counts, micromap_build_sizes, AttachedMicromap, Micromap, MicromapBuildDesc,
-    OpacityIndex,
+    MicromapError, OpacityIndex,
 };
 use crate::accel::test_scene::{Scene, BUILD};
-use crate::accel::{BufferSlice, BuildDesc, BuildMode, Level};
+use crate::accel::{build_sizes, BufferSlice, BuildDesc, BuildMode, Geometry, Level};
 use crate::commands::{CommandError, CommandPool, CopyMode};
 use crate::device::DeviceShared;
 use crate::query::{QueryKind, QueryPool};
@@ -155,6 +155,26 @@ fn structure_builds_refuse_another_devices_micromap() {
     let built = unsafe { recorder.build_acceleration_structure(&build) };
     assert_refused(built, MICROMAP);
     drop(recorder.finish().unwrap());
+    check_size_query_refuses(&test.device, &foreign, &geometries);
     drop((pool, bottom, own, foreign, another));
     test.finish();
+}
+
+/// Checks a size query on `device` refuses `geometries`, which attach the
+/// micromap of `foreign`. It would hand the driver that micromap, but names
+/// whatever else is wrong first: here that nothing is built into it yet.
+fn check_size_query_refuses(
+    device: &Arc<DeviceShared>,
+    foreign: &Objects,
+    geometries: &[Geometry<'_>],
+) {
+    let sizes = || build_sizes(device, Level::Bottom, BUILD, geometries);
+    let unbuilt = MicromapError::Invalid("an attached micromap is built first");
+    assert_refused(sizes(), unbuilt);
+    drop(foreign.scene.list(|recorder| {
+        // SAFETY: the list is never submitted.
+        unsafe { recorder.build_micromap(&foreign.build()) }.unwrap();
+    }));
+    let refusal = MicromapError::Invalid("the micromap is from another device");
+    assert_refused(sizes(), refusal);
 }

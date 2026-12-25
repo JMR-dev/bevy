@@ -6,7 +6,7 @@ use core::ptr;
 
 use ash::vk;
 
-use super::attached::{check_attachments, raw_attachment, RawAttachment};
+use super::attached::{check_attachment_devices, check_attachments, raw_attachment, RawAttachment};
 use super::object::{accel_limits, functions};
 use super::rules::{
     build_flag_features, check_address, check_build_flags, check_geometry_flags, check_index_type,
@@ -66,6 +66,8 @@ pub(crate) fn sized_geometries<'a>(
         .try_for_each(|geometry| check_layout(device, geometry))?;
     check_attachments(device, geometries)?;
     let raw = raw_geometries(geometries)?;
+    // Last, so that whatever else is wrong is still named first.
+    check_attachment_devices(device, geometries)?;
     let info = build_info(level, flags, &raw.geometries);
     let counts: Vec<u32> = raw
         .ranges
@@ -73,7 +75,8 @@ pub(crate) fn sized_geometries<'a>(
         .map(|range| range.primitive_count)
         .collect();
     let mut sizes = vk::AccelerationStructureBuildSizesInfoKHR::default();
-    // SAFETY: the geometries were checked and the counts match them.
+    // SAFETY: the geometries were checked and the counts match them, and
+    // the micromaps they attach are this device's.
     unsafe {
         fns.get_acceleration_structure_build_sizes(
             vk::AccelerationStructureBuildTypeKHR::DEVICE,
