@@ -110,12 +110,16 @@ fn splines_survive_reflection() {
 fn check_type<T: Reflect + TypePath + Debug>(
     value: T,
     [module, name]: [&str; 2],
-    [parameters, _]: [String; 2],
+    [parameters, short_parameters]: [String; 2],
 ) {
     let module = format!("bevy_curve::{module}");
     assert_eq!(T::type_path(), format!("{module}::{name}<{parameters}>"));
+    assert_eq!(T::short_type_path(), format!("{name}<{short_parameters}>"));
     assert_eq!(T::type_ident(), Some(name));
+    assert_eq!(T::crate_name(), Some("bevy_curve"));
     assert_eq!(T::module_path(), Some(&*module));
+    let debug = format!("{value:?}");
+    assert!(debug.starts_with(&format!("{name} {{ ")), "{debug}");
     refuses_other_types(value);
 }
 
