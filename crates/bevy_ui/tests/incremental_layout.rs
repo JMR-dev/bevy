@@ -42,11 +42,15 @@ use harness::{
 /// Edits in one run. Long runs reach states that need a history.
 const STEPS: usize = 150;
 
-/// The seeds that run by default, a few to each test so that they run on several threads.
-const SEEDS: Range<u64> = 0..16;
-
-/// Names one seed for the test of more seeds to run alone.
+/// Names one seed, for the tests to run that one alone.
 const ONE_SEED: &str = "INCREMENTAL_LAYOUT_SEED";
+
+fn is_wanted(seed: u64) -> bool {
+    match std::env::var(ONE_SEED) {
+        Ok(wanted) => wanted.parse::<u64>().expect("a seed is a number") == seed,
+        Err(_) => true,
+    }
+}
 
 fn check_seed(seed: u64) {
     let edits = random_edits(seed, STEPS);
@@ -62,15 +66,18 @@ fn check_seed(seed: u64) {
     panic!(
         "Seed {seed} fails after edit {} of {STEPS}. The fewest of its edits found that still \
          fail, where the last one makes the difference:\n{}\n\n{report}\n\nTo repeat this run \
-         alone: {ONE_SEED}={seed} cargo test -p bevy_ui --test incremental_layout -- --ignored",
+         alone: {ONE_SEED}={seed} cargo test -p bevy_ui --test incremental_layout -- \
+         --include-ignored",
         failure.step + 1,
         listed.join("\n"),
     );
 }
 
 fn check_seeds(seeds: Range<u64>) {
-    seeds.for_each(check_seed);
+    seeds.filter(|seed| is_wanted(*seed)).for_each(check_seed);
 }
+
+// The seeds are spread over several tests, so that they run on several threads.
 
 #[test]
 fn incremental_layout_matches_layout_from_scratch_for_seeds_0_to_3() {
@@ -89,18 +96,33 @@ fn incremental_layout_matches_layout_from_scratch_for_seeds_8_to_11() {
 
 #[test]
 fn incremental_layout_matches_layout_from_scratch_for_seeds_12_to_15() {
-    check_seeds(12..SEEDS.end);
+    check_seeds(12..16);
 }
 
-/// A wider search than there is time for by default, to run by hand after a change to
-/// layout. With a seed in the environment it runs that one instead, whichever it is.
+// A wider search than there is time for by default, to run by hand after a change to layout.
+
 #[test]
-#[ignore = "takes minutes"]
-fn incremental_layout_matches_layout_from_scratch_for_more_seeds() {
-    match std::env::var(ONE_SEED) {
-        Ok(seed) => check_seed(seed.parse().expect("a seed is a number")),
-        Err(_) => check_seeds(SEEDS.end..400),
-    }
+#[ignore = "takes a minute"]
+fn incremental_layout_matches_layout_from_scratch_for_seeds_16_to_111() {
+    check_seeds(16..112);
+}
+
+#[test]
+#[ignore = "takes a minute"]
+fn incremental_layout_matches_layout_from_scratch_for_seeds_112_to_207() {
+    check_seeds(112..208);
+}
+
+#[test]
+#[ignore = "takes a minute"]
+fn incremental_layout_matches_layout_from_scratch_for_seeds_208_to_303() {
+    check_seeds(208..304);
+}
+
+#[test]
+#[ignore = "takes a minute"]
+fn incremental_layout_matches_layout_from_scratch_for_seeds_304_to_399() {
+    check_seeds(304..400);
 }
 
 /// Text and images take part in the runs, so they have to get a size here, where nothing
