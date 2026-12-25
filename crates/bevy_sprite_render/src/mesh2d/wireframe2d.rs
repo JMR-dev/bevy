@@ -713,6 +713,9 @@ pub fn check_wireframe_entities_needing_specialization(
     mut removed_mesh_2d_components: RemovedComponents<Mesh2d>,
     mut removed_mesh_2d_wireframe_components: RemovedComponents<Mesh2dWireframe>,
 ) {
+    entities_needing_specialization.changed.clear();
+    entities_needing_specialization.removed.clear();
+
     // Gather all entities that need their specializations regenerated.
     for entity in &needs_specialization {
         entities_needing_specialization.changed.push(entity);

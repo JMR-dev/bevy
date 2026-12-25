@@ -8,7 +8,8 @@ use core::{
 };
 
 use bevy_asset::{uuid_handle, Asset, Assets, Handle};
-use bevy_camera::Camera3d;
+use bevy_camera::{Camera2d, Camera3d};
+use bevy_color::Color;
 use bevy_core_pipeline::{core_3d, deferred, prepass};
 use bevy_ecs::{
     bundle::Bundle,
@@ -19,7 +20,7 @@ use bevy_image::Image;
 use bevy_light::{CascadeShadowConfigBuilder, DirectionalLight};
 use bevy_material::AlphaMode;
 use bevy_math::Vec3;
-use bevy_mesh::{Mesh, Mesh3d};
+use bevy_mesh::{Mesh, Mesh2d, Mesh3d};
 use bevy_pbr::{
     wireframe::{Mesh3dWireframe, Wireframe, Wireframe3d, WireframeMaterial},
     MeshMaterial3d, Shadow, StandardMaterial, Transmissive3d,
@@ -34,7 +35,11 @@ use bevy_render::{
     view::{Msaa, NoIndirectDrawing},
 };
 use bevy_render_noop_tests::RenderTestApp;
-use bevy_shape::{Cuboid, Sphere};
+use bevy_shape::{Circle, Cuboid, Rectangle, Sphere};
+use bevy_sprite_render::{
+    ColorMaterial, Mesh2dWireframe, MeshMaterial2d, Wireframe2d, Wireframe2dMaterial,
+    Wireframe2dPhaseItem,
+};
 use bevy_transform::components::Transform;
 
 use crate::ViewChange::{self, Hdr, Multisampling, NoTonemapping, NormalPrepass};
@@ -125,6 +130,27 @@ pub const WIREFRAMES_3D: Kind = Kind {
     ..MAIN_PASS
 };
 
+/// Bevy draws a 2D mesh, and so its wireframe, only if it has a material.
+/// The mesh brings one here that never changes. A 3D wireframe needs none.
+/// A 2D camera has no prepass.
+pub const WIREFRAMES_2D: Kind = Kind {
+    name: "wireframes of 2D meshes",
+    views: camera_2d,
+    parts: |world| {
+        let lines = |color| Wireframe2dMaterial { color };
+        let materials = add(world, [lines(Color::WHITE), lines(Color::BLACK)]);
+        let with_material = |mesh| (Mesh2d(mesh), MeshMaterial2d::<ColorMaterial>::default());
+        let wrap = |material| (Wireframe2d, Mesh2dWireframe(material));
+        [
+            meshes(world, shapes_2d(), with_material),
+            part(materials, wrap, |_| {}),
+        ]
+    },
+    phases: &[binned::<Wireframe2dPhaseItem>],
+    replaced_by: &[NoTonemapping, Hdr, Multisampling],
+    waits_in_its_old_place: false,
+};
+
 /// Only a camera that draws directly keeps its meshes in bins that can be
 /// read. With indirect drawing they are in batch sets, which are private.
 fn camera_3d(app: &mut RenderTestApp, more: impl Bundle) -> Entity {
@@ -155,6 +181,12 @@ fn camera_and_sun(app: &mut RenderTestApp) -> Entity {
     let place = Transform::from_xyz(0.0, 5.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y);
     app.main_world_mut().spawn((sun, cascades.build(), place));
     camera_3d(app, ())
+}
+
+fn camera_2d(app: &mut RenderTestApp) -> Entity {
+    let target = app.render_target();
+    let camera = (Camera2d, Msaa::Off, target);
+    app.main_world_mut().spawn(camera).id()
 }
 
 /// What an entity can be given for its mesh or for its material.
@@ -219,6 +251,10 @@ fn meshes<B: Bundle>(world: &mut World, shapes: [Mesh; 2], wrap: fn(Handle<Mesh>
 fn meshes_3d(world: &mut World) -> Part {
     let shapes = [Cuboid::default().into(), Sphere::default().into()];
     meshes(world, shapes, Mesh3d)
+}
+
+fn shapes_2d() -> [Mesh; 2] {
+    [Rectangle::default().into(), Circle::default().into()]
 }
 
 /// The texture of each late material. Bevy can't prepare a material before

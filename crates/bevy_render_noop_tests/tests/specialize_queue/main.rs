@@ -318,3 +318,8 @@ fn shadows_follow_their_entities() {
 fn wireframes_of_3d_meshes_follow_their_entities() {
     assert_follows_its_entities(&kinds::WIREFRAMES_3D);
 }
+
+#[test]
+fn wireframes_of_2d_meshes_follow_their_entities() {
+    assert_follows_its_entities(&kinds::WIREFRAMES_2D);
+}
