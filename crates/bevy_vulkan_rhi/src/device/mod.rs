@@ -1,5 +1,7 @@
 //! The logical device: its queues, enabled extensions and features.
 
+#[cfg(test)]
+mod capability_tests;
 mod extension_fns;
 #[expect(unsafe_code, reason = "lists the driver's device extensions")]
 mod extension_versions;
@@ -38,6 +40,7 @@ pub(crate) use self::properties::driver_properties;
 pub(crate) use self::properties::{extension_properties, vulkan_1_1_properties};
 pub use self::queue::{Queue, QueueGuard};
 pub use self::workarounds::{barrier_source_stage, fill_ranges, Workarounds};
+use crate::capabilities::capability::{Capability, Feature};
 use crate::capabilities::feature_set::FeatureSet;
 use crate::capabilities::query::DeviceSupport;
 use crate::debug_names::with_c_name;
@@ -168,6 +171,15 @@ impl DeviceShared {
         &self.enabled.features
     }
 
+    /// Whether the device was opened with `capability`: a feature that was
+    /// enabled, or a device extension.
+    pub(crate) fn has(&self, capability: impl Into<Capability>) -> bool {
+        match capability.into() {
+            Capability::Feature(feature) => self.enabled_features().has(feature),
+            Capability::Extension(name) => self.enabled_extensions().contains(&name),
+        }
+    }
+
     /// Whether the feature or device extension `name` was enabled.
     pub(crate) fn has_enabled(&self, name: &str) -> bool {
         let mut extensions = self.enabled_extensions().iter();
@@ -213,29 +225,20 @@ impl DeviceShared {
 
     /// `VK_KHR_maintenance5`'s functions, when it and its feature are on.
     pub(crate) fn maintenance5(&self) -> Option<&ash::khr::maintenance5::Device> {
-        let feature = self
-            .enabled_features()
-            .get::<vk::PhysicalDeviceMaintenance5FeaturesKHR>()
-            .is_some_and(|f| f.maintenance5 == vk::TRUE);
+        let feature = self.has(Feature::MAINTENANCE5);
         self.extension_fns.maintenance5.as_ref().filter(|_| feature)
     }
 
     /// `VK_KHR_maintenance6`'s functions, when it and its feature are on.
     pub(crate) fn maintenance6(&self) -> Option<&ash::khr::maintenance6::Device> {
-        let feature = self
-            .enabled_features()
-            .get::<vk::PhysicalDeviceMaintenance6FeaturesKHR>()
-            .is_some_and(|f| f.maintenance6 == vk::TRUE);
+        let feature = self.has(Feature::MAINTENANCE6);
         self.extension_fns.maintenance6.as_ref().filter(|_| feature)
     }
 
     /// `VK_EXT_descriptor_buffer`'s functions, when it and its
     /// `descriptorBuffer` feature are on.
     pub(crate) fn descriptor_buffer(&self) -> Option<&ash::ext::descriptor_buffer::Device> {
-        let feature = self
-            .enabled_features()
-            .get::<vk::PhysicalDeviceDescriptorBufferFeaturesEXT>()
-            .is_some_and(|f| f.descriptor_buffer == vk::TRUE);
+        let feature = self.has(Feature::DESCRIPTOR_BUFFER);
         self.extension_fns
             .descriptor_buffer
             .as_ref()
