@@ -12,7 +12,7 @@ fn wrong_arguments_differ_from_findings() {
     for arguments in [&["--lcvo", "a.lcov"][..], &["--lcov"]] {
         let outcome = run(arguments);
         assert_eq!(outcome.code, Some(2), "{}", outcome.errors);
-        assert!(outcome.errors.contains("--lcov"), "{}", outcome.errors);
+        assert!(outcome.errors.contains(arguments[0]), "{}", outcome.errors);
     }
     let help = run(&["--help"]);
     assert_eq!(help.code, Some(0));

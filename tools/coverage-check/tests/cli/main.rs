@@ -1,5 +1,7 @@
 //! Runs the tool on a small workspace that was really measured.
 
+mod usage;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -77,7 +79,11 @@ fn check(reports: &[PathBuf], exceptions: &Path, crates: &[&str]) -> Outcome {
     for report in reports {
         command.arg("--lcov").arg(report);
     }
-    let output = command.args(crates).output().unwrap();
+    outcome(command.args(crates))
+}
+
+fn outcome(command: &mut Command) -> Outcome {
+    let output = command.output().unwrap();
     Outcome {
         code: output.status.code(),
         output: String::from_utf8(output.stdout).unwrap(),

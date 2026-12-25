@@ -17,7 +17,7 @@ use coverage_check::{
     exceptions,
     lcov::{self, Report},
 };
-use std::{path::PathBuf, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode};
 
 /// Checks the test coverage of Bevy's crates. Fails on uncovered lines, on
 /// code that no run compiled, and on exceptions that no longer apply.
@@ -42,7 +42,24 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    match run(&argh::from_env()) {
+    let arguments: Vec<_> = env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    // Not `argh::from_env`, which exits with 1, the code for findings.
+    let args = match Args::from_args(&["coverage-check"], &arguments) {
+        Ok(args) => args,
+        Err(exit) if exit.status.is_ok() => {
+            println!("{}", exit.output);
+            return ExitCode::SUCCESS;
+        }
+        Err(exit) => {
+            eprintln!("{}\n--help explains the arguments.", exit.output.trim_end());
+            return ExitCode::from(2);
+        }
+    };
+    match run(&args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(error) => {
