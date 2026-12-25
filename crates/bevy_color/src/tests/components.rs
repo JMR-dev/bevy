@@ -183,8 +183,8 @@ fn default_colors() {
     super::assert_same_color(LinearRgba::from(Xyza::default()), LinearRgba::BLACK, "Xyza");
 }
 
-/// The two HWB types are black by default, unlike the other types. Whether that is intended isn't
-/// documented, so this only checks that the color is an opaque gray.
+/// The two HWB types are black by default, like [`Xyza`] but unlike all others. Whether that is
+/// intended isn't documented, so this only checks that the color is an opaque gray.
 #[test]
 fn default_hwb_colors_are_opaque_grays() {
     let hwba = Hwba::default();
