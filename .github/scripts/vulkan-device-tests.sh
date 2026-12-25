@@ -7,9 +7,12 @@
 #              passed, so without this check nobody would notice that the driver
 #              or the tests' own search for features lost something. Also
 #              fails if fewer tests ran than the same file asks for.
+#              On Mesa's software driver it also runs the renderer's tests
+#              that need a real device, those of the atmosphere.
 # Usage: vulkan-device-tests.sh
 #   Run it from the root of the repository. VK_DRIVER_FILES can name another
-#   driver than Mesa's software one.
+#   driver than Mesa's software one. The renderer's tests are left out then:
+#   they never run on a GPU.
 # =============================================================================
 set -euo pipefail
 
@@ -17,6 +20,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly EXPECTED_SKIPS="${SCRIPT_DIR}/vulkan-device-tests-skips.txt"
 readonly PACKAGES=(bevy_vulkan_rhi bevy_vulkan)
+# Its device tests are in a test program of their own, and only for a driver
+# that renders on the processor
+readonly RENDERER_PACKAGE=bevy_render_noop_tests
+readonly RENDERER_TESTS=software_device
 # GitHub shows this file on the page of the run
 readonly SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
@@ -71,7 +78,8 @@ function report() {
 #######################################
 # How: Check that at least the listed number of tests passed in each package, by
 #   the line that the test runner ends with.
-# Parameters: none
+# Parameters:
+#   $@ - the packages whose tests ran
 # Globals:
 #   LOGS (read), where each package has a log of its name
 # Returns:
@@ -81,7 +89,7 @@ function report() {
 #######################################
 function check_counts() {
   local package minimum passed
-  for package in "${PACKAGES[@]}"; do
+  for package in "$@"; do
     minimum="$(sed --quiet "s/^MINIMUM: ${package}: //p" "${EXPECTED_SKIPS}")"
     passed="$(sed --quiet 's/^test result: ok\. \([0-9]*\) passed;.*/\1/p' "${LOGS}/${package}")"
     if [[ -z "${minimum}" ]] || ((${passed:-0} < minimum)); then
@@ -119,6 +127,25 @@ function check_skips() {
 }
 
 #######################################
+# How: Run the ignored tests of one test program of a package, and keep the
+#   output for the checks.
+# Parameters:
+#   $1 - package
+#   $2 - the option that names the test program, such as --lib
+# Globals:
+#   LOGS (read), where the package gets a log of its name
+# Returns:
+#   0 - all tests passed or skipped themselves; cargo's status otherwise
+# Stdout: the test runner's output
+# Stderr: the compiler's output and errors
+#######################################
+function run_device_tests() {
+  # The other tests are part of ci.yml
+  cargo test -p "$1" "$2" -- --ignored --nocapture | tee "${LOGS}/$1"
+  cat "${LOGS}/$1" >> "${LOGS}/tests"
+}
+
+#######################################
 # How: Run the tests of each package, then check their number and the skips.
 # Parameters: none
 # Returns:
@@ -130,13 +157,18 @@ function main() {
   choose_driver
   # Without a device, the tests fail instead of skipping themselves
   export BEVY_VULKAN_DEVICE_TESTS=1
+  local packages=("${PACKAGES[@]}")
   local package
   for package in "${PACKAGES[@]}"; do
-    # The other tests are part of ci.yml
-    cargo test -p "${package}" --lib -- --ignored --nocapture | tee "${LOGS}/${package}"
-    cat "${LOGS}/${package}" >> "${LOGS}/tests"
+    run_device_tests "${package}" --lib
   done
-  check_counts
+  if [[ "${VK_DRIVER_FILES}" == *lvp_icd* ]]; then
+    run_device_tests "${RENDERER_PACKAGE}" "--test=${RENDERER_TESTS}"
+    packages+=("${RENDERER_PACKAGE}")
+  else
+    echo "Left out the tests of ${RENDERER_PACKAGE}: they are for Mesa's software driver alone"
+  fi
+  check_counts "${packages[@]}"
   check_skips "${LOGS}/tests"
 }
 
