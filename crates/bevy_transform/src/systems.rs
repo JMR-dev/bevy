@@ -9,6 +9,7 @@ use crate::{
     bitset_storage::BitsetStorage,
     components::{GlobalTransform, Transform},
     helper::TransformHelper,
+    task_state::{ListPerThread, ThreadLocals},
 };
 
 use alloc::vec::Vec;
@@ -115,34 +116,15 @@ impl StaticTransformOptimizations {
 }
 
 #[derive(Default)]
-struct PropagationSources(
-    #[cfg(feature = "multi_threaded")] bevy_utils::Parallel<Vec<Entity>>,
-    #[cfg(not(feature = "multi_threaded"))] core::cell::RefCell<Vec<Entity>>,
-);
+struct PropagationSources(ThreadLocals<Vec<Entity>>);
 
 impl PropagationSources {
     fn borrow_local_mut(&self) -> RefMut<'_, Vec<Entity>> {
-        #[cfg(feature = "multi_threaded")]
-        {
-            self.0.borrow_local_mut()
-        }
-
-        #[cfg(not(feature = "multi_threaded"))]
-        {
-            self.0.borrow_mut()
-        }
+        self.0.current_mut()
     }
 
     fn drain(&mut self) -> impl IntoIterator<Item = Entity> {
-        #[cfg(feature = "multi_threaded")]
-        {
-            self.0.iter_mut().flat_map(|v| v.drain(..))
-        }
-
-        #[cfg(not(feature = "multi_threaded"))]
-        {
-            self.0.get_mut().drain(..)
-        }
+        self.0.drain_all()
     }
 }
 
@@ -628,6 +610,37 @@ mod test {
     use bevy_tasks::{ComputeTaskPool, TaskPool};
 
     use crate::systems::*;
+
+    /// Two threads could write the same [`GlobalTransform`] otherwise. The values would still be
+    /// right most of the time, so the other tests don't notice.
+    #[test]
+    fn no_propagation_source_is_below_another() {
+        fn check_sources(
+            mut params: ParamSet<(MarkDirtySubtreesParams, Query<&ChildOf>)>,
+            mut markers: SourceMarkers,
+            mut candidates: Local<Vec<Entity>>,
+            mut sources: Local<PropagationSources>,
+        ) {
+            mark_dirty_subtrees(params.p0(), &mut markers, &mut candidates, &mut sources);
+            let sources: Vec<Entity> = sources.drain().into_iter().collect();
+            assert!(!sources.is_empty());
+            let parents = params.p1();
+            for &source in &sources {
+                let mut ancestors = parents.iter_ancestors(source);
+                let above = ancestors.find(|ancestor| sources.contains(ancestor));
+                assert_eq!(above, None, "{source} is below another source");
+            }
+        }
+
+        ComputeTaskPool::get_or_init(TaskPool::default);
+        let mut world = World::new();
+        // All of them count as changed, and threads take 256 at a time.
+        let mut last = world.spawn(Transform::IDENTITY).id();
+        for _ in 0..600 {
+            last = world.spawn((Transform::IDENTITY, ChildOf(last))).id();
+        }
+        world.run_system_cached(check_sources).unwrap();
+    }
 
     #[test]
     fn correct_parent_removed() {

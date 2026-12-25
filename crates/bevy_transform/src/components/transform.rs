@@ -557,9 +557,12 @@ impl Transform {
         // If one of the two weak vectors was parallel to `main_direction`, then we just do the first part
         self.rotation = match (secondary_image_ortho, secondary_direction_ortho) {
             (Some(secondary_img_ortho), Some(secondary_dir_ortho)) => {
-                let second_rotation =
-                    Quat::from_rotation_arc(secondary_img_ortho, secondary_dir_ortho);
-                second_rotation * first_rotation
+                // `Quat::from_rotation_arc` would choose another axis if the two are opposite.
+                let main_direction = Vec3::from(main_direction);
+                let sin = main_direction.dot(secondary_img_ortho.cross(secondary_dir_ortho));
+                let cos = secondary_img_ortho.dot(secondary_dir_ortho);
+                let angle = bevy_math::ops::atan2(sin, cos);
+                Quat::from_axis_angle(main_direction, angle) * first_rotation
             }
             _ => first_rotation,
         };
