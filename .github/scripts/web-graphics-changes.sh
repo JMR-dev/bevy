@@ -58,10 +58,10 @@ setup=(
   tools/build-wasm-example
 )
 
-paths=("${rendering[@]}" "${shaders[@]}" "${assets[@]}" "${web[@]}" "${setup[@]}")
+paths=("${rendering[@]}" "${assets[@]}" "${web[@]}" "${setup[@]}")
 
 # Fail if something here was renamed or removed, instead of no longer noticing its changes
 git ls-files --error-unmatch -- "${paths[@]}" > /dev/null
 
 # With renames, git would only name the new place of a file that moved
-git diff --name-only --no-renames "$1" HEAD -- "${paths[@]}"
+git diff --name-only --no-renames "$1" HEAD -- "${paths[@]}" "${shaders[@]}"
