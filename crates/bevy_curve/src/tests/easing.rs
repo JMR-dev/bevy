@@ -144,7 +144,8 @@ fn check_turning<T: Ease + Copy>(start: T, end: T, angle_between: impl Fn(T, T) 
         (3.0, 90.0, 60.0),
     ] {
         let value = curve.sample(t).unwrap();
-        // The angle comes from a cosine that is flat near 0, so half a degree is needed there.
+        // The angle comes from a cosine that is flat near 0, where rounding shifts it by about
+        // `sqrt(f32::EPSILON)`, or 0.02 degrees.
         let (actual_start, actual_end) = (angle_between(start, value), angle_between(end, value));
         assert_close(actual_start.to_degrees(), from_start, 0.05, "from start");
         assert_close(actual_end.to_degrees(), from_end, 0.05, "from end");
