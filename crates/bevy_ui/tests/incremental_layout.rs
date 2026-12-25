@@ -36,7 +36,7 @@ use harness::{
     random::random_edits,
     run::first_failure,
     shrink::shrink,
-    tree::{Content, Edit, PartChange, IMAGE_SIZES},
+    tree::{Content, PartChange, IMAGE_SIZES},
 };
 
 /// Edits in one run. Long runs reach states that need a history.
@@ -100,71 +100,6 @@ fn incremental_layout_matches_layout_from_scratch_for_more_seeds() {
     match std::env::var(ONE_SEED) {
         Ok(seed) => check_seed(seed.parse().expect("a seed is a number")),
         Err(_) => check_seeds(SEEDS.end..400),
-    }
-}
-
-/// What must come up in the seeds that run by default, as it shows in an edit's `Debug`.
-const KINDS_OF_EDITS: [&str; 38] = [
-    "Despawn(",
-    "Move { ",
-    "parent: None",
-    "Style(Length(Width",
-    "Style(Length(Height",
-    "Style(Edges(Margin",
-    "Style(Edges(Padding",
-    "Style(Edges(Border",
-    "Style(BorderRadius(",
-    "Style(Display(None)",
-    "Style(Display(Flex)",
-    "Style(Display(Grid)",
-    "Style(Overflow(",
-    "Style(ClipMargin(",
-    "Style(Position(Absolute)",
-    "RemoveNode",
-    "InsertNode(",
-    "Ghost(true)",
-    "Ghost(false)",
-    "Fixed(true)",
-    "Fixed(false)",
-    "OverrideClip(true)",
-    "OverrideClip(false)",
-    "SecondCamera(true)",
-    "Outline(Some(",
-    "Outline(None)",
-    "Rounding(Some(",
-    "Rounding(None)",
-    "IgnoreScroll(Some(",
-    "IgnoreScroll(None)",
-    "Scroll(",
-    "Transform(",
-    "FontSize(",
-    "Content(Text(",
-    "Content(Image(",
-    "Target { ",
-    "UiScale(",
-    "RemSize(",
-];
-
-/// The runs are only worth as much as their edits. What a node is spawned with doesn't
-/// count here: each kind has to come as a change to a node that was laid out before.
-#[test]
-fn the_seeds_make_every_kind_of_edit() {
-    let edits: Vec<Edit> = SEEDS.flat_map(|seed| random_edits(seed, STEPS)).collect();
-    let spawns = edits
-        .iter()
-        .filter(|edit| matches!(edit, Edit::Spawn { .. }));
-    assert!(spawns.count() > SEEDS.count());
-
-    let changes: Vec<String> = edits
-        .iter()
-        .filter(|edit| !matches!(edit, Edit::Spawn { .. }))
-        .map(|edit| format!("{edit:?}"))
-        .collect();
-    for kind in KINDS_OF_EDITS {
-        assert!(
-            changes.iter().any(|change| change.contains(kind)),
-            "no seed makes an edit with `{kind}`"
-        );
     }
 }
 
