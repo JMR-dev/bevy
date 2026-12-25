@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- Finds out what the browser offers for graphics, and leaves it in `window.probe` -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Probe</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body></body>
+  <script type="module">
+    function probeWebGl() {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) {
+        return 'no WebGL2 context';
+      }
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        version: gl.getParameter(gl.VERSION),
+        renderer: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+        vendor: gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR),
+        extensions: gl.getSupportedExtensions().join(' '),
+      };
+    }
+
+    async function probeWebGpu() {
+      if (!navigator.gpu) {
+        return 'no navigator.gpu';
+      }
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) {
+        return 'navigator.gpu, but no adapter';
+      }
+      const { vendor, architecture, device, description } = adapter.info;
+      const features = [...adapter.features].join(' ');
+      await adapter.requestDevice();
+      return { vendor, architecture, device, description, features };
+    }
+
+    window.probe = {
+      userAgent: navigator.userAgent,
+      isSecureContext,
+      devicePixelRatio,
+      screen: `${screen.width}x${screen.height}`,
+      visibility: document.visibilityState,
+      webgl2: probeWebGl(),
+      webgpu: await probeWebGpu().catch(error => `failed: ${error}`),
+    };
+  </script>
+</html>
