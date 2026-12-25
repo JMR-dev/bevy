@@ -19,9 +19,14 @@ use coverage_check::{
 use std::{
     env,
     ffi::OsString,
+    panic::resume_unwind,
     path::{Path, PathBuf},
     process::ExitCode,
+    thread,
 };
+
+/// As much as a main thread has on Linux.
+const STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Checks the test coverage of Bevy's crates. Fails on uncovered lines, on
 /// code that no run compiled, and on exceptions that no longer apply.
@@ -71,7 +76,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(&args) {
+    match run_with_enough_stack(&args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(error) => {
@@ -94,6 +99,18 @@ fn compile(record: &Path, command: &[OsString]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Runs the check in a thread of its own. The main one only has 1 MiB of stack
+/// on Windows, which is too little to read deeply nested code.
+fn run_with_enough_stack(args: &Args) -> Result<bool, Error> {
+    let thread = thread::Builder::new().stack_size(STACK_BYTES);
+    thread::scope(|scope| {
+        let check = thread.spawn_scoped(scope, || run(args));
+        let check =
+            check.map_err(|error| Error::Mismatch(format!("can't start a thread: {error}")))?;
+        check.join().unwrap_or_else(|panic| resume_unwind(panic))
+    })
 }
 
 /// Checks everything asked for, and returns whether all of it passed.

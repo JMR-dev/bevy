@@ -10,12 +10,16 @@ fn run(arguments: &[&str]) -> Outcome {
 /// Checks a checkout made of these files, which all hold one function, with a
 /// report that holds this.
 fn check_files(name: &str, files: &[&str], report: &str) -> Outcome {
+    check_code(name, files, "fn a() {}\n", report)
+}
+
+fn check_code(name: &str, files: &[&str], code: &str, report: &str) -> Outcome {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     fs::create_dir_all(root.join("crates")).unwrap();
     for file in files {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "fn a() {}\n").unwrap();
+        fs::write(path, code).unwrap();
     }
     let report = temporary_report(&format!("{name}.lcov"), report);
     let exceptions = temporary(&format!("{name}.toml"), "");
@@ -44,6 +48,21 @@ fn only_the_target_folder_of_a_crate_is_build_output() {
     let report = "SF:/b/crates/a/src/target/gone.rs\nend_of_record\n";
     let outcome = check_files("target-folder", &files, report);
     assert_eq!(outcome.code, Some(2), "{}", outcome.output);
+}
+
+/// On Windows, a program has an eighth of the stack that it has on Linux. To
+/// see this there, run the tests after `ulimit -s 1024`.
+#[test]
+fn nested_code_fits_on_the_stack_of_every_system() {
+    let report = "SF:/b/crates/a/tests/a.rs\nend_of_record\n";
+    for (open, close) in [("(", ")"), ("{", "}"), ("(|| ", ")"), ("b(", ")")] {
+        // The function's own braces are one more.
+        let (open, close) = (open.repeat(127), close.repeat(127));
+        let code = format!("fn a() {{ {open}1{close}; }}\n");
+        let outcome = check_code("nested", &["crates/a/src/lib.rs"], &code, report);
+        assert_eq!(outcome.findings().len(), 1, "{}", outcome.errors);
+        assert_eq!(outcome.code, Some(1), "{}", outcome.errors);
+    }
 }
 
 #[test]
