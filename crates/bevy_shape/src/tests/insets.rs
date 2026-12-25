@@ -48,6 +48,12 @@ fn sides_of_polygons_move_inward() {
 }
 
 #[test]
+fn clockwise_triangles_shrink_too() {
+    let triangle = Triangle2d::new(vec2(1.0, 6.0), vec2(5.0, 0.0), vec2(-3.0, -1.0));
+    check_sides(&triangle.vertices, &triangle.inset(0.5).vertices, 0.5);
+}
+
+#[test]
 fn round_sides_move_inward() {
     assert_eq!(Circle::new(3.0).inset(0.5), Circle::new(2.5));
     // The straight part stays as long as it is.
