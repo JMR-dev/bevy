@@ -5,14 +5,13 @@ use core::{ops::RangeInclusive, time::Duration};
 use crate::{Axis, ButtonInput, ButtonState};
 use alloc::string::String;
 #[cfg(feature = "bevy_reflect")]
-use bevy_ecs::prelude::ReflectComponent;
+use bevy_ecs::prelude::{ReflectComponent, ReflectMessage};
 use bevy_ecs::{
     change_detection::DetectChangesMut,
     component::Component,
     entity::Entity,
     message::{Message, MessageReader, MessageWriter},
     name::Name,
-    reflect::ReflectMessage,
     system::{Commands, Query},
 };
 use bevy_math::ops;
