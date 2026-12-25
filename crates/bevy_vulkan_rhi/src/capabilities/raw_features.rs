@@ -181,9 +181,15 @@ mod tests {
             ]
             .into_iter(),
         );
-        let head = chain.head().cast::<vk::BaseOutStructure<'static>>();
+        let head = chain.head().cast_const();
+        let [first_at, second_at] = [0, 1].map(|index| {
+            let (_, _, words) = &chain.structs[index];
+            words.as_ptr().cast::<vk::BaseOutStructure<'static>>()
+        });
         // SAFETY: the chain owns both structs and outlives these reads.
-        let (first, second) = unsafe { (*head, *(*head).p_next) };
+        let (first, second) = unsafe { (first_at.read(), second_at.read()) };
+        assert_eq!(head, first_at.cast());
+        assert_eq!(first.p_next.cast_const(), second_at);
         assert_eq!(
             first.s_type,
             vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_2_FEATURES
