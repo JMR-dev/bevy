@@ -15,6 +15,15 @@ Upstream runs its renderer only on a GPU, so no test of the workspace builds a c
 The crate runs the whole renderer on wgpu's noop backend, which draws nothing and still validates every call.
 Its tests follow upstream's code closely on purpose: a merge that breaks a shader, a pass order or a cleanup should fail them.
 
+## What the tests can't see
+
+- A pixel, and what a driver makes of a shader.
+- Shader code that no scene's pipelines switch on.
+- Whatever needs a texture format to be usable as a storage texture. The noop adapter names no use for any format.
+  So the atmosphere plugin never loads, and none of its passes or shaders are tested.
+  Ambient occlusion, mip generation and the texture of motion vectors take the paths of a GPU without such formats.
+  Only a stand-in for wgpu's adapter could change that, and the crate has none.
+
 ## In a merge
 
 - Keep both sides of the list in `observers.rs`, in alphabetical order.
@@ -25,6 +34,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   The failing test prints the new list. A pass that is gone, or that draws less, needs a reason before the list is replaced.
 - The crate reads passes and draws from the lines that wgpu logs when it encodes a command buffer, in `src/frame_log.rs`.
   If a new wgpu words them differently, every scene fails and says that no pass was logged.
+- `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".
+  A plugin that is new in that list no longer has its passes tested. If the atmosphere plugin leaves the list, the limit above is gone: add a scene for it.
 - `pass_order` compares the camera schedules with a list of pairs of passes that have no order, and uses `ScheduleBuildPass` for it.
   A new pass usually needs an order, not a line in the list. A listed pair that got an order fails the test too: take its line out.
 - `leftover_state` compares what stays in the render world, when a camera loses a feature, with a list in the test.

@@ -45,7 +45,10 @@ use bevy_post_process::{
     effect_stack::{ChromaticAberration, Vignette},
     motion_blur::MotionBlur,
 };
-use bevy_render::{renderer::RenderGraph, view::Msaa, ExtractSchedule, Render, RenderStartup};
+use bevy_render::{
+    batching::gpu_preprocessing::GpuPreprocessingSupport, renderer::RenderGraph, view::Msaa,
+    ExtractSchedule, Render, RenderStartup,
+};
 use bevy_render_noop_tests::{DeviceProfile, RenderTestApp};
 use bevy_shape::{Circle, Cuboid, Plane3d, Rectangle, Sphere};
 use bevy_sprite::{Sprite, Text2d};
@@ -177,6 +180,48 @@ fn every_schedule_of_the_render_world_builds() {
             "{label:?} is missing among {labels:?}"
         );
     }
+}
+
+/// The names of the plugins that gave up on the app's device, sorted.
+fn plugins_not_loaded(app: &RenderTestApp) -> Vec<&str> {
+    let mut names: Vec<&str> = app
+        .plugins_not_loaded()
+        .iter()
+        .filter_map(|warning| warning.split_whitespace().next())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn gpu_preprocessing(app: &RenderTestApp) -> GpuPreprocessingSupport {
+    *app.render_world().resource::<GpuPreprocessingSupport>()
+}
+
+#[test]
+fn the_default_device_loads_every_plugin_but_the_atmosphere() {
+    let app = RenderTestApp::new();
+
+    // The atmosphere can't load on the noop backend: see `DeviceProfile`.
+    assert_eq!(plugins_not_loaded(&app), ["AtmospherePlugin"]);
+    assert!(
+        gpu_preprocessing(&app).is_culling_supported(),
+        "meshes should be culled on the GPU"
+    );
+}
+
+#[test]
+fn a_device_without_optional_features_loads_what_webgpu_allows() {
+    let app = RenderTestApp::on_device(&DeviceProfile::minimal(), |_| {});
+
+    assert_eq!(
+        plugins_not_loaded(&app),
+        ["AtmospherePlugin", "ScreenSpaceAmbientOcclusionPlugin"]
+    );
+    let preprocessing = gpu_preprocessing(&app);
+    assert!(
+        preprocessing.is_available() && !preprocessing.is_culling_supported(),
+        "meshes should be preprocessed on the GPU and culled on the CPU"
+    );
 }
 
 /// Meshes of each kind under lights of each kind, with shadows.

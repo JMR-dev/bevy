@@ -10,6 +10,10 @@
 //! only what a test's scene asks for: a shader is compiled with the defs of
 //! the pipelines that the scene uses, and code that those leave out isn't seen.
 //!
+//! It also can't check what needs a texture format to be usable as a storage
+//! texture, since the noop adapter names no use for any format. The
+//! atmosphere is the largest part of that: see [`DeviceProfile`] for the list.
+//!
 //! The passes and draws are heard from `wgpu`'s log, and a failed draw
 //! function from Bevy's, since neither is counted anywhere. For that, the
 //! harness installs a logger and a log subscriber in the test process, and

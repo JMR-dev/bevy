@@ -18,6 +18,21 @@ use wgpu::{
 /// The noop adapter offers every feature and no limits at all, and Bevy can't
 /// run on that: it sizes buffers by the limits and takes paths the adapter then
 /// refuses. So a test names what it wants, as a real GPU would.
+///
+/// One thing no profile can name. Bevy asks the adapter what each texture
+/// format can be used for, and the noop adapter names no use for any format.
+/// So on every profile Bevy takes the paths of a GPU whose formats can't be
+/// storage textures:
+///
+/// - The atmosphere plugin doesn't load, so its passes never run, and a
+///   camera's `AtmosphereEnvironmentMapLight` does nothing.
+/// - Ambient occlusion keeps its depth in `R32Float`, not in `R16Float`.
+/// - Mip generation in one pass binds its targets in two groups, not in one.
+/// - The texture of motion vectors can't be bound as a storage texture.
+///
+/// Only a stand-in for the adapter could answer otherwise, and the harness
+/// has none. [`RenderTestApp::plugins_not_loaded`](crate::RenderTestApp::plugins_not_loaded)
+/// names the plugins that gave up on a device.
 #[derive(Clone, Debug)]
 pub struct DeviceProfile {
     /// The features the device is created with.
@@ -28,8 +43,7 @@ pub struct DeviceProfile {
 
 impl DeviceProfile {
     /// What WebGPU promises and nothing more. Bevy then culls on the CPU,
-    /// binds each material by itself, and leaves out ambient occlusion and the
-    /// atmosphere.
+    /// binds each material by itself, and leaves out ambient occlusion.
     pub fn minimal() -> Self {
         Self {
             features: Features::empty(),
@@ -39,9 +53,10 @@ impl DeviceProfile {
 }
 
 impl Default for DeviceProfile {
-    /// What most desktop GPUs offer, as far as Bevy asks for it: GPU culling
-    /// with multi-draw, bindless materials, immediates, wireframes, and enough
-    /// storage textures for ambient occlusion and the atmosphere.
+    /// What most desktop GPUs offer, as far as Bevy asks for it and a profile
+    /// can say it: GPU culling with multi-draw, bindless materials,
+    /// immediates, wireframes, and enough storage textures for ambient
+    /// occlusion.
     fn default() -> Self {
         Self {
             features: Features::INDIRECT_FIRST_INSTANCE

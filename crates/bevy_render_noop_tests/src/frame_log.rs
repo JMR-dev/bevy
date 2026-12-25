@@ -4,6 +4,8 @@
 //! counts passes or draws. But `wgpu` logs each pass and each draw when it
 //! turns an encoder into a command buffer, and Bevy logs an error when a draw
 //! function fails. So the harness listens to both logs while a frame runs.
+//! It also listens while the plugins are finished, since a plugin that gives
+//! up on a device only says so in a warning.
 //!
 //! A log line doesn't say which app it belongs to, and the apps of tests that
 //! run side by side share one task pool, so that a system of one app can run
@@ -60,6 +62,8 @@ pub(crate) struct Heard {
     pub(crate) passes: Vec<EncodedPass>,
     /// The messages that were logged as errors.
     pub(crate) errors: Vec<String>,
+    /// The messages that Bevy logged as warnings.
+    pub(crate) warnings: Vec<String>,
 }
 
 impl Heard {
@@ -144,13 +148,22 @@ struct BevyLog;
 
 impl Subscriber for BevyLog {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.is_event() && *metadata.level() == Level::ERROR
+        let level = *metadata.level();
+        metadata.is_event() && (level == Level::ERROR || level == Level::WARN)
     }
 
     fn event(&self, event: &Event<'_>) {
         let mut message = Message::default();
         event.record(&mut message);
-        hear(|heard| heard.errors.push(message.0));
+        let is_error = *event.metadata().level() == Level::ERROR;
+        hear(|heard| {
+            let kind = if is_error {
+                &mut heard.errors
+            } else {
+                &mut heard.warnings
+            };
+            kind.push(message.0);
+        });
     }
 
     // No span is ever enabled, so the methods for spans have nothing to do.

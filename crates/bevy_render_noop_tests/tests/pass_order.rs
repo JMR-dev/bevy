@@ -73,6 +73,17 @@ const OPEN_IN_3D: &[OpenPair] = &[OpenPair {
         that have one. It copies from the deferred prepass to a depth texture of its own.",
 }];
 
+/// Open in the schedule of 3D cameras wherever the atmosphere plugin loads.
+/// On the noop backend it never does (see `DeviceProfile`), so this test
+/// can't see the pair. It is listed to be known, and counts as known only
+/// in a schedule that has both passes.
+const OPEN_WITH_THE_ATMOSPHERE: &[OpenPair] = &[OpenPair {
+    passes: ("main_transmissive_pass_3d", "render_sky"),
+    meaning: "Both run between the opaque and the transparent pass. A transmissive mesh \
+        shows a copy of what was drawn before it, so whether the sky is in that copy depends \
+        on which of the two the scheduler runs first.",
+}];
+
 /// The systems of the 3D schedule that draw mesh phases, for which they take the world.
 const WORLD_READERS_IN_3D: &[WorldReader] = &[
     WorldReader {
@@ -111,9 +122,13 @@ const WORLD_READERS_IN_3D: &[WorldReader] = &[
 
 /// Compares the order of a camera schedule with what is known about it, and
 /// returns a line for everything that differs.
+///
+/// A pair of `pairs_of_absent_passes` is known only if the schedule has both
+/// of its passes.
 fn complaints(
     label: impl ScheduleLabel,
     known_pairs: &[&OpenPair],
+    pairs_of_absent_passes: &[OpenPair],
     known_world_readers: &[WorldReader],
 ) -> Vec<String> {
     let mut app = RenderTestApp::new();
@@ -124,10 +139,15 @@ fn complaints(
     let target = world
         .component_id::<ViewTarget>()
         .expect("a pass that was just built reads the view target");
+    let has_pass = |name: &str| order.readers(target).any(|pass| pass.short_name == name);
+    let present = pairs_of_absent_passes
+        .iter()
+        .filter(|pair| has_pass(pair.passes.0) && has_pass(pair.passes.1));
+    let known_pairs: Vec<&OpenPair> = known_pairs.iter().copied().chain(present).collect();
 
     let mut complaints = passes_that_may_lose_their_place(&order, target);
     complaints.extend(world_reader_changes(&order, target, known_world_readers));
-    complaints.extend(open_pair_changes(&order, target, known_pairs));
+    complaints.extend(open_pair_changes(&order, target, &known_pairs));
     complaints
 }
 
@@ -223,7 +243,7 @@ fn open_pair_changes(
 fn passes_of_a_3d_camera_that_use_its_target_have_an_order() {
     let known: Vec<&OpenPair> = OPEN_IN_2D_AND_3D.iter().chain(OPEN_IN_3D).collect();
 
-    let complaints = complaints(Core3d, &known, WORLD_READERS_IN_3D);
+    let complaints = complaints(Core3d, &known, OPEN_WITH_THE_ATMOSPHERE, WORLD_READERS_IN_3D);
 
     assert!(complaints.is_empty(), "\n{}\n", complaints.join("\n"));
 }
@@ -232,7 +252,7 @@ fn passes_of_a_3d_camera_that_use_its_target_have_an_order() {
 fn passes_of_a_2d_camera_that_use_its_target_have_an_order() {
     let known: Vec<&OpenPair> = OPEN_IN_2D_AND_3D.iter().collect();
 
-    let complaints = complaints(Core2d, &known, &[]);
+    let complaints = complaints(Core2d, &known, &[], &[]);
 
     assert!(complaints.is_empty(), "\n{}\n", complaints.join("\n"));
 }

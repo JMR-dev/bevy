@@ -41,6 +41,10 @@ const QUIET_FRAMES: usize = 3;
 /// the size only has to be valid for every pass.
 const TARGET_SIZE: u32 = 64;
 
+/// What each of Bevy's render plugins says, after its name, in the warning
+/// with which it gives up on a device.
+const NOT_LOADED: &str = " not loaded. ";
+
 /// How often the render schedule has run. A renderer that stopped after an
 /// error leaves it unchanged.
 #[derive(Resource, Default)]
@@ -57,6 +61,7 @@ pub struct RenderTestApp {
     app: App,
     wgpu_errors: WgpuErrors,
     embedded_assets: EmbeddedAssets,
+    plugins_not_loaded: Vec<String>,
     last_passes: Vec<EncodedPass>,
 }
 
@@ -86,7 +91,9 @@ impl RenderTestApp {
             .init_resource::<RenderRuns>()
             .add_systems(Render, count_render_run.in_set(RenderSystems::Cleanup));
         setup(&mut app);
-        finish_plugins(&mut app);
+        let heard = listen_during(|| finish_plugins(&mut app));
+        let mut plugins_not_loaded = heard.warnings;
+        plugins_not_loaded.retain(|warning| warning.contains(NOT_LOADED));
 
         let wgpu_errors = WgpuErrors::watch(app.world().resource::<RenderDevice>());
         let embedded_assets = EmbeddedAssets::find(app.world().resource::<AssetServer>());
@@ -94,8 +101,19 @@ impl RenderTestApp {
             app,
             wgpu_errors,
             embedded_assets,
+            plugins_not_loaded,
             last_passes: Vec::new(),
         }
+    }
+
+    /// The warnings of the plugins that gave up when they were finished,
+    /// because the device lacks what they need, in the order of the plugins.
+    /// Each starts with the plugin's name.
+    ///
+    /// Such a plugin adds no systems, so its passes and shaders aren't
+    /// tested, and nothing else says so.
+    pub fn plugins_not_loaded(&self) -> &[String] {
+        &self.plugins_not_loaded
     }
 
     /// The world that the game's entities are in.
