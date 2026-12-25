@@ -326,6 +326,8 @@ pub mod iterable;
 
 #[cfg(feature = "alloc")]
 pub mod sample_curves;
+#[cfg(all(test, feature = "alloc"))]
+mod tests;
 
 // bevy_curve re-exports all commonly-needed curve-related items.
 pub use adaptors::*;

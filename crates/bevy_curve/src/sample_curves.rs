@@ -373,7 +373,7 @@ mod tests {
     //! - 'static closures
     //! - function pointers
     use super::{SampleCurve, UnevenSampleCurve};
-    use crate::Interval;
+    use crate::{Curve, Interval};
     use alloc::boxed::Box;
     use bevy_math::VectorSpace as _;
     use bevy_reflect::Reflect;
@@ -391,6 +391,10 @@ mod tests {
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, foo).unwrap());
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, bar).unwrap());
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, baz).unwrap());
+        for interpolation in [foo, baz] {
+            let curve = SampleCurve::new(Interval::UNIT, samples, interpolation).unwrap();
+            assert_eq!(curve.sample(0.75), Some(1.5));
+        }
     }
 
     #[test]
@@ -406,6 +410,10 @@ mod tests {
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, foo).unwrap());
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, bar).unwrap());
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, baz).unwrap());
+        for interpolation in [foo, baz] {
+            let curve = UnevenSampleCurve::new(keyframes, interpolation).unwrap();
+            assert_eq!(curve.sample(1.5), Some(-0.5));
+        }
     }
     #[test]
     fn test_infer_interp_arguments() {
