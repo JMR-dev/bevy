@@ -60,6 +60,8 @@ jobs:
 
       - uses: $/.github/actions/install-wasm-bindgen
         if: steps.changes.outputs.found
+        with:
+          lockfile: .github/start-wasm-example/images/Cargo.lock
 
       - uses: $/.github/actions/install-playwright
         if: steps.changes.outputs.found

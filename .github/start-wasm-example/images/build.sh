@@ -7,6 +7,11 @@ cd "$(dirname "$0")/../../.."
 images=.github/start-wasm-example/images
 out=target/web-images
 
+# A new version of a dependency can change the images, so these builds don't use the lockfile of the
+# workspace, which isn't in git. Cargo changes this one only as far as a manifest needs it
+lockfile="${images}/Cargo.lock"
+export CARGO_RESOLVER_LOCKFILE_PATH="${PWD}/${lockfile}"
+
 # Each group of examples has its own config, which is part of the build. They share all else
 build_group() {
   local api config names
@@ -43,3 +48,7 @@ for api in "$@"; do
     build_shader_limits release release
   fi
 done
+
+if ! git diff --quiet -- "${lockfile}"; then
+  echo "The manifests need other dependencies than ${lockfile} had. Commit its changes, too" >&2
+fi

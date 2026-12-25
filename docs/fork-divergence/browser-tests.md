@@ -8,6 +8,7 @@
 - The test in `wasm_example.spec.ts` also fails on uncaught errors and on errors in the console, such as those of shaders that don't compile. Upstream's only waits for the example to finish.
 - In CI, `playwright.config.ts` starts Chromium with the software renderer that `images/renderers.ts` sets. Left to itself on a computer without a GPU, Chromium starts with Mesa's and changes to its own shortly after, and a page that already draws loses its WebGL context.
 - The CI installs the version of `wasm-bindgen-cli` that matches the crate Cargo resolved, not the newest one.
+- The builds for comparing images use a lockfile of their own, `.github/start-wasm-example/images/Cargo.lock`. It is the only one in git.
 - The steps for both are actions, `install-playwright` and `install-wasm-bindgen` in `.github/actions/`. They install Chromium and Firefox, but not WebKit, which no job uses.
 - `build-wasm-example` has three more options, `--ci-testing-config`, `--out-dir` and `--folder-per-example`. It builds all examples in one Cargo call.
 - Dependabot also updates `.github/start-wasm-example` and the actions in `.github/actions/`.
@@ -30,5 +31,6 @@ pnpm 12 writes `pnpm-lock.yaml` as two YAML documents, the first for pnpm itself
 - In `validation-jobs.yml`, keep the two actions, and take over upstream's other changes to the job. A change to how it installs the tools belongs in the actions.
 - `example-showcase` moves files out of `examples/wasm/target`, so that has to stay the default of `--out-dir`.
 - `.github/scripts/web-graphics-changes.sh` lists what can't affect the examples, such as documents and other examples. A change to anything else runs the tests. If a crate on that list becomes a dependency of the examples, take it off.
+- After a merge that changes dependencies, run `build.sh` and commit what it changed in its lockfile.
 - A merge can change what examples render on purpose. Compare the images on both renderers, look at each one that differs, and make the references again, as the README of the tests says.
 - If upstream fixes WebGPU in another way, take its version, and check with `nvidia.sh --project webgpu-chromium`.

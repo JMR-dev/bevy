@@ -6,7 +6,7 @@ A second test compiles shaders at the limits that `crates/bevy_shader/src/wesl_l
 
 ## Running the tests
 
-You need `jq`, the target `wasm32-unknown-unknown`, `podman` or `docker`, and the `wasm-bindgen` CLI in the version of the crate in `Cargo.lock`.
+You need `jq`, the target `wasm32-unknown-unknown`, `podman` or `docker`, and the `wasm-bindgen` CLI in the version of the crate in this folder's `Cargo.lock`.
 
 ```sh
 pnpm --dir .github/start-wasm-example install --frozen-lockfile
@@ -37,6 +37,20 @@ To add an example, add it to `examples.json`, build it, and run both commands wi
 Its folder also has to be in the list in `.github/scripts/web-graphics-changes.sh`.
 
 A new version of Playwright brings other browsers and another Mesa. Change `package.json`, the lockfile and the digest in `software.sh` together, and make all references again.
+
+## Updating dependencies
+
+A new version of `parley`, `swash`, `wgpu` or `image` can change images. The lockfile of the workspace isn't in git, so `build.sh` uses the `Cargo.lock` in this folder instead.
+
+If a manifest needs a dependency that the lockfile doesn't have, Cargo adds it, and `build.sh` says so. Commit the lockfile with the manifest, for example after a merge from upstream.
+
+Nothing else updates it. Do it on purpose from time to time, in a pull request of its own:
+
+```sh
+CARGO_RESOLVER_LOCKFILE_PATH="$PWD/.github/start-wasm-example/images/Cargo.lock" cargo update
+```
+
+If `wasm-bindgen` changed, install its CLI in the new version. Then build, compare on both renderers, look at each image that differs, and commit the lockfile together with the new references.
 
 ## How the images stay the same
 
