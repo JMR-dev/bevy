@@ -29,7 +29,7 @@ use bevy_render_noop_tests::RenderTestApp;
 
 use kinds::{Kind, Part, Place, LATE};
 use Edit::{CameraOn, Despawn, Load, Remove, Rewrite, Set, Show, Uploads, View};
-use Expect::{Drawn, Gone, Waiting};
+use Expect::{Drawn, Gone};
 use ViewChange::{Hdr, Multisampling, NoTonemapping, NormalPrepass};
 use Visibility::{Hidden, Visible};
 
@@ -87,8 +87,6 @@ enum Expect {
     Drawn,
     /// It is nowhere.
     Gone,
-    /// It is nowhere, or where it was before, if the kind keeps it there.
-    Waiting,
 }
 
 /// Edits that happen in one frame, and what should come of them.
@@ -96,12 +94,12 @@ type Step = (&'static str, &'static [Edit], Expect);
 
 #[rustfmt::skip]
 const SCENARIO: &[Step] = &[
-    ("its mesh isn't loaded", &[Uploads(false), Set(MESH, LATE), Set(MATERIAL, 0)], Waiting),
-    ("its mesh is loaded, but not on the GPU", &[Load(MESH)], Waiting),
+    ("its mesh isn't loaded", &[Uploads(false), Set(MESH, LATE), Set(MATERIAL, 0)], Gone),
+    ("its mesh is loaded, but not on the GPU", &[Load(MESH)], Gone),
     ("its mesh reaches the GPU", &[Uploads(true)], Drawn),
     ("gets another mesh", &[Set(MESH, 1)], Drawn),
     ("gets another material", &[Set(MATERIAL, 1)], Drawn),
-    ("gets a material whose texture isn't loaded", &[Set(MATERIAL, LATE)], Waiting),
+    ("gets a material whose texture isn't loaded", &[Set(MATERIAL, LATE)], Gone),
     ("the texture is loaded", &[Load(MATERIAL)], Drawn),
     ("loses and regains its mesh", &[Remove(MESH), Set(MESH, 0), Set(MATERIAL, 0)], Drawn),
     ("is hidden", &[Show(Hidden)], Gone),
@@ -278,10 +276,8 @@ impl Run {
         let found = self.places(self.entity);
 
         let mut complaints: Vec<String> = self.leftover_work().into_iter().collect();
-        let stays = *expect == Waiting && self.kind.waits_in_its_old_place;
-        let unseen = if stays { before.as_slice() } else { &[] };
-        if *expect != Drawn && found != unseen {
-            complaints.push(format!("it should be in {unseen:?}, and is in {found:?}"));
+        if *expect == Gone && !found.is_empty() {
+            complaints.push(format!("it should be gone, and is in {found:?}"));
         }
         if *expect == Drawn {
             complaints.extend(self.compare_with_a_fresh_entity(name, &found));
@@ -333,4 +329,39 @@ fn wireframes_of_2d_meshes_follow_their_entities() {
 #[test]
 fn the_2d_pass_follows_its_entities() {
     assert_follows_its_entities(&kinds::MESHES_2D);
+}
+
+/// How many meshes the opaque 2D pass drew in the last frame.
+fn opaque_2d_instances(app: &RenderTestApp) -> usize {
+    let passes = app.passes().iter();
+    let opaque = passes.filter(|pass| pass.label == "main_opaque_pass_2d");
+    opaque.map(|pass| pass.instances).sum()
+}
+
+/// Two meshes that Bevy draws as one batch. The draw of a batch looks up the
+/// material of one of its meshes, so either of the two is made to wait.
+#[test]
+fn a_2d_mesh_is_drawn_while_another_of_its_batch_waits_for_its_material() {
+    for waiting in [0, 1] {
+        let mut app = RenderTestApp::new();
+        (kinds::MESHES_2D.views)(&mut app);
+        let world = app.main_world_mut();
+        let parts = (kinds::MESHES_2D.parts)(world);
+        let meshes = [0, 1].map(|_| {
+            let mut mesh = world.spawn_empty();
+            parts.iter().for_each(|part| (part.set)(&mut mesh, 0));
+            mesh.id()
+        });
+        app.settle();
+        assert_eq!(opaque_2d_instances(&app), 2, "both are ready");
+
+        let mut late = app.main_world_mut().entity_mut(meshes[waiting]);
+        (parts[MATERIAL].set)(&mut late, LATE);
+        app.settle();
+        assert_eq!(opaque_2d_instances(&app), 1, "mesh {waiting} waits");
+
+        (parts[MATERIAL].load)(app.main_world_mut());
+        app.settle();
+        assert_eq!(opaque_2d_instances(&app), 2, "the texture is loaded");
+    }
 }

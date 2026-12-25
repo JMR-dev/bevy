@@ -59,9 +59,6 @@ pub struct Kind {
     pub phases: &'static [Reader],
     /// The changes of a camera that the kind's pipelines depend on.
     pub replaced_by: &'static [ViewChange],
-    /// Whether an entity whose new material isn't ready stays where its old
-    /// material put it. Otherwise it isn't drawn until the material is ready.
-    pub waits_in_its_old_place: bool,
 }
 
 pub const MAIN_PASS: Kind = Kind {
@@ -80,7 +77,6 @@ pub const MAIN_PASS: Kind = Kind {
         sorted::<core_3d::Transparent3d>,
     ],
     replaced_by: &[NormalPrepass, NoTonemapping, Hdr, Multisampling],
-    waits_in_its_old_place: false,
 };
 
 /// A blended material has no prepass, so the second material is a cut-out.
@@ -100,7 +96,6 @@ pub const PREPASS: Kind = Kind {
         binned::<deferred::AlphaMask3dDeferred>,
     ],
     replaced_by: &[NormalPrepass, Multisampling],
-    ..MAIN_PASS
 };
 
 /// The view is the light's, and no change of the camera reaches its pipelines.
@@ -148,10 +143,8 @@ pub const WIREFRAMES_2D: Kind = Kind {
     },
     phases: &[binned::<Wireframe2dPhaseItem>],
     replaced_by: &[NoTonemapping, Hdr, Multisampling],
-    waits_in_its_old_place: false,
 };
 
-/// While a 2D mesh waits for its new material, it is drawn with the old one.
 pub const MESHES_2D: Kind = Kind {
     name: "2D meshes",
     parts: |world| [meshes(world, shapes_2d(), Mesh2d), color_materials(world)],
@@ -160,7 +153,6 @@ pub const MESHES_2D: Kind = Kind {
         binned::<core_2d::AlphaMask2d>,
         sorted::<core_2d::Transparent2d>,
     ],
-    waits_in_its_old_place: true,
     ..WIREFRAMES_2D
 };
 

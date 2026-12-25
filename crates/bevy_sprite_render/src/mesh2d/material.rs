@@ -1034,20 +1034,15 @@ pub fn queue_material2d_meshes(
                  `prepare_pending_mesh_material2d_queues`",
             );
 
-        // Remove entities that became invisible or fully lost their
-        // mesh/material from the render phases. Entities that are also
-        // in `changed_renderables` are switching material type and will
-        // be handled by the inline dequeue in the queue loop below.
+        // Remove entities that became invisible, lost their mesh or material,
+        // or changed from the render phases. A changed entity is queued again
+        // below once its new material is ready. Until then it must not stay:
+        // its draw looks up the new material and skips the whole batch.
         for main_entity in visible_entities
             .removed_entities
             .iter()
             .map(|(_, main_entity)| main_entity)
-            .chain(
-                dirty_specializations
-                    .removed_renderables
-                    .iter()
-                    .filter(|e| !dirty_specializations.changed_renderables.contains(*e)),
-            )
+            .chain(dirty_specializations.iter_to_despecialize())
         {
             transparent_phase.remove(Entity::PLACEHOLDER, *main_entity);
             opaque_phase.remove(*main_entity);

@@ -66,8 +66,6 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
     The numbers are those of `DirtySpecializations` and of `DirtyWireframeSpecializations` after a frame in which nothing changed.
   - Each kind in `tests/specialize_queue/kinds.rs` lists in `replaced_by` the changes of a camera that its pipelines depend on.
     If upstream makes a pipeline depend on more or on less, the test says so: change the list.
-  - The 2D pass keeps an entity where it was while its new material isn't ready, and the others take it away.
-    `waits_in_its_old_place` records that. If upstream makes them alike, the test says so.
   - The scenario finds an entity in the bins of a phase, which hold the meshes only while Bevy draws directly. So its 3D cameras have `NoIndirectDrawing`.
     With indirect drawing the meshes are in batch sets, whose contents are private to `bevy_render`, and the test stops with "holds meshes for multi-draw".
   - It holds meshes and textures back with `RenderAssetBytesPerFrame`. While that allows no bytes, Bevy sends nothing with a size to the GPU.
