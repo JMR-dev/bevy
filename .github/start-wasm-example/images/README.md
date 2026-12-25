@@ -22,6 +22,15 @@ Both pass their arguments on to Playwright. `--project webgl2-firefox` picks an 
 
 If an image differs, `.github/start-wasm-example/test-results/images` has the reference, the new image and one that marks the difference. CI uploads that folder.
 
+## Safari
+
+Playwright's WebKit isn't Safari: it has no WebGPU, and renders through Mesa. So after these tests, CI runs the same builds in Safari on one of GitHub's Macs, also once a week. `safari/safari.mts` controls it through `safaridriver`.
+
+- Safari has no references of its own, since only GitHub's Macs could make them. Its images may differ a little from Chromium's on an NVIDIA GPU, so this only finds rendering that is clearly wrong.
+- Safari doesn't tell its own warnings about misuse of WebGL. The other browsers find that.
+- If a page freezes, Safari starts again and the example gets a second try. The atmosphere froze once for an unknown reason, so there it is only a warning if that happens twice.
+- A failure doesn't block a pull request. If the summary names a new version of Safari, look there first. If the examples pass with it, change `knownSafari` in `safari.mts`.
+
 ## Changing the references
 
 The references are in `references/<renderer>/<browser>/<API>/<example>/`. Only this writes them:
