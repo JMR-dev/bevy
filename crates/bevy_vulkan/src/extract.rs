@@ -56,7 +56,7 @@ pub fn extract_windows(
         commands
             .entity(sub_entity.id())
             .insert(ExtractedVulkanWindow {
-                handle: handle.clone(),
+                handle: RawHandleWrapper::clone(&handle),
                 physical_size,
             });
     }
