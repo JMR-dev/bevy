@@ -214,13 +214,28 @@ mod tests {
         assert_eq!(report["a.rs"], Lines::from([(3, u64::MAX)]));
     }
 
+    /// The report with both kinds of line endings, whichever Git has given it.
+    fn with_both_endings() -> [String; 2] {
+        let unix = DEFAULT.replace("\r\n", "\n");
+        let windows = unix.replace('\n', "\r\n");
+        [unix, windows]
+    }
+
     #[test]
     fn a_report_cut_off_anywhere_is_refused() {
-        // Every cut but those right after a whole file.
-        for (end, _) in DEFAULT.match_indices('\n') {
-            let whole_file = DEFAULT[..end].ends_with("end_of_record");
-            assert_eq!(parse(&DEFAULT[..=end]).is_ok(), whole_file, "at {end}");
+        for report in with_both_endings() {
+            // Every cut but those right after a whole file.
+            for (end, _) in report.match_indices('\n') {
+                let whole_file = report[..end].trim_end().ends_with("end_of_record");
+                assert_eq!(parse(&report[..=end]).is_ok(), whole_file, "at {end}");
+            }
         }
+    }
+
+    #[test]
+    fn line_endings_do_not_matter() {
+        let [unix, windows] = with_both_endings();
+        assert_eq!(parse(&unix).unwrap(), parse(&windows).unwrap());
     }
 
     #[test]
