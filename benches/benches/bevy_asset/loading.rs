@@ -92,6 +92,8 @@ fn load_again(c: &mut Criterion) {
     group.finish();
 }
 
+const TEXT: &str = "The quick brown fox jumps over the lazy dog.";
+
 /// Files in memory, and what has to be in the app once all of them are loaded.
 struct Files {
     name: &'static str,
@@ -117,51 +119,62 @@ impl Files {
 
     /// Adds a file with some text after the given lines.
     fn add(&mut self, path: &str, lines: &str) {
-        const TEXT: &str = "The quick brown fox jumps over the lazy dog.";
         let content = format!("{lines}{TEXT}");
         self.dir.insert_asset(Path::new(path), content.into_bytes());
         self.documents += 1;
         self.bytes += TEXT.len();
+    }
+
+    /// Adds a file with a `.meta` file that says to load everything as text.
+    ///
+    /// The first line would be a subasset otherwise, so the numbers are wrong if nothing reads
+    /// the `.meta` file.
+    fn add_with_meta(&mut self, path: &str, text: &[u8]) {
+        let content = [b"part Unused\n", text].concat();
+        let settings = DocumentSettings {
+            has_entries: false,
+            ..Default::default()
+        };
+        self.documents += 1;
+        self.bytes += content.len();
+        self.dir.insert_asset(Path::new(path), content);
+        let meta = serialized_meta(settings);
+        self.dir.insert_meta(Path::new(path), meta);
     }
 }
 
 /// The overhead for each file, in folders of 100.
 fn many_small() -> Files {
     let mut files = Files::new("many_small");
-    for index in 0..2000 {
-        let path = format!("folder_{}/file_{index}.{EXTENSION}", index / 100);
+    for path in small_file_paths() {
         files.add(&path, "");
         files.paths.push(path);
     }
     files
 }
 
-/// The same, but each file has a `.meta` file to parse.
+/// Files of about the same size, each with a `.meta` file to parse.
 fn many_small_with_meta() -> Files {
-    let mut files = many_small();
-    files.name = "many_small_with_meta";
-    let meta = serialized_meta(DocumentSettings::default());
-    for path in &files.paths {
-        files.dir.insert_meta(Path::new(path), meta.clone());
+    let mut files = Files::new("many_small_with_meta");
+    for path in small_file_paths() {
+        files.add_with_meta(&path, TEXT.as_bytes());
+        files.paths.push(path);
     }
     files
+}
+
+fn small_file_paths() -> impl Iterator<Item = String> {
+    (0..2000).map(|index| format!("folder_{}/file_{index}.{EXTENSION}", index / 100))
 }
 
 /// The cost for each byte.
 fn few_large() -> Files {
     const SIZE: usize = 4 * 1024 * 1024;
     let mut files = Files::new("few_large");
-    let meta = serialized_meta(DocumentSettings {
-        has_entries: false,
-        ..Default::default()
-    });
     for index in 0..4 {
         let path = format!("large_{index}.{EXTENSION}");
-        files.dir.insert_asset(Path::new(&path), vec![index; SIZE]);
-        files.dir.insert_meta(Path::new(&path), meta.clone());
+        files.add_with_meta(&path, &vec![index; SIZE]);
         files.paths.push(path);
-        files.documents += 1;
-        files.bytes += SIZE;
     }
     files
 }
