@@ -33,7 +33,12 @@
       const { vendor, architecture, device, description } = adapter.info;
       const features = [...adapter.features].join(' ');
       await adapter.requestDevice();
-      return { vendor, architecture, device, description, features };
+      const languageFeatures = [...navigator.gpu.wgslLanguageFeatures].join(' ');
+      const limits = {};
+      for (const name in adapter.limits) {
+        limits[name] = adapter.limits[name];
+      }
+      return { vendor, architecture, device, description, features, languageFeatures, limits };
     }
 
     window.probe = {

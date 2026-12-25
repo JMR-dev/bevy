@@ -1,6 +1,8 @@
 // Records in the page what an example does, since Safari's WebDriver shows neither the console nor
 // downloads. `page.html` loads this before the example if its address has `record`.
 
+import { recordWebGpu } from './recorder-webgpu.js';
+
 const recording = {
   lines: [],
   errors: [],
@@ -11,6 +13,8 @@ const recording = {
   /** Tells an example that hangs from a browser that doesn't draw. */
   frames: 0,
   finished: false,
+  /** The code of each WebGPU shader, its pipelines, and the browser's messages about it. */
+  shaders: [],
 };
 window.recording = recording;
 
@@ -82,6 +86,9 @@ function keepImage(name, blob) {
 // multiplies the size of the canvas by it
 Object.defineProperty(window, 'devicePixelRatio', { value: 0.5 });
 delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
+
+const inlineLets = new URLSearchParams(location.search).has('inline-lets');
+recording.shaders = recordWebGpu(noteError, inlineLets);
 
 function countFrame() {
   recording.frames += 1;
