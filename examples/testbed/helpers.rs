@@ -18,9 +18,15 @@ pub fn switch_scene_in_ci<Scene: States + FreelyMutableState + Next>(
     captured: RemovedComponents<Captured>,
 ) {
     if scene.is_changed() {
-        // Changed scene! trigger a screenshot in 100 frames
+        // Changed scene! trigger a screenshot in 100 frames, or in 20 if those only start once the
+        // scene is ready
+        let frames = if ci_config.setup.ready_timeout.is_some() {
+            20
+        } else {
+            100
+        };
         ci_config.events.push(CiTestingEventOnFrame(
-            frame_count.0 + 100,
+            frame_count.0 + frames,
             CiTestingEvent::NamedScreenshot(format!("{:?}", scene.get())),
         ));
         return;

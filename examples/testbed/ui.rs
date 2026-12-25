@@ -2809,7 +2809,7 @@ mod viewport_node {
             DespawnOnExit(super::Scene::ViewportNode),
         ));
 
-        let image = Image::new_target_texture(0, 0, TextureFormat::Bgra8UnormSrgb, None);
+        let image = Image::new_target_texture(0, 0, TextureFormat::Rgba8UnormSrgb, None);
         let image_handle = images.add(image);
 
         let camera = commands

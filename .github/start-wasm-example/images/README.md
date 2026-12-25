@@ -1,0 +1,62 @@
+# Comparing rendered images in browsers
+
+These tests run examples in browsers, and compare the images that they render with references in this folder.
+`examples.json` lists the examples, the API each one uses and the browsers it runs in.
+A second test compiles shaders at the limits that `crates/bevy_shader/src/wesl_limits.rs` sets for the web.
+
+## Running the tests
+
+You need `jq`, the target `wasm32-unknown-unknown`, `podman` or `docker`, and the `wasm-bindgen` CLI in the version of the crate in this folder's `Cargo.lock`.
+
+```sh
+pnpm --dir .github/start-wasm-example install --frozen-lockfile
+.github/start-wasm-example/images/build.sh
+.github/start-wasm-example/images/software.sh
+```
+
+`software.sh` renders on the processor, in Playwright's container image, as CI does.
+`nvidia.sh` does the same on an NVIDIA GPU, and needs `pnpm exec playwright install chromium firefox` first. CI doesn't run it.
+
+Both pass their arguments on to Playwright. `--project webgl2-firefox` picks an API and a browser, and `-g tonemapping` an example.
+`build.sh webgpu` builds for one API only.
+
+If an image differs, `.github/start-wasm-example/test-results/images` has the reference, the new image and one that marks the difference. CI uploads that folder.
+
+## Changing the references
+
+The references are in `references/<renderer>/<browser>/<API>/<example>/`. Only this writes them:
+
+```sh
+.github/start-wasm-example/images/software.sh --update-snapshots
+.github/start-wasm-example/images/nvidia.sh --update-snapshots
+```
+
+Look at each changed image before you commit it. Without that option, a missing reference fails, and so does one that no example renders.
+
+To add an example, add it to `examples.json`, build it, and run both commands with `-g <example>`. A testbed takes its images by itself, so it needs the config `testbed.ron` instead of `example.ron`.
+Its folder also has to be in the list in `.github/scripts/web-graphics-changes.sh`.
+
+A new version of Playwright brings other browsers and another Mesa. Change `package.json`, the lockfile and the digest in `software.sh` together, and make all references again.
+
+## Updating dependencies
+
+A new version of `parley`, `swash`, `wgpu` or `image` can change images. The lockfile of the workspace isn't in git, so `build.sh` uses the `Cargo.lock` in this folder instead.
+
+If a manifest needs a dependency that the lockfile doesn't have, Cargo adds it, and `build.sh` says so. Commit the lockfile with the manifest, for example after a merge from upstream.
+
+Nothing else updates it. Do it on purpose from time to time, in a pull request of its own:
+
+```sh
+CARGO_RESOLVER_LOCKFILE_PATH="$PWD/.github/start-wasm-example/images/Cargo.lock" cargo update
+```
+
+If `wasm-bindgen` changed, install its CLI in the new version. Then build, compare on both renderers, look at each image that differs, and commit the lockfile together with the new references.
+
+## How the images stay the same
+
+- The configs `example.ron` and `testbed.ron` set `ready_timeout`. Neither time nor frames count until all assets have loaded and all pipelines are compiled, and an example that takes too long fails and names what it waits for.
+- Each frame takes the same time, and Bevy takes the image itself, in a fixed frame.
+- The canvas is 1280x720 at half a pixel for each pixel of the page. So the images are 640x360, but show the whole layout.
+- `renderers.ts` says how to start Chromium, so that it doesn't choose or change its renderer by itself.
+
+Some differences remain, also between processors from Intel and AMD. `playwright.config.ts` has the tolerance for all examples, and `images.spec.ts` those that need more.

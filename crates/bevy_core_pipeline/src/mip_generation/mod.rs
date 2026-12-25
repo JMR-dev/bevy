@@ -98,10 +98,12 @@ impl FromWorld for DownsamplePipeline {
     fn from_world(world: &mut World) -> Self {
         DownsamplePipeline {
             shader: world.resource::<DownsampleShaders>().general.clone(),
-            subgroup_support: world
-                .resource::<RenderDevice>()
-                .features()
-                .contains(WgpuFeatures::SUBGROUP),
+            // Browsers want `enable subgroups;` in the shader, which `naga` refuses
+            subgroup_support: cfg!(not(target_family = "wasm"))
+                && world
+                    .resource::<RenderDevice>()
+                    .features()
+                    .contains(WgpuFeatures::SUBGROUP),
         }
     }
 }

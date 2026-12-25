@@ -1,4 +1,6 @@
 node_modules/
+# The root of the repository ignores all lockfiles
+!/images/Cargo.lock
 /test-results/
 /playwright-report/
 /playwright/.cache/

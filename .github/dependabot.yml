@@ -14,6 +14,11 @@ updates:
       accesskit:
         patterns:
           - "accesskit*"
+      # `bevy_shader` pins both exactly, and they need the same version
+      wesl:
+        patterns:
+          - "wesl*"
+          - "wgsl-types"
     cooldown:
       default-days: 7
   # The browser tests. This is also the name for pnpm

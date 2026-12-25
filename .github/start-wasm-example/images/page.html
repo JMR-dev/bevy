@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Images</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      /* Bevy renders at this size times the pixel ratio, whatever size the example asks for */
+      canvas {
+        width: 1280px !important;
+        height: 720px !important;
+      }
+    </style>
+  </head>
+  <script type="module">
+    const build = new URLSearchParams(location.search).get('build');
+    const { default: init } = await import(`/builds/${build}/wasm_example.js`);
+
+    // Right after it started, Chromium can find no GPU, but does a moment later. Bevy asks only once
+    async function findAdapter() {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await navigator.gpu?.requestAdapter()) {
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    if (build.startsWith('webgpu/')) {
+      await findAdapter();
+    }
+
+    await init();
+  </script>
+</html>
