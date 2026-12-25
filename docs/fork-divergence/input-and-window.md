@@ -20,7 +20,7 @@
 - Keep this side for the fixes, unless upstream fixed the same bug. Then take upstream's.
 - If upstream adds a variant to `WindowEvent`, add it to `tests/events.rs`. If it adds a type with `Reflect`, add it to `tests/reflection.rs` of its crate.
 - To check the result, run `cargo test -p bevy_input -p bevy_window --all-features`.
-- CI doesn't notice if the fix for the features is lost, since it builds the crates together. Run `cargo check -p bevy_window --no-default-features --features std,serialize` and `cargo check -p bevy_input --no-default-features --features std,gamepad`.
+- CI doesn't notice if the fix for the features is lost, since it builds the crates together. Run `cargo check -p bevy_window --no-default-features --features std,serialize` and `cargo check -p bevy_input --no-default-features --features libm,gamepad`. The feature `std` of `bevy_input` turns on `bevy_reflect`, so a check with it notices nothing.
 
 ## Goes away when
 
