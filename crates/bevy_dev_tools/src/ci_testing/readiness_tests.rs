@@ -10,7 +10,7 @@ use bevy_asset::{
 };
 use bevy_ecs::prelude::*;
 use bevy_reflect::TypePath;
-use bevy_render::view::screenshot::Screenshot;
+use bevy_render::view::screenshot::{Captured, Screenshot};
 use bevy_time::{Time, TimePlugin};
 use core::{
     convert::Infallible,
@@ -220,6 +220,21 @@ fn time_waits_for_screenshots() {
     app.world_mut().despawn(screenshot);
     update(&mut app, 100);
     assert!(elapsed(&app) > 0.0);
+}
+
+/// Nothing new loads because of a screenshot, so there is nothing to settle after it.
+#[test]
+fn events_go_on_right_after_a_screenshot() {
+    let (mut app, _gate) = app(Some(1_000.0));
+    update(&mut app, SETTLED_FRAMES as usize);
+    let screenshot = app.world_mut().spawn(Screenshot::primary_window()).id();
+    update(&mut app, 100);
+
+    app.world_mut().entity_mut(screenshot).insert(Captured);
+    update(&mut app, EVENT_FRAME as usize);
+    assert!(arrivals(&app).is_empty());
+    update(&mut app, 1);
+    assert_eq!(arrivals(&app).len(), 1);
 }
 
 #[test]

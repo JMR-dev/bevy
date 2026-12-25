@@ -5,8 +5,9 @@ use bevy_asset::{AssetServer, UntypedAssetId};
 use bevy_ecs::prelude::*;
 use bevy_platform::time::Instant;
 use bevy_render::{
-    render_resource::PipelineCache, view::screenshot::Screenshot, ExtractSchedule, MainWorld,
-    RenderApp,
+    render_resource::PipelineCache,
+    view::screenshot::{Captured, Screenshot},
+    ExtractSchedule, MainWorld, RenderApp,
 };
 use bevy_time::{TimeSystems, TimeUpdateStrategy};
 use core::time::Duration;
@@ -52,7 +53,7 @@ fn wait_until_ready(
     mut exit: MessageWriter<AppExit>,
     asset_server: Option<Res<AssetServer>>,
     pipelines: Res<PendingPipelines>,
-    screenshots: Query<(), With<Screenshot>>,
+    screenshots: Query<(), (With<Screenshot>, Without<Captured>)>,
 ) {
     let Some(timeout) = config.setup.ready_timeout else {
         return;
@@ -64,13 +65,13 @@ fn wait_until_ready(
         pipelines: pipelines.0,
         screenshots: screenshots.count(),
     };
-    if pending.is_empty() {
+    if pending.assets.is_empty() && pending.pipelines == 0 {
         progress.settled_frames += 1;
     } else {
         progress.settled_frames = 0;
     }
 
-    let ready = progress.settled_frames > SETTLED_FRAMES;
+    let ready = progress.settled_frames > SETTLED_FRAMES && pending.screenshots == 0;
     if let Some(frame_time) = config.setup.fixed_frame_time {
         *time = TimeUpdateStrategy::ManualDuration(if ready {
             Duration::from_secs_f32(frame_time)
