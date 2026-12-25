@@ -5,14 +5,18 @@
 //! [`source`] reads the names from this crate's own source and from
 //! `bevy_vulkan`'s, in three places: the arguments of the lookups by name,
 //! the constants, which hold the names of rules, and the refusals that
-//! name what a call lacks. A lookup whose argument it can't read fails the
-//! check too, since a name built at run time would escape it.
+//! name what a call lacks.
 //!
-//! It doesn't follow a name from an array or a `match` in a function's
-//! body to the lookup that the function's result reaches.
+//! A lookup's argument has to be a string, or the variable of a closure or
+//! of a `for` loop that goes through an array of strings written there or
+//! through a constant, whose strings are checked as every constant's are.
+//! Any other argument fails the check, since its names would escape it:
+//! a parameter's are written at the function's callers, and a local
+//! variable or a `match` can hold what was built at run time.
 
 mod lexer;
 mod source;
+mod variable;
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -69,15 +73,17 @@ fn known_names() -> BTreeSet<&'static str> {
 }
 
 /// Those of `found` that `known` lacks, each with its place.
-fn unknown<'a>(
-    found: impl IntoIterator<Item = &'a Found>,
-    known: &BTreeSet<&'static str>,
-) -> Vec<String> {
+fn unknown<'a>(found: impl IntoIterator<Item = &'a Found>, known: &BTreeSet<&str>) -> Vec<String> {
     found
         .into_iter()
         .filter(|found| !known.contains(found.name.as_str()))
         .map(|found| alloc::format!("{}: {}", found.place, found.name))
         .collect()
+}
+
+/// The names of `found`, without their places.
+fn read(found: &[Found]) -> Vec<String> {
+    found.iter().map(|found| found.name.clone()).collect()
 }
 
 #[test]
@@ -104,8 +110,27 @@ fn every_lookup_has_an_argument_that_can_be_read() {
     let unreadable = Names::read().unreadable;
     assert!(
         unreadable.is_empty(),
-        "pass these lookups a string, a constant or a parameter:\n{}",
+        "pass these lookups a string, or the variable of a closure or a loop \
+         that goes through a constant or an array of strings:\n{}",
         unreadable.join("\n")
+    );
+}
+
+#[test]
+fn constants_that_lookups_go_through_are_checked() {
+    let names = Names::read();
+    assert!(!names.gone_through.is_empty());
+    let checked: BTreeSet<&str> = names
+        .constants
+        .iter()
+        .map(|(constant, _)| constant.as_str())
+        .filter(|constant| !OTHER_CONSTANTS.contains(constant))
+        .collect();
+    let unchecked = unknown(&names.gone_through, &checked);
+    assert!(
+        unchecked.is_empty(),
+        "no names are checked in these constants:\n{}",
+        unchecked.join("\n")
     );
 }
 
@@ -158,10 +183,8 @@ fn reads_names_where_they_are_written() {
         // device.is_on("inAComment")
         const TABLE: [(u32, &str); 2] = [(1, "geometryShader"), (2, "two words")];
         fn check<const N: usize>(device: &Device, name: &str) -> Result<(), Error> {
-            let feature = "micromap";
-            let on = device.enabled_features().is_on("rayQuery") || features.is_on(feature);
-            let is_on = |name: &str| device.has_enabled(name);
-            if on || is_on("VK_KHR_swapchain") || is_on(*name) {
+            let on = device.enabled_features().is_on("rayQuery");
+            if on || is_on("VK_KHR_swapchain") {
                 return Err(Error::FeatureNotEnabled("wideLines"));
             }
             Err(Error::NeedsExtension(name))
@@ -173,9 +196,7 @@ fn reads_names_where_they_are_written() {
     "#;
     let mut names = Names::default();
     names.parse("file.rs", source);
-    let read =
-        |found: &[Found]| -> Vec<String> { found.iter().map(|found| found.name.clone()).collect() };
-    assert_eq!(read(&names.features_asked), ["rayQuery", "micromap"]);
+    assert_eq!(read(&names.features_asked), ["rayQuery"]);
     assert_eq!(read(&names.asked), ["VK_KHR_swapchain"]);
     assert_eq!(read(&names.reported), ["wideLines"]);
     assert_eq!(names.constants.len(), 1);
@@ -186,16 +207,62 @@ fn reads_names_where_they_are_written() {
 }
 
 #[test]
-fn an_argument_that_cannot_be_read_is_listed() {
+fn reads_the_names_a_closure_or_a_loop_goes_through() {
     let source = r#"
-        fn check(features: &FeatureSet, name: &str) -> bool {
-            let built = alloc::format!("{name}Shader");
-            let longer = name.trim();
-            features.is_on(&built) || features.is_on(longer) || features.is_on(name.trim())
+        fn check(features: &FeatureSet) -> bool {
+            let mut all = ["rayQuery", "micromap"].iter().all(|name| features.is_on(name));
+            for (_, name) in &TABLE {
+                if !features.is_on(name) {
+                    return false;
+                }
+            }
+            for name in ["wideLines"] {
+                all = all && is_on(name);
+            }
+            all && rules::NAMES.iter().copied().any(move |name| features.is_on(*name))
         }
     "#;
     let mut names = Names::default();
     names.parse("file.rs", source);
-    assert_eq!(names.unreadable, ["file.rs:5", "file.rs:5", "file.rs:5"]);
-    assert!(names.features_asked.is_empty());
+    assert_eq!(read(&names.features_asked), ["rayQuery", "micromap"]);
+    assert_eq!(read(&names.asked), ["wideLines"]);
+    assert_eq!(read(&names.gone_through), ["TABLE", "NAMES"]);
+    assert_eq!(names.gone_through[0].place, "file.rs:4");
+    assert_eq!(names.unreadable, [] as [&str; 0]);
+}
+
+/// Lookups of names that are written where the check doesn't read, or
+/// nowhere.
+const UNREADABLE: [&str; 17] = [
+    "features.is_on(&built)",
+    "features.is_on(parameter.trim())",
+    "features.is_on(parameter)",
+    r#"let local = "rayQuery"; features.is_on(local)"#,
+    "match parameter { name => features.is_on(name) }",
+    r#"let check = |name: &str| features.is_on(name); check("rayQuery")"#,
+    "each(|name| features.is_on(name))",
+    "parameters.iter().all(|name| features.is_on(name))",
+    "listed().iter().all(|name| features.is_on(name))",
+    "self.names.iter().all(|name| features.is_on(name))",
+    r#"table["rayQuery"].iter().all(|name| features.is_on(name))"#,
+    r#"["rayQuery", parameter].iter().all(|name| features.is_on(name))"#,
+    r#"NAMES.iter().chain(["rayQuery"]).all(|name| features.is_on(name))"#,
+    "NAMES.iter().all(|name| { let name = longer(name); features.is_on(name) })",
+    "for name in parameters { features.is_on(name); }",
+    "for name in NAMES.iter().chain(parameters) { features.is_on(name); }",
+    "for name in NAMES { if let Some(name) = longer(name) { features.is_on(name); } }",
+];
+
+#[test]
+fn an_argument_that_cannot_be_read_is_listed() {
+    for lookup in UNREADABLE {
+        let source =
+            alloc::format!("fn check(features: &FeatureSet, parameter: &str) {{ {lookup} }}");
+        let mut names = Names::default();
+        names.parse("file.rs", &source);
+        assert_eq!(names.unreadable, ["file.rs:1"], "{lookup}");
+        assert!(names.features_asked.is_empty(), "{lookup}");
+        assert!(names.asked.is_empty(), "{lookup}");
+        assert!(names.gone_through.is_empty(), "{lookup}");
+    }
 }

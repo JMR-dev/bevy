@@ -31,11 +31,21 @@ pub(super) struct Names {
     pub(super) asked: Vec<Found>,
     /// The one-word strings in constants, each with its constant's name.
     pub(super) constants: Vec<(String, Found)>,
+    /// The constants that lookups take their names from, each by its own
+    /// name and with the place of the lookup's closure or loop.
+    pub(super) gone_through: Vec<Found>,
     /// The names that refusals report.
     pub(super) reported: Vec<Found>,
-    /// The lookups whose argument is neither a string nor a variable that
-    /// can only hold names read elsewhere.
+    /// The lookups whose argument can't be read, as [`File::held`] says.
     pub(super) unreadable: Vec<String>,
+}
+
+/// What a lookup's argument can hold.
+pub(super) enum Asked {
+    /// These names, written where the lookup is.
+    Names(Vec<Found>),
+    /// The strings of this constant, which are read with the constants.
+    Constant(Found),
 }
 
 impl Names {
@@ -76,8 +86,9 @@ impl Names {
         let is_method = index > 0 && file.tokens[index - 1].is_mark('.');
         let features_only = is_method && file.tokens[index].is_word("is_on");
         match file.asked(index) {
-            Some(found) if features_only => self.features_asked.extend(found),
-            Some(found) => self.asked.extend(found),
+            Some(Asked::Names(found)) if features_only => self.features_asked.extend(found),
+            Some(Asked::Names(found)) => self.asked.extend(found),
+            Some(Asked::Constant(constant)) => self.gone_through.push(constant),
             None => self.unreadable.push(file.place(index)),
         }
     }
@@ -122,18 +133,18 @@ fn test_module(tokens: &[Placed]) -> Option<usize> {
 }
 
 /// One file's tokens.
-struct File<'a> {
+pub(super) struct File<'a> {
     name: &'a str,
-    tokens: Vec<Placed>,
+    pub(super) tokens: Vec<Placed>,
 }
 
 impl File<'_> {
-    fn place(&self, index: usize) -> String {
+    pub(super) fn place(&self, index: usize) -> String {
         alloc::format!("{}:{}", self.name, self.tokens[index].line)
     }
 
     /// `token` as a name found here, if it is a string.
-    fn literal(&self, token: &Placed) -> Option<Found> {
+    pub(super) fn literal(&self, token: &Placed) -> Option<Found> {
         let Token::Text(text) = &token.token else {
             return None;
         };
@@ -156,23 +167,23 @@ impl File<'_> {
     }
 
     /// The tokens between the bracket at `open` and the one that closes it.
-    fn argument(&self, open: usize) -> &[Placed] {
+    pub(super) fn argument(&self, open: usize) -> &[Placed] {
         let close = self.closing(open).unwrap_or(self.tokens.len());
         &self.tokens[open + 1..close]
     }
 
-    /// The names the lookup called at `call` can be given, or `None` if
-    /// its argument can't be read: it is neither a string nor a variable,
-    /// dereferenced or not, that [`Self::bound`] can read.
-    fn asked(&self, call: usize) -> Option<Vec<Found>> {
+    /// What the lookup called at `call` can be given, or `None` if its
+    /// argument can't be read: it is neither a string nor a variable,
+    /// dereferenced or not, that [`Self::held`] can read.
+    fn asked(&self, call: usize) -> Option<Asked> {
         let name = match self.argument(call + 1) {
             [only] => only,
             [star, name] if star.is_mark('*') => name,
             _ => return None,
         };
         match name.token {
-            Token::Text(_) => Some(self.literal(name).into_iter().collect()),
-            Token::Word(_) => self.bound(call, name),
+            Token::Text(_) => Some(Asked::Names(self.literal(name).into_iter().collect())),
+            Token::Word(_) => self.held(call, name),
             Token::Mark(_) => None,
         }
     }
@@ -237,30 +248,5 @@ impl File<'_> {
         }
         let (start, end) = self.value(index + 3)?;
         Some((name, &self.tokens[start..end]))
-    }
-
-    /// The names the variable `name` can hold at the lookup at `call`, or
-    /// `None` if they can't be read. One bound with `let` holds what it is
-    /// bound to, which has to be a string. Any other is a parameter or part
-    /// of a pattern, so its names are written where the function is called
-    /// or in a constant, and are read there.
-    fn bound(&self, call: usize, name: &Placed) -> Option<Vec<Found>> {
-        let function = self.tokens[..call]
-            .iter()
-            .rposition(|token| token.is_word("fn"))
-            .unwrap_or(0);
-        let mut found = Vec::new();
-        for index in function..call {
-            let bound = index + 1 + usize::from(self.tokens[index + 1].is_word("mut"));
-            if !self.tokens[index].is_word("let") || self.tokens[bound].token != name.token {
-                continue;
-            }
-            let (start, end) = self.value(bound + 1)?;
-            let [text] = &self.tokens[start..end] else {
-                return None;
-            };
-            found.push(self.literal(text)?);
-        }
-        Some(found)
     }
 }
