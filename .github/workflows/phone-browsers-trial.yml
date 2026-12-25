@@ -81,7 +81,7 @@ jobs:
 
       - name: Run the examples in the simulator
         # Leaves time to save the report
-        timeout-minutes: 15
+        timeout-minutes: 17
         run: node .github/start-wasm-example/images/phone/phone.mts iphone
 
       - name: Show the report
@@ -101,7 +101,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      IMAGE: system-images;android-37.2;google_apis;x86_64
       # `avdmanager` and the emulator can look in different folders otherwise
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
@@ -118,8 +117,9 @@ jobs:
           path: target/web-images
           merge-multiple: true
 
-      # Both packages come from Google's SDK, under the license that GitHub's image has accepted already.
-      # Without input, `sdkmanager` can't accept another one. It leaves the package out then
+      # All packages come from Google's SDK, under the license that GitHub's image has accepted already.
+      # Without input, `sdkmanager` can't accept another one. It leaves the package out then.
+      # `emulator.mts` uses both images
       - name: Install the emulator
         shell: bash
         run: |
@@ -128,24 +128,27 @@ jobs:
             echo "::error::GitHub's image hasn't accepted the license of Google's SDK"
             exit 1
           fi
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "$IMAGE" < /dev/null > sdkmanager.log 2>&1 || true
-          if [[ ! -x "$ANDROID_HOME/emulator/emulator" || ! -d "$ANDROID_HOME/${IMAGE//;//}" ]]; then
-            echo "::error::sdkmanager didn't install the emulator and its system image"
-            tr '\r' '\n' < sdkmanager.log | tail -n 40
-            exit 1
-          fi
+          images=("system-images;android-36;google_apis;x86_64" "system-images;android-37.2;google_apis;x86_64")
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "${images[@]}" < /dev/null > sdkmanager.log 2>&1 || true
+          for package in emulator "${images[@]}"; do
+            if [[ ! -f "$ANDROID_HOME/${package//;//}/source.properties" ]]; then
+              echo "::error::sdkmanager didn't install $package"
+              tr '\r' '\n' < sdkmanager.log | tail -n 40
+              exit 1
+            fi
+            grep Pkg.Revision "$ANDROID_HOME/${package//;//}/source.properties"
+          done
 
-      - name: Create a phone
+      - name: Allow the use of KVM
         shell: bash
         run: |
           sudo chmod 666 /dev/kvm
           mkdir -p "$ANDROID_AVD_HOME"
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name phone --package "$IMAGE" --device pixel_6
 
       - name: Run the examples in the emulator
         # Leaves time to save the report
-        timeout-minutes: 14
+        timeout-minutes: 16
         run: node .github/start-wasm-example/images/phone/phone.mts android
 
       - name: Show the report
