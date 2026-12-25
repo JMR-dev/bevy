@@ -12,13 +12,14 @@ use bevy_ecs::{
 use bevy_image::Image;
 use bevy_render::{
     render_resource::{PipelineCache, TextureFormat},
+    settings::RenderCreation,
     sync_world::RenderEntity,
     Render, RenderApp, RenderSystems,
 };
 
 use crate::{
     assets::AssetWatch,
-    device::{DeviceProfile, WgpuErrors},
+    device::{noop_render_creation, DeviceProfile, WgpuErrors},
     failure::{Problem, RenderFailure},
     frame_log::listen_during,
     passes::{self, EncodedPass, PassWork},
@@ -99,9 +100,19 @@ impl RenderTestApp {
         profile: &DeviceProfile,
         setup: impl FnOnce(&mut App),
     ) -> Result<Self, RenderFailure> {
+        Self::try_with_renderer(noop_render_creation(profile), setup)
+    }
+
+    /// Like [`RenderTestApp::try_on_device`], with the device that
+    /// `renderer` names. For the few tests that need a real device: see
+    /// [`software_render_creation`](crate::software_render_creation).
+    pub fn try_with_renderer(
+        renderer: RenderCreation,
+        setup: impl FnOnce(&mut App),
+    ) -> Result<Self, RenderFailure> {
         let wgpu_errors = WgpuErrors::default();
         let mut app = App::new();
-        add_render_plugins(&mut app, profile, &wgpu_errors);
+        add_render_plugins(&mut app, renderer, &wgpu_errors);
         app.sub_app_mut(RenderApp)
             .init_resource::<RenderRuns>()
             .add_systems(Render, count_render_run.in_set(RenderSystems::Cleanup));

@@ -163,9 +163,10 @@ const OPEN_IN_3D: &[OpenPair] = &[
 
 /// Open in the schedule of 3D cameras wherever the atmosphere plugin loads.
 /// On the noop backend it never does (see `DeviceProfile`), so this test
-/// can't see the pair. It is listed to be known, and counts as known only
-/// in a schedule that has both passes. Such a schedule fails the test all the
-/// same, since the recorded order has no `render_sky`: then record it.
+/// can't see the pair: `software_device.rs` checks it on a real device. Here
+/// it is listed to be known, and counts as known only in a schedule that has
+/// both passes. Such a schedule fails the test all the same, since the
+/// recorded order has no `render_sky`: then record it.
 const OPEN_WITH_THE_ATMOSPHERE: &[OpenPair] = &[OpenPair {
     passes: ("main_transmissive_pass_3d", "render_sky"),
     meaning: "Both run between the opaque and the transparent pass. A transmissive mesh \
