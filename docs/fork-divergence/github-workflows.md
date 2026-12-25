@@ -62,3 +62,6 @@ For browsers, `web-graphics.yml` runs one of the examples instead, as [Browser t
   If upstream itself has two versions for a while, take the crate out of `deny.toml` until that is over.
 - GitHub turned `update-caches.yml` off in the fork, since it has a schedule. It has to be enabled there once.
 - The ruleset for the main branch names the checks that must pass. If upstream renames or removes a job, change the ruleset too, or no pull request can be merged.
+- `vulkan-device-tests` and `check-bans` aren't in the ruleset, so a pull request can be merged although they fail:
+  - `vulkan-device-tests` is new. Add it once it has been green for a while.
+  - `check-bans` can't be in it. Its workflow only runs if a `Cargo.toml` or `deny.toml` changed, and the ruleset would wait forever for a check that never reports.
