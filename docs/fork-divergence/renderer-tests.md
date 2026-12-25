@@ -39,6 +39,9 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   If a new wgpu words them differently, every scene fails and says that no pass was logged.
 - `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".
   A plugin that is new in that list no longer has its passes tested. If the atmosphere plugin leaves the list, the limit above is gone: add a scene for it.
+- The lists have to be the same on every platform. Bevy binds materials bindlessly if the device allows enough samplers for a slab of them, and a slab is smaller on macOS than elsewhere.
+  So the default device allows enough for either size, and `renderer` checks that it binds `StandardMaterial` bindlessly and that the minimal device doesn't.
+  A new choice by a constant that differs by platform needs the same care.
 - `pass_order` compares the camera schedules with what `tests/pass_order/known.rs` records, and uses `ScheduleBuildPass` for it:
   the order in which the passes on a view target run, and the pairs among them that have no order.
   The failing test prints the order as it is now. Look at each pass that moved before the recorded order is replaced.

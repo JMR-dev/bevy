@@ -47,7 +47,10 @@ use bevy_post_process::{
     motion_blur::MotionBlur,
 };
 use bevy_render::{
-    batching::gpu_preprocessing::GpuPreprocessingSupport, renderer::RenderGraph, view::Msaa,
+    batching::gpu_preprocessing::GpuPreprocessingSupport,
+    material_bind_groups::material_uses_bindless_resources,
+    renderer::{RenderDevice, RenderGraph},
+    view::Msaa,
     ExtractSchedule, Render, RenderStartup,
 };
 use bevy_render_noop_tests::{DeviceProfile, RenderTestApp};
@@ -200,6 +203,13 @@ fn gpu_preprocessing(app: &RenderTestApp) -> GpuPreprocessingSupport {
     *app.render_world().resource::<GpuPreprocessingSupport>()
 }
 
+/// Whether the device binds the material of the 3D scenes through binding
+/// arrays, many materials to a bind group. The scenes' draws differ with it.
+fn binds_standard_material_bindlessly(app: &RenderTestApp) -> bool {
+    let device = app.render_world().resource::<RenderDevice>();
+    material_uses_bindless_resources::<StandardMaterial>(device)
+}
+
 #[test]
 fn the_default_device_loads_every_plugin_but_the_atmosphere() {
     let app = RenderTestApp::new();
@@ -209,6 +219,10 @@ fn the_default_device_loads_every_plugin_but_the_atmosphere() {
     assert!(
         gpu_preprocessing(&app).is_culling_supported(),
         "meshes should be culled on the GPU"
+    );
+    assert!(
+        binds_standard_material_bindlessly(&app),
+        "materials should be bound bindlessly, with the slab size of any platform"
     );
 }
 
@@ -228,6 +242,10 @@ fn a_device_without_optional_features_loads_what_webgpu_allows() {
     assert!(
         preprocessing.is_available() && !preprocessing.is_culling_supported(),
         "meshes should be preprocessed on the GPU and culled on the CPU"
+    );
+    assert!(
+        !binds_standard_material_bindlessly(&app),
+        "each material should have a bind group of its own"
     );
 }
 

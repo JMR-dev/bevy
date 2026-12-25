@@ -13,9 +13,10 @@ use bevy_render_noop_tests::PassWork;
 
 /// The floor and the ball are drawn in the opaque pass, the box in the
 /// transparent one, and the floor once more as lines. Each mesh that a light
-/// reaches is drawn to its shadow map.
+/// reaches is drawn to its shadow map. The materials share a bind group on
+/// this device, so the three meshes take two draws there.
 pub const LIT_3D: &[PassWork<'static>] = &[
-    ("bin unpacking", 8, 23),
+    ("bin unpacking", 8, 17),
     ("clustering Z slicing pass", 1, 1),
     ("clustering allocation global pass", 1, 1),
     ("clustering allocation local pass", 1, 1),
@@ -28,27 +29,29 @@ pub const LIT_3D: &[PassWork<'static>] = &[
     ("main_indirect_parameters_building", 1, 8),
     ("main_opaque_pass_3d", 1, 2),
     ("main_transparent_pass_3d", 1, 1),
-    ("shadow_directional_light_0_cascade_0", 1, 3),
-    ("shadow_directional_light_0_cascade_1", 1, 3),
-    ("shadow_directional_light_0_cascade_2", 1, 3),
-    ("shadow_directional_light_0_cascade_3", 1, 3),
+    ("shadow_directional_light_0_cascade_0", 1, 2),
+    ("shadow_directional_light_0_cascade_1", 1, 2),
+    ("shadow_directional_light_0_cascade_2", 1, 2),
+    ("shadow_directional_light_0_cascade_3", 1, 2),
     ("shadow_point_light_0_+x", 1, 0),
     ("shadow_point_light_0_+y", 1, 0),
     ("shadow_point_light_0_+z", 1, 1),
     ("shadow_point_light_0_-x", 1, 1),
-    ("shadow_point_light_0_-y", 1, 3),
+    ("shadow_point_light_0_-y", 1, 2),
     ("shadow_point_light_0_-z", 1, 0),
-    ("shadow_spot_light_0", 1, 3),
+    ("shadow_spot_light_0", 1, 2),
     ("tonemapping", 1, 1),
     ("ui", 1, 0),
-    ("uniform allocation", 8, 23),
+    ("uniform allocation", 8, 17),
     ("upscaling", 1, 1),
     ("wireframe_3d", 1, 1),
 ];
 
 /// The same scene on a device that can't build its draw commands on the GPU:
 /// the passes that do so are missing, and the bins are unpacked on the CPU.
-/// It can't draw lines either, so the floor's wireframe is missing too.
+/// It can't draw lines either, so the floor's wireframe is missing too. And
+/// each material has a bind group of its own here, and each mesh a draw of
+/// its own, in a shadow map too.
 pub const LIT_3D_ON_A_MINIMAL_DEVICE: &[PassWork<'static>] = &[
     ("bin unpacking", 8, 0),
     ("clustering Z slicing pass", 1, 1),
@@ -82,7 +85,7 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
     ("SMAA edge detection pass", 1, 1),
     ("SMAA neighborhood blending pass", 1, 1),
     ("auto_exposure", 1, 2),
-    ("bin unpacking", 9, 40),
+    ("bin unpacking", 9, 30),
     ("bloom_downsampling_first_pass", 1, 1),
     ("bloom_downsampling_pass", 7, 7),
     ("bloom_upsampling_final_pass", 1, 1),
@@ -106,24 +109,24 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
     ("main_transparent_pass_3d", 2, 2),
     ("motion_blur", 1, 1),
     ("postprocessing", 1, 1),
-    ("shadow_directional_light_0_cascade_0", 2, 6),
-    ("shadow_directional_light_0_cascade_1", 2, 6),
-    ("shadow_directional_light_0_cascade_2", 2, 6),
-    ("shadow_directional_light_0_cascade_3", 2, 6),
+    ("shadow_directional_light_0_cascade_0", 2, 4),
+    ("shadow_directional_light_0_cascade_1", 2, 4),
+    ("shadow_directional_light_0_cascade_2", 2, 4),
+    ("shadow_directional_light_0_cascade_3", 2, 4),
     ("shadow_point_light_0_+x", 1, 0),
     ("shadow_point_light_0_+y", 1, 0),
     ("shadow_point_light_0_+z", 1, 1),
     ("shadow_point_light_0_-x", 1, 1),
-    ("shadow_point_light_0_-y", 1, 3),
+    ("shadow_point_light_0_-y", 1, 2),
     ("shadow_point_light_0_-z", 1, 0),
-    ("shadow_spot_light_0", 1, 3),
+    ("shadow_spot_light_0", 1, 2),
     ("ssao", 1, 1),
     ("ssao_preprocess_depth", 1, 1),
     ("ssao_spatial_denoise", 1, 1),
     ("taa", 1, 1),
     ("tonemapping", 2, 2),
     ("ui", 2, 0),
-    ("uniform allocation", 9, 40),
+    ("uniform allocation", 9, 30),
     ("upscaling", 2, 2),
     ("wireframe_3d", 2, 2),
 ];
@@ -131,7 +134,7 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
 /// The floor and the ball are drawn in the deferred prepass and lit in one
 /// draw, so the opaque pass has nothing left. The box is still drawn forward.
 pub const DEFERRED_3D: &[PassWork<'static>] = &[
-    ("bin unpacking", 8, 23),
+    ("bin unpacking", 8, 17),
     ("clustering Z slicing pass", 1, 1),
     ("clustering allocation global pass", 1, 1),
     ("clustering allocation local pass", 1, 1),
@@ -148,21 +151,21 @@ pub const DEFERRED_3D: &[PassWork<'static>] = &[
     ("main_indirect_parameters_building", 1, 8),
     ("main_opaque_pass_3d", 1, 0),
     ("main_transparent_pass_3d", 1, 1),
-    ("shadow_directional_light_0_cascade_0", 1, 3),
-    ("shadow_directional_light_0_cascade_1", 1, 3),
-    ("shadow_directional_light_0_cascade_2", 1, 3),
-    ("shadow_directional_light_0_cascade_3", 1, 3),
+    ("shadow_directional_light_0_cascade_0", 1, 2),
+    ("shadow_directional_light_0_cascade_1", 1, 2),
+    ("shadow_directional_light_0_cascade_2", 1, 2),
+    ("shadow_directional_light_0_cascade_3", 1, 2),
     ("shadow_point_light_0_+x", 1, 0),
     ("shadow_point_light_0_+y", 1, 0),
     ("shadow_point_light_0_+z", 1, 1),
     ("shadow_point_light_0_-x", 1, 1),
-    ("shadow_point_light_0_-y", 1, 3),
+    ("shadow_point_light_0_-y", 1, 2),
     ("shadow_point_light_0_-z", 1, 0),
-    ("shadow_spot_light_0", 1, 3),
+    ("shadow_spot_light_0", 1, 2),
     ("ssr", 1, 1),
     ("tonemapping", 1, 1),
     ("ui", 1, 0),
-    ("uniform allocation", 8, 23),
+    ("uniform allocation", 8, 17),
     ("upscaling", 1, 1),
     ("volumetric lighting pass", 1, 1),
     ("wireframe_3d", 1, 1),

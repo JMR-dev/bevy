@@ -76,7 +76,11 @@ impl Default for DeviceProfile {
                 max_storage_textures_per_shader_stage: 8,
                 max_immediate_size: 128,
                 max_binding_array_elements_per_shader_stage: 1_000_000,
-                max_binding_array_sampler_elements_per_shader_stage: 1_000,
+                // Bevy binds a material bindlessly only if this is at least
+                // the material's samplers times the size of a slab, which is
+                // 64 on macOS and 2,048 elsewhere. A limit between the two
+                // would give macOS other draws than Linux and Windows.
+                max_binding_array_sampler_elements_per_shader_stage: 1_000_000,
                 ..Limits::default()
             },
         }
