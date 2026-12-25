@@ -10,7 +10,7 @@ use super::accel_commands::check_bottom_levels;
 use super::recorder::CommandRecorder;
 use crate::accel::{
     check_address, functions, AccelError, AccelerationStructure, BufferSlice, BuildRecord,
-    BuiltState, SERIAL_ALIGNMENT,
+    BuiltState, Generation, SERIAL_ALIGNMENT,
 };
 use crate::error::VulkanError;
 
@@ -53,7 +53,8 @@ impl CommandRecorder<'_> {
     }
 
     /// Deserializes the structure at `source` into `destination`, which a
-    /// top level's `bottom_levels` then stay alive for.
+    /// top level's `bottom_levels` then stay alive for, until it is written
+    /// again.
     ///
     /// # Safety
     ///
@@ -64,6 +65,10 @@ impl CommandRecorder<'_> {
     /// - The data must hold no blocks for `VK_KHR_opacity_micromap`, which
     ///   this crate doesn't support. Structures serialized here have none.
     /// - A top level's bottom-level handles must name `bottom_levels`.
+    /// - Every earlier use of `destination`, on any queue, must be ordered
+    ///   before this, rays traced through a top level that instances it
+    ///   included. What its old contents named is let go of once this has
+    ///   finished.
     /// - If the original attached micromaps, each must be deserialized from
     ///   its own serialized data before the destination is copied,
     ///   serialized or traced through. The destination and its copies go on
@@ -95,7 +100,6 @@ impl CommandRecorder<'_> {
         // data, the destination's size and the ordering.
         unsafe { fns.cmd_copy_memory_to_acceleration_structure(self.raw(), &info) };
         self.buffers.push(source.buffer.clone());
-        self.retain(destination.clone());
         // How the original was built isn't known, so neither updates nor
         // compaction are allowed.
         let state = BuiltState {
@@ -106,8 +110,9 @@ impl CommandRecorder<'_> {
             state,
             forms: Vec::new(),
             compacted_size: None,
+            generation: Arc::new(Generation::of_bottom_levels(bottom_levels)),
         };
-        destination.note_build(built, bottom_levels);
+        self.note_structure_write(destination, built);
         Ok(())
     }
 }

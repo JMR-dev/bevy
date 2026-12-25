@@ -6,14 +6,13 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::test_scene::{ray_device, Scene, Tracer, BUILD, HITS, INPUT};
+use super::test_scene::{order_builds, ray_device, Scene, Tracer, BUILD, HITS, INPUT};
 use super::{
     AccelError, AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Level,
     Triangles,
 };
-use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::{CommandRecorder, CopyMode};
+use crate::commands::CopyMode;
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
@@ -63,17 +62,6 @@ fn mesh(vertices: &Arc<Buffer>) -> Geometry<'_> {
         flags: vk::GeometryFlagsKHR::OPAQUE,
         micromap: None,
     })
-}
-
-/// Orders structure writes before later builds, updates and queries; a
-/// structure write covers their reads too.
-fn order_builds(recorder: &mut CommandRecorder<'_>) {
-    recorder
-        .memory_barrier(
-            &[Access::AccelerationStructureWrite],
-            &[Access::AccelerationStructureWrite],
-        )
-        .unwrap();
 }
 
 /// Builds `build` and reads back its compacted size.
