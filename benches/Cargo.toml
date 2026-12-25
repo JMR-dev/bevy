@@ -46,6 +46,16 @@ bevy_platform = { path = "../crates/bevy_platform", optional = true, default-fea
   "std",
   "bytemuck",
 ] }
+bevy_color = { path = "../crates/bevy_color", optional = true }
+bevy_core_pipeline = { path = "../crates/bevy_core_pipeline", optional = true }
+bevy_diagnostic = { path = "../crates/bevy_diagnostic", optional = true }
+bevy_gizmos = { path = "../crates/bevy_gizmos", optional = true }
+bevy_image = { path = "../crates/bevy_image", optional = true }
+bevy_light = { path = "../crates/bevy_light", optional = true }
+bevy_pbr = { path = "../crates/bevy_pbr", optional = true }
+bevy_sprite_render = { path = "../crates/bevy_sprite_render", optional = true }
+bevy_time = { path = "../crates/bevy_time", optional = true }
+bevy_window = { path = "../crates/bevy_window", optional = true }
 
 # Other crates
 glam = { version = "0.34.2", default-features = false, features = [
@@ -64,6 +74,10 @@ bytemuck = { version = "1", default-features = false, features = [
 serde = { version = "1", default-features = false, features = [
   "derive",
 ], optional = true }
+# Lets the renderer run without a GPU.
+wgpu = { version = "31", default-features = false, features = [
+  "noop",
+], optional = true }
 
 # Criterion's default features include rayon, which doesn't build for WASI. Only enabling them on
 # other targets lets the benchmarks run on `wasm32-wasip1`.
@@ -73,6 +87,7 @@ criterion = { version = "0.8.0", features = ["html_reports"] }
 [features]
 default = [
   "bench_asset",
+  "bench_batching",
   "bench_camera",
   "bench_ecs",
   "bench_math",
@@ -95,6 +110,34 @@ bench_asset = [
   "dep:bevy_tasks",
   "dep:serde",
 ]
+
+bench_batching = [
+  "dep:bevy_app",
+  "dep:bevy_asset",
+  "dep:bevy_camera",
+  "dep:bevy_color",
+  "dep:bevy_core_pipeline",
+  "dep:bevy_diagnostic",
+  "dep:bevy_ecs",
+  "dep:bevy_gizmos",
+  "dep:bevy_image",
+  "dep:bevy_light",
+  "dep:bevy_math",
+  "dep:bevy_mesh",
+  "dep:bevy_pbr",
+  "dep:bevy_render",
+  "dep:bevy_shape",
+  "dep:bevy_sprite_render",
+  "dep:bevy_tasks",
+  "dep:bevy_time",
+  "dep:bevy_transform",
+  "dep:bevy_window",
+  "dep:wgpu",
+]
+
+# `bevy_render` takes one more argument with this feature, so the benchmarks
+# have to know whether it is on.
+raw_vulkan_init = ["bevy_render?/raw_vulkan_init"]
 
 bench_camera = ["dep:bevy_camera", "dep:bevy_math", "dep:bevy_shape"]
 
@@ -206,6 +249,12 @@ name = "asset"
 path = "benches/bevy_asset/main.rs"
 harness = false
 required-features = ["bench_asset"]
+
+[[bench]]
+name = "batching"
+path = "benches/batching/main.rs"
+harness = false
+required-features = ["bench_batching"]
 
 [[bench]]
 name = "ecs"
