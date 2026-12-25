@@ -144,7 +144,6 @@ impl Exception {
             ));
         }
         for span in &quoted {
-            self.check_condition(&file.source.condition(*span))?;
             self.check_findings(file, *span)?;
         }
         let before = file.findings.len();
@@ -154,9 +153,17 @@ impl Exception {
         Ok(())
     }
 
-    fn check_condition(&self, condition: &str) -> Result<(), String> {
+    /// Fails if a finding that would be excused is in another function, or has
+    /// another condition.
+    fn check_place(&self, file: &CheckedFile, finding: Finding) -> Result<(), String> {
+        let line = finding.span.first;
+        let place = file.source.place(line);
+        if place != self.function {
+            return Err(format!("also quotes line {line} of {place}"));
+        }
+        let condition = file.source.condition(finding.span);
         let same = |text: &str| text.split_whitespace().collect::<String>();
-        if same(condition) == same(&self.condition) {
+        if same(&condition) == same(&self.condition) {
             return Ok(());
         }
         Err(format!(
@@ -170,9 +177,12 @@ impl Exception {
     fn check_findings(&self, file: &CheckedFile, quoted: Span) -> Result<(), String> {
         let mut counts = file.lines.range(quoted.first..=quoted.last);
         let was_executed = counts.any(|(_, count)| *count > 0);
-        let mut findings = file.findings.iter();
-        if !was_executed && findings.any(|finding| self.excuses(quoted, *finding)) {
-            return Ok(());
+        let findings = file.findings.iter().copied();
+        let mut excused = findings
+            .filter(|finding| self.excuses(quoted, *finding))
+            .peekable();
+        if !was_executed && excused.peek().is_some() {
+            return excused.try_for_each(|finding| self.check_place(file, finding));
         }
         Err(
             "no longer applies or is incomplete. It has to quote all lines of a finding of its \

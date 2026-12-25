@@ -55,6 +55,24 @@ fn code_that_occurs_more_often_needs_the_lines_before_it() {
 }
 
 #[test]
+fn an_entry_excuses_only_its_own_function() {
+    let first = "pub fn first() -> usize {\n    log(\"first\")\n}";
+    let both =
+        format!("{first}\n#[cfg(unix)]\npub fn second() -> usize {{\n    log(\"second\")\n}}");
+    let neighbors = |code: &str| {
+        let fields = format!(
+            "file = 'crates/traps/src/neighbors.rs'\nfunction = 'first'\ncode = '''\n{code}'''\n\
+             count = 1\nkind = 'unreachable'\n"
+        );
+        check_entry_of("traps", "neighbors", &fields)
+    };
+    assert_accepted(&neighbors(first), "3 excepted");
+    let refused = neighbors(&both);
+    assert_refused(&refused, "also quotes line 10 of second");
+    assert!(refused.output.contains("0 excepted"), "{}", refused.output);
+}
+
+#[test]
 fn an_entry_can_hold_a_hash_of_long_code() {
     let long = |first_line: &str, more: &str| {
         let fields = format!(
