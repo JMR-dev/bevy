@@ -67,11 +67,13 @@ const SEQUENCE_3D: &[&str] = &[
     "main_transparent_pass_3d",
     "oit_resolve",
     "volumetric_fog",
+    "wireframe_3d",
     "temporal_anti_alias",
     "motion_blur",
     "bloom",
     "depth_of_field",
     "post_processing",
+    "auto_exposure",
     "tonemapping",
     "blur_regions_pass<32>",
     "smaa",
@@ -86,6 +88,7 @@ const SEQUENCE_2D: &[&str] = &[
     "msaa_writeback",
     "main_opaque_pass_2d",
     "main_transparent_pass_2d",
+    "wireframe_2d",
     "bloom",
     "post_processing",
     "tonemapping",
@@ -122,12 +125,41 @@ const OPEN_IN_2D_AND_3D: &[OpenPair] = &[
     },
 ];
 
+const EXPOSURE_AMONG_EFFECTS: &str = "Auto exposure measures how bright the image is and \
+    writes nothing to it. It only says that it runs before tonemapping. So whether it measures \
+    the image before or after this effect has changed it is the scheduler's choice, and the \
+    exposure differs with it.";
+
 /// Open in the schedule of 3D cameras only.
-const OPEN_IN_3D: &[OpenPair] = &[OpenPair {
-    passes: ("copy_deferred_lighting_id", "msaa_writeback"),
-    meaning: "Harmless. The first asks for the view target only so that it runs for views \
-        that have one. It copies from the deferred prepass to a depth texture of its own.",
-}];
+const OPEN_IN_3D: &[OpenPair] = &[
+    OpenPair {
+        passes: ("auto_exposure", "bloom"),
+        meaning: EXPOSURE_AMONG_EFFECTS,
+    },
+    OpenPair {
+        passes: ("auto_exposure", "depth_of_field"),
+        meaning: EXPOSURE_AMONG_EFFECTS,
+    },
+    OpenPair {
+        passes: ("auto_exposure", "motion_blur"),
+        meaning: EXPOSURE_AMONG_EFFECTS,
+    },
+    OpenPair {
+        passes: ("auto_exposure", "post_processing"),
+        meaning: EXPOSURE_AMONG_EFFECTS,
+    },
+    OpenPair {
+        passes: ("copy_deferred_lighting_id", "msaa_writeback"),
+        meaning: "Harmless. The first asks for the view target only so that it runs for views \
+            that have one. It copies from the deferred prepass to a depth texture of its own.",
+    },
+    OpenPair {
+        passes: ("volumetric_fog", "wireframe_3d"),
+        meaning: "Both run between the main passes and the first effects, and name nothing \
+            else. The lines of a wireframe are covered by the fog or drawn over it, as the \
+            scheduler chooses.",
+    },
+];
 
 /// Open in the schedule of 3D cameras wherever the atmosphere plugin loads.
 /// On the noop backend it never does (see `DeviceProfile`), so this test

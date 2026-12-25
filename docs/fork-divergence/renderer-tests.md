@@ -23,6 +23,7 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   So the atmosphere plugin never loads, and none of its passes or shaders are tested.
   Ambient occlusion, mip generation and the texture of motion vectors take the paths of a GPU without such formats.
   Only a stand-in for wgpu's adapter could change that, and the crate has none.
+- The passes of meshlets, of Solari and of DLSS. Their plugins aren't added.
 
 ## In a merge
 

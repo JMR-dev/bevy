@@ -13,6 +13,7 @@
 //! It also can't check what needs a texture format to be usable as a storage
 //! texture, since the noop adapter names no use for any format. The
 //! atmosphere is the largest part of that: see [`DeviceProfile`] for the list.
+//! And the plugins of meshlets, of Solari and of DLSS aren't part of the app.
 //!
 //! The passes and draws are heard from `wgpu`'s log, and a failed draw
 //! function from Bevy's, since neither is counted anywhere. For that, the

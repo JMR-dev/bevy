@@ -12,19 +12,20 @@
 use bevy_render_noop_tests::PassWork;
 
 /// The floor and the ball are drawn in the opaque pass, the box in the
-/// transparent one. Each mesh that a light reaches is drawn to its shadow map.
+/// transparent one, and the floor once more as lines. Each mesh that a light
+/// reaches is drawn to its shadow map.
 pub const LIT_3D: &[PassWork<'static>] = &[
-    ("bin unpacking", 8, 22),
+    ("bin unpacking", 8, 23),
     ("clustering Z slicing pass", 1, 1),
     ("clustering allocation global pass", 1, 1),
     ("clustering allocation local pass", 1, 1),
     ("clustering count pass", 1, 1),
     ("clustering populate pass", 1, 1),
-    ("early_mesh_preprocessing", 8, 11),
-    ("early_prepass_indirect_parameters_building", 8, 17),
+    ("early_mesh_preprocessing", 8, 12),
+    ("early_prepass_indirect_parameters_building", 8, 19),
     ("early_view_shadow_indirect_parameters_building", 4, 8),
     ("late_view_shadow_indirect_parameters_building", 4, 8),
-    ("main_indirect_parameters_building", 1, 6),
+    ("main_indirect_parameters_building", 1, 8),
     ("main_opaque_pass_3d", 1, 2),
     ("main_transparent_pass_3d", 1, 1),
     ("shadow_directional_light_0_cascade_0", 1, 3),
@@ -40,12 +41,14 @@ pub const LIT_3D: &[PassWork<'static>] = &[
     ("shadow_spot_light_0", 1, 3),
     ("tonemapping", 1, 1),
     ("ui", 1, 0),
-    ("uniform allocation", 8, 22),
+    ("uniform allocation", 8, 23),
     ("upscaling", 1, 1),
+    ("wireframe_3d", 1, 1),
 ];
 
 /// The same scene on a device that can't build its draw commands on the GPU:
 /// the passes that do so are missing, and the bins are unpacked on the CPU.
+/// It can't draw lines either, so the floor's wireframe is missing too.
 pub const LIT_3D_ON_A_MINIMAL_DEVICE: &[PassWork<'static>] = &[
     ("bin unpacking", 8, 0),
     ("clustering Z slicing pass", 1, 1),
@@ -78,7 +81,8 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
     ("SMAA blending weight calculation pass", 1, 1),
     ("SMAA edge detection pass", 1, 1),
     ("SMAA neighborhood blending pass", 1, 1),
-    ("bin unpacking", 9, 38),
+    ("auto_exposure", 1, 2),
+    ("bin unpacking", 9, 40),
     ("bloom_downsampling_first_pass", 1, 1),
     ("bloom_downsampling_pass", 7, 7),
     ("bloom_upsampling_final_pass", 1, 1),
@@ -92,12 +96,12 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
     ("depth of field pass (horizontal Gaussian)", 1, 1),
     ("depth of field pass (vertical Gaussian)", 1, 1),
     ("early prepass", 1, 3),
-    ("early_mesh_preprocessing", 9, 20),
-    ("early_prepass_indirect_parameters_building", 9, 27),
+    ("early_mesh_preprocessing", 9, 22),
+    ("early_prepass_indirect_parameters_building", 9, 31),
     ("early_view_shadow_indirect_parameters_building", 8, 16),
     ("fxaa", 1, 1),
     ("late_view_shadow_indirect_parameters_building", 8, 16),
-    ("main_indirect_parameters_building", 2, 16),
+    ("main_indirect_parameters_building", 2, 20),
     ("main_opaque_pass_3d", 2, 4),
     ("main_transparent_pass_3d", 2, 2),
     ("motion_blur", 1, 1),
@@ -119,14 +123,15 @@ pub const EFFECTS_3D: &[PassWork<'static>] = &[
     ("taa", 1, 1),
     ("tonemapping", 2, 2),
     ("ui", 2, 0),
-    ("uniform allocation", 9, 38),
+    ("uniform allocation", 9, 40),
     ("upscaling", 2, 2),
+    ("wireframe_3d", 2, 2),
 ];
 
 /// The floor and the ball are drawn in the deferred prepass and lit in one
 /// draw, so the opaque pass has nothing left. The box is still drawn forward.
 pub const DEFERRED_3D: &[PassWork<'static>] = &[
-    ("bin unpacking", 8, 22),
+    ("bin unpacking", 8, 23),
     ("clustering Z slicing pass", 1, 1),
     ("clustering allocation global pass", 1, 1),
     ("clustering allocation local pass", 1, 1),
@@ -136,11 +141,11 @@ pub const DEFERRED_3D: &[PassWork<'static>] = &[
     ("deferred_lighting", 1, 1),
     ("early deferred prepass", 1, 2),
     ("early prepass", 1, 0),
-    ("early_mesh_preprocessing", 8, 11),
-    ("early_prepass_indirect_parameters_building", 8, 17),
+    ("early_mesh_preprocessing", 8, 12),
+    ("early_prepass_indirect_parameters_building", 8, 19),
     ("early_view_shadow_indirect_parameters_building", 4, 8),
     ("late_view_shadow_indirect_parameters_building", 4, 8),
-    ("main_indirect_parameters_building", 1, 6),
+    ("main_indirect_parameters_building", 1, 8),
     ("main_opaque_pass_3d", 1, 0),
     ("main_transparent_pass_3d", 1, 1),
     ("shadow_directional_light_0_cascade_0", 1, 3),
@@ -157,19 +162,21 @@ pub const DEFERRED_3D: &[PassWork<'static>] = &[
     ("ssr", 1, 1),
     ("tonemapping", 1, 1),
     ("ui", 1, 0),
-    ("uniform allocation", 8, 22),
+    ("uniform allocation", 8, 23),
     ("upscaling", 1, 1),
     ("volumetric lighting pass", 1, 1),
+    ("wireframe_3d", 1, 1),
 ];
 
 /// One opaque shape, and three draws that are blended: the sprite, the text
-/// and the other shape.
+/// and the other shape. Both shapes are drawn once more as lines.
 pub const SHAPES_2D: &[PassWork<'static>] = &[
     ("main_opaque_pass_2d", 1, 1),
     ("main_transparent_pass_2d", 1, 3),
     ("tonemapping", 1, 1),
     ("ui", 1, 0),
     ("upscaling", 1, 1),
+    ("wireframe_2d", 1, 2),
 ];
 
 /// The panel with its border, its shadow, the text and the image.

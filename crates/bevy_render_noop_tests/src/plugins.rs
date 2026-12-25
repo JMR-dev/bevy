@@ -13,11 +13,19 @@ use bevy_window::{ExitCondition, WindowPlugin};
 
 use crate::device::{noop_render_creation, DeviceProfile};
 
-/// Adds every built-in plugin that renders, in the order of Bevy's `DefaultPlugins`.
+/// Adds every built-in plugin that renders, in the order of Bevy's
+/// `DefaultPlugins`, and then the ones with passes of their own that an app
+/// adds by itself: auto exposure, and the wireframes of 3D and of 2D meshes.
 ///
 /// Left out: the plugins that open a window, sound, gamepads, glTF, scenes,
 /// animation and states. Pipelines are compiled when they are first asked
 /// for, not on another thread.
+///
+/// Three kinds of passes are left out too, so no test sees them:
+///
+/// - those of meshlets, behind the `meshlet` feature of `bevy_pbr`,
+/// - those of Solari, the ray tracing renderer in `bevy_solari`,
+/// - those of DLSS, which need a library that isn't part of Bevy.
 pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile) {
     init_task_pools();
     app.add_plugins((
@@ -62,6 +70,11 @@ pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile) {
         // The UI plugin asks for its resources once UI picking is compiled
         // in, as it is in Bevy's default profile.
         bevy_picking::DefaultPickingPlugins,
+    ));
+    app.add_plugins((
+        bevy_post_process::auto_exposure::AutoExposurePlugin,
+        bevy_pbr::wireframe::WireframePlugin::default(),
+        bevy_sprite_render::Wireframe2dPlugin::default(),
     ));
 }
 

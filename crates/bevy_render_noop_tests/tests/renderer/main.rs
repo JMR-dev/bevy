@@ -36,10 +36,11 @@ use bevy_material::{AlphaMode, OpaqueRendererMethod};
 use bevy_math::Vec3;
 use bevy_mesh::{Mesh, Mesh2d, Mesh3d, Meshable};
 use bevy_pbr::{
-    DistanceFog, MeshMaterial3d, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections,
-    StandardMaterial,
+    wireframe::Wireframe, DistanceFog, MeshMaterial3d, ScreenSpaceAmbientOcclusion,
+    ScreenSpaceReflections, StandardMaterial,
 };
 use bevy_post_process::{
+    auto_exposure::AutoExposure,
     bloom::Bloom,
     dof::DepthOfField,
     effect_stack::{ChromaticAberration, Vignette},
@@ -52,7 +53,7 @@ use bevy_render::{
 use bevy_render_noop_tests::{DeviceProfile, RenderTestApp};
 use bevy_shape::{Circle, Cuboid, Plane3d, Rectangle, Sphere};
 use bevy_sprite::{Sprite, Text2d};
-use bevy_sprite_render::{ColorMaterial, MeshMaterial2d};
+use bevy_sprite_render::{ColorMaterial, MeshMaterial2d, Wireframe2d};
 use bevy_transform::components::Transform;
 use bevy_ui::{
     widget::{ImageNode, Text},
@@ -92,7 +93,8 @@ fn add_image(app: &mut RenderTestApp) -> Handle<Image> {
 }
 
 /// A floor, a box that is blended and a ball that is cut out, so that each
-/// way to draw a mesh has one.
+/// way to draw a mesh has one. The floor's edges are drawn as lines too,
+/// where the device can do that.
 fn spawn_meshes_3d(app: &mut RenderTestApp, method: OpaqueRendererMethod) {
     let material = |alpha_mode| StandardMaterial {
         base_color: Color::srgba(0.8, 0.7, 0.6, 0.5),
@@ -103,6 +105,7 @@ fn spawn_meshes_3d(app: &mut RenderTestApp, method: OpaqueRendererMethod) {
     let floor = (
         Mesh3d(add_mesh(app, Plane3d::default().mesh().size(10.0, 10.0))),
         MeshMaterial3d(add_material(app, material(AlphaMode::Opaque))),
+        Wireframe,
     );
     let glass = (
         Mesh3d(add_mesh(app, Cuboid::default())),
@@ -215,7 +218,11 @@ fn a_device_without_optional_features_loads_what_webgpu_allows() {
 
     assert_eq!(
         plugins_not_loaded(&app),
-        ["AtmospherePlugin", "ScreenSpaceAmbientOcclusionPlugin"]
+        [
+            "AtmospherePlugin",
+            "ScreenSpaceAmbientOcclusionPlugin",
+            "WireframePlugin"
+        ]
     );
     let preprocessing = gpu_preprocessing(&app);
     assert!(
@@ -256,6 +263,7 @@ fn a_3d_scene_with_prepasses_and_effects_renders() {
     let mut app = RenderTestApp::new();
     let prepasses = (DepthPrepass, NormalPrepass, MotionVectorPrepass);
     let post_process = (
+        AutoExposure::default(),
         Bloom::default(),
         DepthOfField::default(),
         MotionBlur::default(),
@@ -318,7 +326,7 @@ fn a_2d_scene_renders() {
     world.spawn(Text2d::new("2D text"));
     for (shape, color) in shapes.into_iter().zip(colors) {
         let material = world.resource_mut::<Assets<ColorMaterial>>().add(color);
-        world.spawn((Mesh2d(shape), MeshMaterial2d(material)));
+        world.spawn((Mesh2d(shape), MeshMaterial2d(material), Wireframe2d));
     }
 
     app.settle();

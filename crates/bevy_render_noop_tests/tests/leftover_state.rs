@@ -31,6 +31,7 @@ use bevy_pbr::{
     ScreenSpaceTransmission,
 };
 use bevy_post_process::{
+    auto_exposure::AutoExposure,
     bloom::Bloom,
     dof::DepthOfField,
     effect_stack::{ChromaticAberration, LensDistortion, Vignette},
@@ -136,6 +137,15 @@ fn effects() -> Vec<Feature> {
             ONLY_SOURCE_IS_REMOVED,
         ),
         Feature::clean::<TemporalAntiAliasing>("TemporalAntiAliasing"),
+        Feature::leaving::<AutoExposure>(
+            "AutoExposure",
+            &["Hdr", "ViewAutoExposurePipeline"],
+            "Its `Target` names only itself, so the pipelines that were queued for the view \
+            stay. The pass asks for them and not for the component, so it still starts for \
+            the view, and returns when it finds the view's buffers gone. `Hdr` stays because \
+            the render world's copy of `AutoExposure` requires it, and nothing takes a \
+            required component back.",
+        ),
     ]
 }
 
