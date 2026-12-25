@@ -23,6 +23,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
 - A failure of `renderer` or `faults` is a fault in the merged renderer, or a change to the API that the crate's `src/` uses: `RenderCreation::manual` and `PipelineCache::pipelines`.
 - `pass_order` compares the camera schedules with a list of pairs of passes that have no order, and uses `ScheduleBuildPass` for it.
   A new pass usually needs an order, not a line in the list. A listed pair that got an order fails the test too: take its line out.
+- `leftover_state` compares what stays in the render world, when a camera loses a feature, with a list in the test.
+  A listed leftover that is gone fails the test too.
 
 ## Goes away when
 
