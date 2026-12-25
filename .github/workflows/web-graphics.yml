@@ -40,7 +40,7 @@ jobs:
           # The first parent of the merge is the base branch
           files="$(.github/scripts/web-graphics-changes.sh HEAD^1)"
           if [[ "$GITHUB_EVENT_NAME" == pull_request && -z "$files" ]]; then
-            echo "::notice::Nothing changed that affects graphics in browsers, so there is nothing to test"
+            echo "::notice::Only files changed that cannot affect the example, so there is nothing to test"
             exit 0
           fi
           echo "$files"
