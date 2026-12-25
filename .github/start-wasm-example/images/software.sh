@@ -14,8 +14,8 @@ engine="$(command -v docker || command -v podman)"
 # The browsers only load files from here, so they get no network. They run on four processors, as in
 # CI. With `--cpus`, they would start a thread for each processor of the computer, and SwiftShader
 # hangs if those have to share the time of four
-"$engine" run --rm --init --ipc=host --network=none --memory=12g --security-opt label=disable \
+"${engine}" run --rm --init --ipc=host --network=none --memory=12g --security-opt label=disable \
   --env CI --env RENDERER=software \
-  --volume "$PWD:/bevy" --workdir /bevy/.github/start-wasm-example/images \
-  "$image" taskset --cpu-list "${PROCESSORS:-0-3}" \
+  --volume "${PWD}:/bevy" --workdir /bevy/.github/start-wasm-example/images \
+  "${image}" taskset --cpu-list "${PROCESSORS:-0-3}" \
   xvfb-run ../node_modules/.bin/playwright test "$@"
