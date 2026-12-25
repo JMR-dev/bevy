@@ -1,14 +1,20 @@
 name: Vulkan Device Tests
 
 # Runs the tests of the Vulkan crates that need a device, which ci.yml leaves out, on Mesa's
-# software driver. Has no path filter: they depend on much of the workspace, and a new release
-# of naga or ash can break them without any change here, since `Cargo.lock` isn't in git.
+# software driver, and with them the renderer's tests of the atmosphere. Has no path filter: they
+# depend on much of the workspace, and a new release of naga or ash can break them without any
+# change here, since `Cargo.lock` isn't in git.
+# It also runs on the main branch. Only there can it save the validation layer in a cache that
+# every pull request may read.
 
 permissions:
   contents: read
 
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +36,9 @@ jobs:
     # pull requests fail that have nothing to do with it
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    env:
+      # Of the Vulkan SDK, whose validation layer the job uses, and of the loader
+      VULKAN_VERSION: "1.4.363.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,24 +61,36 @@ jobs:
       - name: Install Linux dependencies
         uses: $/.github/actions/install-linux-deps
       # Ubuntu 26.04 has version 1.4.341 of the loader and the validation layer, and both crash in
-      # some of the tests. The loader is from a later Ubuntu, and the layer from the Vulkan SDK
+      # some of the tests. The loader is from a later Ubuntu, and the layer from the Vulkan SDK.
+      # The SDK is a download of 367 MB, and in half of the runs its server sent it at 1 to 2 MB a
+      # second. The job needs two files of it, which this cache keeps
+      - name: Restore the validation layer
+        id: validation-layer
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/vulkan/lib
+            ${{ runner.temp }}/vulkan/share
+          key: ${{ runner.os }}-vulkan-validation-layer-${{ env.VULKAN_VERSION }}
       - name: Install the Vulkan loader, Mesa's software driver and the validation layer
         env:
-          VERSION: "1.4.363.0"
           LOADER_SHA256: e8969db5ca0d05d848d45d037e1a6d377ccd29bbb45251414b4b763cfc7da479
           SDK_SHA256: 197962f5cbf80baf2775a03336a01cee7c8745686c65aaa70d3f751ade4d7e43
-        run: |
-          mkdir "$RUNNER_TEMP/vulkan"
-          cd "$RUNNER_TEMP/vulkan"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output libvulkan1.deb "https://launchpad.net/ubuntu/+archive/primary/+files/libvulkan1_${VERSION}-1_amd64.deb" \
-            --output sdk.tar.xz "https://sdk.lunarg.com/sdk/download/${VERSION}/linux/vulkansdk-linux-x86_64-${VERSION}.tar.xz"
-          echo "$LOADER_SHA256 libvulkan1.deb" | sha256sum --check --strict
-          echo "$SDK_SHA256 sdk.tar.xz" | sha256sum --check --strict
-          sudo apt-get install --yes --no-install-recommends ./libvulkan1.deb mesa-vulkan-drivers
-          tar --extract --file sdk.tar.xz --strip-components 2 --wildcards '*/x86_64/*khronos_validation*'
-          # The skips to expect depend on these versions
-          dpkg-query --show libvulkan1 mesa-vulkan-drivers
+          # Of the layer's two files in the SDK. They are checked whether they come from the SDK
+          # or from the cache. The step prints them when it has downloaded an SDK
+          LAYER_LIBRARY_SHA256: ea3395cdad554bd92e0f2ee6a7558d2094262c9695355ae0f4815843c504dbf4
+          LAYER_MANIFEST_SHA256: 40c22f77a834ac133d0359061802daac725c306a5fdf82f3eec7a8178c375e8c
+        run: .github/scripts/vulkan-device-tests-install.sh
+      # A cache that a pull request saves can be read by that pull request alone, so it would
+      # only take up space
+      - name: Save the validation layer
+        if: steps.validation-layer.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/vulkan/lib
+            ${{ runner.temp }}/vulkan/share
+          key: ${{ steps.validation-layer.outputs.cache-primary-key }}
       # Mesa's software driver shares memory between devices through this kernel module
       - name: Allow DMA buffers, if the kernel can make them
         run: |
