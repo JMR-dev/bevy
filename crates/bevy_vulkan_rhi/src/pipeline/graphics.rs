@@ -26,6 +26,7 @@ use super::{
     ColorTarget, DepthStencil, GraphicsPipelineDesc, GraphicsState, Multisample, MultiviewLimits,
     Pipeline, PipelineCache, PipelineError, Rasterization, ShaderStage, Subpass,
 };
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, mixed_samples, DeviceShared};
 use crate::error::VulkanError;
 use crate::image::all_features;
@@ -275,8 +276,8 @@ fn check_graphics(
     let parts = library.unwrap_or(ALL_PARTS);
     check_part_state(&desc.state, &GraphicsLimits::of(device), parts)?;
     let advanced = extension_properties(device, ash::ext::blend_operation_advanced::NAME);
-    let is_on = |name: &str| device.has_enabled(name);
-    check_modes(&desc.state, parts, is_on, advanced.as_ref())?;
+    let has = |needed| device.has(needed);
+    check_modes(&desc.state, parts, has, advanced.as_ref())?;
     check_formats(&desc.state, parts, desc.subpass.is_none(), |format| {
         all_features(device, format)
     })?;
@@ -350,7 +351,7 @@ fn check_coverage_reduction(
     state: &GraphicsState<'_>,
     subpass: SubpassSamples,
 ) -> Result<(), VulkanError> {
-    if !device.enabled_features().is_on("coverageReductionMode") {
+    if !device.has(Feature::COVERAGE_REDUCTION_MODE) {
         return Ok(());
     }
     let dynamic = state

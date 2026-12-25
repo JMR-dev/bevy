@@ -7,6 +7,7 @@ use super::dynamic_bias_stipple::{depth_bias_features, DepthBias2};
 use super::dynamic_eds3::{line_mode_feature, sample_words};
 use super::dynamic_eds3_blend::check_advanced;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 
 #[test]
 fn a_sample_mask_has_a_word_per_32_samples() {
@@ -25,7 +26,8 @@ fn a_sample_mask_has_a_word_per_32_samples() {
 #[test]
 fn line_modes_name_their_features() {
     let mode = vk::LineRasterizationModeEXT::BRESENHAM;
-    assert_eq!(line_mode_feature(mode).unwrap(), Some("bresenhamLines"));
+    let feature = line_mode_feature(mode).unwrap().map(Feature::name);
+    assert_eq!(feature, Some("bresenhamLines"));
     assert_eq!(
         line_mode_feature(vk::LineRasterizationModeEXT::DEFAULT).unwrap(),
         None
@@ -53,8 +55,10 @@ fn depth_bias_choices_name_their_features() {
         exact: true,
         ..plain
     };
+    let features = depth_bias_features(&every).unwrap();
+    let names: Vec<_> = features.into_iter().map(Feature::name).collect();
     assert_eq!(
-        depth_bias_features(&every).unwrap(),
+        names,
         ["floatRepresentation", "depthBiasClamp", "depthBiasExact"]
     );
     let unknown = DepthBias2 {
