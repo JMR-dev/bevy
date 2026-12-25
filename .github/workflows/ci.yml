@@ -6,6 +6,8 @@ permissions:
 on:
   merge_group:
   pull_request:
+  # To test the main branch, which no pull request does
+  workflow_dispatch:
   push:
     branches:
       - release-*
@@ -350,7 +352,9 @@ jobs:
         env:
           BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: |
-          git diff --name-only --diff-filter=d -z "origin/${BASE_BRANCH}...HEAD" -- '*.md' |
+          # The excluded pages are generated, and other jobs check them
+          git diff --name-only --diff-filter=d -z "origin/${BASE_BRANCH}...HEAD" -- '*.md' \
+            ':(exclude)docs/cargo_features.md' ':(exclude)examples/README.md' |
             xargs --null --no-run-if-empty \
               rumdl check --output-format full --config .github/linters/.markdown-lint.yml --
 
