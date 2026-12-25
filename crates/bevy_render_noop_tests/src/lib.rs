@@ -18,6 +18,10 @@
 //! It also can't check what needs a texture format to be usable as a storage
 //! texture, since the noop adapter names no use for any format. The
 //! atmosphere is the largest part of that: see [`DeviceProfile`] for the list.
+//! For the atmosphere, [`software_render_creation`] lets Bevy make a real
+//! device on a Vulkan driver that renders on the processor, and
+//! [`RenderTestApp::try_with_renderer`] runs the harness on it. The tests in
+//! `tests/software_device.rs` do that, where there is such a driver.
 //! And the plugins of meshlets, of Solari and of DLSS aren't part of the app.
 //!
 //! The passes and draws are heard from `wgpu`'s log, and a failed draw
@@ -59,7 +63,7 @@ mod plugins;
 mod schedule;
 
 pub use app::RenderTestApp;
-pub use device::{noop_render_creation, DeviceProfile};
+pub use device::{noop_render_creation, software_render_creation, DeviceProfile};
 pub use failure::{Problem, RenderFailure};
 pub use passes::{EncodedPass, PassWork};
 pub use schedule::{OrderedSystem, ScheduleOrder};

@@ -1,16 +1,17 @@
-//! A `wgpu` device on the noop backend, and what it reports to the tests.
+//! A `wgpu` device on the noop backend, and what it reports to the tests. And,
+//! for what the noop backend can't run, a real device that needs no GPU.
 
 use alloc::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bevy_render::{
     renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
-    settings::RenderCreation,
+    settings::{RenderCreation, WgpuSettings},
 };
 use bevy_tasks::block_on;
 use wgpu::{
-    BackendOptions, Backends, DeviceDescriptor, Features, Instance, InstanceDescriptor, Limits,
-    NoopBackendOptions, RequestAdapterOptions,
+    BackendOptions, Backends, DeviceDescriptor, Features, Instance, InstanceDescriptor,
+    InstanceFlags, Limits, NoopBackendOptions, RequestAdapterOptions,
 };
 
 /// What the device claims to support. Bevy chooses its code paths by this.
@@ -30,8 +31,10 @@ use wgpu::{
 /// - Mip generation in one pass binds its targets in two groups, not in one.
 /// - The texture of motion vectors can't be bound as a storage texture.
 ///
-/// Only a stand-in for the adapter could answer otherwise, and the harness
-/// has none. [`RenderTestApp::plugins_not_loaded`](crate::RenderTestApp::plugins_not_loaded)
+/// A real device answers the question. The atmosphere is tested on one that
+/// needs no GPU, without a profile: see [`software_render_creation`]. The
+/// other three paths are tested nowhere.
+/// [`RenderTestApp::plugins_not_loaded`](crate::RenderTestApp::plugins_not_loaded)
 /// names the plugins that gave up on a device.
 #[derive(Clone, Debug)]
 pub struct DeviceProfile {
@@ -124,6 +127,45 @@ pub fn noop_render_creation(profile: &DeviceProfile) -> RenderCreation {
         #[cfg(feature = "raw_vulkan_init")]
         Default::default(),
     )
+}
+
+/// The variables by which Bevy lets a user choose the adapter. They would
+/// overrule the choice of a software driver.
+const ADAPTER_VARIABLES: [&str; 2] = ["WGPU_ADAPTER_NAME", "WGPU_FORCE_FALLBACK_ADAPTER"];
+
+/// Creates what [`bevy_render::RenderPlugin`] needs to make a real device by
+/// itself, as it does for a game, on a Vulkan driver that renders on the
+/// processor, such as Mesa's lavapipe. Returns `None` if Vulkan has no such
+/// driver. It never chooses a GPU.
+///
+/// # Panics
+///
+/// If one of the variables is set by which a user chooses Bevy's adapter.
+pub fn software_render_creation() -> Option<RenderCreation> {
+    for variable in ADAPTER_VARIABLES {
+        assert!(
+            std::env::var_os(variable).is_none(),
+            "{variable} is set, and would overrule the choice of a software driver"
+        );
+    }
+    let instance = Instance::new(InstanceDescriptor {
+        backends: Backends::VULKAN,
+        flags: InstanceFlags::empty(),
+        memory_budget_thresholds: Default::default(),
+        display: None,
+        backend_options: BackendOptions::default(),
+    });
+    let software_only = RequestAdapterOptions {
+        force_fallback_adapter: true,
+        ..Default::default()
+    };
+    block_on(instance.request_adapter(&software_only)).ok()?;
+    let settings = WgpuSettings {
+        backends: Some(Backends::VULKAN),
+        force_fallback_adapter: true,
+        ..Default::default()
+    };
+    Some(RenderCreation::Automatic(Box::new(settings)))
 }
 
 /// The errors `wgpu` reported outside an error scope, oldest first.

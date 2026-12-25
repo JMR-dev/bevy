@@ -12,6 +12,9 @@
 # that a few tests can go. If more were removed on purpose, lower the number
 MINIMUM: bevy_vulkan_rhi: 550
 MINIMUM: bevy_vulkan: 27
+# The renderer's tests of the atmosphere, in tests/software_device.rs of the crate. This is the
+# real number: there are only three, and they need nothing but Mesa's software driver
+MINIMUM: bevy_render_noop_tests: 3
 
 SKIP: a_compute_queue_records_no_lists_for_rendering: the role has no family of its own
 SKIP: a_compute_queue_refuses_only_graphics_commands: the role has no family of its own
