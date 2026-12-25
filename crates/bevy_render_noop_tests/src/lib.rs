@@ -36,7 +36,9 @@ mod device;
 mod failure;
 mod pipelines;
 mod plugins;
+mod schedule;
 
 pub use app::RenderTestApp;
 pub use device::{noop_render_creation, DeviceProfile};
 pub use failure::{Problem, RenderFailure};
+pub use schedule::{OrderedSystem, ScheduleOrder};
