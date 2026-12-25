@@ -7,9 +7,12 @@ use std::{fs, path::Path};
 /// The folder that all checked crates are in.
 const CRATES: &str = "crates/";
 
-/// Folders whose code isn't measured. `cargo-llvm-cov` leaves out the first
-/// three wherever they are.
-const UNMEASURED: &[&str] = &["tests", "examples", "benches", "target"];
+/// Folders that `cargo-llvm-cov` leaves out wherever they are.
+const UNMEASURED: &[&str] = &["tests", "examples", "benches"];
+
+/// The folder in a crate for what Cargo builds. Further inside, it is a
+/// folder like any other.
+const BUILD_OUTPUT: &str = "target";
 
 /// The source files of each crate. Crates and files go by their path in the
 /// repository, with `/` on every system.
@@ -89,7 +92,7 @@ impl Crates {
             if self.0[&owner].contains(candidate) {
                 return Ok(Some(candidate.to_owned()));
             }
-            if !is_unmeasured(candidate) {
+            if !is_unmeasured(&owner, candidate) {
                 missing = Some(candidate);
             }
         }
@@ -126,8 +129,9 @@ fn is_within(path: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-fn is_unmeasured(path: &str) -> bool {
-    path.split('/').any(|part| UNMEASURED.contains(&part))
+fn is_unmeasured(owner: &str, path: &str) -> bool {
+    is_within(path, &format!("{owner}/{BUILD_OUTPUT}"))
+        || path.split('/').any(|part| UNMEASURED.contains(&part))
 }
 
 /// Sorts what is in one folder into further folders and Rust files. Links
@@ -139,12 +143,15 @@ fn read_folder(
     files: &mut Vec<String>,
 ) -> Result<(), Error> {
     let path = root.join(folder);
+    let has_manifest = path.join("Cargo.toml").is_file();
     for entry in fs::read_dir(&path).map_err(Error::unreadable(&path))? {
         let entry = entry.map_err(Error::unreadable(&path))?;
         let kind = entry.file_type().map_err(Error::unreadable(&path))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let inner = format!("{folder}/{name}");
-        if kind.is_dir() && !UNMEASURED.contains(&name.as_str()) {
+        let is_skipped =
+            UNMEASURED.contains(&name.as_str()) || (has_manifest && name == BUILD_OUTPUT);
+        if kind.is_dir() && !is_skipped {
             folders.push(inner);
         } else if kind.is_file() && name.ends_with(".rs") {
             files.push(inner);
