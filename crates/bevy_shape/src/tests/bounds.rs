@@ -103,6 +103,13 @@ fn elliptic_extrusions_touch_their_bounds() {
 }
 
 #[test]
+fn extruded_segments_can_be_anywhere() {
+    let (start, end) = (vec2(1.0, 2.0), vec2(4.0, 6.0));
+    let segment = Extrusion::new(Segment2d::new(start, end), 3.0);
+    check_3d(&segment, both_ends([start, end]));
+}
+
+#[test]
 fn extruded_rings_are_as_large_as_the_outer_shape() {
     let ring = Ring::new(Rectangle::new(8.0, 6.0), Rectangle::new(4.0, 2.0));
     let corners = [

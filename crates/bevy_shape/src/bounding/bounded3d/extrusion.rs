@@ -82,10 +82,12 @@ impl BoundedExtrusion for Line2d {
 impl BoundedExtrusion for Segment2d {
     fn extrusion_aabb_3d(&self, half_depth: f32, isometry: impl Into<Isometry3d>) -> Aabb3d {
         let isometry = isometry.into();
-        let half_size = isometry.rotation * Vec3A::from(self.point1().extend(0.));
+        let center = isometry * Vec3A::from(self.center().extend(0.));
+        let half_segment = self.scaled_direction() / 2.;
+        let half_size = isometry.rotation * Vec3A::from(half_segment.extend(0.));
         let depth = isometry.rotation * Vec3A::new(0., 0., half_depth);
 
-        Aabb3d::new(isometry.translation, half_size.abs() + depth.abs())
+        Aabb3d::new(center, half_size.abs() + depth.abs())
     }
 }
 
