@@ -34,6 +34,8 @@ pub mod helper;
 /// Systems responsible for transform propagation
 #[cfg(feature = "bevy-support")]
 pub mod systems;
+#[cfg(test)]
+mod tests;
 
 /// The transform prelude.
 ///

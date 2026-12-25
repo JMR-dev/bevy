@@ -40,7 +40,7 @@ default = ["std", "bevy-support", "bevy_reflect", "async_executor"]
 
 ## Enables multithreading support. Schedules will attempt to run systems on
 ## multiple threads whenever possible.
-multi_threaded = ["bevy_tasks/multi_threaded"]
+multi_threaded = ["std", "bevy_tasks/multi_threaded"]
 
 ## Adds normal Bevy impls like deriving components, bundles, reflection, as well as adding
 ## systems for transform propagation and more.

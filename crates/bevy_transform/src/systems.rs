@@ -116,30 +116,30 @@ impl StaticTransformOptimizations {
 
 #[derive(Default)]
 struct PropagationSources(
-    #[cfg(feature = "multi_threaded")] bevy_utils::Parallel<Vec<Entity>>,
-    #[cfg(not(feature = "multi_threaded"))] core::cell::RefCell<Vec<Entity>>,
+    #[cfg(feature = "std")] bevy_utils::Parallel<Vec<Entity>>,
+    #[cfg(not(feature = "std"))] core::cell::RefCell<Vec<Entity>>,
 );
 
 impl PropagationSources {
     fn borrow_local_mut(&self) -> RefMut<'_, Vec<Entity>> {
-        #[cfg(feature = "multi_threaded")]
+        #[cfg(feature = "std")]
         {
             self.0.borrow_local_mut()
         }
 
-        #[cfg(not(feature = "multi_threaded"))]
+        #[cfg(not(feature = "std"))]
         {
             self.0.borrow_mut()
         }
     }
 
     fn drain(&mut self) -> impl IntoIterator<Item = Entity> {
-        #[cfg(feature = "multi_threaded")]
+        #[cfg(feature = "std")]
         {
             self.0.iter_mut().flat_map(|v| v.drain(..))
         }
 
-        #[cfg(not(feature = "multi_threaded"))]
+        #[cfg(not(feature = "std"))]
         {
             self.0.get_mut().drain(..)
         }

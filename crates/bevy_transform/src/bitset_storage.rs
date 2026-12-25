@@ -1,20 +1,20 @@
 #![expect(unsafe_code, reason = "Exposing unchecked operations requires unsafe")]
 
-#[cfg(feature = "multi_threaded")]
-use core::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "std")]
+use core::sync::atomic::{self, Ordering};
 
-#[cfg(not(feature = "multi_threaded"))]
+#[cfg(not(feature = "std"))]
 use core::cell::Cell;
 
 use alloc::{boxed::Box, vec::Vec};
 use bevy_ecs::storage::{TableId, TableRow};
 
 type Chunk = cfg_select! {
-    all(feature = "multi_threaded", target_has_atomic = "64") => AtomicU64,
-    all(feature = "multi_threaded", target_has_atomic = "32") => AtomicU32,
-    all(feature = "multi_threaded", target_has_atomic = "16") => AtomicU16,
-    all(feature = "multi_threaded", target_has_atomic = "8") => AtomicU8,
-    not(feature = "multi_threaded") => Cell::<u64>,
+    all(feature = "std", target_has_atomic = "64") => atomic::AtomicU64,
+    all(feature = "std", target_has_atomic = "32") => atomic::AtomicU32,
+    all(feature = "std", target_has_atomic = "16") => atomic::AtomicU16,
+    all(feature = "std", target_has_atomic = "8") => atomic::AtomicU8,
+    not(feature = "std") => Cell::<u64>,
 };
 
 const BITS: usize = 8 * size_of::<Chunk>();
@@ -38,10 +38,10 @@ impl BitsetChunk {
 
     #[inline(always)]
     pub fn get(&self, row: TableRow) -> bool {
-        #[cfg(feature = "multi_threaded")]
+        #[cfg(feature = "std")]
         let bits = self.chunk.load(Ordering::Relaxed);
 
-        #[cfg(not(feature = "multi_threaded"))]
+        #[cfg(not(feature = "std"))]
         let bits = self.chunk.get();
 
         bits & (1 << BitsetChunk::index_in_chunk_for(row)) != 0
@@ -51,12 +51,12 @@ impl BitsetChunk {
     pub fn set(&self, row: TableRow) -> bool {
         let mask = 1 << BitsetChunk::index_in_chunk_for(row);
 
-        #[cfg(feature = "multi_threaded")]
+        #[cfg(feature = "std")]
         let old = self.chunk.fetch_or(mask, Ordering::Relaxed);
 
-        #[cfg(not(feature = "multi_threaded"))]
+        #[cfg(not(feature = "std"))]
         let old = self.chunk.get();
-        #[cfg(not(feature = "multi_threaded"))]
+        #[cfg(not(feature = "std"))]
         self.chunk.set(self.chunk.get() | mask);
 
         (old & mask) != 0
