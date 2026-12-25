@@ -8,11 +8,12 @@ use ash::vk::QueueFlags as Queues;
 use super::queue_rules::{COMPUTE, GRAPHICS, OPTICAL_FLOW, SHADERS, TRANSFERS};
 use super::{CommandError, CommandRecorder};
 use crate::barrier::{unsupported_accesses, BarrierMasks};
+use crate::capabilities::capability::{Capability, Feature};
 
 /// Each stage with the queues that run it, any of which is enough, and the
 /// features or extensions that allow it, any of which is enough when there
 /// are some. Stages left out go on any queue.
-const STAGE_RULES: &[(S, Queues, &[&str])] = &[
+const STAGE_RULES: &[(S, Queues, &[Capability])] = &[
     (S::DRAW_INDIRECT, SHADERS, &[]),
     (S::VERTEX_INPUT, GRAPHICS, &[]),
     (S::INDEX_INPUT, GRAPHICS, &[]),
@@ -21,19 +22,35 @@ const STAGE_RULES: &[(S, Queues, &[&str])] = &[
     (
         S::TESSELLATION_CONTROL_SHADER,
         GRAPHICS,
-        &["tessellationShader"],
+        &[Capability::Feature(Feature::TESSELLATION_SHADER)],
     ),
     (
         S::TESSELLATION_EVALUATION_SHADER,
         GRAPHICS,
-        &["tessellationShader"],
+        &[Capability::Feature(Feature::TESSELLATION_SHADER)],
     ),
-    (S::GEOMETRY_SHADER, GRAPHICS, &["geometryShader"]),
-    (S::TASK_SHADER_EXT, GRAPHICS, &["taskShader"]),
-    (S::MESH_SHADER_EXT, GRAPHICS, &["meshShader"]),
+    (
+        S::GEOMETRY_SHADER,
+        GRAPHICS,
+        &[Capability::Feature(Feature::GEOMETRY_SHADER)],
+    ),
+    (
+        S::TASK_SHADER_EXT,
+        GRAPHICS,
+        &[Capability::Feature(Feature::TASK_SHADER)],
+    ),
+    (
+        S::MESH_SHADER_EXT,
+        GRAPHICS,
+        &[Capability::Feature(Feature::MESH_SHADER)],
+    ),
     (S::PRE_RASTERIZATION_SHADERS, GRAPHICS, &[]),
     (S::CLUSTER_CULLING_SHADER_HUAWEI, GRAPHICS, &[]),
-    (S::TRANSFORM_FEEDBACK_EXT, GRAPHICS, &["transformFeedback"]),
+    (
+        S::TRANSFORM_FEEDBACK_EXT,
+        GRAPHICS,
+        &[Capability::Feature(Feature::TRANSFORM_FEEDBACK)],
+    ),
     (S::FRAGMENT_SHADER, GRAPHICS, &[]),
     (S::EARLY_FRAGMENT_TESTS, GRAPHICS, &[]),
     (S::LATE_FRAGMENT_TESTS, GRAPHICS, &[]),
@@ -41,38 +58,56 @@ const STAGE_RULES: &[(S, Queues, &[&str])] = &[
     (
         S::FRAGMENT_SHADING_RATE_ATTACHMENT_KHR,
         GRAPHICS,
-        &["attachmentFragmentShadingRate", "shadingRateImage"],
+        &[
+            Capability::Feature(Feature::ATTACHMENT_FRAGMENT_SHADING_RATE),
+            Capability::Feature(Feature::SHADING_RATE_IMAGE),
+        ],
     ),
     (
         S::FRAGMENT_DENSITY_PROCESS_EXT,
         GRAPHICS,
-        &["fragmentDensityMap"],
+        &[Capability::Feature(Feature::FRAGMENT_DENSITY_MAP)],
     ),
-    (S::SUBPASS_SHADER_HUAWEI, GRAPHICS, &["subpassShading"]),
-    (S::INVOCATION_MASK_HUAWEI, GRAPHICS, &["invocationMask"]),
+    (
+        S::SUBPASS_SHADER_HUAWEI,
+        GRAPHICS,
+        &[Capability::Feature(Feature::SUBPASS_SHADING)],
+    ),
+    (
+        S::INVOCATION_MASK_HUAWEI,
+        GRAPHICS,
+        &[Capability::Feature(Feature::INVOCATION_MASK)],
+    ),
     (S::ALL_GRAPHICS, GRAPHICS, &[]),
     (
         S::CONDITIONAL_RENDERING_EXT,
         SHADERS,
-        &["conditionalRendering"],
+        &[Capability::Feature(Feature::CONDITIONAL_RENDERING)],
     ),
     (S::COMMAND_PREPROCESS_NV, SHADERS, &[]),
     (S::COMPUTE_SHADER, COMPUTE, &[]),
     (
         S::RAY_TRACING_SHADER_KHR,
         COMPUTE,
-        &["rayTracingPipeline", "VK_NV_ray_tracing"],
+        &[
+            Capability::Feature(Feature::RAY_TRACING_PIPELINE),
+            Capability::Extension(ash::nv::ray_tracing::NAME),
+        ],
     ),
     (
         S::ACCELERATION_STRUCTURE_BUILD_KHR,
         COMPUTE,
-        &["accelerationStructure"],
+        &[Capability::Feature(Feature::ACCELERATION_STRUCTURE)],
     ),
-    (S::MICROMAP_BUILD_EXT, COMPUTE, &["micromap"]),
+    (
+        S::MICROMAP_BUILD_EXT,
+        COMPUTE,
+        &[Capability::Feature(Feature::MICROMAP)],
+    ),
     (
         S::ACCELERATION_STRUCTURE_COPY_KHR,
         TRANSFERS,
-        &["rayTracingMaintenance1"],
+        &[Capability::Feature(Feature::RAY_TRACING_MAINTENANCE1)],
     ),
     (S::ALL_TRANSFER, TRANSFERS, &[]),
     (S::COPY, TRANSFERS, &[]),
@@ -89,23 +124,23 @@ impl CommandRecorder<'_> {
     /// features must be on.
     pub(super) fn require_pipeline_stages(&self, stages: S) -> Result<(), CommandError> {
         let device = self.device_shared();
-        check_stages(stages, self.queue_flags(), |name| device.has_enabled(name))
+        check_stages(stages, self.queue_flags(), |needed| device.has(needed))
     }
 
     /// Checks the list's queue family runs every stage in `masks`, and that
     /// the features its stages and accesses need are on.
     pub(super) fn require_masks(&self, masks: &BarrierMasks) -> Result<(), CommandError> {
         self.require_pipeline_stages(masks.src_stage | masks.dst_stage)?;
-        check_ray_queries(masks, self.device_shared().has_enabled("rayQuery"))
+        check_ray_queries(masks, self.device_shared().has(Feature::RAY_QUERY))
     }
 }
 
 /// Checks a queue family with `queues` runs every one of `stages`, and that
-/// the features they need are on, as `is_on` says of a feature or extension.
+/// the features they need are on, as `has` says of a feature or extension.
 pub(super) fn check_stages(
     stages: S,
     queues: vk::QueueFlags,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), CommandError> {
     let mut runners = STAGE_RULES
         .iter()
@@ -114,7 +149,7 @@ pub(super) fn check_stages(
     if let Some(needed) = runners.find(|&needed| !queues.intersects(needed)) {
         return Err(CommandError::WrongQueue(needed));
     }
-    match missing_stage_feature(stages, is_on) {
+    match missing_stage_feature(stages, has) {
         Some(feature) => Err(CommandError::FeatureNotEnabled(feature)),
         None => Ok(()),
     }
@@ -133,20 +168,20 @@ pub(super) fn check_ray_queries(masks: &BarrierMasks, ray_query: bool) -> Result
     if supported {
         Ok(())
     } else {
-        Err(CommandError::FeatureNotEnabled("rayQuery"))
+        Err(CommandError::FeatureNotEnabled(Feature::RAY_QUERY.name()))
     }
 }
 
-/// The first feature that one of `stages` needs and `is_on` says is off, if
+/// The first feature that one of `stages` needs and `has` says is off, if
 /// any.
 pub(crate) fn missing_stage_feature(
     stages: S,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Option<&'static str> {
     STAGE_RULES
         .iter()
         .filter(|(stage, ..)| stages.contains(*stage))
-        .map(|&(_, _, features)| features)
-        .filter(|features| !features.iter().any(|name| is_on(name)))
-        .find_map(|features| features.first().copied())
+        .map(|&(_, _, needed)| needed)
+        .filter(|needed| !needed.iter().any(|one| has(*one)))
+        .find_map(|needed| needed.first().map(|first| first.name()))
 }

@@ -9,6 +9,7 @@ use super::triangle_scene::TriangleScene;
 use super::{ComputePipelineDesc, GraphicsPipelineDesc, PipelineError, ShaderStage};
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::Level;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 use crate::pipeline::test_pipelines;
 use crate::pipeline::RayTracingPipelineDesc;
@@ -72,15 +73,19 @@ fn names_the_features_create_flags_need() {
         (F::RAY_TRACING_ALLOW_MOTION_NV, vec!["rayTracingMotionBlur"]),
     ];
     for (flags, features) in cases {
-        assert_eq!(flag_features(flags), features, "{flags:?}");
+        let names: Vec<_> = flag_features(flags)
+            .into_iter()
+            .map(Feature::name)
+            .collect();
+        assert_eq!(names, features, "{flags:?}");
     }
 }
 
 #[test]
 fn a_flag_without_its_feature_is_refused() {
     let flags = F::CAPTURE_STATISTICS | F::NO_PROTECTED_ACCESS_EXT;
-    let refused = check_asked_flags(PipelineKind::Compute, flags, |name| {
-        name == "pipelineExecutableInfo"
+    let refused = check_asked_flags(PipelineKind::Compute, flags, |feature| {
+        feature.name() == "pipelineExecutableInfo"
     });
     let missing = PipelineError::FeatureNotEnabled("pipelineProtectedAccess");
     assert_eq!(refused, Err(missing));

@@ -250,7 +250,9 @@ impl InfinitePlane3d {
     /// This projects the point orthogonally along the shortest path onto the plane.
     #[inline]
     pub fn project_point(&self, isometry: impl Into<Isometry3d>, point: Vec3) -> Vec3 {
-        point - self.normal * self.signed_distance(isometry, point)
+        let isometry = isometry.into();
+        let normal = isometry.rotation * self.normal;
+        point - normal * self.signed_distance(isometry, point)
     }
 
     /// Computes an [`Isometry3d`] which transforms points from the plane in 3D space with the given

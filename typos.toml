@@ -3,6 +3,7 @@ extend-exclude = [
   "*.pbxproj", # metadata file
   "*.patch",   # Automatically generated files that should not be manually modified.
   "*.bin",     # Binary files
+  "*.lcov",    # Coverage reports with mangled names
   ".git/",     # Version control files
 ]
 ignore-hidden = false

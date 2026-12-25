@@ -11,6 +11,7 @@ use super::rules::{
     TokenShape,
 };
 use super::{IndirectCommandsLayoutDesc, Token, TokenKind};
+use crate::capabilities::capability::Feature;
 use crate::commands::CommandError;
 use crate::descriptor::{check_push, PipelineLayout};
 use crate::device::{extension_properties, DeviceShared};
@@ -29,15 +30,15 @@ pub(crate) fn generated_fns(
         .ok_or(CommandError::NeedsExtension(
             "VK_NV_device_generated_commands",
         ))?;
-    feature(device, "deviceGeneratedCommands")?;
+    feature(device, Feature::DEVICE_GENERATED_COMMANDS)?;
     Ok(fns)
 }
 
-fn feature(device: &DeviceShared, name: &'static str) -> Result<(), CommandError> {
-    if device.enabled_features().is_on(name) {
+fn feature(device: &DeviceShared, feature: Feature) -> Result<(), CommandError> {
+    if device.has(feature) {
         Ok(())
     } else {
-        Err(CommandError::FeatureNotEnabled(name))
+        Err(CommandError::FeatureNotEnabled(feature.name()))
     }
 }
 
@@ -265,11 +266,11 @@ fn check_desc(
 ) -> Result<(), VulkanError> {
     check_usage(desc.usage)?;
     if desc.bind_point == vk::PipelineBindPoint::COMPUTE {
-        feature(device, "deviceGeneratedCompute")?;
+        feature(device, Feature::DEVICE_GENERATED_COMPUTE)?;
     }
     let shapes: Vec<_> = desc.tokens.iter().map(shape).collect();
     if shapes.iter().any(|token| token.kind == Kind::PIPELINE) {
-        feature(device, "deviceGeneratedComputePipelines")?;
+        feature(device, Feature::DEVICE_GENERATED_COMPUTE_PIPELINES)?;
     }
     check_layout(
         desc.bind_point,
@@ -303,7 +304,7 @@ fn check_contents(device: &DeviceShared, kind: &TokenKind<'_>) -> Result<(), Vul
             if index_types.len() != values.len() {
                 return Err(CommandError::Invalid("each mapped index type has one value").into());
             }
-            let bytes = device.enabled_features().is_on("indexTypeUint8");
+            let bytes = device.has(Feature::INDEX_TYPE_UINT8);
             check_index_types(index_types, bytes)?;
         }
         TokenKind::VertexBuffer { binding, .. } => check_binding(device, binding)?,

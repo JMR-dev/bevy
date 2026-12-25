@@ -11,6 +11,7 @@ use gpu_allocator::vulkan::Allocation;
 use super::mapping::HostMapping;
 use super::raw::{self, RawMemory};
 use super::{AllocationRequest, Lifetime, MemoryAllocator, MemoryError, MemoryUsage};
+use crate::capabilities::capability::Feature;
 use crate::commands::CommandError;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -138,14 +139,14 @@ impl MemoryBlock {
     /// NVIDIA's Linux driver 620.85.02 sometimes deadlocked closing a device
     /// in tests of this call, probably because of that feature.
     pub fn set_priority(&self, priority: f32) -> Result<(), VulkanError> {
-        const FEATURE: &str = "pageableDeviceLocalMemory";
+        let feature = Feature::PAGEABLE_DEVICE_LOCAL_MEMORY;
         let device = self.device();
         let fns = device
             .extension_fns
             .pageable_device_local_memory
             .as_ref()
-            .filter(|_| device.enabled_features().is_on(FEATURE))
-            .ok_or(CommandError::FeatureNotEnabled(FEATURE))?;
+            .filter(|_| device.has(feature))
+            .ok_or(CommandError::FeatureNotEnabled(feature.name()))?;
         check_priority(priority, self.is_dedicated())?;
         // SAFETY: the block keeps its memory alive, the feature is on and
         // the priority is in range.

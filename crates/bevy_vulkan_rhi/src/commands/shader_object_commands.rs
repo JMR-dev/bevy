@@ -86,7 +86,7 @@ impl CommandRecorder<'_> {
         }
         if self.shaders.graphics_bound() {
             let device = self.device_shared();
-            let needed = draw_states(self.shaders.shown, |name| device.has_enabled(name));
+            let needed = draw_states(self.shaders.shown, |needed| device.has(needed));
             self.dynamic.bind_shaders(&needed);
         }
         Ok(())
@@ -119,8 +119,8 @@ impl CommandRecorder<'_> {
 
     /// The stages a draw with shader objects needs bound, null or not.
     fn required_stages(&self) -> Stage {
-        let features = self.device_shared().enabled_features();
-        required_stages(|name| features.is_on(name))
+        let device = self.device_shared();
+        required_stages(|needed| device.has(needed))
     }
 }
 
@@ -149,8 +149,7 @@ fn check_binds(
             device.require_same(shader.device(), refusal)?;
         }
     }
-    let features = device.enabled_features();
-    match missing_stage_feature(seen, |name| features.is_on(name)) {
+    match missing_stage_feature(seen, |needed| device.has(needed)) {
         Some(feature) => Err(PipelineError::FeatureNotEnabled(feature)),
         None => Ok(()),
     }
