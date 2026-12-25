@@ -15,7 +15,7 @@ use bevy_reflect::{utility::GenericTypePathCell, Reflect, TypePath};
 #[cfg(feature = "bevy_reflect")]
 mod paths {
     pub(super) const THIS_MODULE: &str = "bevy_curve::sample_curves";
-    pub(super) const THIS_CRATE: &str = "bevy_math";
+    pub(super) const THIS_CRATE: &str = "bevy_curve";
 }
 
 /// A curve that is defined by explicit neighbor interpolation over a set of evenly-spaced samples.
@@ -68,7 +68,7 @@ where
     fn short_type_path() -> &'static str {
         static CELL: GenericTypePathCell = GenericTypePathCell::new();
         CELL.get_or_insert::<Self, _>(|| {
-            format!("SampleCurve<{},{}>", T::type_path(), type_name::<I>())
+            format!("SampleCurve<{},{}>", T::short_type_path(), type_name::<I>())
         })
     }
 
@@ -198,7 +198,7 @@ where
     UnevenCore<T>: Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SampleCurve")
+        f.debug_struct("UnevenSampleCurve")
             .field("core", &self.core)
             .field("interpolation", &type_name::<I>())
             .finish()
@@ -228,7 +228,11 @@ where
     fn short_type_path() -> &'static str {
         static CELL: GenericTypePathCell = GenericTypePathCell::new();
         CELL.get_or_insert::<Self, _>(|| {
-            format!("UnevenSampleCurve<{},{}>", T::type_path(), type_name::<I>())
+            format!(
+                "UnevenSampleCurve<{},{}>",
+                T::short_type_path(),
+                type_name::<I>()
+            )
         })
     }
 
@@ -373,7 +377,7 @@ mod tests {
     //! - 'static closures
     //! - function pointers
     use super::{SampleCurve, UnevenSampleCurve};
-    use crate::Interval;
+    use crate::{Curve, Interval};
     use alloc::boxed::Box;
     use bevy_math::VectorSpace as _;
     use bevy_reflect::Reflect;
@@ -391,6 +395,10 @@ mod tests {
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, foo).unwrap());
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, bar).unwrap());
         let _: Box<dyn Reflect> = Box::new(SampleCurve::new(Interval::UNIT, samples, baz).unwrap());
+        for interpolation in [foo, baz] {
+            let curve = SampleCurve::new(Interval::UNIT, samples, interpolation).unwrap();
+            assert_eq!(curve.sample(0.75), Some(1.5));
+        }
     }
 
     #[test]
@@ -406,6 +414,10 @@ mod tests {
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, foo).unwrap());
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, bar).unwrap());
         let _: Box<dyn Reflect> = Box::new(UnevenSampleCurve::new(keyframes, baz).unwrap());
+        for interpolation in [foo, baz] {
+            let curve = UnevenSampleCurve::new(keyframes, interpolation).unwrap();
+            assert_eq!(curve.sample(1.5), Some(-0.5));
+        }
     }
     #[test]
     fn test_infer_interp_arguments() {

@@ -326,6 +326,8 @@ pub mod iterable;
 
 #[cfg(feature = "alloc")]
 pub mod sample_curves;
+#[cfg(all(test, feature = "alloc"))]
+mod tests;
 
 // bevy_curve re-exports all commonly-needed curve-related items.
 pub use adaptors::*;
@@ -740,7 +742,7 @@ mod base {
             }
 
             let offset = self.sample_unchecked(self.domain().end())
-                - other.sample_unchecked(self.domain().start());
+                - other.sample_unchecked(other.domain().start());
 
             Ok(ContinuationCurve {
                 first: self,
