@@ -1283,7 +1283,7 @@ impl AxisSettings {
     /// be registered as a change, according to the [`AxisSettings`].
     fn should_register_change(&self, new_raw_value: f32, old_raw_value: Option<f32>) -> bool {
         match old_raw_value {
-            None => true,
+            None => !new_raw_value.is_nan(),
             Some(old_raw_value) => ops::abs(new_raw_value - old_raw_value) >= self.threshold,
         }
     }
@@ -1458,7 +1458,7 @@ impl ButtonAxisSettings {
     /// be registered as a change event, according to the specified settings.
     fn should_register_change(&self, new_raw_value: f32, old_raw_value: Option<f32>) -> bool {
         match old_raw_value {
-            None => true,
+            None => !new_raw_value.is_nan(),
             Some(old_raw_value) => ops::abs(new_raw_value - old_raw_value) >= self.threshold,
         }
     }

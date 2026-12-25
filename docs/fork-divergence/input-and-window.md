@@ -10,6 +10,7 @@
 - **Lost focus** releases the keys in `ButtonInput<Key>` too. In upstream it only releases those in `ButtonInput<KeyCode>`, so a logical key can stay pressed: hold <kbd>A</kbd>, press <kbd>Shift</kbd>, release <kbd>A</kbd>, and `a` stays pressed even after switching windows.
 - **A resting touch** has a delta of zero. In upstream, `Touch::delta` keeps the last movement until the next touch event, so `FreeCamera` goes on turning while the finger rests.
 - **Setting a release threshold** of 1.0 above the threshold for presses returns the error that names both, as for other values. In upstream it calls 1.0 out of range.
+- **Gamepad values that aren't numbers** are ignored. In upstream, the first one for a `GamepadAxis::Other` panics, and one for a `GamepadButton::Other` stays forever.
 - **Features on their own:** `bevy_window` compiles with `serialize` and without `bevy_reflect`. In upstream, it imports names of `bevy_reflect` that aren't there.
 - The tests in `src/tests/` of both crates are new. Two of upstream's test modules in `bevy_input` ask for the feature that they need, so that `cargo test -p bevy_input` compiles.
 
