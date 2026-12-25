@@ -10,7 +10,7 @@ use core::{
 use bevy_asset::{uuid_handle, Asset, Assets, Handle};
 use bevy_camera::{Camera2d, Camera3d};
 use bevy_color::Color;
-use bevy_core_pipeline::{core_3d, deferred, prepass};
+use bevy_core_pipeline::{core_2d, core_3d, deferred, prepass};
 use bevy_ecs::{
     bundle::Bundle,
     entity::Entity,
@@ -37,7 +37,7 @@ use bevy_render::{
 use bevy_render_noop_tests::RenderTestApp;
 use bevy_shape::{Circle, Cuboid, Rectangle, Sphere};
 use bevy_sprite_render::{
-    ColorMaterial, Mesh2dWireframe, MeshMaterial2d, Wireframe2d, Wireframe2dMaterial,
+    AlphaMode2d, ColorMaterial, Mesh2dWireframe, MeshMaterial2d, Wireframe2d, Wireframe2dMaterial,
     Wireframe2dPhaseItem,
 };
 use bevy_transform::components::Transform;
@@ -149,6 +149,19 @@ pub const WIREFRAMES_2D: Kind = Kind {
     phases: &[binned::<Wireframe2dPhaseItem>],
     replaced_by: &[NoTonemapping, Hdr, Multisampling],
     waits_in_its_old_place: false,
+};
+
+/// While a 2D mesh waits for its new material, it is drawn with the old one.
+pub const MESHES_2D: Kind = Kind {
+    name: "2D meshes",
+    parts: |world| [meshes(world, shapes_2d(), Mesh2d), color_materials(world)],
+    phases: &[
+        binned::<core_2d::Opaque2d>,
+        binned::<core_2d::AlphaMask2d>,
+        sorted::<core_2d::Transparent2d>,
+    ],
+    waits_in_its_old_place: true,
+    ..WIREFRAMES_2D
 };
 
 /// Only a camera that draws directly keeps its meshes in bins that can be
@@ -280,6 +293,21 @@ fn standard_materials(world: &mut World, other: AlphaMode) -> Part {
         material(AlphaMode::Opaque, Some(LATE_TEXTURE)),
     ];
     part(add(world, materials), MeshMaterial3d, load_late_texture)
+}
+
+/// An opaque material, a blended one, and a late one.
+fn color_materials(world: &mut World) -> Part {
+    let material = |alpha_mode, texture| ColorMaterial {
+        alpha_mode,
+        texture,
+        ..Default::default()
+    };
+    let materials = [
+        material(AlphaMode2d::Opaque, None),
+        material(AlphaMode2d::Blend, None),
+        material(AlphaMode2d::Opaque, Some(LATE_TEXTURE)),
+    ];
+    part(add(world, materials), MeshMaterial2d, load_late_texture)
 }
 
 /// Where an entity is drawn from, a bin or an item of a sorted phase: the

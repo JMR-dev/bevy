@@ -834,10 +834,6 @@ pub fn specialize_material2d_meshes(
             mut pending_mesh_material2d_queues,
         } = state.get_mut(world).unwrap();
 
-        if render_material_instances.is_empty() {
-            return;
-        }
-
         for (view_entity, view, visible_entities) in &views {
             all_views.insert(view.retained_view_entity);
 
@@ -868,6 +864,13 @@ pub fn specialize_material2d_meshes(
                 for &renderable_entity in dirty_specializations.iter_to_despecialize() {
                     view_specialized_material_pipeline_cache.remove(&renderable_entity);
                 }
+            }
+
+            // With no entity using a material there is nothing to specialize,
+            // but the cleanup above still has to run: an entity that changes
+            // while none is drawn would keep its old pipeline otherwise.
+            if render_material_instances.is_empty() {
+                continue;
             }
 
             let Some(view_pending_mesh_material2d_queues) =

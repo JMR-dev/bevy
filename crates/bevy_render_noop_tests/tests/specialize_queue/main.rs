@@ -323,3 +323,8 @@ fn wireframes_of_3d_meshes_follow_their_entities() {
 fn wireframes_of_2d_meshes_follow_their_entities() {
     assert_follows_its_entities(&kinds::WIREFRAMES_2D);
 }
+
+#[test]
+fn the_2d_pass_follows_its_entities() {
+    assert_follows_its_entities(&kinds::MESHES_2D);
+}
