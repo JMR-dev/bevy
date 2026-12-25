@@ -30,6 +30,17 @@ fn only_functions_that_need_an_impossible_value_are_not_expected() {
 }
 
 #[test]
+fn functions_in_the_arguments_of_any_macro_are_found() {
+    let outcome = check_tricks(&[DEFAULT, FEATURES]);
+    let expected = [
+        "20: not compiled in outer::pass!::never: fn never() -> u32 {",
+        "36: not compiled in Greets::pass!::wave: fn wave(&self) -> u32 {",
+        "50: not compiled in pass!::callback: pub fn callback() -> fn(u32) -> u32 {",
+    ];
+    assert_eq!(findings_in(&outcome, "macros.rs"), expected);
+}
+
+#[test]
 fn a_normal_declaration_of_a_file_wins_over_one_for_tests() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     assert_eq!(findings_in(&outcome, "cases.rs"), [""; 0]);

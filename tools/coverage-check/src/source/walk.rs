@@ -7,7 +7,7 @@ use syn::{
     visit::{self, Visit},
     Arm, Attribute, Block, Expr, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
     ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro,
-    Signature, Stmt, TraitItemFn, Type, TypeMacro,
+    Signature, Stmt, TraitItemFn, TraitItemMacro, Type, TypeMacro,
 };
 
 /// Everything about a file but its lines.
@@ -80,6 +80,9 @@ impl Walk {
 
     /// Notes the functions in a macro's definition or arguments.
     fn macro_functions(&mut self, mac: &Macro) {
+        if tokens::is_quoting(&mac.path) {
+            return;
+        }
         for (span, name) in tokens::functions(mac.tokens.clone()) {
             let name = format!("{}::{name}", self.path.join("::"));
             self.source.places.push((span, name));
@@ -201,6 +204,13 @@ impl<'ast> Visit<'ast> for Walk {
         });
     }
 
+    fn visit_trait_item_macro(&mut self, item: &'ast TraitItemMacro) {
+        let name = format!("{}!", names::compact(&item.mac.path));
+        self.item(&item.attrs, item, name, |walk| {
+            walk.macro_functions(&item.mac);
+        });
+    }
+
     fn visit_stmt(&mut self, statement: &'ast Stmt) {
         if is_executable(statement) {
             let attrs = attributes::of_statement(statement);
@@ -216,6 +226,11 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
+        if !tokens::is_conditional(&mac.path) {
+            self.path.push(format!("{}!", names::compact(&mac.path)));
+            self.macro_functions(mac);
+            self.path.pop();
+        }
         for arm in tokens::conditional_arms(mac) {
             if arm.statements.iter().any(is_executable) {
                 self.conditional(arm.span);

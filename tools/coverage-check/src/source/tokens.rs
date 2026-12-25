@@ -4,6 +4,21 @@ use super::Span;
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::{parse::Parser, Block, Macro, Path, Stmt};
 
+/// Macros that turn code into data and don't compile it where it is.
+const QUOTING: &[&str] = &[
+    "quote",
+    "quote_spanned",
+    "parse_quote",
+    "parse_quote_spanned",
+    "stringify",
+];
+
+/// Whether this macro only quotes its arguments.
+pub(super) fn is_quoting(path: &Path) -> bool {
+    let name = path.segments.last().map(|part| part.ident.to_string());
+    name.is_some_and(|name| QUOTING.contains(&name.as_str()))
+}
+
 /// The functions with a body in these tokens, with their names. A name that
 /// the macro is given has a `$`.
 pub(super) fn functions(tokens: TokenStream) -> Vec<(Span, String)> {
@@ -16,37 +31,60 @@ pub(super) fn functions(tokens: TokenStream) -> Vec<(Span, String)> {
                 found.extend(function(&trees[start..]));
             }
         }
-        streams.extend(trees.into_iter().filter_map(|tree| match tree {
-            TokenTree::Group(group) => Some(group.stream()),
-            _ => None,
-        }));
+        for (index, tree) in trees.iter().enumerate() {
+            if let TokenTree::Group(group) = tree
+                && !are_quoting(&trees[..index])
+            {
+                streams.push(group.stream());
+            }
+        }
     }
     found.sort_by_key(|(span, _)| span.first);
     found
 }
 
+/// Whether what follows these tokens is the argument of a quoting macro.
+fn are_quoting(before: &[TokenTree]) -> bool {
+    match before {
+        [.., TokenTree::Ident(name), bang] if is_punct(bang, '!') => {
+            QUOTING.iter().any(|quoting| name == quoting)
+        }
+        _ => false,
+    }
+}
+
 /// The function that starts with the first of these tokens, `fn`. `None` for
 /// types such as `fn(u32)`, and for functions without a body of their own.
 fn function(trees: &[TokenTree]) -> Option<(Span, String)> {
-    let name = match (trees.get(1)?, trees.get(2)?) {
-        (TokenTree::Ident(name), _) => name.to_string(),
-        (TokenTree::Punct(dollar), TokenTree::Ident(name)) if dollar.as_char() == '$' => {
-            format!("${name}")
+    let name = name(trees)?;
+    let mut body = None;
+    for (index, tree) in trees.iter().enumerate().skip(1) {
+        match tree {
+            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
+                body = Some(group);
+                break;
+            }
+            // Another function starts here, not just a type like `fn(u32)`.
+            tree if is_word(tree, "fn") && self::name(&trees[index..]).is_some() => break,
+            tree if is_punct(tree, ';') => break,
+            _ => {}
         }
-        _ => return None,
-    };
-    let body = trees[1..]
-        .iter()
-        .take_while(|tree| !is_word(tree, "fn") && !is_punct(tree, ';'))
-        .find_map(|tree| match tree {
-            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => Some(group),
-            _ => None,
-        })?;
+    }
+    let body = body?;
     let span = Span {
         first: trees[0].span().start().line,
         last: body.span_close().end().line,
     };
     Some((span, name))
+}
+
+/// The name after `fn`, the first of these tokens.
+fn name(trees: &[TokenTree]) -> Option<String> {
+    match (trees.get(1)?, trees.get(2)?) {
+        (TokenTree::Ident(name), _) => Some(name.to_string()),
+        (dollar, TokenTree::Ident(name)) if is_punct(dollar, '$') => Some(format!("${name}")),
+        _ => None,
+    }
 }
 
 /// Code that a macro compiles under some condition.
@@ -83,7 +121,9 @@ pub(super) fn conditional_arms(mac: &Macro) -> Vec<Arm> {
     arms
 }
 
-fn is_conditional(path: &Path) -> bool {
+/// Whether this macro picks what to compile, such as `cfg_select!`, `cfg_if!`
+/// and those in a module called `cfg`.
+pub(super) fn is_conditional(path: &Path) -> bool {
     let names: Vec<_> = path.segments.iter().map(|part| &part.ident).collect();
     match names.as_slice() {
         [.., module, _] if *module == "cfg" => true,

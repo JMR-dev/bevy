@@ -259,6 +259,19 @@ fn macro_tokens_that_only_look_like_functions_are_passed_over() {
 }
 
 #[test]
+fn functions_that_a_macro_only_quotes_are_passed_over() {
+    let source = parse(
+        "fn a() {
+             quote! { fn b() {} };
+             syn::parse_quote! { fn c() {} };
+             other! { { quote_spanned! { span => fn d() {} } } fn e() {} }
+         }",
+    );
+    assert_eq!(piece_lines(&source), [(1, 5), (4, 4)]);
+    assert_eq!(source.place(4), "a::other!::e");
+}
+
+#[test]
 fn nesting_is_followed_up_to_a_limit() {
     let nested = |depth: usize| {
         let (open, close) = ("(".repeat(depth), ")".repeat(depth));
