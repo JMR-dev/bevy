@@ -1,0 +1,27 @@
+# GitHub workflows
+
+**Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `docs/linters.md`.
+
+## What differs
+
+In `ci.yml`:
+
+- The tests go on for the other systems if they fail on one (`fail-fast: false`).
+- `rumdl` checks the markdown instead of super-linter, and skips generated pages.
+- It can be started by hand, to test the main branch.
+
+In `update-caches.yml`:
+
+- It builds caches of this repository, not of upstream's.
+- It builds three of upstream's twelve, once a day or by hand, and not after each push to the main branch.
+
+## Why
+
+This repository belongs to a personal account. That has no merge queue, runs at most five macOS jobs at once, and gets 10 GB for caches.
+
+## In a merge
+
+- Keep upstream's new jobs, pinned versions and changed commands.
+- In `update-caches.yml`, don't take over new entries of the matrix, and keep it off `push`.
+- GitHub turned `update-caches.yml` off in the fork, since it has a schedule. It has to be enabled there once.
+- The ruleset for the main branch names the checks that must pass. If upstream renames or removes a job, change the ruleset too, or no pull request can be merged.
