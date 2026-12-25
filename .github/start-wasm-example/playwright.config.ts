@@ -1,5 +1,6 @@
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { devices } from '@playwright/test';
+import { renderers } from './images/renderers';
 
 /**
  * Read environment variables from file.
@@ -49,10 +50,8 @@ const config: PlaywrightTestConfig = {
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: {
-          /* Without a GPU, Chromium starts with Mesa's software renderer, finds it on its blocklist,
-           * and changes to SwiftShader. A page that is faster loses its WebGL context then.
-           * CI has no GPU, so use SwiftShader from the start there. */
-          args: process.env.CI ? ['--use-angle=swiftshader'] : [],
+          /* CI has no GPU, so use the same software renderer as for the reference images there. */
+          args: process.env.CI ? renderers.software.chromiumArgs.webgl2 : [],
         },
       },
     },

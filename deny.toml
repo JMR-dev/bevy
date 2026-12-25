@@ -104,6 +104,11 @@ deny = [
   { name = "parley", deny-multiple-versions = true },
   { name = "glam", deny-multiple-versions = true },
   { name = "raw-window-handle", deny-multiple-versions = true },
+  # `bevy_vulkan` and `bevy_shader` name these themselves, and need the versions that
+  # wgpu and wesl use
+  { name = "naga", deny-multiple-versions = true },
+  { name = "wgpu-types", deny-multiple-versions = true },
+  { name = "wgsl-types", deny-multiple-versions = true },
 ]
 skip = [
   { name = "bevy_math", reason = "bevy_math has a path dev dependency on itself without a version" },
