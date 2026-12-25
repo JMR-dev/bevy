@@ -17,7 +17,7 @@ With the `std` feature they check the standard library itself, so that both have
 ## In a merge
 
 - Keep this side, unless upstream fixed the same bugs. Then take upstream's.
-- If upstream changes `once.rs`, run `cargo test -p bevy_platform --no-default-features`. CI doesn't notice if the fixes are lost, since it tests only with `std`.
+- If upstream changes `once.rs`, run `cargo test -p bevy_platform --no-default-features`. CI runs these tests too, as part of `cargo run -p ci -- test`.
 
 ## Goes away when
 
