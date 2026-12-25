@@ -592,6 +592,8 @@ impl AlignedVec {
     ///
     /// let mut x = AlignedVec::new(16);
     /// x.extend_from_slice(&[1, 2, 3]);
+    /// # // The slice can only free memory that it covers.
+    /// # x.shrink_to_fit();
     /// # let layout = Layout::from_size_align(x.capacity(), 16).unwrap();
     /// let static_ref: &'static mut [u8] = x.leak();
     /// static_ref[0] += 1;
