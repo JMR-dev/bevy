@@ -446,15 +446,18 @@ pub fn touch_screen_input_system(
         touch_state.just_canceled.clear();
     }
 
-    if !touch_input_reader.is_empty() {
+    // Without the check, change detection would be triggered while no touch moves.
+    if touch_state.pressed.values().any(|touch| {
+        touch.previous_position != touch.position || touch.previous_force != touch.force
+    }) {
         for touch in touch_state.pressed.values_mut() {
             touch.previous_position = touch.position;
             touch.previous_force = touch.force;
         }
+    }
 
-        for event in touch_input_reader.read() {
-            touch_state.process_touch_event(event);
-        }
+    for event in touch_input_reader.read() {
+        touch_state.process_touch_event(event);
     }
 }
 

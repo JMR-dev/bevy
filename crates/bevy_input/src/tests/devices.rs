@@ -11,7 +11,7 @@ use crate::{
     ButtonInput, ButtonState,
 };
 use bevy_app::App;
-use bevy_ecs::entity::Entity;
+use bevy_ecs::{change_detection::DetectChanges, entity::Entity};
 use bevy_math::Vec2;
 
 /// The key that a French keyboard has where a US one has <kbd>Q</kbd>. It types an "a".
@@ -183,6 +183,24 @@ fn touch_remembers_where_it_started_and_was_last() {
     assert_eq!(last.force(), Some(force(13.0, 28.0)));
     assert_eq!(last.delta(), Vec2::new(3.0, 8.0));
     assert_eq!(last.distance(), Vec2::new(12.0, 26.0));
+}
+
+/// A camera that turns with [`Touch::delta`] would go on turning otherwise.
+#[test]
+fn touch_that_rests_has_no_delta() {
+    let mut app = app();
+    let window = spawn(&mut app);
+    frame(&mut app, [finger(window, TouchPhase::Started, 1.0, 2.0)]);
+    frame(&mut app, [finger(window, TouchPhase::Moved, 10.0, 20.0)]);
+    assert_eq!(touch(&app).delta(), Vec2::new(9.0, 18.0));
+    idle_frame(&mut app);
+    assert_eq!(touch(&app).delta(), Vec2::ZERO);
+    assert_eq!(touch(&app).previous_force(), Some(force(10.0, 20.0)));
+
+    let last_changed = |app: &App| app.world().resource_ref::<Touches>().last_changed();
+    let before = last_changed(&app);
+    idle_frame(&mut app);
+    assert_eq!(last_changed(&app), before);
 }
 
 #[test]
