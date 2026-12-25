@@ -1,0 +1,97 @@
+//! What can go wrong in a frame, as values that a test can read.
+
+use core::fmt::{self, Display, Formatter};
+
+/// One thing that went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// `wgpu` refused a call. Holds its message.
+    Wgpu(String),
+    /// A pipeline can't be created, usually because its shader doesn't compile.
+    Pipeline {
+        /// The pipeline's label, or a placeholder if it has none.
+        label: String,
+        /// Why it failed.
+        error: String,
+        /// Each stage's shader file and the defs that were set for it.
+        shaders: Vec<String>,
+    },
+    /// A built-in asset, usually a shader file, didn't load.
+    AssetLoad {
+        /// The asset's path.
+        path: String,
+        /// Why it failed.
+        error: String,
+    },
+    /// The app asked to exit, as Bevy does after it lost the device.
+    Exit(String),
+    /// The render schedule didn't run in this frame, so nothing was checked.
+    NotRendered,
+    /// Pipelines or assets weren't ready when the time to wait ran out.
+    StillWaiting(Vec<String>),
+}
+
+impl Display for Problem {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::Wgpu(message) => write!(f, "wgpu reported: {message}"),
+            Problem::Pipeline {
+                label,
+                error,
+                shaders,
+            } => {
+                let shaders = shaders.join("\n  ");
+                write!(
+                    f,
+                    "the pipeline `{label}` can't be created: {error}\n  {shaders}"
+                )
+            }
+            Problem::AssetLoad { path, error } => write!(f, "`{path}` didn't load: {error}"),
+            Problem::Exit(exit) => write!(f, "the app asked to exit: {exit}"),
+            Problem::NotRendered => write!(f, "the render schedule didn't run"),
+            Problem::StillWaiting(names) => write!(f, "still waiting for: {}", names.join(", ")),
+        }
+    }
+}
+
+/// Everything that went wrong in the frames of one call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderFailure(pub Vec<Problem>);
+
+impl RenderFailure {
+    /// Returns an error if there are problems.
+    pub(crate) fn check(problems: Vec<Problem>) -> Result<(), Self> {
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(Self(problems))
+        }
+    }
+
+    /// Whether `wgpu` reported an error that contains `text`.
+    pub fn has_wgpu_error(&self, text: &str) -> bool {
+        self.0
+            .iter()
+            .any(|problem| matches!(problem, Problem::Wgpu(message) if message.contains(text)))
+    }
+
+    /// Whether a pipeline whose label contains `label` failed with an error that contains `text`.
+    pub fn has_pipeline_error(&self, label: &str, text: &str) -> bool {
+        self.0.iter().any(|problem| {
+            matches!(problem, Problem::Pipeline { label: failed, error, .. }
+                if failed.contains(label) && error.contains(text))
+        })
+    }
+}
+
+impl Display for RenderFailure {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        writeln!(f, "rendering failed:")?;
+        for problem in &self.0 {
+            writeln!(f, "- {problem}")?;
+        }
+        Ok(())
+    }
+}
+
+impl core::error::Error for RenderFailure {}

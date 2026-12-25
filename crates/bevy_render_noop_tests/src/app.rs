@@ -1,0 +1,235 @@
+//! The app that a test drives, one checked frame at a time.
+
+use alloc::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use bevy_app::App;
+use bevy_asset::{AssetServer, Assets};
+use bevy_camera::RenderTarget;
+use bevy_ecs::{
+    entity::Entity, resource::Resource, schedule::IntoScheduleConfigs, system::ResMut, world::World,
+};
+use bevy_image::Image;
+use bevy_render::{
+    render_resource::{PipelineCache, TextureFormat},
+    renderer::RenderDevice,
+    sync_world::RenderEntity,
+    Render, RenderApp, RenderSystems,
+};
+
+use crate::{
+    assets::EmbeddedAssets,
+    device::{DeviceProfile, WgpuErrors},
+    failure::{Problem, RenderFailure},
+    pipelines::PipelineStates,
+    plugins::{add_render_plugins, finish_plugins},
+};
+
+/// How long shaders may take to load and compile before a test gives up. It
+/// only turns a hang into a failure, so it is far above what a slow computer needs.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// How many frames in a row must change nothing before the renderer counts as
+/// settled. The first has every pipeline ready when it ends, the second
+/// prepares and draws with all of them, and the third takes in what the passes
+/// of the second asked for.
+const QUIET_FRAMES: usize = 3;
+
+/// The width and height of a render target, in pixels. Nothing is drawn, so
+/// the size only has to be valid for every pass.
+const TARGET_SIZE: u32 = 64;
+
+/// How often the render schedule has run. A renderer that stopped after an
+/// error leaves it unchanged.
+#[derive(Resource, Default)]
+struct RenderRuns(u64);
+
+fn count_render_run(mut runs: ResMut<RenderRuns>) {
+    runs.0 += 1;
+}
+
+/// A Bevy app with the whole renderer on `wgpu`'s noop backend.
+///
+/// Every frame is checked when it ends: see [`RenderTestApp::try_frame`].
+pub struct RenderTestApp {
+    app: App,
+    wgpu_errors: WgpuErrors,
+    embedded_assets: EmbeddedAssets,
+}
+
+impl Default for RenderTestApp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderTestApp {
+    /// Creates the app with all built-in render plugins. No frame has run yet.
+    pub fn new() -> Self {
+        Self::with_setup(|_| {})
+    }
+
+    /// Like [`RenderTestApp::new`]. `setup` runs after the built-in plugins are
+    /// added and before they are finished: the place for a test's own plugins.
+    pub fn with_setup(setup: impl FnOnce(&mut App)) -> Self {
+        Self::on_device(&DeviceProfile::default(), setup)
+    }
+
+    /// Like [`RenderTestApp::with_setup`], on a device that supports what `profile` says.
+    pub fn on_device(profile: &DeviceProfile, setup: impl FnOnce(&mut App)) -> Self {
+        let mut app = App::new();
+        add_render_plugins(&mut app, profile);
+        app.sub_app_mut(RenderApp)
+            .init_resource::<RenderRuns>()
+            .add_systems(Render, count_render_run.in_set(RenderSystems::Cleanup));
+        setup(&mut app);
+        finish_plugins(&mut app);
+
+        let wgpu_errors = WgpuErrors::watch(app.world().resource::<RenderDevice>());
+        let embedded_assets = EmbeddedAssets::find(app.world().resource::<AssetServer>());
+        Self {
+            app,
+            wgpu_errors,
+            embedded_assets,
+        }
+    }
+
+    /// The world that the game's entities are in.
+    pub fn main_world(&self) -> &World {
+        self.app.world()
+    }
+
+    /// The world that the game's entities are in.
+    pub fn main_world_mut(&mut self) -> &mut World {
+        self.app.world_mut()
+    }
+
+    /// The world that the renderer works in.
+    pub fn render_world(&self) -> &World {
+        self.app.sub_app(RenderApp).world()
+    }
+
+    /// The world that the renderer works in.
+    pub fn render_world_mut(&mut self) -> &mut World {
+        self.app.sub_app_mut(RenderApp).world_mut()
+    }
+
+    /// Runs one frame and reports everything that went wrong in it.
+    ///
+    /// A frame fails if `wgpu` reported an error during it, if a pipeline or a
+    /// built-in asset can't be created, if the app asked to exit, or if the
+    /// render schedule didn't run.
+    pub fn try_frame(&mut self) -> Result<(), RenderFailure> {
+        let runs_before = self.render_runs();
+        self.app.update();
+
+        let mut problems: Vec<Problem> = Vec::new();
+        if let Some(exit) = self.app.should_exit() {
+            problems.push(Problem::Exit(format!("{exit:?}")));
+        }
+        if self.render_runs() != runs_before + 1 {
+            problems.push(Problem::NotRendered);
+        }
+        problems.extend(self.wgpu_errors.take().into_iter().map(Problem::Wgpu));
+        problems.extend(self.pipeline_states().failed);
+        problems.extend(self.embedded_assets.failed(self.asset_server()));
+        RenderFailure::check(problems)
+    }
+
+    /// Runs one frame.
+    ///
+    /// # Panics
+    ///
+    /// If [`RenderTestApp::try_frame`] reports a failure.
+    pub fn frame(&mut self) {
+        self.try_frame()
+            .unwrap_or_else(|failure| panic!("{failure}"));
+    }
+
+    /// Runs frames until the renderer has nothing left to prepare: every
+    /// built-in asset that was asked for is loaded, every pipeline is created,
+    /// and a few more frames asked for nothing new.
+    ///
+    /// Fails like [`RenderTestApp::try_frame`], and if that state isn't reached in time.
+    pub fn try_settle(&mut self) -> Result<(), RenderFailure> {
+        self.try_settle_within(SETTLE_TIMEOUT)
+    }
+
+    /// Like [`RenderTestApp::try_settle`], but gives up after `patience`. For a
+    /// test of something that never gets ready.
+    pub fn try_settle_within(&mut self, patience: Duration) -> Result<(), RenderFailure> {
+        let deadline = Instant::now() + patience;
+        let mut quiet_frames = 0;
+        let mut pipelines_before = None;
+        while quiet_frames < QUIET_FRAMES {
+            self.try_frame()?;
+            let pipelines = self.pipeline_states();
+            let waiting = self.waiting_for(&pipelines);
+            let is_quiet = waiting.is_empty() && pipelines_before == Some(pipelines.count);
+            quiet_frames = if is_quiet { quiet_frames + 1 } else { 0 };
+            pipelines_before = Some(pipelines.count);
+            if Instant::now() > deadline {
+                return Err(RenderFailure(vec![Problem::StillWaiting(waiting)]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs frames until the renderer has nothing left to prepare.
+    ///
+    /// # Panics
+    ///
+    /// If [`RenderTestApp::try_settle`] reports a failure.
+    pub fn settle(&mut self) {
+        self.try_settle()
+            .unwrap_or_else(|failure| panic!("{failure}"));
+    }
+
+    /// The labels of the pipelines that are created and usable, sorted. A label
+    /// appears once for each variant of its pipeline.
+    pub fn ready_pipelines(&self) -> Vec<String> {
+        let mut labels = self.pipeline_states().ready;
+        labels.sort();
+        labels
+    }
+
+    /// Makes a small texture for a camera to draw to, since there is no window.
+    pub fn render_target(&mut self) -> RenderTarget {
+        let size = TARGET_SIZE;
+        let image = Image::new_target_texture(size, size, TextureFormat::Rgba8UnormSrgb, None);
+        let mut images = self.main_world_mut().resource_mut::<Assets<Image>>();
+        RenderTarget::Image(images.add(image).into())
+    }
+
+    /// The short names of the components that the render world holds for an
+    /// entity of the main world. Empty if the render world doesn't know it.
+    pub fn render_components(&self, main_entity: Entity) -> BTreeSet<String> {
+        let Some(render_entity) = self.main_world().get::<RenderEntity>(main_entity) else {
+            return BTreeSet::new();
+        };
+        let Ok(components) = self.render_world().inspect_entity(render_entity.id()) else {
+            return BTreeSet::new();
+        };
+        components
+            .map(|(_, component)| component.name().shortname().to_string())
+            .collect()
+    }
+
+    fn waiting_for(&self, pipelines: &PipelineStates) -> Vec<String> {
+        let mut waiting = self.embedded_assets.loading(self.asset_server());
+        waiting.extend(pipelines.waiting.iter().cloned());
+        waiting
+    }
+
+    fn pipeline_states(&self) -> PipelineStates {
+        PipelineStates::of(self.render_world().resource::<PipelineCache>())
+    }
+
+    fn asset_server(&self) -> &AssetServer {
+        self.main_world().resource::<AssetServer>()
+    }
+
+    fn render_runs(&self) -> u64 {
+        self.render_world().resource::<RenderRuns>().0
+    }
+}

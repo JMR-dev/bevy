@@ -28,5 +28,6 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [Color conversions](color-conversions.md)
 - [Curves and shapes](curves-and-shapes.md)
 - [GitHub workflows](github-workflows.md)
+- [Renderer tests without a GPU](renderer-tests.md)
 - [Vulkan backend](vulkan-backend.md)
 - [WESL compilation](wesl-compilation.md)
