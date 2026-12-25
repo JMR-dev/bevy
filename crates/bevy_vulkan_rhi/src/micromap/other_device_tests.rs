@@ -123,6 +123,8 @@ fn micromap_commands_refuse_another_devices_objects() {
     test.finish();
 }
 
+/// Also checks that the size query of such a build refuses it:
+/// [`check_size_query_refuses`].
 #[test]
 #[ignore = "requires a Vulkan 1.3 device"]
 fn structure_builds_refuse_another_devices_micromap() {

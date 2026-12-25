@@ -218,6 +218,8 @@ fn size_micromap(
     });
 }
 
+/// Also checks that a list keeps what its micromap commands read and write
+/// until it is dropped: [`check_a_list_keeps_what_its_commands_use`].
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn compacts_copies_and_sizes_micromaps() {

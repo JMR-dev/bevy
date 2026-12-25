@@ -1,7 +1,8 @@
 //! Checks that the device tests beside this file make as well, kept apart
 //! so that those stay short: what a recorded deserialization leaves in a
-//! micromap, and the attachments a size query refuses for their micromap
-//! or indices. Nothing here is submitted.
+//! micromap, which rule a property query names first, and the attachments
+//! a size query refuses for their micromap or indices. Each is refused or
+//! recorded into a list that is never submitted.
 
 use alloc::sync::Arc;
 
@@ -73,6 +74,44 @@ pub(super) fn check_what_deserializing_leaves(test: &TestDevice, scene: &Scene, 
             differences.refused("compacting the clone", copied, NO_COMPACTING_COPY);
         }
     }));
+    differences.assert_none();
+}
+
+/// Checks which rule a property query names when it breaks two. The pools
+/// hold two queries each, and nothing is built into `unbuilt`.
+pub(super) fn check_queries_name_the_first_rule_they_break(
+    recorder: &mut CommandRecorder<'_>,
+    [built, unbuilt]: [&Arc<Micromap>; 2],
+    [occlusion, compacted, serialized]: [&Arc<QueryPool>; 3],
+) {
+    let half_built = [built, unbuilt];
+    let cases: [(&[&Arc<Micromap>], _, u32, &str); 4] = [
+        (
+            &[],
+            occlusion,
+            0,
+            "the pool doesn't hold micromap properties",
+        ),
+        (
+            &[],
+            serialized,
+            3,
+            "a property query names at least one micromap",
+        ),
+        (&half_built, serialized, 1, "the queries run past the pool"),
+        (
+            &half_built[1..],
+            compacted,
+            0,
+            "a property query needs a built micromap",
+        ),
+    ];
+    let mut differences = Mismatches::default();
+    for (micromaps, pool, first, why) in cases {
+        // SAFETY: refused before recording.
+        let written = unsafe { recorder.write_micromap_properties(micromaps, pool, first) };
+        differences.refused(why, written, MicromapError::Invalid(why));
+    }
     differences.assert_none();
 }
 

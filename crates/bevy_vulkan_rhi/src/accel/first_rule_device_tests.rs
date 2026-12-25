@@ -9,14 +9,15 @@ use ash::vk;
 use super::test_checks::Mismatches;
 use super::test_scene::{ray_device, Scene, BUILD, UNDEFINED_FLAGS, UPDATABLE};
 use super::{
-    accel_limits, build_sizes, AccelError, BufferSlice, BuildDesc, BuildMode, Geometry, Indices,
-    Level, Triangles, SERIAL_ALIGNMENT,
+    accel_limits, build_sizes, AccelError, AccelerationStructure, BufferSlice, BuildDesc,
+    BuildMode, Geometry, Indices, Level, Triangles, SERIAL_ALIGNMENT,
 };
 use crate::buffer::Buffer;
 use crate::commands::{CommandRecorder, CopyMode};
 use crate::query::{QueryKind, QueryPool};
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
+type Structure = Arc<AccelerationStructure>;
 
 const INPUT_USAGE: AccelError =
     AccelError::Invalid("build inputs need ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY usage");
@@ -182,17 +183,103 @@ fn sizes_name_the_first_rule_a_build_breaks() {
     test.finish();
 }
 
-/// Checks each of `cases`, a build with the rule it names, in `recorder`.
-fn check_builds(
-    recorder: &mut CommandRecorder<'_>,
-    differences: &mut Mismatches,
-    cases: Vec<(&'static str, BuildDesc<'_>, AccelError)>,
-) {
-    for (name, build, expected) in cases {
-        // SAFETY: refused before recording.
-        let built = unsafe { recorder.build_acceleration_structure(&build) };
-        differences.refused(name, built, expected);
-    }
+/// A build with the rule it names.
+type BrokenBuild<'a> = (&'static str, BuildDesc<'a>, AccelError);
+
+/// Updates that break two rules each: of the destination of `build`, which
+/// is built as `build` says, or of `unbuilt`, which `below` holds too.
+/// `reshaped` is geometry of another form that also suits no format.
+fn broken_updates<'a>(
+    build: BuildDesc<'a>,
+    unbuilt: &'a Structure,
+    below: &'a [&'a Structure],
+    reshaped: &'a [Geometry<'a>],
+) -> Vec<BrokenBuild<'a>> {
+    let update = |source| BuildDesc {
+        mode: BuildMode::Update { source },
+        ..build
+    };
+    vec![
+        (
+            "bottom levels, then the source",
+            BuildDesc {
+                bottom_levels: below,
+                ..update(unbuilt)
+            },
+            AccelError::Invalid("a bottom level instances nothing"),
+        ),
+        (
+            "the source, then the flags",
+            BuildDesc {
+                flags: Flags::MOTION_NV,
+                ..update(unbuilt)
+            },
+            AccelError::Invalid("an update needs a built source"),
+        ),
+        (
+            "the flags an update keeps, then the forms",
+            BuildDesc {
+                flags: BUILD,
+                geometries: reshaped,
+                ..update(build.destination)
+            },
+            AccelError::Invalid("an update keeps the build's flags and counts"),
+        ),
+        (
+            "the forms an update keeps, then the geometry",
+            BuildDesc {
+                geometries: reshaped,
+                ..update(build.destination)
+            },
+            FORMS,
+        ),
+    ]
+}
+
+/// Builds like `build` that break two rules each, of which the second is
+/// about memory: into `small`, a byte short of `size`, from the geometry
+/// `odd`, or with scratch memory in the scene's vertex buffer.
+fn broken_memory<'a>(
+    scene: &'a Scene,
+    build: BuildDesc<'a>,
+    (small, size): (&'a Structure, u64),
+    odd: &'a [Geometry<'a>],
+) -> Vec<BrokenBuild<'a>> {
+    let alignment = accel_limits(scene.allocator.device())
+        .unwrap()
+        .scratch_alignment;
+    vec![
+        (
+            "the geometry, then the structure's size",
+            BuildDesc {
+                destination: small,
+                geometries: odd,
+                ..build
+            },
+            ODD_STRIDE,
+        ),
+        (
+            "the structure's size, then the scratch memory's usage",
+            BuildDesc {
+                destination: small,
+                scratch: BufferSlice::whole(&scene.vertices),
+                ..build
+            },
+            AccelError::TooSmall {
+                what: "the structure",
+                size: size - 1,
+                needed: size,
+            },
+        ),
+        (
+            "the scratch memory's usage, then its address",
+            BuildDesc {
+                scratch: misaligned(&scene.vertices, alignment.max(2)),
+                ..build
+            },
+            AccelError::Invalid("scratch needs STORAGE_BUFFER usage"),
+        ),
+    ]
 }
 
 #[test]
@@ -213,7 +300,6 @@ fn builds_name_the_first_rule_they_break() {
         ..odd_stride(&scene)
     })];
     let odd = [Geometry::Triangles(odd_stride(&scene))];
-    let alignment = accel_limits(&test.device).unwrap().scratch_alignment;
     let build = BuildDesc {
         destination: &built,
         mode: BuildMode::Build,
@@ -222,86 +308,118 @@ fn builds_name_the_first_rule_they_break() {
         scratch: BufferSlice::whole(&scene.scratch),
         bottom_levels: &[],
     };
-    let update = |source| BuildDesc {
-        mode: BuildMode::Update { source },
-        ..build
-    };
     let below = [&unbuilt];
-    let cases = vec![
-        (
-            "bottom levels, then the source",
-            BuildDesc {
-                bottom_levels: &below,
-                ..update(&unbuilt)
-            },
-            AccelError::Invalid("a bottom level instances nothing"),
-        ),
-        (
-            "the source, then the flags",
-            BuildDesc {
-                flags: Flags::MOTION_NV,
-                ..update(&unbuilt)
-            },
-            AccelError::Invalid("an update needs a built source"),
-        ),
-        (
-            "the flags an update keeps, then the forms",
-            BuildDesc {
-                flags: BUILD,
-                geometries: &reshaped,
-                ..update(&built)
-            },
-            AccelError::Invalid("an update keeps the build's flags and counts"),
-        ),
-        (
-            "the forms an update keeps, then the geometry",
-            BuildDesc {
-                geometries: &reshaped,
-                ..update(&built)
-            },
-            FORMS,
-        ),
-        (
-            "the geometry, then the structure's size",
-            BuildDesc {
-                destination: &small,
-                geometries: &odd,
-                ..build
-            },
-            ODD_STRIDE,
-        ),
-        (
-            "the structure's size, then the scratch memory's usage",
-            BuildDesc {
-                destination: &small,
-                scratch: BufferSlice::whole(&scene.vertices),
-                ..build
-            },
-            AccelError::TooSmall {
-                what: "the structure",
-                size: size - 1,
-                needed: size,
-            },
-        ),
-        (
-            "the scratch memory's usage, then its address",
-            BuildDesc {
-                scratch: misaligned(&scene.vertices, alignment.max(2)),
-                ..build
-            },
-            AccelError::Invalid("scratch needs STORAGE_BUFFER usage"),
-        ),
-    ];
+    let mut cases = broken_updates(build, &unbuilt, &below, &reshaped);
+    cases.extend(broken_memory(&scene, build, (&small, size), &odd));
     let mut differences = Mismatches::default();
     drop(scene.list(|recorder| {
         // SAFETY: the list is never submitted.
         let recorded = unsafe { recorder.build_acceleration_structure(&build) };
         differences.accepted("the build that updates start from", recorded);
-        check_builds(recorder, &mut differences, cases);
+        for (name, broken, expected) in cases {
+            // SAFETY: refused before recording.
+            let built = unsafe { recorder.build_acceleration_structure(&broken) };
+            differences.refused(name, built, expected);
+        }
     }));
     differences.assert_none();
     drop((small, unbuilt, built, scene));
     test.finish();
+}
+
+/// Checks which rule a copy of the unbuilt `bottom` names, onto itself and
+/// to `top`.
+fn check_copies(
+    recorder: &mut CommandRecorder<'_>,
+    differences: &mut Mismatches,
+    [bottom, top]: [&Structure; 2],
+) {
+    for mode in [CopyMode::Clone, CopyMode::Compact] {
+        // SAFETY: both are refused before recording.
+        let (onto_itself, to_another_level) = unsafe {
+            (
+                recorder.copy_acceleration_structure(bottom, bottom, mode),
+                recorder.copy_acceleration_structure(bottom, top, mode),
+            )
+        };
+        differences.refused(
+            "an unbuilt structure copied onto itself",
+            onto_itself,
+            AccelError::Invalid("a copy's source and destination differ"),
+        );
+        differences.refused(
+            "an unbuilt structure copied to another level",
+            to_another_level,
+            AccelError::Invalid("a copy keeps the structure's level"),
+        );
+    }
+}
+
+/// Checks which rule a property query names: of no structures, or of the
+/// unbuilt `bottom`, into a pool of another kind or of one size.
+fn check_queries(
+    recorder: &mut CommandRecorder<'_>,
+    differences: &mut Mismatches,
+    bottom: &Structure,
+    [occlusion, sizes]: [&Arc<QueryPool>; 2],
+) {
+    // SAFETY: all three are refused before recording.
+    let (another_kind, none, past) = unsafe {
+        (
+            recorder.write_acceleration_structure_properties(&[], occlusion, 0),
+            recorder.write_acceleration_structure_properties(&[], sizes, 2),
+            recorder.write_acceleration_structure_properties(&[bottom], sizes, 1),
+        )
+    };
+    differences.refused(
+        "no structures and another kind of pool",
+        another_kind,
+        AccelError::Invalid("the pool doesn't hold acceleration structure properties"),
+    );
+    differences.refused(
+        "no structures and a query past the pool",
+        none,
+        AccelError::Invalid("a property query names at least one structure"),
+    );
+    differences.refused(
+        "an unbuilt structure and a query past the pool",
+        past,
+        AccelError::Invalid("the queries run past the pool"),
+    );
+}
+
+/// Checks which rule serializing the unbuilt `bottom` to the misaligned
+/// `memory` names, and deserializing from there with bottom levels that
+/// the destination can't have.
+fn check_serialization(
+    recorder: &mut CommandRecorder<'_>,
+    differences: &mut Mismatches,
+    [bottom, top]: [&Structure; 2],
+    memory: BufferSlice<'_>,
+) {
+    // SAFETY: all three are refused before recording.
+    let (written, into_bottom, into_top) = unsafe {
+        (
+            recorder.serialize_acceleration_structure(bottom, memory),
+            recorder.deserialize_acceleration_structure(memory, bottom, &[bottom]),
+            recorder.deserialize_acceleration_structure(memory, top, &[top]),
+        )
+    };
+    differences.refused(
+        "an unbuilt structure serialized to a misaligned address",
+        written,
+        AccelError::Invalid("only a built structure serializes"),
+    );
+    differences.refused(
+        "a bottom level with bottom levels, from a misaligned address",
+        into_bottom,
+        AccelError::Invalid("a bottom level instances nothing"),
+    );
+    differences.refused(
+        "a top level with a top level, from a misaligned address",
+        into_top,
+        AccelError::Invalid("a top level instances bottom levels only"),
+    );
 }
 
 #[test]
@@ -318,54 +436,11 @@ fn copies_queries_and_serialization_name_the_first_rule_they_break() {
     let occlusion = pool(QueryKind::Occlusion);
     let sizes = pool(QueryKind::AccelerationStructureSerializationSize);
     let memory = misaligned(&scene.scratch, SERIAL_ALIGNMENT);
-    let invalid = AccelError::Invalid;
     let mut differences = Mismatches::default();
     drop(scene.list(|recorder| {
-        // SAFETY: every command here is refused before recording.
-        unsafe {
-            for mode in [CopyMode::Clone, CopyMode::Compact] {
-                differences.refused(
-                    "an unbuilt structure copied onto itself",
-                    recorder.copy_acceleration_structure(&bottom, &bottom, mode),
-                    invalid("a copy's source and destination differ"),
-                );
-                differences.refused(
-                    "an unbuilt structure copied to another level",
-                    recorder.copy_acceleration_structure(&bottom, &top, mode),
-                    invalid("a copy keeps the structure's level"),
-                );
-            }
-            differences.refused(
-                "no structures and another kind of pool",
-                recorder.write_acceleration_structure_properties(&[], &occlusion, 0),
-                invalid("the pool doesn't hold acceleration structure properties"),
-            );
-            differences.refused(
-                "no structures and a query past the pool",
-                recorder.write_acceleration_structure_properties(&[], &sizes, 2),
-                invalid("a property query names at least one structure"),
-            );
-            differences.refused(
-                "an unbuilt structure and a query past the pool",
-                recorder.write_acceleration_structure_properties(&[&bottom], &sizes, 1),
-                invalid("the queries run past the pool"),
-            );
-            differences.refused(
-                "an unbuilt structure serialized to a misaligned address",
-                recorder.serialize_acceleration_structure(&bottom, memory),
-                invalid("only a built structure serializes"),
-            );
-            differences.refused(
-                "a bottom level with bottom levels, from a misaligned address",
-                recorder.deserialize_acceleration_structure(memory, &bottom, &[&bottom]),
-                invalid("a bottom level instances nothing"),
-            );
-            differences.refused(
-                "a top level with a top level, from a misaligned address",
-                recorder.deserialize_acceleration_structure(memory, &top, &[&top]),
-                invalid("a top level instances bottom levels only"),
-            );
-        }
+        check_copies(recorder, &mut differences, [&bottom, &top]);
+        check_queries(recorder, &mut differences, &bottom, [&occlusion, &sizes]);
+        check_serialization(recorder, &mut differences, [&bottom, &top], memory);
     }));
     differences.assert_none();
     drop((sizes, occlusion, top, bottom, scene));

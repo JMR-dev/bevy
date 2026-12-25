@@ -9,7 +9,10 @@ use super::device_tests::{
     attached_triangle, build_micromap, micromap_device, Flags, Inputs, INPUTS_SIZE, OPAQUE,
     TRIANGLES, TRIANGLE_ARRAY_OFFSET,
 };
-use super::test_checks::{check_attached_micromaps_and_indices, check_what_deserializing_leaves};
+use super::test_checks::{
+    check_attached_micromaps_and_indices, check_queries_name_the_first_rule_they_break,
+    check_what_deserializing_leaves,
+};
 use super::{
     micromap_build_sizes, micromap_limits, usage_counts, AttachedMicromap, Micromap,
     MicromapBuildDesc, MicromapError, MicromapSizes, OpacityFormat,
@@ -256,6 +259,8 @@ fn refuses_copies_their_micromaps_rule_out() {
     test.finish();
 }
 
+/// Also checks which rule a query names when it breaks two of them:
+/// [`check_queries_name_the_first_rule_they_break`].
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
@@ -274,26 +279,7 @@ fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
     let serialized = pool(QueryKind::MicromapSerializationSize);
     let (one, two, half_built) = ([&built], [&built, &built], [&built, &unbuilt]);
     let past = "the queries run past the pool";
-    let cases: [(&[&Arc<Micromap>], _, u32, &str); 11] = [
-        (
-            &[],
-            &occlusion,
-            0,
-            "the pool doesn't hold micromap properties",
-        ),
-        (
-            &[],
-            &serialized,
-            3,
-            "a property query names at least one micromap",
-        ),
-        (&half_built, &serialized, 1, past),
-        (
-            &half_built[1..],
-            &compacted,
-            0,
-            "a property query needs a built micromap",
-        ),
+    let cases: [(&[&Arc<Micromap>], _, u32, &str); 7] = [
         (
             &[],
             &serialized,
@@ -324,6 +310,8 @@ fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
     ];
     scene.run(|recorder| {
         build_plain(recorder, &scene, &inputs, &built);
+        let pools = [&occlusion, &compacted, &serialized];
+        check_queries_name_the_first_rule_they_break(recorder, half_built, pools);
         for (micromaps, pool, first, why) in cases {
             // SAFETY: refused before recording.
             let written = unsafe { recorder.write_micromap_properties(micromaps, pool, first) };
@@ -335,6 +323,8 @@ fn refuses_property_queries_their_pool_or_micromaps_rule_out() {
     test.finish();
 }
 
+/// Also checks what a recorded deserialization leaves in its micromap:
+/// [`check_what_deserializing_leaves`].
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_serialization_its_micromap_or_memory_rule_out() {
@@ -421,6 +411,8 @@ fn rendering_refuses_micromap_commands() {
     test.finish();
 }
 
+/// Also checks which attachments a size query refuses for their micromap
+/// or their indices, built or not: [`check_attached_micromaps_and_indices`].
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_attachments_past_the_micromaps_triangles() {

@@ -87,6 +87,58 @@ impl Extras {
             flags,
         }
     }
+
+    /// `triangles` with indices of `index_type` that start at `offset`.
+    fn indexed<'a>(
+        &'a self,
+        triangles: Triangles<'a>,
+        offset: u64,
+        index_type: vk::IndexType,
+    ) -> Geometry<'a> {
+        Geometry::Triangles(Triangles {
+            indices: self.indices(offset, index_type),
+            ..triangles
+        })
+    }
+
+    /// An input of each kind at an address that isn't a multiple of what it
+    /// holds, with the level it suits and the refusal.
+    fn misaligned<'a>(
+        &'a self,
+        triangles: Triangles<'a>,
+    ) -> [(Level, Geometry<'a>, AccelError); 5] {
+        let unaligned = |what, offset, alignment| AccelError::Unaligned {
+            what,
+            value: self.at(offset).address().unwrap(),
+            alignment,
+        };
+        let transformed = Geometry::Triangles(Triangles {
+            transform: Some(self.at(IDENTITY + 8)),
+            ..triangles
+        });
+        let short = self.indexed(triangles, INDICES_16 + 1, vk::IndexType::UINT16);
+        let long = self.indexed(triangles, INDICES_32 + 2, vk::IndexType::UINT32);
+        let (bottom, top) = (Level::Bottom, Level::Top);
+        [
+            (bottom, short, unaligned("index address", INDICES_16 + 1, 2)),
+            (bottom, long, unaligned("index address", INDICES_32 + 2, 4)),
+            (
+                bottom,
+                transformed,
+                unaligned("transform address", IDENTITY + 8, 16),
+            ),
+            (
+                bottom,
+                self.boxes(BOX + 4, OPAQUE),
+                unaligned("box address", BOX + 4, 8),
+            ),
+            (
+                top,
+                self.instances(INSTANCE + 8, OPAQUE),
+                unaligned("instance address", INSTANCE + 8, 16),
+            ),
+        ]
+    }
 }
 
 fn input_buffer(scene: &Scene, size: u64, usage: vk::BufferUsageFlags) -> Arc<Buffer> {
@@ -253,67 +305,21 @@ fn sizes_need_addresses_aligned_to_what_they_hold() {
     let scene = Scene::new(&test);
     let extras = Extras::new(&scene);
     let triangles = scene.triangles();
-    let (short, long) = (vk::IndexType::UINT16, vk::IndexType::UINT32);
-    let indexed = |offset, index_type| {
-        Geometry::Triangles(Triangles {
-            indices: extras.indices(offset, index_type),
-            ..triangles
-        })
-    };
-    let transformed = Geometry::Triangles(Triangles {
-        transform: Some(extras.at(IDENTITY + 8)),
-        ..triangles
-    });
-    let unaligned = |what, offset, alignment| AccelError::Unaligned {
-        what,
-        value: extras.at(offset).address().unwrap(),
-        alignment,
-    };
-    let (bottom, top) = (Level::Bottom, Level::Top);
-    let cases = [
-        (
-            bottom,
-            indexed(INDICES_16 + 1, short),
-            unaligned("index address", INDICES_16 + 1, 2),
-        ),
-        (
-            bottom,
-            indexed(INDICES_32 + 2, long),
-            unaligned("index address", INDICES_32 + 2, 4),
-        ),
-        (
-            bottom,
-            transformed,
-            unaligned("transform address", IDENTITY + 8, 16),
-        ),
-        (
-            bottom,
-            extras.boxes(BOX + 4, OPAQUE),
-            unaligned("box address", BOX + 4, 8),
-        ),
-        (
-            top,
-            extras.instances(INSTANCE + 8, OPAQUE),
-            unaligned("instance address", INSTANCE + 8, 16),
-        ),
-    ];
     let mut differences = Mismatches::default();
-    for (level, geometry, expected) in cases {
+    for (level, geometry, expected) in extras.misaligned(triangles) {
         let sizes = build_sizes(&test.device, level, BUILD, &[geometry]);
         differences.refused(&format!("{expected:?}"), sizes, expected);
     }
+    let sizes = |offset, index_type| {
+        let geometry = extras.indexed(triangles, offset, index_type);
+        build_sizes(&test.device, Level::Bottom, BUILD, &[geometry])
+    };
     // Two bytes past a multiple of four suit indices of two bytes.
-    let even = build_sizes(
-        &test.device,
-        bottom,
-        BUILD,
-        &[indexed(INDICES_32 + 2, short)],
-    );
+    let even = sizes(INDICES_32 + 2, vk::IndexType::UINT16);
     differences.accepted("16-bit indices at an even address", even);
-    let bytes = indexed(INDICES_32, vk::IndexType::UINT8_EXT);
     differences.refused(
         "8-bit indices",
-        build_sizes(&test.device, bottom, BUILD, &[bytes]),
+        sizes(INDICES_32, vk::IndexType::UINT8_EXT),
         AccelError::Invalid("triangles index with none, 16 or 32 bits"),
     );
     differences.assert_none();

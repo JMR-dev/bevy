@@ -221,6 +221,50 @@ fn updates_keep_the_flags_of_boxes_and_instances() {
     test.finish();
 }
 
+/// Checks that only an update from `compacted`, a compacted copy, gets by
+/// with the size of the destination of `into_target`, which is less than
+/// that of `full`, the structure the copy was made from.
+fn check_a_compacted_size_suits_updates_only(
+    trial: &mut Trial<'_, '_>,
+    [full, compacted]: [&Structure; 2],
+    into_target: BuildDesc<'_>,
+) {
+    let too_small = AccelError::TooSmall {
+        what: "the structure",
+        size: into_target.destination.size(),
+        needed: full.size(),
+    };
+    trial.accepts_build(
+        "an update from that clone into its size",
+        &update_of(compacted, into_target),
+    );
+    trial.refuses_build(
+        "an update from the full structure into that size",
+        &update_of(full, into_target),
+        too_small,
+    );
+    trial.refuses_build("a build into that size", &into_target, too_small);
+}
+
+/// Checks that a compacted size above the build's own doesn't raise what an
+/// update needs: compacts `full` into the larger `roomy`, and updates from
+/// there into the destination of `into_exact`, which is as large as `full`.
+fn check_a_larger_compacted_size_raises_nothing(
+    trial: &mut Trial<'_, '_>,
+    [full, roomy]: [&Structure; 2],
+    into_exact: BuildDesc<'_>,
+) {
+    trial.accepts_copy(
+        "compacting into more than a build needs",
+        [full, roomy],
+        CopyMode::Compact,
+    );
+    trial.accepts_build(
+        "an update from that copy into the build's size",
+        &update_of(roomy, into_exact),
+    );
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn copies_carry_how_their_source_was_built() {
@@ -237,11 +281,6 @@ fn copies_carry_how_their_source_was_built() {
         ["compact", "compact clone", "target"].map(|name| scene.bottom_level(name, compacted_size));
     let kind = QueryKind::AccelerationStructureCompactedSize;
     let pool = QueryPool::new(&test.device, "compacted", kind, 1).unwrap();
-    let too_small = AccelError::TooSmall {
-        what: "the structure",
-        size: compacted_size,
-        needed: size,
-    };
     try_recording(&scene, |trial| {
         let built = build(&scene, &triangle, &full, COMPACTABLE);
         trial.accepts_build("a build that allows compaction", &built);
@@ -264,31 +303,10 @@ fn copies_carry_how_their_source_was_built() {
         trial.accepts_build("updating the clone", &update_of(&clone, in_place));
         let copies = [&compact, &compact_clone];
         trial.accepts_copy("a clone of the compacted copy", copies, CopyMode::Clone);
-        // Only an update from a compacted source gets by with its size.
         let into_target = build(&scene, &triangle, &target, COMPACTABLE);
-        trial.accepts_build(
-            "an update from that clone into its size",
-            &update_of(&compact_clone, into_target),
-        );
-        trial.refuses_build(
-            "an update from the full structure into that size",
-            &update_of(&full, into_target),
-            too_small,
-        );
-        trial.refuses_build("a build into that size", &into_target, too_small);
-        // A compacted size above the build's own doesn't raise what an
-        // update needs.
-        let roomier = [&full, &roomy];
-        trial.accepts_copy(
-            "compacting into more than a build needs",
-            roomier,
-            CopyMode::Compact,
-        );
+        check_a_compacted_size_suits_updates_only(trial, [&full, &compact_clone], into_target);
         let into_exact = build(&scene, &triangle, &exact, COMPACTABLE);
-        trial.accepts_build(
-            "an update from that copy into the build's size",
-            &update_of(&roomy, into_exact),
-        );
+        check_a_larger_compacted_size_raises_nothing(trial, [&full, &roomy], into_exact);
     });
     drop((pool, exact, roomy, target, compact_clone, compact, clone));
     drop((full, scene));
@@ -349,6 +367,60 @@ fn a_deserialized_structure_copies_and_serializes_but_is_never_updated_or_compac
     test.finish();
 }
 
+/// `build`, a bottom level's, with scratch memory a step short of what it
+/// needs, and the refusal: by the last rule a build is checked against.
+fn short_of_scratch<'a>(scene: &'a Scene, build: BuildDesc<'a>) -> (BuildDesc<'a>, AccelError) {
+    let device = scene.allocator.device();
+    let sizes = build_sizes(device, Level::Bottom, build.flags, build.geometries).unwrap();
+    let alignment = accel_limits(device).unwrap().scratch_alignment;
+    let scratch = scene.short_scratch(sizes.build_scratch, alignment);
+    let expected = AccelError::TooSmall {
+        what: "scratch",
+        size: scratch.len(),
+        needed: sizes.build_scratch,
+    };
+    (BuildDesc { scratch, ..build }, expected)
+}
+
+/// Checks that `fresh` stays unbuilt when three writes into it are refused:
+/// a build like `built` short of scratch memory, a compacting copy of what
+/// `built` built, and a deserialization from `misaligned`. Nothing copies
+/// it to `other` or updates from it afterwards.
+fn check_refusals_leave_a_structure_unbuilt(
+    trial: &mut Trial<'_, '_>,
+    scene: &Scene,
+    built: BuildDesc<'_>,
+    [fresh, other]: [&Structure; 2],
+    misaligned: BufferSlice<'_>,
+) {
+    let into_fresh = BuildDesc {
+        destination: fresh,
+        ..built
+    };
+    let (short, expected) = short_of_scratch(scene, into_fresh);
+    trial.refuses_build("a build short of scratch memory", &short, expected);
+    let compacting = ([built.destination, fresh], CopyMode::Compact);
+    trial.refuses_copy("a compacting copy", compacting, NOT_COMPACTABLE);
+    let unaligned = AccelError::Unaligned {
+        what: "the serialized structure",
+        value: misaligned.address().unwrap(),
+        alignment: SERIAL_ALIGNMENT,
+    };
+    // SAFETY: refused before recording.
+    let read = unsafe {
+        trial
+            .recorder
+            .deserialize_acceleration_structure(misaligned, fresh, &[])
+    };
+    trial
+        .differences
+        .refused("a deserialization", read, unaligned);
+    let unbuilt = AccelError::Invalid("a copy needs a built source");
+    trial.refuses_copy("a copy from it", ([fresh, other], CopyMode::Clone), unbuilt);
+    let unbuilt = AccelError::Invalid("an update needs a built source");
+    trial.refuses_build("an update from it", &update_of(fresh, built), unbuilt);
+}
+
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn a_refused_write_leaves_its_destination_as_it_was() {
@@ -359,57 +431,26 @@ fn a_refused_write_leaves_its_destination_as_it_was() {
     let triangle = [scene.triangle()];
     let [source, fresh, other] =
         [(); 3].map(|()| scene.structure(Level::Bottom, UPDATABLE, triangle[0]));
-    let needed = |flags| {
-        let sizes = build_sizes(&test.device, Level::Bottom, flags, &triangle).unwrap();
-        sizes.build_scratch
-    };
-    let alignment = accel_limits(&test.device).unwrap().scratch_alignment;
-    // Refused by the last rule a build is checked against.
-    let short_of_scratch = |destination, flags| {
-        let scratch = scene.short_scratch(needed(flags), alignment);
-        let expected = AccelError::TooSmall {
-            what: "scratch",
-            size: scratch.len(),
-            needed: needed(flags),
-        };
-        let build = build(&scene, &triangle, destination, flags);
-        (BuildDesc { scratch, ..build }, expected)
-    };
     let (memory, start) = serial_buffer(&scene, 4096);
     let misaligned = BufferSlice {
         buffer: &memory,
         offset: start + 8,
     };
-    let unaligned = AccelError::Unaligned {
-        what: "the serialized structure",
-        value: misaligned.address().unwrap(),
-        alignment: SERIAL_ALIGNMENT,
-    };
     try_recording(&scene, |trial| {
         let built = build(&scene, &triangle, &source, UPDATABLE);
         trial.accepts_build("a build that allows updates", &built);
-        let (short, expected) = short_of_scratch(&fresh, UPDATABLE);
-        trial.refuses_build("a build short of scratch memory", &short, expected);
-        let compacting = ([&source, &fresh], CopyMode::Compact);
-        trial.refuses_copy("a compacting copy", compacting, NOT_COMPACTABLE);
-        // SAFETY: refused before recording.
-        let read = unsafe {
-            trial
-                .recorder
-                .deserialize_acceleration_structure(misaligned, &fresh, &[])
-        };
-        trial
-            .differences
-            .refused("a deserialization", read, unaligned);
-        let unbuilt = AccelError::Invalid("a copy needs a built source");
-        trial.refuses_copy(
-            "a copy from it",
-            ([&fresh, &other], CopyMode::Clone),
-            unbuilt,
+        check_refusals_leave_a_structure_unbuilt(
+            trial,
+            &scene,
+            built,
+            [&fresh, &other],
+            misaligned,
         );
-        let unbuilt = AccelError::Invalid("an update needs a built source");
-        trial.refuses_build("an update from it", &update_of(&fresh, built), unbuilt);
-        let (short, expected) = short_of_scratch(&source, BUILD);
+        let with_other_flags = BuildDesc {
+            flags: BUILD,
+            ..built
+        };
+        let (short, expected) = short_of_scratch(&scene, with_other_flags);
         trial.refuses_build("a build over the source short of scratch", &short, expected);
         trial.accepts_build(
             "an update as the source was built",
