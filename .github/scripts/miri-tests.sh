@@ -53,7 +53,7 @@ function every_nth() {
 # Returns:
 #   0 - all of them ran and passed
 # Stdout: the test runner's output
-# Stderr: an error if the process ran another number of tests
+# Stderr: an error if the process finished another number of tests
 #######################################
 function run_process() {
   local process="$1"
@@ -62,8 +62,14 @@ function run_process() {
   "${ECS_TESTS[@]}" --lib -- --exact "$@" 2>&1 \
     | sed --unbuffered "s/^/[${process}] /" \
     | tee "${log}"
-  if ! grep --quiet "running $# test" "${log}"; then
-    echo "::error::process ${process} was given $# tests, but ran another number" >&2
+  # The runner's last line. It says how many it runs before it starts, so that
+  # isn't enough: a process can end early without an error
+  local result passed ignored
+  result="$(sed --quiet 's/.* test result: ok\. \([0-9]*\) passed; 0 failed; \([0-9]*\) ignored;.*/\1 \2/p' "${log}")"
+  read -r passed ignored <<< "${result}"
+  local finished=$((${passed:-0} + ${ignored:-0}))
+  if ((finished != $#)); then
+    echo "::error::process ${process} was given $# tests, but finished ${finished}" >&2
     return 1
   fi
 }
