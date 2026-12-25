@@ -114,6 +114,7 @@ bytemuck = { version = "1.5", default-features = false, features = [
   "derive",
   "min_const_generics",
 ] }
+serde_test = "1.0"
 
 [lints]
 workspace = true
