@@ -22,9 +22,11 @@ pub(crate) struct Feature {
 }
 
 impl Feature {
-    /// The feature whose member is called `name`, as in `rayQuery`. A name
-    /// the generated tables lack fails to compile where a constant is made
-    /// of it, as in [`super::feature_names`], and panics anywhere else.
+    /// The feature whose member is called `name`, as in `rayQuery`. A
+    /// constant made of a name the generated tables lack, as those in
+    /// [`super::feature_names`] are made, stops the crate from building.
+    /// `cargo check` reports it only where another constant uses that one.
+    /// Outside a constant, such a name panics.
     pub(crate) const fn new(name: &'static str) -> Self {
         match slot_of(name) {
             Some(slot) => Self { name, slot },

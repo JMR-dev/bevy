@@ -1,5 +1,5 @@
-//! The features this crate asks a device for. The compiler checks each
-//! name against the generated tables.
+//! The features this crate asks a device for. A name the generated tables
+//! lack stops the build: see [`Feature::new`].
 
 use crate::capabilities::capability::Feature;
 
