@@ -10,6 +10,7 @@ use ash::vk::DynamicState as S;
 use super::dynamic_vendor::slot_range;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 
@@ -24,7 +25,7 @@ impl CommandRecorder<'_> {
         mode: vk::ConservativeRasterizationModeEXT,
     ) -> Result<(), VulkanError> {
         self.require_extension(ash::ext::conservative_rasterization::NAME)?;
-        let eds3 = self.eds3("extendedDynamicState3ConservativeRasterizationMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_CONSERVATIVE_RASTERIZATION_MODE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_conservative_rasterization_mode(self.raw(), mode) };
         self.dynamic.set(S::CONSERVATIVE_RASTERIZATION_MODE_EXT);
@@ -51,7 +52,8 @@ impl CommandRecorder<'_> {
             )
             .into());
         }
-        let eds3 = self.eds3("extendedDynamicState3ExtraPrimitiveOverestimationSize")?;
+        let eds3 =
+            self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE)?;
         // SAFETY: what allows the setter is on; the size was checked.
         unsafe { eds3.cmd_set_extra_primitive_overestimation_size(self.raw(), size) };
         self.dynamic.set(S::EXTRA_PRIMITIVE_OVERESTIMATION_SIZE_EXT);
@@ -60,7 +62,7 @@ impl CommandRecorder<'_> {
 
     /// Turns viewport W scaling on or off.
     pub fn set_viewport_w_scaling_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3ViewportWScalingEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_VIEWPORT_W_SCALING_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_viewport_w_scaling_enable_nv(self.raw(), enable) };
         self.dynamic.set(S::VIEWPORT_W_SCALING_ENABLE_NV);
@@ -77,7 +79,7 @@ impl CommandRecorder<'_> {
         self.require_extension(ash::nv::viewport_swizzle::NAME)?;
         let max = self.device_shared().limits().max_viewports;
         slot_range(first, swizzles.len(), "maxViewports", max)?;
-        let eds3 = self.eds3("extendedDynamicState3ViewportSwizzle")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_VIEWPORT_SWIZZLE)?;
         // SAFETY: what allows the setter is on; the range was checked.
         unsafe { eds3.cmd_set_viewport_swizzle_nv(self.raw(), first, swizzles) };
         self.dynamic.set(S::VIEWPORT_SWIZZLE_NV);
@@ -86,7 +88,7 @@ impl CommandRecorder<'_> {
 
     /// Turns writing coverage to a color output on or off.
     pub fn set_coverage_to_color_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3CoverageToColorEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_TO_COLOR_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_coverage_to_color_enable_nv(self.raw(), enable) };
         self.dynamic.set(S::COVERAGE_TO_COLOR_ENABLE_NV);
@@ -102,7 +104,7 @@ impl CommandRecorder<'_> {
             let value = location.saturating_add(1);
             return Err(CommandError::OverLimit { what, value, max }.into());
         }
-        let eds3 = self.eds3("extendedDynamicState3CoverageToColorLocation")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_TO_COLOR_LOCATION)?;
         // SAFETY: what allows the setter is on; the location was checked.
         unsafe { eds3.cmd_set_coverage_to_color_location_nv(self.raw(), location) };
         self.dynamic.set(S::COVERAGE_TO_COLOR_LOCATION_NV);
@@ -116,7 +118,7 @@ impl CommandRecorder<'_> {
         mode: vk::CoverageModulationModeNV,
     ) -> Result<(), VulkanError> {
         self.require_extension(ash::nv::framebuffer_mixed_samples::NAME)?;
-        let eds3 = self.eds3("extendedDynamicState3CoverageModulationMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_MODE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_coverage_modulation_mode_nv(self.raw(), mode) };
         self.dynamic.set(S::COVERAGE_MODULATION_MODE_NV);
@@ -128,7 +130,7 @@ impl CommandRecorder<'_> {
         &mut self,
         enable: bool,
     ) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3CoverageModulationTableEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_TABLE_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_coverage_modulation_table_enable_nv(self.raw(), enable) };
         self.dynamic.set(S::COVERAGE_MODULATION_TABLE_ENABLE_NV);
@@ -143,7 +145,7 @@ impl CommandRecorder<'_> {
                 CommandError::Invalid("a coverage modulation table has 1 to 64 entries").into(),
             );
         }
-        let eds3 = self.eds3("extendedDynamicState3CoverageModulationTable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_MODULATION_TABLE)?;
         // SAFETY: what allows the setter is on; the length was checked.
         unsafe { eds3.cmd_set_coverage_modulation_table_nv(self.raw(), table) };
         self.dynamic.set(S::COVERAGE_MODULATION_TABLE_NV);
@@ -152,7 +154,7 @@ impl CommandRecorder<'_> {
 
     /// Turns the shading rate image on or off.
     pub fn set_shading_rate_image_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3ShadingRateImageEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_SHADING_RATE_IMAGE_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_shading_rate_image_enable_nv(self.raw(), enable) };
         self.dynamic.set(S::SHADING_RATE_IMAGE_ENABLE_NV);
@@ -164,7 +166,8 @@ impl CommandRecorder<'_> {
         &mut self,
         enable: bool,
     ) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3RepresentativeFragmentTestEnable")?;
+        let eds3 =
+            self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_REPRESENTATIVE_FRAGMENT_TEST_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_representative_fragment_test_enable_nv(self.raw(), enable) };
         self.dynamic.set(S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV);
@@ -178,7 +181,7 @@ impl CommandRecorder<'_> {
         mode: vk::CoverageReductionModeNV,
     ) -> Result<(), VulkanError> {
         self.require_extension(ash::nv::coverage_reduction_mode::NAME)?;
-        let eds3 = self.eds3("extendedDynamicState3CoverageReductionMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COVERAGE_REDUCTION_MODE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_coverage_reduction_mode_nv(self.raw(), mode) };
         self.dynamic.set(S::COVERAGE_REDUCTION_MODE_NV);

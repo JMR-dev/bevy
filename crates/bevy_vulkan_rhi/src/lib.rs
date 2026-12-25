@@ -59,6 +59,8 @@ pub mod instance_extensions;
 mod kept;
 pub mod memory;
 pub mod micromap;
+#[cfg(test)]
+mod name_check;
 mod non_empty;
 pub mod optical_flow;
 pub mod pipeline;

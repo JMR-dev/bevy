@@ -6,6 +6,7 @@ use ash::vk;
 
 use super::stage::check_spirv;
 use super::{PipelineError, ShaderModule};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 
@@ -84,8 +85,10 @@ impl ShaderModule {
 fn identifier_fns(
     device: &DeviceShared,
 ) -> Result<&ash::ext::shader_module_identifier::DeviceFn, PipelineError> {
-    if !device.enabled_features().is_on("shaderModuleIdentifier") {
-        return Err(PipelineError::FeatureNotEnabled("shaderModuleIdentifier"));
+    if !device.has(Feature::SHADER_MODULE_IDENTIFIER) {
+        return Err(PipelineError::FeatureNotEnabled(
+            Feature::SHADER_MODULE_IDENTIFIER.name(),
+        ));
     }
     device
         .extension_fns

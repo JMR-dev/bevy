@@ -12,6 +12,7 @@ use super::nv_copy_rules::{
 };
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 use crate::image::{aspects, Image};
@@ -100,7 +101,7 @@ impl CommandRecorder<'_> {
     }
 
     fn indirect_copy_fns(&self) -> Result<ash::nv::copy_memory_indirect::Device, CommandError> {
-        self.require_feature("indirectCopy")
+        self.require_feature(Feature::INDIRECT_COPY)
             .map_err(|_| CommandError::NeedsExtension("VK_NV_copy_memory_indirect"))?;
         let fns = self
             .device_shared()

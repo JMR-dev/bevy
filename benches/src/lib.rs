@@ -1,3 +1,6 @@
+use core::time::Duration;
+use criterion::Criterion;
+
 /// Automatically generates the qualified name of a benchmark given its function name and module
 /// path.
 ///
@@ -43,9 +46,20 @@ macro_rules! bench {
     };
 }
 
+/// A Criterion configuration that measures for a shorter time than the default one.
+///
+/// That is enough for benchmarks that do all their work on one thread.
+pub fn config() -> Criterion {
+    Criterion::default()
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(3))
+}
+
 // Used by the benchmarks, which are separate targets.
 #[cfg(feature = "bench_render")]
 use bevy_render as _;
+#[cfg(feature = "bench_batching")]
+use {bevy_gizmos as _, bevy_pbr as _, bevy_sprite_render as _};
 #[cfg(feature = "bench_scene")]
 use {bevy_scene as _, bevy_ui_widgets as _};
-use {criterion as _, glam as _, nonmax as _, seq_macro as _};
+use {glam as _, nonmax as _, seq_macro as _};

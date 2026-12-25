@@ -2,6 +2,7 @@
 
 use super::dynamic_support::check_setter;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 
 const POLYGON_MODE: &str = "extendedDynamicState3PolygonMode";
 
@@ -86,11 +87,12 @@ const LINES: &[&str] = &[
 #[test]
 fn a_setters_own_feature_or_shader_objects_allow_it() {
     assert!(matches!(
-        check_setter(POLYGON_MODE, |_| false),
+        check_setter(Feature::new(POLYGON_MODE), |_| false),
         Err(CommandError::FeatureNotEnabled(POLYGON_MODE))
     ));
     for on in [POLYGON_MODE, "shaderObject"] {
-        assert!(check_setter(POLYGON_MODE, |name| name == on).is_ok());
+        let setter = Feature::new(POLYGON_MODE);
+        assert!(check_setter(setter, |needed| needed.name() == on).is_ok());
     }
 }
 
@@ -99,12 +101,15 @@ fn some_setters_exist_only_beside_an_extension() {
     for (extension, features) in COMPANIONS {
         for &feature in features {
             for allows in [feature, "shaderObject"] {
-                let alone = check_setter(feature, |name| name == allows);
+                let setter = Feature::new(feature);
+                let alone = check_setter(setter, |needed| needed.name() == allows);
                 assert!(
                     matches!(alone, Err(CommandError::NeedsExtension(_))),
                     "{feature} by {allows}: {alone:?}"
                 );
-                let beside = check_setter(feature, |name| name == allows || name == extension);
+                let beside = check_setter(setter, |needed| {
+                    needed.name() == allows || needed.name() == extension
+                });
                 assert!(beside.is_ok(), "{feature} by {allows}: {beside:?}");
             }
         }

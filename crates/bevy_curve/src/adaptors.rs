@@ -18,7 +18,7 @@ use {
 #[cfg(feature = "bevy_reflect")]
 mod paths {
     pub(super) const THIS_MODULE: &str = "bevy_curve::adaptors";
-    pub(super) const THIS_CRATE: &str = "bevy_math";
+    pub(super) const THIS_CRATE: &str = "bevy_curve";
 }
 
 #[expect(unused, reason = "imported just for doc links")]
@@ -239,9 +239,9 @@ where
         CELL.get_or_insert::<Self, _>(|| {
             format!(
                 "MapCurve<{},{},{},{}>",
-                S::type_path(),
-                T::type_path(),
-                C::type_path(),
+                S::short_type_path(),
+                T::short_type_path(),
+                C::short_type_path(),
                 type_name::<F>()
             )
         })
@@ -336,8 +336,8 @@ where
         CELL.get_or_insert::<Self, _>(|| {
             format!(
                 "ReparamCurve<{},{},{}>",
-                T::type_path(),
-                C::type_path(),
+                T::short_type_path(),
+                C::short_type_path(),
                 type_name::<F>()
             )
         })

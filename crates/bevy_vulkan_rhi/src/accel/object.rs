@@ -12,6 +12,7 @@ use tracing::debug;
 use super::generation::LiveGenerations;
 use super::{AccelError, AccelLimits, BuiltState, Form, Generation, Level, Live, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
+use crate::capabilities::capability::Feature;
 use crate::commands::Completion;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
@@ -205,7 +206,7 @@ impl Drop for AccelerationStructure {
 pub(crate) fn functions(
     device: &DeviceShared,
 ) -> Result<&ash::khr::acceleration_structure::Device, AccelError> {
-    if !device.enabled_features().is_on("accelerationStructure") {
+    if !device.has(Feature::ACCELERATION_STRUCTURE) {
         return Err(AccelError::NotEnabled);
     }
     device

@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 use ash::vk;
 
+use crate::capabilities::capability::Feature;
+
 /// Why an acceleration structure, build or copy was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AccelError {
@@ -355,15 +357,15 @@ pub(crate) fn check_geometry_flags(flags: vk::GeometryFlagsKHR) -> Result<(), Ac
 }
 
 /// The features build `flags` need, in a fixed order.
-pub fn build_flag_features(flags: vk::BuildAccelerationStructureFlagsKHR) -> Vec<&'static str> {
+pub fn build_flag_features(flags: vk::BuildAccelerationStructureFlagsKHR) -> Vec<Feature> {
     use vk::BuildAccelerationStructureFlagsKHR as F;
     let needs = [
-        (F::ALLOW_DATA_ACCESS, "rayTracingPositionFetch"),
+        (F::ALLOW_DATA_ACCESS, Feature::RAY_TRACING_POSITION_FETCH),
         (
             F::ALLOW_OPACITY_MICROMAP_UPDATE_EXT
                 | F::ALLOW_DISABLE_OPACITY_MICROMAPS_EXT
                 | F::ALLOW_OPACITY_MICROMAP_DATA_UPDATE_EXT,
-            "micromap",
+            Feature::MICROMAP,
         ),
     ];
     needs

@@ -7,10 +7,11 @@ use ash::vk::ImageLayout as Layout;
 
 use super::rules::{references, UNUSABLE_LAYOUTS};
 use super::{AttachmentDesc, AttachmentReference, RenderPassDesc, RenderPassError};
+use crate::capabilities::capability::Feature;
 use crate::image::{aspects, has_aspect};
 
 /// The feature layouts of depth or stencil alone need.
-const SEPARATE_LAYOUTS: &str = "separateDepthStencilLayouts";
+const SEPARATE_LAYOUTS: Feature = Feature::SEPARATE_DEPTH_STENCIL_LAYOUTS;
 
 const DEPTH_STENCIL: Aspects =
     Aspects::from_raw(Aspects::DEPTH.as_raw() | Aspects::STENCIL.as_raw());
@@ -102,10 +103,10 @@ pub(super) fn check_input_aspects(
 }
 
 /// Checks the features `desc`'s attachments and their references need are
-/// on, as `is_on` says by name.
+/// on, as `has` says.
 pub(super) fn check_attachment_features(
     desc: &RenderPassDesc<'_>,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Result<(), RenderPassError> {
     let own = desc
         .attachments
@@ -117,21 +118,23 @@ pub(super) fn check_attachment_features(
         .iter()
         .flat_map(references)
         .filter_map(reference_feature);
-    match own.chain(referenced).find(|feature| !is_on(feature)) {
-        Some(feature) => Err(RenderPassError::FeatureNotEnabled(feature)),
+    match own.chain(referenced).find(|feature| !has(*feature)) {
+        Some(feature) => Err(RenderPassError::FeatureNotEnabled(feature.name())),
         None => Ok(()),
     }
 }
 
 /// The feature an image needs on to be in `layout`, if any.
-fn layout_feature(layout: Layout) -> Option<&'static str> {
+fn layout_feature(layout: Layout) -> Option<Feature> {
     match layout {
         Layout::DEPTH_ATTACHMENT_OPTIMAL
         | Layout::DEPTH_READ_ONLY_OPTIMAL
         | Layout::STENCIL_ATTACHMENT_OPTIMAL
         | Layout::STENCIL_READ_ONLY_OPTIMAL => Some(SEPARATE_LAYOUTS),
-        Layout::ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT => Some("attachmentFeedbackLoopLayout"),
-        Layout::RENDERING_LOCAL_READ_KHR => Some("dynamicRenderingLocalRead"),
+        Layout::ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT => {
+            Some(Feature::ATTACHMENT_FEEDBACK_LOOP_LAYOUT)
+        }
+        Layout::RENDERING_LOCAL_READ_KHR => Some(Feature::DYNAMIC_RENDERING_LOCAL_READ),
         _ => None,
     }
 }
@@ -149,7 +152,7 @@ fn attachment_layouts(attachment: &AttachmentDesc) -> impl Iterator<Item = Layou
 
 /// The feature `reference`'s layouts need on. Unused references may name
 /// layouts of depth or stencil alone without theirs.
-fn reference_feature(reference: &AttachmentReference) -> Option<&'static str> {
+fn reference_feature(reference: &AttachmentReference) -> Option<Feature> {
     let unused = reference.attachment == vk::ATTACHMENT_UNUSED;
     [Some(reference.layout), reference.stencil_layout]
         .into_iter()

@@ -576,7 +576,7 @@ impl BoundingSphere {
         } else {
             // The point is outside the sphere.
             // Find the closest point on the surface of the sphere.
-            let dir_to_point = point / ops::sqrt(distance_squared);
+            let dir_to_point = (point - self.center) / ops::sqrt(distance_squared);
             self.center + radius * dir_to_point
         }
     }

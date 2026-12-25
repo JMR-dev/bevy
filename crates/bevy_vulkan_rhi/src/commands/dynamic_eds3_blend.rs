@@ -10,6 +10,7 @@ use ash::vk::DynamicState as S;
 use super::dynamic_vendor::slot_range;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 use crate::pipeline::{has_blend, is_basic_blend};
@@ -36,7 +37,7 @@ impl CommandRecorder<'_> {
     ) -> Result<(), VulkanError> {
         self.check_attachments(first, enables.len())?;
         let raw: Vec<vk::Bool32> = enables.iter().map(|&on| vk::Bool32::from(on)).collect();
-        let eds3 = self.eds3("extendedDynamicState3ColorBlendEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_ENABLE)?;
         // SAFETY: what allows the setter is on; the range was checked.
         unsafe { eds3.cmd_set_color_blend_enable(self.raw(), first, &raw) };
         self.dynamic.set(S::COLOR_BLEND_ENABLE_EXT);
@@ -72,9 +73,9 @@ impl CommandRecorder<'_> {
             .into_iter()
             .any(|factor| DUAL_SOURCE.contains(&factor))
         {
-            self.require_feature("dualSrcBlend")?;
+            self.require_feature(Feature::DUAL_SRC_BLEND)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3ColorBlendEquation")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_EQUATION)?;
         // SAFETY: what allows the setter and value is on; the range and ops
         // were checked.
         unsafe { eds3.cmd_set_color_blend_equation(self.raw(), first, equations) };
@@ -89,7 +90,7 @@ impl CommandRecorder<'_> {
         masks: &[vk::ColorComponentFlags],
     ) -> Result<(), VulkanError> {
         self.check_attachments(first, masks.len())?;
-        let eds3 = self.eds3("extendedDynamicState3ColorWriteMask")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_WRITE_MASK)?;
         // SAFETY: what allows the setter is on; the range was checked.
         unsafe { eds3.cmd_set_color_write_mask(self.raw(), first, masks) };
         self.dynamic.set(S::COLOR_WRITE_MASK_EXT);
@@ -114,7 +115,7 @@ impl CommandRecorder<'_> {
                 "VK_EXT_blend_operation_advanced",
             ))?;
         check_advanced(first, advanced, &properties)?;
-        let eds3 = self.eds3("extendedDynamicState3ColorBlendAdvanced")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_COLOR_BLEND_ADVANCED)?;
         // SAFETY: what allows the setter is on; the range and options
         // were checked against the device.
         unsafe { eds3.cmd_set_color_blend_advanced(self.raw(), first, advanced) };

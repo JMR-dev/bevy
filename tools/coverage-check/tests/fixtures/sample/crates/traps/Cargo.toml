@@ -1,0 +1,12 @@
+[package]
+name = "traps"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+lines = []
+n1 = []
+n2 = []
+n3 = []
+remote = []

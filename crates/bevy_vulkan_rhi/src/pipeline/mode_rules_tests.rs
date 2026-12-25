@@ -8,6 +8,7 @@ use super::mode_rules::{check_modes, is_basic_blend};
 use super::test_modules::empty_stage;
 use super::triangle_scene::TriangleScene;
 use super::{Blend, BlendComponent, ColorTarget, GraphicsState, PipelineError, Targets, ALL_PARTS};
+use crate::capabilities::capability::Capability;
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::test_support::{test_device, test_device_offering};
@@ -80,7 +81,8 @@ fn polygon_modes_need_their_feature_or_extension() {
     for (mode, enabled, expected) in cases {
         let mut state = GraphicsState::new(&stages, targets());
         state.rasterization.polygon_mode = mode;
-        let checked = check_modes(&state, ALL_PARTS, |name| name == enabled, None);
+        let has = |needed: Capability| needed.name() == enabled;
+        let checked = check_modes(&state, ALL_PARTS, has, None);
         assert_eq!(checked, expected, "{mode:?} with {enabled:?} on");
     }
 }

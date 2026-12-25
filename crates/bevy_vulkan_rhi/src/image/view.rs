@@ -9,6 +9,7 @@ use super::view_rules::{
     ConvertedView, ViewSupport,
 };
 use super::{full_range, Image, ImageError};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::sampler::YcbcrConversion;
@@ -71,11 +72,11 @@ impl ImageView {
     pub fn new(image: &Arc<Image>, desc: &ImageViewDesc<'_>) -> Result<Arc<Self>, VulkanError> {
         let device = image.device();
         let support = ViewSupport {
-            cube_arrays: device.enabled_features().is_on("imageCubeArray"),
+            cube_arrays: device.has(Feature::IMAGE_CUBE_ARRAY),
             block_layers: views_block_layers(device),
         };
         check_view(&image.facts(), desc, support)?;
-        let nvidia_rates = device.enabled_features().is_on("shadingRateImage");
+        let nvidia_rates = device.has(Feature::SHADING_RATE_IMAGE);
         check_rate_view(&image.facts(), desc, layered_rates(device), nvidia_rates)?;
         check_features(image, desc)?;
         let converted = ConvertedView {
@@ -84,9 +85,7 @@ impl ImageView {
             identity_swizzle: is_identity(desc.components),
             conversion: desc.ycbcr.map(|ycbcr| ycbcr.format()),
         };
-        let plain_rgba10x6 = device
-            .enabled_features()
-            .is_on("formatRgba10x6WithoutYCbCrSampler");
+        let plain_rgba10x6 = device.has(Feature::FORMAT_RGBA10X6_WITHOUT_Y_CB_CR_SAMPLER);
         check_conversion(&converted, plain_rgba10x6)?;
         let mut usage = vk::ImageViewUsageCreateInfo::default();
         let mut info = vk::ImageViewCreateInfo::default()

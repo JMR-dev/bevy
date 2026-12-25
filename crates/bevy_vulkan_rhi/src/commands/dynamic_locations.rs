@@ -11,6 +11,7 @@ use ash::vk::DynamicState as S;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, is_one_sample_count, sample_location_grid};
 use crate::error::VulkanError;
 use crate::non_empty::non_empty;
@@ -134,7 +135,7 @@ impl CommandRecorder<'_> {
     /// Checks a mapping of `colors` color attachments can be set now.
     fn require_local_read(&self, colors: usize) -> Result<(), CommandError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("dynamicRenderingLocalRead")?;
+        self.require_feature(Feature::DYNAMIC_RENDERING_LOCAL_READ)?;
         if self.rendering.is_none() {
             return Err(CommandError::OutsideRendering("local read mappings"));
         }

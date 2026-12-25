@@ -6,7 +6,7 @@
 //! the crate does call fails too, so the lists can't go stale.
 
 mod exempt;
-mod source;
+pub(crate) mod source;
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;

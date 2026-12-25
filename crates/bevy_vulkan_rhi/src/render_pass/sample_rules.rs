@@ -5,6 +5,7 @@ use ash::vk::{CoverageReductionModeNV, SampleCountFlags as Samples};
 
 use super::rules::referenced;
 use super::{AttachmentDesc, AttachmentReference, RenderPassError, SubpassDesc};
+use crate::capabilities::capability::{Capability, Feature};
 use crate::device::MixedSamples;
 
 /// How far the device lets the sample counts of a subpass's colors, depth
@@ -25,17 +26,26 @@ pub(crate) enum SampleMixing {
 }
 
 impl SampleMixing {
-    /// The way of the features and extensions `is_on` says are enabled by
-    /// name. An extension's rules hold whatever else is on, and AMD's
-    /// include NVIDIA's.
-    pub(crate) fn of(is_on: impl Fn(&str) -> bool) -> Self {
+    /// The way of the features and extensions `has` says are enabled. An
+    /// extension's rules hold whatever else is on, and AMD's include
+    /// NVIDIA's.
+    pub(crate) fn of(has: impl Fn(Capability) -> bool) -> Self {
         let ways = [
-            ("VK_AMD_mixed_attachment_samples", Self::Amd),
-            ("VK_NV_framebuffer_mixed_samples", Self::Nvidia),
-            ("multisampledRenderToSingleSampled", Self::Any),
+            (
+                Capability::Extension(ash::amd::mixed_attachment_samples::NAME),
+                Self::Amd,
+            ),
+            (
+                Capability::Extension(ash::nv::framebuffer_mixed_samples::NAME),
+                Self::Nvidia,
+            ),
+            (
+                Capability::Feature(Feature::MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED),
+                Self::Any,
+            ),
         ];
         ways.into_iter()
-            .find(|(name, _)| is_on(name))
+            .find(|(needed, _)| has(*needed))
             .map_or(Self::None, |(_, way)| way)
     }
 }

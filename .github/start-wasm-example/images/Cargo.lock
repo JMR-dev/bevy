@@ -775,22 +775,32 @@ dependencies = [
  "bevy_app",
  "bevy_asset",
  "bevy_camera",
+ "bevy_color",
+ "bevy_core_pipeline",
  "bevy_curve",
+ "bevy_diagnostic",
  "bevy_ecs",
  "bevy_extract",
+ "bevy_gizmos",
+ "bevy_image",
+ "bevy_light",
  "bevy_math",
  "bevy_mesh",
+ "bevy_pbr",
  "bevy_picking",
  "bevy_platform",
  "bevy_reflect",
  "bevy_render",
  "bevy_scene",
  "bevy_shape",
+ "bevy_sprite_render",
  "bevy_tasks",
  "bevy_text",
+ "bevy_time",
  "bevy_transform",
  "bevy_ui",
  "bevy_ui_widgets",
+ "bevy_window",
  "bytemuck",
  "chacha20",
  "criterion",
@@ -798,6 +808,8 @@ dependencies = [
  "nonmax",
  "rand 0.10.5",
  "seq-macro",
+ "serde",
+ "wgpu",
 ]
 
 [[package]]
@@ -3490,6 +3502,20 @@ dependencies = [
  "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "coverage-check"
+version = "0.0.0"
+dependencies = [
+ "argh",
+ "blake3",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

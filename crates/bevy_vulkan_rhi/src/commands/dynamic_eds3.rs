@@ -9,6 +9,7 @@ use ash::vk::DynamicState as S;
 use super::queue_rules::GRAPHICS;
 use super::recorder::CommandRecorder;
 use super::CommandError;
+use crate::capabilities::capability::{Capability, Feature};
 use crate::device::{extension_properties, is_one_sample_count};
 use crate::error::VulkanError;
 use crate::pipeline::{polygon_mode_need, PolygonNeed};
@@ -19,7 +20,7 @@ impl CommandRecorder<'_> {
         &mut self,
         origin: vk::TessellationDomainOrigin,
     ) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3TessellationDomainOrigin")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_TESSELLATION_DOMAIN_ORIGIN)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_tessellation_domain_origin(self.raw(), origin) };
         self.dynamic.set(S::TESSELLATION_DOMAIN_ORIGIN_EXT);
@@ -29,9 +30,9 @@ impl CommandRecorder<'_> {
     /// Turns depth clamping on or off; on needs `depthClamp`.
     pub fn set_depth_clamp_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
         if enable {
-            self.require_feature("depthClamp")?;
+            self.require_feature(Feature::DEPTH_CLAMP)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3DepthClampEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLAMP_ENABLE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_depth_clamp_enable(self.raw(), enable) };
         self.dynamic.set(S::DEPTH_CLAMP_ENABLE_EXT);
@@ -44,14 +45,15 @@ impl CommandRecorder<'_> {
         let need = polygon_mode_need(mode).ok_or(CommandError::Invalid("unknown polygon mode"))?;
         match need {
             PolygonNeed::Nothing => {}
-            PolygonNeed::Feature(name) => self.require_feature(name)?,
+            PolygonNeed::Feature(feature) => self.require_feature(feature)?,
             PolygonNeed::Extension(name) => {
-                if !self.device_shared().has_enabled(name) {
-                    return Err(CommandError::NeedsExtension(name).into());
+                if !self.has_extension(name) {
+                    let extension = Capability::Extension(name);
+                    return Err(CommandError::NeedsExtension(extension.name()).into());
                 }
             }
         }
-        let eds3 = self.eds3("extendedDynamicState3PolygonMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_POLYGON_MODE)?;
         // SAFETY: what allows the setter and mode is on.
         unsafe { eds3.cmd_set_polygon_mode(self.raw(), mode) };
         self.dynamic.set(S::POLYGON_MODE_EXT);
@@ -64,7 +66,7 @@ impl CommandRecorder<'_> {
         samples: vk::SampleCountFlags,
     ) -> Result<(), VulkanError> {
         sample_words(samples)?;
-        let eds3 = self.eds3("extendedDynamicState3RasterizationSamples")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_RASTERIZATION_SAMPLES)?;
         // SAFETY: what allows the setter is on; one count is named.
         unsafe { eds3.cmd_set_rasterization_samples(self.raw(), samples) };
         self.dynamic.set(S::RASTERIZATION_SAMPLES_EXT);
@@ -80,7 +82,7 @@ impl CommandRecorder<'_> {
         if mask.len() != sample_words(samples)? {
             return Err(CommandError::Invalid("a sample mask has one word per 32 samples").into());
         }
-        let eds3 = self.eds3("extendedDynamicState3SampleMask")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_SAMPLE_MASK)?;
         // SAFETY: what allows the setter is on; the mask is sized.
         unsafe { eds3.cmd_set_sample_mask(self.raw(), samples, mask) };
         self.dynamic.set(S::SAMPLE_MASK_EXT);
@@ -89,7 +91,7 @@ impl CommandRecorder<'_> {
 
     /// Turns alpha to coverage on or off.
     pub fn set_alpha_to_coverage_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3AlphaToCoverageEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_ALPHA_TO_COVERAGE_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_alpha_to_coverage_enable(self.raw(), enable) };
         self.dynamic.set(S::ALPHA_TO_COVERAGE_ENABLE_EXT);
@@ -99,9 +101,9 @@ impl CommandRecorder<'_> {
     /// Turns alpha to one on or off; on needs `alphaToOne`.
     pub fn set_alpha_to_one_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
         if enable {
-            self.require_feature("alphaToOne")?;
+            self.require_feature(Feature::ALPHA_TO_ONE)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3AlphaToOneEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_ALPHA_TO_ONE_ENABLE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_alpha_to_one_enable(self.raw(), enable) };
         self.dynamic.set(S::ALPHA_TO_ONE_ENABLE_EXT);
@@ -111,9 +113,9 @@ impl CommandRecorder<'_> {
     /// Turns the logic op on or off; on needs `logicOp`.
     pub fn set_logic_op_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
         if enable {
-            self.require_feature("logicOp")?;
+            self.require_feature(Feature::LOGIC_OP)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3LogicOpEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_LOGIC_OP_ENABLE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_logic_op_enable(self.raw(), enable) };
         self.dynamic.set(S::LOGIC_OP_ENABLE_EXT);
@@ -124,7 +126,7 @@ impl CommandRecorder<'_> {
     /// the stream is below `maxTransformFeedbackStreams`, and only 0 unless
     /// the device can select the rasterized stream.
     pub fn set_rasterization_stream(&mut self, stream: u32) -> Result<(), VulkanError> {
-        self.require_feature("transformFeedback")?;
+        self.require_feature(Feature::TRANSFORM_FEEDBACK)?;
         let properties = extension_properties::<vk::PhysicalDeviceTransformFeedbackPropertiesEXT>(
             self.device_shared(),
             ash::ext::transform_feedback::NAME,
@@ -139,7 +141,7 @@ impl CommandRecorder<'_> {
         if stream != 0 && properties.transform_feedback_rasterization_stream_select != vk::TRUE {
             return Err(CommandError::Invalid("the device rasterizes stream 0 only").into());
         }
-        let eds3 = self.eds3("extendedDynamicState3RasterizationStream")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_RASTERIZATION_STREAM)?;
         // SAFETY: what allows the setter is on; the stream was checked.
         unsafe { eds3.cmd_set_rasterization_stream(self.raw(), stream) };
         self.dynamic.set(S::RASTERIZATION_STREAM_EXT);
@@ -148,8 +150,8 @@ impl CommandRecorder<'_> {
 
     /// Turns depth clipping on or off. Needs `depthClipEnable`.
     pub fn set_depth_clip_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        self.require_feature("depthClipEnable")?;
-        let eds3 = self.eds3("extendedDynamicState3DepthClipEnable")?;
+        self.require_feature(Feature::DEPTH_CLIP_ENABLE)?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLIP_ENABLE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_depth_clip_enable(self.raw(), enable) };
         self.dynamic.set(S::DEPTH_CLIP_ENABLE_EXT);
@@ -158,7 +160,7 @@ impl CommandRecorder<'_> {
 
     /// Turns custom sample locations on or off.
     pub fn set_sample_locations_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3SampleLocationsEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_SAMPLE_LOCATIONS_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_sample_locations_enable(self.raw(), enable) };
         self.dynamic.set(S::SAMPLE_LOCATIONS_ENABLE_EXT);
@@ -172,9 +174,9 @@ impl CommandRecorder<'_> {
         mode: vk::ProvokingVertexModeEXT,
     ) -> Result<(), VulkanError> {
         if mode == vk::ProvokingVertexModeEXT::LAST_VERTEX {
-            self.require_feature("provokingVertexLast")?;
+            self.require_feature(Feature::PROVOKING_VERTEX_LAST)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3ProvokingVertexMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_PROVOKING_VERTEX_MODE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_provoking_vertex_mode(self.raw(), mode) };
         self.dynamic.set(S::PROVOKING_VERTEX_MODE_EXT);
@@ -190,7 +192,7 @@ impl CommandRecorder<'_> {
         if let Some(feature) = line_mode_feature(mode)? {
             self.require_feature(feature)?;
         }
-        let eds3 = self.eds3("extendedDynamicState3LineRasterizationMode")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_LINE_RASTERIZATION_MODE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_line_rasterization_mode(self.raw(), mode) };
         self.dynamic.set(S::LINE_RASTERIZATION_MODE_EXT);
@@ -199,7 +201,7 @@ impl CommandRecorder<'_> {
 
     /// Turns line stippling on or off.
     pub fn set_line_stipple_enable(&mut self, enable: bool) -> Result<(), VulkanError> {
-        let eds3 = self.eds3("extendedDynamicState3LineStippleEnable")?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_LINE_STIPPLE_ENABLE)?;
         // SAFETY: what allows the setter is on.
         unsafe { eds3.cmd_set_line_stipple_enable(self.raw(), enable) };
         self.dynamic.set(S::LINE_STIPPLE_ENABLE_EXT);
@@ -209,8 +211,8 @@ impl CommandRecorder<'_> {
     /// Sets whether clip space depth runs from -1 rather than 0. Needs
     /// `depthClipControl`.
     pub fn set_depth_clip_negative_one_to_one(&mut self, enable: bool) -> Result<(), VulkanError> {
-        self.require_feature("depthClipControl")?;
-        let eds3 = self.eds3("extendedDynamicState3DepthClipNegativeOneToOne")?;
+        self.require_feature(Feature::DEPTH_CLIP_CONTROL)?;
+        let eds3 = self.eds3(Feature::EXTENDED_DYNAMIC_STATE3_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE)?;
         // SAFETY: what allows the setter and value is on.
         unsafe { eds3.cmd_set_depth_clip_negative_one_to_one(self.raw(), enable) };
         self.dynamic.set(S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT);
@@ -219,7 +221,7 @@ impl CommandRecorder<'_> {
 
     /// The EDS3 table, once the setter with the feature `feature` is
     /// checked to be allowed.
-    pub(super) fn eds3(&self, feature: &'static str) -> Result<&Eds3, CommandError> {
+    pub(super) fn eds3(&self, feature: Feature) -> Result<&Eds3, CommandError> {
         self.require_queue(GRAPHICS)?;
         self.require_setter(feature)?;
         self.device_shared()
@@ -247,20 +249,20 @@ pub(super) fn sample_words(samples: vk::SampleCountFlags) -> Result<usize, Comma
 /// The feature a line rasterization mode needs, if any.
 pub(super) fn line_mode_feature(
     mode: vk::LineRasterizationModeEXT,
-) -> Result<Option<&'static str>, CommandError> {
-    const MODES: [(vk::LineRasterizationModeEXT, Option<&str>); 4] = [
+) -> Result<Option<Feature>, CommandError> {
+    const MODES: [(vk::LineRasterizationModeEXT, Option<Feature>); 4] = [
         (vk::LineRasterizationModeEXT::DEFAULT, None),
         (
             vk::LineRasterizationModeEXT::RECTANGULAR,
-            Some("rectangularLines"),
+            Some(Feature::RECTANGULAR_LINES),
         ),
         (
             vk::LineRasterizationModeEXT::BRESENHAM,
-            Some("bresenhamLines"),
+            Some(Feature::BRESENHAM_LINES),
         ),
         (
             vk::LineRasterizationModeEXT::RECTANGULAR_SMOOTH,
-            Some("smoothLines"),
+            Some(Feature::SMOOTH_LINES),
         ),
     ];
     MODES

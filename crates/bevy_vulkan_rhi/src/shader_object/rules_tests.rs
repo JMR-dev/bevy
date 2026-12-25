@@ -10,13 +10,14 @@ use super::rules::{
     check_create_flags, check_draw_stages, check_link, check_next_stage, draw_states,
     missing_stage_feature, required_stages, LinkEntry,
 };
+use crate::capabilities::capability::Capability;
 use crate::pipeline::PipelineError;
 
-fn none_on(_: &str) -> bool {
+fn none_on(_: Capability) -> bool {
     false
 }
 
-fn all_on(_: &str) -> bool {
+fn all_on(_: Capability) -> bool {
     true
 }
 
@@ -319,14 +320,15 @@ fn each_feature_or_extension_adds_the_state_it_brings() {
     for (name, state) in added {
         let mut expected = without.clone();
         expected.push(state);
-        assert_eq!(draw_states(stages, |on| on == name), expected, "{name}");
+        let states = draw_states(stages, |on| on.name() == name);
+        assert_eq!(states, expected, "{name}");
     }
     let mut expected = without.clone();
     expected.extend([
         S::SHADING_RATE_IMAGE_ENABLE_NV,
         S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
     ]);
-    let rate_image = draw_states(stages, |on| on == "shadingRateImage");
+    let rate_image = draw_states(stages, |on| on.name() == "shadingRateImage");
     assert_eq!(rate_image, expected);
     let meshes = draw_states(Stage::MESH_EXT, all_on);
     assert!(!meshes.contains(&S::RASTERIZATION_STREAM_EXT));
@@ -360,12 +362,12 @@ fn create_flags_need_exactly_the_feature_vulkan_names() {
     ];
     for (stage, flags, feature) in needs {
         assert_eq!(
-            check_create_flags(stage, flags, |name| name == feature),
+            check_create_flags(stage, flags, |on| on.name() == feature),
             Ok(()),
             "with only {feature}"
         );
         assert_eq!(
-            check_create_flags(stage, flags, |name| name != feature),
+            check_create_flags(stage, flags, |on| on.name() != feature),
             Err(PipelineError::FeatureNotEnabled(feature)),
             "with all but {feature}"
         );

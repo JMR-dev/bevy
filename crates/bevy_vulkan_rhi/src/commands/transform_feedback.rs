@@ -16,6 +16,7 @@ use super::indirect_rules::check_args;
 use super::queue_rules::GRAPHICS;
 use super::{CommandError, CommandRecorder};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::device::extension_properties;
 use crate::error::VulkanError;
 use crate::query::{check_range, QueryError, QueryId, QueryKind, QueryPool};
@@ -293,7 +294,7 @@ impl CommandRecorder<'_> {
     /// The functions and limits; needs `transformFeedback`.
     fn feedback(&self) -> Result<(&DeviceFn, FeedbackLimits), CommandError> {
         self.require_queue(GRAPHICS)?;
-        self.require_feature("transformFeedback")?;
+        self.require_feature(Feature::TRANSFORM_FEEDBACK)?;
         let device = self.device_shared();
         let missing = || CommandError::NeedsExtension("VK_EXT_transform_feedback");
         let fns = device
@@ -325,10 +326,7 @@ impl CommandRecorder<'_> {
                 "transform feedback with multiview",
             ));
         }
-        let shader_objects = self
-            .device_shared()
-            .enabled_features()
-            .is_on("shaderObject");
+        let shader_objects = self.device_shared().has(Feature::SHADER_OBJECT);
         if self.pipeline_stages.is_empty() && !shader_objects {
             return Err(CommandError::Invalid(
                 "transform feedback needs a bound graphics pipeline",

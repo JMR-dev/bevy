@@ -1,0 +1,32 @@
+# Code in crates/ that no measured run executes, with the reason for each.
+#
+# `cargo run -p coverage-check` fails on everything that isn't covered and isn't
+# listed here, and on entries that no longer apply. See
+# tools/coverage-check/README.md. A person approves every entry.
+#
+# An entry looks like this:
+#
+#   [[exception]]
+#   file = "crates/bevy_example/src/lib.rs"
+#   function = "Example::corner"
+#   code = "_ => unreachable!(),"
+#   count = 1
+#   kind = "unreachable"
+#   reason = "The remainder of a division by 4 is below 4."
+#
+# - function: as the tool names it, for example "<Srgba as From<Hsla>>::from".
+# - condition: what has to hold for the code to be compiled, as the tool says it
+#   after "if", in '' since it can hold quotes. Left out if there is none.
+# - code: one or several whole lines, in ''' for several. Indentation doesn't
+#   matter. Code that isn't compiled is quoted whole, as the finding says.
+# - after: the lines right before the code, if the same text occurs elsewhere in
+#   the function. They can be covered.
+# - blake3: for code of more than 30 lines that isn't compiled, the hash that the
+#   finding shows. The code is then only its first line.
+# - count: how often the code occurs in the function, covered or not.
+# - kind: "unreachable" if it is compiled but no test can reach it,
+#   "not-compiled" if no run compiles it, such as code for the web, and
+#   "unclear" if the tool says "maybe not compiled". The reason then says how to
+#   know that it's covered or needs no test.
+#
+# There are no line numbers, since they move, and no entries for whole files.
