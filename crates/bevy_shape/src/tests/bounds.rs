@@ -219,6 +219,15 @@ fn round_volumes_intersect_boxes() {
 }
 
 #[test]
+fn spheres_can_be_anywhere_when_looking_for_the_closest_point() {
+    let sphere = BoundingSphere::new(vec3(10.0, 1.0, 1.0), 2.0);
+    let closest = sphere.closest_point(vec3(15.0, 1.0, 1.0));
+    assert_close(closest, vec3a(12.0, 1.0, 1.0), "outside");
+    let inside = vec3a(9.0, 1.5, 1.0);
+    assert_eq!(sphere.closest_point(inside), inside);
+}
+
+#[test]
 fn casts_can_be_made_from_rays() {
     let ray = Ray2d::new(vec2(-5.0, 1.0), Dir2::X);
     let cast = RayCast2d::from_ray(ray, 20.0);
