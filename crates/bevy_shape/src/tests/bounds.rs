@@ -96,6 +96,13 @@ fn polygons_touch_their_bounds() {
 }
 
 #[test]
+fn elliptic_extrusions_touch_their_bounds() {
+    let ellipse = Extrusion::new(Ellipse::new(4.0, 2.0), 3.0);
+    let outline = unit_circle().map(|point| point * vec2(4.0, 2.0));
+    check_3d(&ellipse, both_ends(outline));
+}
+
+#[test]
 fn extruded_rings_are_as_large_as_the_outer_shape() {
     let ring = Ring::new(Rectangle::new(8.0, 6.0), Rectangle::new(4.0, 2.0));
     let corners = [

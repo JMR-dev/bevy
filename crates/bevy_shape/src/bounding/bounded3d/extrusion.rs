@@ -47,7 +47,7 @@ impl BoundedExtrusion for Ellipse {
             };
 
             if axis.element_product() == 0. {
-                return isometry.rotation * Vec3A::new(a * axis.y, b * axis.x, 0.);
+                return isometry.rotation * Vec3A::new(a * axis.x, b * axis.y, 0.);
             }
             let m = -axis.x / axis.y;
             let signum = axis.signum();
