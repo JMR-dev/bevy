@@ -11,8 +11,8 @@
 //!
 //! Where the two are known to differ, the runs stay clear, and a test in
 //! `known_differences` shows the difference instead. What the runs found and what was
-//! fixed since is in `found`. `upstream_fixes` has sequences that the seeds that run by
-//! default don't come to make.
+//! fixed since is in `found`. `upstream_fixes` and `scrolling` have sequences that the
+//! seeds that run by default don't come to make.
 
 #[path = "incremental_layout/mod.rs"]
 mod harness;
@@ -22,6 +22,9 @@ mod found;
 
 #[path = "incremental_layout/known_differences.rs"]
 mod known_differences;
+
+#[path = "incremental_layout/scrolling.rs"]
+mod scrolling;
 
 #[path = "incremental_layout/upstream_fixes.rs"]
 mod upstream_fixes;
