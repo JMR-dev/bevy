@@ -19,6 +19,11 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
 
 - A pixel, and what a driver makes of a shader.
 - Shader code that no scene's pipelines switch on.
+- The contents of buffers: which material a mesh has, how many lights there are, the transforms, and how much an indirect draw draws.
+  On a desktop GPU Bevy draws nearly all meshes indirectly, so the lists of the default device are the same with a mesh more or less.
+  Only the device without optional features draws meshes directly, and there a lost mesh shows in the instances.
+  Three faults of this kind were planted and passed every test, as they must:
+  every mesh read the first material of its bind group, the shaders were told that there is no directional light, and no point or spot light reached the GPU's list.
 - Whatever needs a texture format to be usable as a storage texture. The noop adapter names no use for any format.
   So the atmosphere plugin never loads, and none of its passes or shaders are tested.
   Ambient occlusion, mip generation and the texture of motion vectors take the paths of a GPU without such formats.
