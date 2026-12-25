@@ -28,6 +28,7 @@ examples/large_scenes/caldera_hotel/assets/*
 examples/asset/saved_assets
 
 # Bevy Examples
+ci_testing_config.ron
 example_showcase_config.ron
 example-showcase-reports/
 

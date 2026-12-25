@@ -24,6 +24,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 
 ## Entries
 
+- [Browser tests](browser-tests.md)
 - [GitHub workflows](github-workflows.md)
 - [Vulkan backend](vulkan-backend.md)
 - [WESL compilation](wesl-compilation.md)

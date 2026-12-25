@@ -1,6 +1,9 @@
 //! Tool used to build Bevy examples for wasm.
 
-use std::{fs::File, io::Write};
+#[cfg(test)]
+mod tests;
+
+use std::{fs, path::PathBuf};
 
 use clap::{Parser, ValueEnum};
 use xshell::{cmd, Shell};
@@ -28,6 +31,19 @@ struct Args {
     /// Stop after this number of frames
     frames: Option<usize>,
 
+    #[arg(long, value_name = "FILE", conflicts_with = "frames")]
+    /// CI testing config to embed in the example, which has to exit for a test to pass
+    ci_testing_config: Option<PathBuf>,
+
+    #[arg(
+        long,
+        value_name = "FOLDER",
+        default_value = "examples/wasm/target",
+        conflicts_with = "test"
+    )]
+    /// Write the files for the browser to this folder. The tests only load the default one
+    out_dir: PathBuf,
+
     #[arg(value_enum, short, long, default_value_t = WebApi::Webgl2)]
     /// Browser API to use for rendering
     api: WebApi,
@@ -45,6 +61,18 @@ struct Args {
     debug: bool,
 }
 
+impl Args {
+    fn ci_testing_config(&self) -> Option<String> {
+        if let Some(path) = &self.ci_testing_config {
+            let config = fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("Error reading {}: {error}", path.display()));
+            return Some(config);
+        }
+        self.frames
+            .map(|frames| format!("(events: [({frames}, AppExit)])"))
+    }
+}
+
 fn main() {
     let cli = Args::parse();
 
@@ -52,10 +80,8 @@ fn main() {
 
     let default_features = true;
     let mut features: Vec<&str> = cli.features.iter().map(String::as_str).collect();
-    if let Some(frames) = cli.frames {
-        let mut file = File::create("ci_testing_config.ron").unwrap();
-        file.write_fmt(format_args!("(events: [({frames}, AppExit)])"))
-            .unwrap();
+    if let Some(config) = cli.ci_testing_config() {
+        fs::write("ci_testing_config.ron", config).unwrap();
         features.push("bevy_ci_testing");
         features.push("bevy_feathers");
     }
@@ -66,6 +92,10 @@ fn main() {
             features.push("webgpu");
         }
     }
+
+    let out_dir = &cli.out_dir;
+    let wasm_file = out_dir.join("wasm_example_bg.wasm");
+    let optimized_wasm_file = out_dir.join("wasm_example_bg.wasm.optimized");
 
     for example in cli.examples {
         let sh = Shell::new().unwrap();
@@ -79,7 +109,7 @@ fn main() {
             parameters.push(&features_string);
         }
 
-        let (profile, out_dir) = if cli.debug {
+        let (profile, profile_dir) = if cli.debug {
             ("dev", "debug")
         } else if cli.optimize_size {
             ("wasm-release", "wasm-release")
@@ -97,14 +127,18 @@ fn main() {
 
         cmd!(
             sh,
-            "wasm-bindgen --out-dir examples/wasm/target --out-name wasm_example --target web target/wasm32-unknown-unknown/{out_dir}/examples/{example}.wasm"
+            "wasm-bindgen --out-dir {out_dir} --out-name wasm_example --target web target/wasm32-unknown-unknown/{profile_dir}/examples/{example}.wasm"
         )
         .run()
         .expect("Error creating wasm binding");
 
         if cli.optimize_size {
-            cmd!(sh, "wasm-opt -Oz --output examples/wasm/target/wasm_example_bg.wasm.optimized examples/wasm/target/wasm_example_bg.wasm")
-                .run().expect("Failed to optimize for size. Do you have wasm-opt correctly set up?");
+            cmd!(
+                sh,
+                "wasm-opt -Oz --output {optimized_wasm_file} {wasm_file}"
+            )
+            .run()
+            .expect("Failed to optimize for size. Do you have wasm-opt correctly set up?");
         }
 
         if cli.test {
@@ -113,7 +147,7 @@ fn main() {
             if !browsers.is_empty() {
                 browsers.insert(0, "--project".to_string());
             }
-            cmd!(sh, "npx playwright test --headed {browsers...}")
+            cmd!(sh, "pnpm exec playwright test --headed {browsers...}")
                 .env("SCREENSHOT_PREFIX", format!("screenshot-{example}"))
                 .run()
                 .expect("Error running playwright test");

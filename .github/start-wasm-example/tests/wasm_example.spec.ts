@@ -1,51 +1,55 @@
-import { test, expect } from '@playwright/test';
-
-test.beforeEach(async ({ page }) => {
-  await page.goto('http://localhost:8000/');
-});
-
-const MAX_TIMEOUT_FOR_TEST = 300_000;
+import { test, expect, type ConsoleMessage, type Page } from '@playwright/test';
 
 test.describe('Wasm example', () => {
+  // The limit for the whole test is `timeout` in `playwright.config.ts`
   test('Wait for success', async ({ page }, testInfo) => {
-    let start = new Date().getTime();
+    // Listen before the page loads, to miss nothing. The first error or success decides: once the
+    // example has exited, the browser can still report errors about what it closed, such as audio
+    const finished = new Promise<string[]>(resolve => {
+      page.on('pageerror', error => resolve([String(error)]));
+      page.on('console', message => {
+        const text = message.text();
+        console.log(text);
+        if (isError(message)) {
+          resolve([text]);
+        } else if (text.includes('Test successful')) {
+          resolve([]);
+        }
+      });
+    });
 
-    let found = false;
-    while (new Date().getTime() - start < MAX_TIMEOUT_FOR_TEST) {
-      let msg = await promiseWithTimeout(100, onConsole(page), "no log found");
-      if (msg.includes("no log found")) {
-        continue;
-      }
-      console.log(msg);
-      if (msg.includes("Test successful")) {
-        let prefix = process.env.SCREENSHOT_PREFIX === undefined ? "screenshot" : process.env.SCREENSHOT_PREFIX;
-        await page.screenshot({ path: `${prefix}-${testInfo.project.name}.png`, fullPage: true });
-        found = true;
-        break;
-      }
+    await page.goto('http://localhost:8000/');
+    const errors = await finished;
+    if (await hasLostContext(page)) {
+      errors.unshift('The browser lost the WebGL context. An error below is likely a result of that');
     }
+    expect(errors).toEqual([]);
 
-    expect(found).toBe(true);
+    const prefix = process.env.SCREENSHOT_PREFIX ?? 'screenshot';
+    await page.screenshot({ path: `${prefix}-${testInfo.project.name}.png`, fullPage: true });
   });
 
 });
 
-function onConsole(page) {
-  return new Promise(resolve => {
-    page.on('console', msg => resolve(msg.text()));
+// `getContext` returns the context that the example created, or null if that isn't one for WebGL 2
+function hasLostContext(page: Page) {
+  return page.evaluate(() => {
+    const context = document.querySelector('canvas')?.getContext('webgl2');
+    return context?.isContextLost() ?? false;
   });
 }
 
-async function promiseWithTimeout(timeLimit, task, failureValue) {
-  let timeout;
-  const timeoutPromise = new Promise((resolve, reject) => {
-    timeout = setTimeout(() => {
-      resolve(failureValue);
-    }, timeLimit);
-  });
-  const response = await Promise.race([task, timeoutPromise]);
-  if (timeout) {
-    clearTimeout(timeout);
+function isError(message: ConsoleMessage) {
+  // Bevy logs everything with `console.log`, and the level is part of the text. Chromium leaves in
+  // the `%c` that stands for a color
+  if (/^(%c)?ERROR\b/.test(message.text())) {
+    return true;
   }
-  return response;
+  return message.type() === 'error' && !isMissingMetaFile(message);
+}
+
+// Bevy asks for a `.meta` file next to each asset, which most assets don't have. Chromium reports that
+function isMissingMetaFile(message: ConsoleMessage) {
+  return message.text().startsWith('Failed to load resource: the server responded with a status of 404')
+    && message.location().url.endsWith('.meta');
 }

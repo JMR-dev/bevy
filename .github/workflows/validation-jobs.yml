@@ -128,15 +128,9 @@ jobs:
             ~/.cargo/git/db/
             target/
 
-      - name: Install wasm-bindgen
-        run: cargo install --force wasm-bindgen-cli
+      - uses: $/.github/actions/install-wasm-bindgen
 
-      - name: Setup playwright
-        run: |
-          cd .github/start-wasm-example
-          npm install
-          npx playwright install --with-deps
-          cd ../..
+      - uses: $/.github/actions/install-playwright
 
       - name: First Wasm build
         env:

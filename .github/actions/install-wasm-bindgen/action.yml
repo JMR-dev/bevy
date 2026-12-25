@@ -1,0 +1,19 @@
+# This action installs the wasm-bindgen CLI in the version of the `wasm-bindgen` crate that Cargo
+# resolves for the workspace. The two only work together if their versions are the same, and
+# `Cargo.lock` isn't in git. It writes that file if there is none, so later builds use this version.
+#
+# Rust must be installed before you can use this action.
+
+name: Install wasm-bindgen
+description: Installs the wasm-bindgen CLI that matches the resolved wasm-bindgen crate.
+
+runs:
+  using: composite
+  steps:
+    - name: Install wasm-bindgen
+      shell: bash
+      run: |
+        version="$(cargo metadata --format-version 1 |
+          jq --raw-output '.packages[] | select(.name == "wasm-bindgen") | .version')"
+        # A restored cache can hold the CLI without Cargo's record of it, hence `--force`
+        cargo install --force --locked wasm-bindgen-cli --version "=${version}"

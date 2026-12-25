@@ -48,6 +48,12 @@ const config: PlaywrightTestConfig = {
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
+        launchOptions: {
+          /* Without a GPU, Chromium starts with Mesa's software renderer, finds it on its blocklist,
+           * and changes to SwiftShader. A page that is faster loses its WebGL context then.
+           * CI has no GPU, so use SwiftShader from the start there. */
+          args: process.env.CI ? ['--use-angle=swiftshader'] : [],
+        },
       },
     },
 
