@@ -23,7 +23,8 @@ use std::{env, path::PathBuf, process::ExitCode};
 /// code that no run compiled, and on exceptions that no longer apply.
 #[derive(FromArgs)]
 struct Args {
-    /// an LCOV report. Repeat it to join several, all made from this commit
+    /// an LCOV report of one build. Repeat it to join several, all made from
+    /// this commit
     #[argh(option)]
     lcov: Vec<PathBuf>,
 
@@ -76,9 +77,12 @@ fn run(args: &Args) -> Result<bool, Error> {
     let default_list = args.root.join("coverage-exceptions.toml");
     let list = args.exceptions.as_ref().unwrap_or(&default_list);
     let exceptions = exceptions::read(list)?;
-    let report = read_reports(&args.lcov, &crates)?;
+    let reports = read_reports(&args.lcov, &crates)?;
 
-    let mut files = check::check(&args.root, &crates, report)?;
+    let (mut files, warnings) = check::check(&args.root, &crates, reports)?;
+    for warning in &warnings {
+        eprintln!("warning: {warning}.");
+    }
     let failures = exceptions::apply(&exceptions, &all, &crates, &mut files);
 
     for file in files.values() {
@@ -95,15 +99,17 @@ fn run(args: &Args) -> Result<bool, Error> {
     Ok(failures.is_empty() && files.values().all(|file| file.findings.is_empty()))
 }
 
-fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Report, Error> {
+/// Reads the reports with their names.
+fn read_reports(paths: &[PathBuf], crates: &Crates) -> Result<Vec<(String, Report)>, Error> {
     if paths.is_empty() {
         return Err(Error::Mismatch("no report given with --lcov".to_owned()));
     }
-    let mut report = Report::new();
-    for path in paths {
+    let read = |path: &PathBuf| {
+        let mut report = Report::new();
         lcov::read_file(path, |file| crates.locate(file), &mut report)?;
-    }
-    Ok(report)
+        Ok((path.display().to_string(), report))
+    };
+    paths.iter().map(read).collect()
 }
 
 fn summarize(name: &str, paths: &BTreeSet<String>, files: &CheckedFiles) -> String {
@@ -123,9 +129,11 @@ fn summarize(name: &str, paths: &BTreeSet<String>, files: &CheckedFiles) -> Stri
         _ => format!(" ({:.1}%)", 100.0 * covered as f64 / lines as f64),
     };
     format!(
-        "{}: {covered} of {lines} lines covered{share}, {} uncovered, {} not compiled, {excused} excepted",
+        "{}: {covered} of {lines} lines covered{share}, {} uncovered, {} not compiled, {} unclear, \
+         {excused} excepted",
         name.trim_start_matches("crates/"),
         count(Kind::Unreachable),
         count(Kind::NotCompiled),
+        count(Kind::Unclear),
     )
 }

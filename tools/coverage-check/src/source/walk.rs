@@ -2,15 +2,17 @@
 
 use super::{
     arms::{self, is_conditional},
-    attributes, lines, names, tokens, Source, Span,
+    attributes, lines, names, tokens, Piece, Role, Source, Span,
 };
+use crate::condition::Condition;
 use quote::ToTokens;
 use syn::{
     parse::Parse,
     visit::{self, Visit},
-    Arm, Attribute, Block, Expr, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
-    ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro,
-    Signature, Stmt, TraitItemFn, TraitItemMacro, Type, TypeMacro,
+    Arm, Attribute, Block, Expr, ExprArray, ExprCall, ExprClosure, ExprMethodCall, ExprTuple,
+    FieldValue, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum, ItemFn, ItemImpl, ItemMacro,
+    ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro, Signature, Stmt, TraitItemFn,
+    TraitItemMacro, Type, TypeMacro,
 };
 
 /// Everything about a file but its lines and modules, or the line of an error
@@ -18,6 +20,7 @@ use syn::{
 pub(super) fn walk(file: &File) -> Result<Source, (usize, String)> {
     let mut walk = Walk {
         path: Vec::new(),
+        conditions: Vec::new(),
         in_function: false,
         self_is_never: false,
         source: Source::default(),
@@ -30,7 +33,7 @@ pub(super) fn walk(file: &File) -> Result<Source, (usize, String)> {
         });
     }
     walk.visit_file(file);
-    walk.source.pieces.sort_by_key(|span| span.first);
+    walk.source.pieces.sort_by_key(|piece| piece.span.first);
     match walk.error {
         Some(error) => Err(error),
         None => Ok(walk.source),
@@ -40,6 +43,8 @@ pub(super) fn walk(file: &File) -> Result<Source, (usize, String)> {
 struct Walk {
     /// The names of the items around the current one.
     path: Vec<String>,
+    /// What has to hold for the current code to be compiled.
+    conditions: Vec<Condition>,
     /// Whether the code around is in a function or closure. Otherwise only
     /// the compiler runs it, and reports leave it out.
     in_function: bool,
@@ -66,7 +71,10 @@ impl Walk {
             self.source.tests.push(span);
         } else {
             self.source.places.push((span, self.path.join("::")));
-            inside(self);
+            match attributes::condition(attrs) {
+                Some(condition) => self.under(condition, inside),
+                None => inside(self),
+            }
         }
         self.path.pop();
         self.in_function = was_in_function;
@@ -82,10 +90,27 @@ impl Walk {
         if needs_never || is_empty_match(block) {
             return;
         }
-        self.source.pieces.push(Span {
+        let span = Span {
             first: lines(signature).first,
             last: lines(block).last,
+        };
+        self.piece(span, Role::Whole);
+    }
+
+    /// Notes code that a report has to mention if it was compiled.
+    fn piece(&mut self, span: Span, role: Role) {
+        self.source.pieces.push(Piece {
+            span,
+            condition: Condition::All(self.conditions.clone()),
+            role,
         });
+    }
+
+    /// Visits code that is only compiled under a condition.
+    fn under(&mut self, condition: Condition, inside: impl FnOnce(&mut Self)) {
+        self.conditions.push(condition);
+        inside(self);
+        self.conditions.pop();
     }
 
     /// Notes a macro outside of functions, whose arms hold items of the kind
@@ -106,7 +131,9 @@ impl Walk {
             for arm in arms::arms(mac) {
                 let items = arm.items();
                 let items = walk.expect(items.map_err(|error| in_macro(&name, &error)));
-                items.iter().for_each(|item| visit(walk, item));
+                walk.under(arm.condition, |walk| {
+                    items.iter().for_each(|item| visit(walk, item));
+                });
             }
         });
     }
@@ -123,7 +150,10 @@ impl Walk {
             }
             let name = format!("{}::{}", self.path.join("::"), function.name);
             self.source.places.push((function.span, name));
-            self.source.pieces.push(function.span);
+            // The macro may have conditions of its own.
+            self.under(Condition::unknown(), |walk| {
+                walk.piece(function.span, Role::Whole);
+            });
         }
     }
 
@@ -135,11 +165,46 @@ impl Walk {
         })
     }
 
-    /// Notes code inside a function that has to be in the report if compiled.
-    fn conditional(&mut self, span: Span) {
-        if self.in_function {
-            self.source.pieces.push(span);
+    /// Notes code under the condition of its attributes, if it has one, and
+    /// visits it.
+    fn conditional(
+        &mut self,
+        attrs: &[Attribute],
+        code: &impl ToTokens,
+        role: Role,
+        inside: impl FnOnce(&mut Self),
+    ) {
+        if attributes::is_test_only(attrs) {
+            self.source.tests.push(lines(code));
+            return;
         }
+        let Some(condition) = attributes::condition(attrs) else {
+            inside(self);
+            return;
+        };
+        self.under(condition, |walk| {
+            if walk.in_function {
+                walk.piece(lines(code), role);
+            }
+            inside(walk);
+        });
+    }
+
+    /// Visits the arguments of a call, or the elements of an array or tuple,
+    /// any of which can have a condition.
+    fn parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a Expr>) {
+        for part in parts {
+            let attrs = self.attributes(part);
+            self.conditional(&attrs, part, Role::Part, |walk| {
+                Visit::visit_expr(walk, part);
+            });
+        }
+    }
+
+    /// The attributes before a statement or expression.
+    fn attributes(&mut self, code: &impl ToTokens) -> Vec<Attribute> {
+        let attrs = attributes::before(code);
+        self.expect(attrs.map_err(|error| (lines(code).first, error.to_string())))
     }
 }
 
@@ -263,19 +328,14 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_stmt(&mut self, statement: &'ast Stmt) {
-        if is_executable(statement) {
-            let line = lines(statement).first;
-            let attrs = attributes::of_statement(statement);
-            let attrs = self.expect(attrs.map_err(|error| (line, error.to_string())));
-            if attributes::is_test_only(&attrs) {
-                self.source.tests.push(lines(statement));
-                return;
-            }
-            if attributes::is_conditional(&attrs) {
-                self.conditional(lines(statement));
-            }
+        if !is_executable(statement) {
+            visit::visit_stmt(self, statement);
+            return;
         }
-        visit::visit_stmt(self, statement);
+        let attrs = self.attributes(statement);
+        self.conditional(&attrs, statement, Role::Inner, |walk| {
+            visit::visit_stmt(walk, statement);
+        });
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
@@ -289,12 +349,14 @@ impl<'ast> Visit<'ast> for Walk {
         for arm in arms::arms(mac) {
             let statements = arm.statements();
             let statements = self.expect(statements.map_err(|error| in_macro(&name, &error)));
-            if statements.iter().any(is_executable) {
-                self.conditional(arm.span);
-            }
-            for statement in &statements {
-                Visit::visit_stmt(self, statement);
-            }
+            self.under(arm.condition, |walk| {
+                if walk.in_function && statements.iter().any(is_executable) {
+                    walk.piece(arm.span, Role::Inner);
+                }
+                for statement in &statements {
+                    Visit::visit_stmt(walk, statement);
+                }
+            });
         }
     }
 
@@ -303,7 +365,7 @@ impl<'ast> Visit<'ast> for Walk {
 
     fn visit_expr_closure(&mut self, closure: &'ast ExprClosure) {
         if !self.in_function {
-            self.source.pieces.push(lines(closure));
+            self.piece(lines(closure), Role::Whole);
         }
         let was_in_function = core::mem::replace(&mut self.in_function, true);
         visit::visit_expr_closure(self, closure);
@@ -311,9 +373,32 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_arm(&mut self, arm: &'ast Arm) {
-        if attributes::is_conditional(&arm.attrs) {
-            self.conditional(lines(arm));
-        }
-        visit::visit_arm(self, arm);
+        self.conditional(&arm.attrs, arm, Role::Inner, |walk| {
+            visit::visit_arm(walk, arm);
+        });
+    }
+
+    fn visit_field_value(&mut self, field: &'ast FieldValue) {
+        self.conditional(&field.attrs, field, Role::Part, |walk| {
+            visit::visit_field_value(walk, field);
+        });
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        self.visit_expr(&call.func);
+        self.parts(&call.args);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        self.visit_expr(&call.receiver);
+        self.parts(&call.args);
+    }
+
+    fn visit_expr_array(&mut self, array: &'ast ExprArray) {
+        self.parts(&array.elems);
+    }
+
+    fn visit_expr_tuple(&mut self, tuple: &'ast ExprTuple) {
+        self.parts(&tuple.elems);
     }
 }

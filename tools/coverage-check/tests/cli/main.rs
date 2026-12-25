@@ -2,6 +2,7 @@
 
 mod tricks;
 mod usage;
+mod wrapped;
 
 use std::{
     fs,
@@ -57,7 +58,7 @@ impl Outcome {
     /// The lines that name a finding.
     fn findings(&self) -> Vec<&str> {
         let is_finding =
-            |line: &&str| line.contains(": uncovered in ") || line.contains(": not compiled in ");
+            |line: &&str| line.contains(": uncovered in ") || line.contains("not compiled in ");
         self.output.lines().filter(is_finding).collect()
     }
 }
@@ -158,8 +159,10 @@ fn checks_only_the_crates_it_is_told_to() {
 fn summarizes_each_crate_without_its_tests() {
     let outcome = check_with("summary.toml", "");
     let expected = [
-        "shapes: 45 of 65 lines covered (69.2%), 20 uncovered, 10 not compiled, 0 excepted",
-        "shapes/names: 5 of 6 lines covered (83.3%), 1 uncovered, 0 not compiled, 0 excepted",
+        "shapes: 45 of 65 lines covered (69.2%), 20 uncovered, 10 not compiled, 0 unclear, \
+         0 excepted",
+        "shapes/names: 5 of 6 lines covered (83.3%), 1 uncovered, 0 not compiled, 0 unclear, \
+         0 excepted",
     ];
     for line in expected {
         assert!(
@@ -228,7 +231,9 @@ reason = "Only the web has a canvas."
         outcome.output
     );
     assert!(
-        outcome.output.contains("9 not compiled, 8 excepted"),
+        outcome
+            .output
+            .contains("9 not compiled, 0 unclear, 8 excepted"),
         "{}",
         outcome.output
     );

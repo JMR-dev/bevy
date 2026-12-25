@@ -3,13 +3,13 @@
 use super::*;
 
 /// Checks the crate with these reports and without exceptions.
-fn check_tricks(reports: &[&str]) -> Outcome {
+pub(super) fn check_tricks(reports: &[&str]) -> Outcome {
     let reports: Vec<_> = reports.iter().map(|name| fixtures().join(name)).collect();
     check(&reports, &temporary("tricks.toml", ""), &["tricks"])
 }
 
 /// The findings in one file of the crate, without its path.
-fn findings_in(outcome: &Outcome, file: &str) -> Vec<String> {
+pub(super) fn findings_in(outcome: &Outcome, file: &str) -> Vec<String> {
     let path = format!("crates/tricks/src/{file}:");
     let findings = outcome.findings().into_iter();
     findings

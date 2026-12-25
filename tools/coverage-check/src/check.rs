@@ -1,8 +1,10 @@
 //! Compares source files with a report.
 
 use crate::{
+    condition::Facts,
     crates::Crates,
     error::Error,
+    evidence::{self, Verdict},
     lcov::{Lines, Report},
     source::{Module, Source, Span},
 };
@@ -17,8 +19,11 @@ pub enum Kind {
     /// Compiled, but never executed. An exception claims that no test can
     /// reach it.
     Unreachable,
-    /// Not compiled in any run, so the reports don't mention it.
+    /// Not compiled in any run.
     NotCompiled,
+    /// Not compiled in any run for certain, but the reports can't tell. An
+    /// exception says how to know that it's covered or needs no test.
+    Unclear,
 }
 
 /// Code that needs a test or an exception.
@@ -48,8 +53,97 @@ pub struct CheckedFile {
 /// Checked files by their path in the repository.
 pub type CheckedFiles = BTreeMap<String, CheckedFile>;
 
-/// Checks all files of the crates, but for test modules.
-pub fn check(root: &Path, crates: &Crates, mut report: Report) -> Result<CheckedFiles, Error> {
+/// What all reports together say about a file: its lines, and for each piece
+/// of code the best verdict of any report.
+#[derive(Default)]
+struct Joined {
+    lines: Lines,
+    verdicts: Vec<Verdict>,
+}
+
+impl Joined {
+    fn add(&mut self, lines: Lines, verdicts: Vec<Verdict>) {
+        for (line, executed) in lines {
+            *self.lines.entry(line).or_default() |= executed;
+        }
+        self.verdicts.resize(verdicts.len(), Verdict::NotCompiled);
+        for (best, verdict) in self.verdicts.iter_mut().zip(verdicts) {
+            *best = verdict.max(*best);
+        }
+    }
+}
+
+/// Checks all files of the crates, but for test modules. Each report comes
+/// from one build and has a name for messages. Also returns warnings.
+pub fn check(
+    root: &Path,
+    crates: &Crates,
+    reports: Vec<(String, Report)>,
+) -> Result<(CheckedFiles, Vec<String>), Error> {
+    let sources = read_sources(root, crates)?;
+    let mut joined: BTreeMap<String, Joined> = BTreeMap::new();
+    let mut warnings = Vec::new();
+    for (name, mut report) in reports {
+        for (path, source) in &sources {
+            if let Some(lines) = report.get_mut(path) {
+                refuse_other_commit(path, source, lines)?;
+                lines.retain(|line, _| !source.is_test(*line));
+            }
+        }
+        let mut facts = learn_facts(crates, &sources, &report);
+        if let Some(condition) = facts.contradiction() {
+            warnings.push(format!(
+                "{name} is from several builds, since `{condition}` both holds and doesn't. \
+                 Give each build a report of its own, or conditional code stays unclear"
+            ));
+        }
+        for (crate_name, files) in crates.iter() {
+            facts.enter(crate_name);
+            for (path, source) in files.iter().filter_map(|path| sources.get_key_value(path)) {
+                let mut lines = report.remove(path).unwrap_or_default();
+                let verdicts = evidence::judge(&facts, source, &mut lines);
+                joined.entry(path.clone()).or_default().add(lines, verdicts);
+            }
+        }
+    }
+    let files = sources.into_iter().map(|(path, source)| {
+        let joined = joined.remove(&path).unwrap_or_default();
+        (path.clone(), CheckedFile::new(path, source, joined))
+    });
+    Ok((files.collect(), warnings))
+}
+
+/// Learns from a report which conditions held in its build.
+fn learn_facts(crates: &Crates, sources: &BTreeMap<String, Source>, report: &Report) -> Facts {
+    let mut facts = Facts::default();
+    // What is learned from one piece can settle another one before it.
+    for _ in 0..2 {
+        for (crate_name, files) in crates.iter() {
+            facts.enter(crate_name);
+            for path in files {
+                if let (Some(source), Some(lines)) = (sources.get(path), report.get(path)) {
+                    evidence::learn(&mut facts, source, lines);
+                }
+            }
+        }
+    }
+    facts
+}
+
+/// A report that mentions lines after a file's end is from another commit.
+fn refuse_other_commit(path: &str, source: &Source, lines: &Lines) -> Result<(), Error> {
+    let length = source.lines.len();
+    match lines.last_key_value() {
+        Some((line, _)) if *line > length => Err(Error::Mismatch(format!(
+            "{path} has {length} lines, but a report mentions line {line}, \
+             so it is from another commit"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Parses all files of the crates, and leaves out test modules.
+fn read_sources(root: &Path, crates: &Crates) -> Result<BTreeMap<String, Source>, Error> {
     let mut sources = BTreeMap::new();
     for path in crates.iter().flat_map(|(_, files)| files) {
         let full = root.join(path);
@@ -57,14 +151,8 @@ pub fn check(root: &Path, crates: &Crates, mut report: Report) -> Result<Checked
         sources.insert(path.clone(), Source::parse(path, &text)?);
     }
     let test_files = test_files(&sources);
-    sources
-        .into_iter()
-        .filter(|(path, _)| !test_files.contains(path))
-        .map(|(path, source)| {
-            let lines = report.remove(&path).unwrap_or_default();
-            Ok((path.clone(), CheckedFile::new(&path, source, lines)?))
-        })
-        .collect()
+    sources.retain(|path, _| !test_files.contains(path));
+    Ok(sources)
 }
 
 /// The files that only declarations for tests lead to. Files that nothing
@@ -98,17 +186,9 @@ fn test_files(sources: &BTreeMap<String, Source>) -> BTreeSet<String> {
 }
 
 impl CheckedFile {
-    /// Checks a file. `lines` is empty if no report mentions it.
-    pub fn new(path: &str, source: Source, mut lines: Lines) -> Result<Self, Error> {
-        let length = source.lines.len();
-        if let Some((line, _)) = lines.last_key_value().filter(|(line, _)| **line > length) {
-            return Err(Error::Mismatch(format!(
-                "{path} has {length} lines, but a report mentions line {line}, \
-                 so it is from another commit"
-            )));
-        }
-        lines.retain(|line, _| !source.is_test(*line));
-        let mut findings = not_compiled(&source, &lines);
+    fn new(path: String, source: Source, joined: Joined) -> Self {
+        let Joined { lines, verdicts } = joined;
+        let mut findings = not_compiled(&source, &verdicts);
         let uncovered = lines.iter().filter(|(_, executed)| !**executed);
         findings.extend(uncovered.map(|(line, _)| Finding {
             span: Span {
@@ -118,13 +198,13 @@ impl CheckedFile {
             kind: Kind::Unreachable,
         }));
         findings.sort_by_key(|finding| finding.span.first);
-        Ok(Self {
-            path: path.to_owned(),
+        Self {
+            path,
             source,
             lines,
             findings,
             excused: 0,
-        })
+        }
     }
 
     /// Describes a finding in one line.
@@ -132,6 +212,7 @@ impl CheckedFile {
         let problem = match finding.kind {
             Kind::Unreachable => "uncovered",
             Kind::NotCompiled => "not compiled",
+            Kind::Unclear => "maybe not compiled",
         };
         let Span { first, last } = finding.span;
         let lines = match last - first {
@@ -147,19 +228,21 @@ impl CheckedFile {
     }
 }
 
-/// The outermost pieces of code without a single line in the report.
-fn not_compiled(source: &Source, lines: &Lines) -> Vec<Finding> {
+/// The outermost pieces of code that no report shows to be compiled.
+fn not_compiled(source: &Source, verdicts: &[Verdict]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut last_line = 0;
-    for piece in &source.pieces {
-        let is_compiled = lines.range(piece.first..=piece.last).next().is_some();
-        if is_compiled || piece.last <= last_line {
-            continue;
-        }
-        last_line = piece.last;
+    for (piece, verdict) in source.pieces.iter().zip(verdicts) {
+        let kind = match verdict {
+            Verdict::Compiled => continue,
+            _ if piece.span.last <= last_line => continue,
+            Verdict::NotCompiled => Kind::NotCompiled,
+            Verdict::Unclear => Kind::Unclear,
+        };
+        last_line = piece.span.last;
         findings.push(Finding {
-            span: *piece,
-            kind: Kind::NotCompiled,
+            span: piece.span,
+            kind,
         });
     }
     findings

@@ -18,7 +18,9 @@ fn parse(text: &str) -> Source {
 
 fn piece_lines(source: &Source) -> Vec<(usize, usize)> {
     let pieces = source.pieces.iter();
-    pieces.map(|span| (span.first, span.last)).collect()
+    pieces
+        .map(|piece| (piece.span.first, piece.span.last))
+        .collect()
 }
 
 #[test]

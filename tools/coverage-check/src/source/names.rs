@@ -14,7 +14,7 @@ pub(super) fn of_impl(item: &ItemImpl) -> String {
 
 /// The tokens as one would write them: spaces only where words would touch,
 /// and after commas.
-pub(super) fn compact(tokens: impl ToTokens) -> String {
+pub(crate) fn compact(tokens: impl ToTokens) -> String {
     let spaced = tokens.to_token_stream().to_string();
     let mut name = String::new();
     for part in spaced.split_whitespace() {

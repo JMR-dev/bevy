@@ -1,8 +1,9 @@
 //! What attributes say about when code is compiled.
 
-use proc_macro2::TokenStream;
+use crate::condition::Condition;
+use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::{parse::Parser, punctuated::Punctuated, Attribute, Meta, Stmt, Token};
+use syn::{parse::Parser, punctuated::Punctuated, Attribute, Meta, Token};
 
 /// Whether code with these attributes is only compiled for tests.
 pub(super) fn is_test_only(attributes: &[Attribute]) -> bool {
@@ -20,11 +21,16 @@ pub(super) fn means_test(content: &Meta) -> bool {
     }
 }
 
-/// Whether some targets or features leave code with these attributes out.
-pub(super) fn is_conditional(attributes: &[Attribute]) -> bool {
-    attributes
+/// What has to hold for code with these attributes to be compiled, if they say
+/// anything about that.
+pub(super) fn condition(attributes: &[Attribute]) -> Option<Condition> {
+    let conditions: Vec<_> = attributes
         .iter()
-        .any(|attribute| attribute.path().is_ident("cfg"))
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .filter_map(|attribute| attribute.meta.require_list().ok())
+        .map(|list| Condition::read(list.tokens.clone()))
+        .collect();
+    (!conditions.is_empty()).then_some(Condition::All(conditions))
 }
 
 /// Whether a condition holds in tests only: `test`, `doctest`, or `all` with
@@ -45,13 +51,23 @@ fn requires_test(condition: Meta) -> bool {
     false
 }
 
-/// The attributes before a statement. `syn` hides those of an expression in
-/// whichever part of it comes first, so they are read from the tokens.
-pub(super) fn of_statement(statement: &Stmt) -> syn::Result<Vec<Attribute>> {
+/// The attributes before a statement or expression. `syn` hides those of an
+/// expression in whichever part of it comes first, so they are read from the
+/// tokens.
+pub(super) fn before(code: &impl ToTokens) -> syn::Result<Vec<Attribute>> {
     let read = |input: syn::parse::ParseStream| {
         let attributes = input.call(Attribute::parse_outer)?;
         input.parse::<TokenStream>()?;
         Ok(attributes)
     };
-    read.parse2(statement.to_token_stream())
+    let tokens = code.to_token_stream();
+    let has_attributes = matches!(
+        tokens.clone().into_iter().next(),
+        Some(TokenTree::Punct(first)) if first.as_char() == '#'
+    );
+    if has_attributes {
+        read.parse2(tokens)
+    } else {
+        Ok(Vec::new())
+    }
 }

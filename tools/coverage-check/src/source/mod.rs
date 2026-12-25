@@ -11,8 +11,9 @@ mod walk;
 mod tests;
 
 pub use modules::Module;
+pub(crate) use names::compact;
 
-use crate::error::Error;
+use crate::{condition::Condition, error::Error};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned;
@@ -66,15 +67,38 @@ fn check_nesting(path: &str, text: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Code that a report has to mention if it was compiled.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    /// Its lines, with those of its own condition.
+    pub span: Span,
+    /// What has to hold for it to be compiled.
+    pub condition: Condition,
+    /// What it is.
+    pub role: Role,
+}
+
+/// What a piece of code is, which decides how to read a report about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A function or closure. It has lines if and only if it was compiled.
+    Whole,
+    /// A statement or arm. It has lines if it was compiled, but an expression
+    /// around it can give it lines too.
+    Inner,
+    /// A field, argument or element. It may have no lines of its own even if
+    /// it was compiled.
+    Part,
+}
+
 /// What the check needs to know about one source file.
 #[derive(Debug, Default)]
 pub struct Source {
     /// The file's lines.
     pub lines: Vec<String>,
-    /// Functions, and conditional statements and match arms inside them.
-    /// Compiled ones have at least one line in a report. In the file's order,
-    /// so that a function comes before what is inside it.
-    pub pieces: Vec<Span>,
+    /// Functions, and conditional code inside them. In the file's order, so
+    /// that a function comes before what is inside it.
+    pub pieces: Vec<Piece>,
     /// Code that is only compiled for tests.
     pub tests: Vec<Span>,
     /// The modules in files of their own that this one declares.
