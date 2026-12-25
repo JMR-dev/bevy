@@ -8,6 +8,7 @@ const root = join(import.meta.dirname, '../../..');
 const folders: Record<string, string> = {
   assets: join(root, 'assets'),
   builds: join(root, 'target/web-images'),
+  safari: join(import.meta.dirname, 'safari'),
 };
 const types: Record<string, string> = {
   '.html': 'text/html',
