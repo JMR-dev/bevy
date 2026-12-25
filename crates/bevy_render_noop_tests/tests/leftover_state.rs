@@ -162,11 +162,19 @@ fn effects() -> Vec<Feature> {
             ONLY_SOURCE_IS_REMOVED,
         ),
         Feature::leaving::<Fxaa>("Fxaa", &["CameraFxaaPipeline"], ONLY_SOURCE_IS_REMOVED),
-        Feature::leaving::<Smaa>("Smaa", &["SmaaInfoUniformOffset"], ONLY_SOURCE_IS_REMOVED),
+        Feature::leaving::<Smaa>(
+            "Smaa",
+            &["SmaaInfoUniformOffset"],
+            "Its `Target` names its textures, bind groups and pipelines, but not the offset \
+            of its uniform. The pass asks for all of them and not for the component, so it \
+            no longer runs.",
+        ),
         Feature::leaving::<ContrastAdaptiveSharpening>(
             "ContrastAdaptiveSharpening",
             &["DynamicUniformIndex<CasUniform>"],
-            ONLY_SOURCE_IS_REMOVED,
+            "Its `Target` names its uniform, but not the uniform's index. The pass asks for \
+            the index and for the view's pipeline, not for the component. It no longer runs, \
+            because a system takes the pipeline away once the uniform is gone.",
         ),
         Feature::clean::<TemporalAntiAliasing>("TemporalAntiAliasing").keeping(&[
             "BackgroundMotionVectorsBindGroup",
