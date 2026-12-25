@@ -1,7 +1,7 @@
 # GitHub workflows
 
 **Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `.github/workflows/dependencies.yml`,
-`deny.toml`, `tools/ci/src/commands/test.rs`, `docs/linters.md`.
+`.github/dependabot.yml`, `deny.toml`, `tools/ci/src/commands/test.rs`, `docs/linters.md`.
 
 New files that belong to this: `.github/scripts/miri-tests.sh`, `crates/bevy_ptr/tests/pointer_contracts.rs`.
 
@@ -29,6 +29,8 @@ In `dependencies.yml` and `deny.toml`:
 
 - No second version of `naga`, `wgpu-types` or `wgsl-types` is allowed.
 - The check for bans runs a second time for `bevy_vulkan`, because it only sees what the `bevy` package depends on.
+
+In `dependabot.yml`, `wesl` and `wgsl-types` are updated together, since `bevy_shader` pins both to the same exact version.
 
 ## Why
 
