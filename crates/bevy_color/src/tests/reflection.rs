@@ -1,7 +1,7 @@
 //! Reflection finds the fields under their names, and rebuilds a value from a dynamic one.
 
 use super::{in_every_space, BRICK};
-use crate::{Chromaticity, Color, ColorToComponents, RgbPrimaries};
+use crate::{Chromaticity, Color, ColorCurve, ColorToComponents, LinearRgba, RgbPrimaries};
 use alloc::boxed::Box;
 use bevy_reflect::{
     structs::Struct, ApplyError, FromReflect, GetPath, PartialReflect, Reflect, ReflectKind,
@@ -107,4 +107,12 @@ fn primaries_are_reachable_by_path() {
         Chromaticity::from_reflect(&dynamic),
         Some(Chromaticity::D60)
     );
+}
+
+#[test]
+fn curve_samples_are_reachable_by_path() {
+    let mut curve = ColorCurve::new([LinearRgba::RED, LinearRgba::BLUE]).unwrap();
+    assert!(curve.set(Box::new(5_u32)).is_err());
+    let sample = curve.path::<LinearRgba>("core.samples[1]").unwrap();
+    assert_eq!(sample, &LinearRgba::BLUE);
 }
