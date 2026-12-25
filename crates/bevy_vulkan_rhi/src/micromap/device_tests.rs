@@ -92,11 +92,6 @@ impl Inputs {
         }
     }
 
-    /// The buffer that holds them all.
-    pub(super) fn buffer(&self) -> &Arc<Buffer> {
-        &self.buffer
-    }
-
     pub(super) fn build<'a>(
         &'a self,
         scene: &'a Scene,

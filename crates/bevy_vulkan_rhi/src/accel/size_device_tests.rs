@@ -3,7 +3,7 @@
 
 use ash::vk;
 
-use super::test_scene::{ray_device, Scene, BUILD};
+use super::test_scene::{ray_device, Scene, BUILD, UNDEFINED_FLAGS};
 use super::{build_sizes, AccelError, BufferSlice, Geometry, Level, Triangles};
 use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
@@ -177,7 +177,7 @@ fn sizes_need_geometry_flags_vulkan_defines() {
     };
     let scene = Scene::new(&test);
     let undefined = Geometry::Triangles(Triangles {
-        flags: vk::GeometryFlagsKHR::from_raw(1 << 8),
+        flags: UNDEFINED_FLAGS,
         ..scene.triangles()
     });
     assert_refused(

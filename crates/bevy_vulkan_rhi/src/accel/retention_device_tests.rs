@@ -10,15 +10,46 @@ use super::serial_device_tests::serial_buffer;
 use super::test_checks::{from_aligned_address, Watched};
 use super::test_scene::{order_builds, ray_device, Scene, INPUT, UPDATABLE};
 use super::{
-    AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Level, Triangles,
+    build_sizes, AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Indices,
+    Level, Triangles,
 };
-use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandList, CopyMode};
 use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 
 type Structure = Arc<AccelerationStructure>;
+
+/// What the buffers of each geometry are called, in the order of
+/// [`Inputs::buffers`].
+const INPUTS: [[&str; 3]; 2] = [
+    [
+        "the first geometry's vertices",
+        "the first geometry's indices",
+        "the first geometry's transform",
+    ],
+    [
+        "the second geometry's vertices",
+        "the second geometry's indices",
+        "the second geometry's transform",
+    ],
+];
+/// What the structures a list only reads are called, in the order of
+/// [`Used::sources`].
+const SOURCES: [&str; 5] = [
+    "what an update starts from",
+    "what a copy reads",
+    "what a query sizes first",
+    "what a query sizes second",
+    "what is serialized",
+];
+/// What the structures a list writes are called, in the order of
+/// [`Used::destinations`].
+const DESTINATIONS: [&str; 3] = [
+    "what an update writes",
+    "what a copy writes",
+    "what is deserialized into",
+];
 
 fn buffer(
     scene: &Scene,
@@ -57,26 +88,38 @@ impl Inputs {
         }
     }
 
-    fn geometry<'a>(&'a self, scene: &'a Scene) -> [Geometry<'a>; 1] {
+    fn buffers(&self) -> [&Arc<Buffer>; 3] {
+        [&self.vertices, &self.indices, &self.transform]
+    }
+
+    fn geometry<'a>(&'a self, scene: &'a Scene) -> Geometry<'a> {
         let indices = Indices {
             slice: from_aligned_address(&self.indices),
             index_type: vk::IndexType::UINT32,
         };
-        [Geometry::Triangles(Triangles {
+        Geometry::Triangles(Triangles {
             vertices: BufferSlice::whole(&self.vertices),
             indices: Some(indices),
             transform: Some(from_aligned_address(&self.transform)),
             ..scene.triangles()
-        })]
+        })
     }
+}
+
+/// Two triangle geometries, each from inputs of its own.
+fn geometries<'a>(scene: &'a Scene, inputs: &'a [Inputs; 2]) -> [Geometry<'a>; 2] {
+    inputs.each_ref().map(|inputs| inputs.geometry(scene))
 }
 
 /// What one list's commands read and write, all of it the test's own.
 struct Used {
-    inputs: Inputs,
+    /// What the two geometries of every build here read.
+    inputs: [Inputs; 2],
     scratch: Arc<Buffer>,
-    memory: Arc<Buffer>,
-    memory_start: u64,
+    /// Where a serialization writes. Nothing else uses it.
+    serialized_to: Arc<Buffer>,
+    /// Where a deserialization reads. Nothing else uses it.
+    deserialized_from: Arc<Buffer>,
     /// Read by an update, a copy, a property query of two and a
     /// serialization.
     sources: [Structure; 5],
@@ -87,23 +130,23 @@ struct Used {
 
 impl Used {
     fn new(scene: &Scene) -> Self {
-        let inputs = Inputs::new(scene);
+        let device = scene.allocator.device();
+        let inputs = [(); 2].map(|()| Inputs::new(scene));
+        let both = geometries(scene, &inputs);
+        let sizes = build_sizes(device, Level::Bottom, UPDATABLE, &both).unwrap();
+        let structure = |name| scene.bottom_level(name, sizes.structure);
         let storage =
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         let scratch = (1 << 20, storage);
-        let structure = || scene.structure(Level::Bottom, UPDATABLE, inputs.geometry(scene)[0]);
-        let (sources, destinations) =
-            ([(); 5].map(|()| structure()), [(); 3].map(|()| structure()));
-        let (memory, memory_start) = serial_buffer(scene, 4096);
         let kind = QueryKind::AccelerationStructureSerializationSize;
         Self {
-            inputs,
+            sources: SOURCES.map(structure),
+            destinations: DESTINATIONS.map(structure),
             scratch: buffer(scene, "own scratch", scratch, MemoryUsage::DeviceLocal),
-            memory,
-            memory_start,
-            sources,
-            destinations,
-            sizes: QueryPool::new(scene.allocator.device(), "sizes", kind, 2).unwrap(),
+            serialized_to: serial_buffer(scene, 4096).0,
+            deserialized_from: serial_buffer(scene, 4096).0,
+            sizes: QueryPool::new(device, "sizes", kind, 2).unwrap(),
+            inputs,
         }
     }
 
@@ -126,12 +169,12 @@ impl Used {
     /// Builds the sources in a list that is dropped: what was recorded
     /// into them stays, and nothing else keeps them.
     fn record_sources(&self, scene: &Scene) {
-        let geometry = self.inputs.geometry(scene);
+        let both = geometries(scene, &self.inputs);
         drop(scene.list(|recorder| {
             for source in &self.sources {
                 order_builds(recorder);
                 // SAFETY: the list is never submitted.
-                unsafe { recorder.build_acceleration_structure(&self.build(&geometry, source)) }
+                unsafe { recorder.build_acceleration_structure(&self.build(&both, source)) }
                     .unwrap();
             }
         }));
@@ -140,21 +183,15 @@ impl Used {
     /// A list with one command of each kind that reads or writes a
     /// structure.
     fn list(&self, scene: &Scene) -> CommandList {
-        let geometry = self.inputs.geometry(scene);
+        let both = geometries(scene, &self.inputs);
         let [updated, copied, sized, also_sized, serialized] = &self.sources;
         let [update_into, copy_into, restored] = &self.destinations;
-        let memory = BufferSlice {
-            buffer: &self.memory,
-            offset: self.memory_start,
-        };
         let update = BuildDesc {
             mode: BuildMode::Update { source: updated },
-            ..self.build(&geometry, update_into)
+            ..self.build(&both, update_into)
         };
-        let (written, read) = (
-            [Access::AccelerationStructureSerialWrite],
-            [Access::AccelerationStructureSerialRead],
-        );
+        let written = from_aligned_address(&self.serialized_to);
+        let read = from_aligned_address(&self.deserialized_from);
         scene.list(|recorder| {
             // SAFETY: the list is never submitted.
             unsafe {
@@ -163,16 +200,15 @@ impl Used {
                 recorder
                     .copy_acceleration_structure(copied, copy_into, CopyMode::Clone)
                     .unwrap();
-                let both = [sized, also_sized];
+                let queried = [sized, also_sized];
                 recorder
-                    .write_acceleration_structure_properties(&both, &self.sizes, 0)
+                    .write_acceleration_structure_properties(&queried, &self.sizes, 0)
                     .unwrap();
                 recorder
-                    .serialize_acceleration_structure(serialized, memory)
+                    .serialize_acceleration_structure(serialized, written)
                     .unwrap();
-                recorder.memory_barrier(&written, &read).unwrap();
                 recorder
-                    .deserialize_acceleration_structure(memory, restored, &[])
+                    .deserialize_acceleration_structure(read, restored, &[])
                     .unwrap();
             }
         })
@@ -180,27 +216,21 @@ impl Used {
 
     fn watch(&self) -> Watched {
         let mut watched = Watched::default();
-        watched.watch("the vertices", &self.inputs.vertices);
-        watched.watch("the indices", &self.inputs.indices);
-        watched.watch("the transform", &self.inputs.transform);
+        for (names, inputs) in INPUTS.into_iter().zip(&self.inputs) {
+            for (name, buffer) in names.into_iter().zip(inputs.buffers()) {
+                watched.watch(name, buffer);
+            }
+        }
         watched.watch("the scratch memory", &self.scratch);
-        watched.watch("the serialized memory", &self.memory);
-        let sources = [
-            "what an update starts from",
-            "what a copy reads",
-            "what a query sizes first",
-            "what a query sizes second",
-            "what is serialized",
-        ];
-        for (name, source) in sources.into_iter().zip(&self.sources) {
+        watched.watch("the memory a serialization writes", &self.serialized_to);
+        watched.watch(
+            "the memory a deserialization reads",
+            &self.deserialized_from,
+        );
+        for (name, source) in SOURCES.into_iter().zip(&self.sources) {
             watched.watch(name, source);
         }
-        let destinations = [
-            "what an update writes",
-            "what a copy writes",
-            "what is deserialized into",
-        ];
-        for (name, destination) in destinations.into_iter().zip(&self.destinations) {
+        for (name, destination) in DESTINATIONS.into_iter().zip(&self.destinations) {
             watched.watch(name, destination);
         }
         watched.watch("the query pool", &self.sizes);
