@@ -1,8 +1,33 @@
-//! Present IDs and present regions. No Vulkan calls.
+//! Present IDs, what waiting for one gives, and present regions. No Vulkan
+//! calls.
 
 use ash::vk;
 
 use super::SwapchainError;
+
+/// Result of waiting for a present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentWait {
+    /// The present, or a later one, reached the display.
+    Shown,
+    /// It didn't within the timeout.
+    TimedOut,
+    /// The swapchain must be rebuilt, and the present may never be shown.
+    OutOfDate,
+}
+
+impl PresentWait {
+    /// Reads what `vkWaitForPresentKHR` returned, or gives back a failure.
+    pub(crate) fn from_result(result: Result<(), vk::Result>) -> Result<Self, vk::Result> {
+        match result {
+            // `ash` reports `SUBOPTIMAL_KHR` as an error, but it is a success.
+            Ok(()) | Err(vk::Result::SUBOPTIMAL_KHR) => Ok(Self::Shown),
+            Err(vk::Result::TIMEOUT) => Ok(Self::TimedOut),
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Ok(Self::OutOfDate),
+            Err(error) => Err(error),
+        }
+    }
+}
 
 /// The present IDs a swapchain has used. ID 0 means "no ID", so it is
 /// never recorded.

@@ -1,9 +1,34 @@
-//! Unit tests for present IDs and present regions.
+//! Unit tests for present IDs, present waits and present regions.
 
 use ash::vk;
 
-use super::timing_rules::{check_regions, PresentIds};
+use super::timing_rules::{check_regions, PresentIds, PresentWait};
 use super::SwapchainError;
+
+#[test]
+fn a_swapchain_to_rebuild_does_not_fail_a_present_wait() {
+    let cases = [
+        (Ok(()), Ok(PresentWait::Shown)),
+        // The surface changed, but the present was shown.
+        (Err(vk::Result::SUBOPTIMAL_KHR), Ok(PresentWait::Shown)),
+        (Err(vk::Result::TIMEOUT), Ok(PresentWait::TimedOut)),
+        (
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR),
+            Ok(PresentWait::OutOfDate),
+        ),
+        (
+            Err(vk::Result::ERROR_SURFACE_LOST_KHR),
+            Err(vk::Result::ERROR_SURFACE_LOST_KHR),
+        ),
+        (
+            Err(vk::Result::ERROR_DEVICE_LOST),
+            Err(vk::Result::ERROR_DEVICE_LOST),
+        ),
+    ];
+    for (result, expected) in cases {
+        assert_eq!(PresentWait::from_result(result), expected, "{result:?}");
+    }
+}
 
 #[test]
 fn present_ids_increase_and_waits_name_presented_ones() {

@@ -10,7 +10,9 @@ use bevy_log::{info, warn};
 use bevy_vulkan_rhi::device::DeviceShared;
 use bevy_vulkan_rhi::error::{VkResultExt, VulkanError};
 use bevy_vulkan_rhi::frame::FRAMES_IN_FLIGHT;
-use bevy_vulkan_rhi::swapchain::{LatencySleepMode, PresentOptions, Swapchain, SwapchainError};
+use bevy_vulkan_rhi::swapchain::{
+    LatencySleepMode, PresentOptions, PresentWait, Swapchain, SwapchainError,
+};
 
 /// Set to `1` to turn present timing on.
 pub const PRESENT_TIMING_ENV: &str = "BEVY_VULKAN_PRESENT_TIMING";
@@ -101,8 +103,10 @@ impl PresentTiming {
         let behind = id.saturating_sub(FRAMES_IN_FLIGHT as u64);
         if behind > 0 {
             self.waits += 1;
-            if !swapchain.wait_for_present(behind, WAIT_TIMEOUT_NS)? {
-                self.wait_timeouts += 1;
+            match swapchain.wait_for_present(behind, WAIT_TIMEOUT_NS)? {
+                PresentWait::TimedOut => self.wait_timeouts += 1,
+                // The frame's acquire or present asks for the rebuild.
+                PresentWait::Shown | PresentWait::OutOfDate => {}
             }
         }
         Ok(id)

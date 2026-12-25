@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use ash::vk;
 
 use super::timing_rules::check_regions;
-use super::{PresentOptions, Swapchain, SwapchainError};
+use super::{PresentOptions, PresentWait, Swapchain, SwapchainError};
 use crate::error::{VkResultExt, VulkanError};
 
 /// How NVIDIA low latency mode paces frames.
@@ -51,9 +51,12 @@ impl Swapchain {
     }
 
     /// Waits up to `timeout_ns` for the present with `id`, or a later one,
-    /// to reach the display. Returns `false` on timeout. Needs
-    /// `presentWait`.
-    pub fn wait_for_present(&mut self, id: u64, timeout_ns: u64) -> Result<bool, VulkanError> {
+    /// to reach the display. Needs `presentWait`.
+    pub fn wait_for_present(
+        &mut self,
+        id: u64,
+        timeout_ns: u64,
+    ) -> Result<PresentWait, VulkanError> {
         self.check_current()?;
         let wait = self
             .device
@@ -66,11 +69,8 @@ impl Swapchain {
         // SAFETY: the swapchain is live and not retired, and a present with
         // `id` was made.
         let result = unsafe { wait.wait_for_present(self.handle, id, timeout_ns) };
-        match result {
-            Ok(()) => Ok(true),
-            Err(vk::Result::TIMEOUT) => Ok(false),
-            Err(result) => self.device.noted(Err(result), "vkWaitForPresentKHR"),
-        }
+        self.device
+            .noted(PresentWait::from_result(result), "vkWaitForPresentKHR")
     }
 
     /// Sets how low latency mode paces frames. Needs a swapchain made with

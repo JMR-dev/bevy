@@ -28,6 +28,7 @@ use self::rules::AcquiredImages;
 pub use self::rules::{SwapchainDesc, SwapchainError};
 pub use self::timing::LatencySleepMode;
 use self::timing_rules::PresentIds;
+pub use self::timing_rules::PresentWait;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
 use crate::surface::WindowSurface;
