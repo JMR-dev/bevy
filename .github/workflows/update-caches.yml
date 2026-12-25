@@ -26,8 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # A repository gets 10 GB for caches, so only build those that the
-          # slowest jobs restore: ci.yml / build, and other jobs on Linux
+          # Only what the slowest jobs restore: ci.yml / build, and other jobs on
+          # Linux. The rest saves a minute or two, and macOS runners are scarce
           - os: ubuntu-latest
             toolchain: stable
             target: ""
