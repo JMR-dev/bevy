@@ -5,6 +5,7 @@
 use core::{
     any::type_name,
     hash::{BuildHasher, Hash},
+    ops::Deref,
 };
 
 use bevy_asset::{uuid_handle, Asset, Assets, Handle};
@@ -14,6 +15,7 @@ use bevy_core_pipeline::{core_2d, core_3d, deferred, prepass};
 use bevy_ecs::{
     bundle::Bundle,
     entity::Entity,
+    resource::Resource,
     world::{EntityWorldMut, World},
 };
 use bevy_image::Image;
@@ -22,11 +24,15 @@ use bevy_material::AlphaMode;
 use bevy_math::Vec3;
 use bevy_mesh::{Mesh, Mesh2d, Mesh3d};
 use bevy_pbr::{
-    wireframe::{Mesh3dWireframe, Wireframe, Wireframe3d, WireframeMaterial},
-    MeshMaterial3d, Shadow, StandardMaterial, Transmissive3d,
+    wireframe::{
+        Mesh3dWireframe, PendingWireframeQueues, Wireframe, Wireframe3d, WireframeMaterial,
+    },
+    MeshMaterial3d, PendingMeshMaterialQueues, PendingPrepassMeshMaterialQueues,
+    PendingShadowQueues, Shadow, StandardMaterial, Transmissive3d,
 };
 use bevy_platform::hash::FixedHasher;
 use bevy_render::{
+    camera::PendingQueues,
     render_phase::{
         BinnedPhaseItem, CachedRenderPipelinePhaseItem, PhaseItem, SortedPhaseItem,
         ViewBinnedRenderPhases, ViewSortedRenderPhases,
@@ -37,8 +43,8 @@ use bevy_render::{
 use bevy_render_noop_tests::RenderTestApp;
 use bevy_shape::{Circle, Cuboid, Rectangle, Sphere};
 use bevy_sprite_render::{
-    AlphaMode2d, ColorMaterial, Mesh2dWireframe, MeshMaterial2d, Wireframe2d, Wireframe2dMaterial,
-    Wireframe2dPhaseItem,
+    AlphaMode2d, ColorMaterial, Mesh2dWireframe, MeshMaterial2d, PendingMeshMaterial2dQueues,
+    PendingWireframe2dQueues, Wireframe2d, Wireframe2dMaterial, Wireframe2dPhaseItem,
 };
 use bevy_transform::components::Transform;
 
@@ -59,6 +65,17 @@ pub struct Kind {
     pub phases: &'static [Reader],
     /// The changes of a camera that the kind's pipelines depend on.
     pub replaced_by: &'static [ViewChange],
+    /// Counts the entities that the kind's systems couldn't specialize or
+    /// queue in the last frame, and will try again in the next.
+    pub pending: fn(&World) -> usize,
+}
+
+fn pending<Q>(world: &World) -> usize
+where
+    Q: Resource + Deref<Target = PendingQueues>,
+{
+    let views = world.resource::<Q>().values();
+    views.map(|view| view.current_frame.len()).sum()
 }
 
 pub const MAIN_PASS: Kind = Kind {
@@ -77,6 +94,7 @@ pub const MAIN_PASS: Kind = Kind {
         sorted::<core_3d::Transparent3d>,
     ],
     replaced_by: &[NormalPrepass, NoTonemapping, Hdr, Multisampling],
+    pending: pending::<PendingMeshMaterialQueues>,
 };
 
 /// A blended material has no prepass, so the second material is a cut-out.
@@ -96,6 +114,7 @@ pub const PREPASS: Kind = Kind {
         binned::<deferred::AlphaMask3dDeferred>,
     ],
     replaced_by: &[NormalPrepass, Multisampling],
+    pending: pending::<PendingPrepassMeshMaterialQueues>,
 };
 
 /// The view is the light's, and no change of the camera reaches its pipelines.
@@ -104,6 +123,7 @@ pub const SHADOWS: Kind = Kind {
     views: camera_and_sun,
     phases: &[binned::<Shadow>],
     replaced_by: &[],
+    pending: pending::<PendingShadowQueues>,
     ..PREPASS
 };
 
@@ -122,6 +142,7 @@ pub const WIREFRAMES_3D: Kind = Kind {
         [meshes_3d(world), part(materials, wrap, |_| {})]
     },
     phases: &[binned::<Wireframe3d>],
+    pending: pending::<PendingWireframeQueues>,
     ..MAIN_PASS
 };
 
@@ -143,6 +164,7 @@ pub const WIREFRAMES_2D: Kind = Kind {
     },
     phases: &[binned::<Wireframe2dPhaseItem>],
     replaced_by: &[NoTonemapping, Hdr, Multisampling],
+    pending: pending::<PendingWireframe2dQueues>,
 };
 
 pub const MESHES_2D: Kind = Kind {
@@ -153,6 +175,7 @@ pub const MESHES_2D: Kind = Kind {
         binned::<core_2d::AlphaMask2d>,
         sorted::<core_2d::Transparent2d>,
     ],
+    pending: pending::<PendingMeshMaterial2dQueues>,
     ..WIREFRAMES_2D
 };
 

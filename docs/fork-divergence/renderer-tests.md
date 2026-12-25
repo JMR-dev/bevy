@@ -64,6 +64,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   A failure names the pair and the step. Usually a change reached some of the six copies and not all, or forgot one of the ways in which an entity changes.
   - "Frames without a change leave … marked" means that entities or views are specialized again in every frame.
     The numbers are those of `DirtySpecializations` and of `DirtyWireframeSpecializations` after a frame in which nothing changed.
+  - "It is drawn, and … entities are still tried again" means that a kind's pending queue, such as `PendingMeshMaterialQueues`, isn't empty though nothing waits for an asset.
+    Each kind names its queue in `pending`. The queues are only looked at while the entity is drawn: while it waits for a mesh or a texture, it is in its queue by design.
   - Each kind in `tests/specialize_queue/kinds.rs` lists in `replaced_by` the changes of a camera that its pipelines depend on.
     If upstream makes a pipeline depend on more or on less, the test says so: change the list.
   - The scenario finds an entity in the bins of a phase, which hold the meshes only while Bevy draws directly. So its 3D cameras have `NoIndirectDrawing`.

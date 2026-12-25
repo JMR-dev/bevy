@@ -11,7 +11,7 @@
 //! spawned in the same state just now, for which nothing is kept from earlier
 //! frames. Or it must be nowhere, if the step took it away. It must stay
 //! there, and frames in which nothing changes must leave nothing marked for
-//! more work.
+//! more work. Once it is drawn, no queue may hold it to try it again.
 //!
 //! What a pipeline is made of isn't looked at. A pipeline that doesn't fit its
 //! pass any more, as after a change of the sample count, fails the frame.
@@ -287,6 +287,9 @@ impl Run {
             complaints.push(format!("it should be gone, and is in {found:?}"));
         }
         if *expect == Drawn {
+            let pending = (self.kind.pending)(self.app.render_world());
+            let waits = format!("it is drawn, and {pending} entities are still tried again");
+            complaints.extend((pending != 0).then_some(waits));
             complaints.extend(self.compare_with_a_fresh_entity(name, &found));
             let views = edits.iter();
             complaints.extend(views.filter_map(|&edit| self.view_complaint(edit, &before, &found)));
