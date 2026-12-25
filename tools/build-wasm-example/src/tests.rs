@@ -59,3 +59,21 @@ fn refuses_to_test_files_the_web_page_does_not_load() {
 
     assert_eq!(error, ErrorKind::ArgumentConflict);
 }
+
+#[test]
+fn several_examples_can_have_folders_of_their_own() {
+    let folder = |options: &[&str]| parse(options).unwrap().out_dir_of("lighting");
+
+    assert_eq!(folder(&["--out-dir", "out"]), Path::new("out"));
+    assert_eq!(
+        folder(&["--out-dir", "out", "--folder-per-example"]),
+        Path::new("out/lighting")
+    );
+}
+
+#[test]
+fn refuses_to_test_folders_the_web_page_does_not_load() {
+    let error = parse(&["--test", "--folder-per-example"]).unwrap_err();
+
+    assert_eq!(error, ErrorKind::ArgumentConflict);
+}
