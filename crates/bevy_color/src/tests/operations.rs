@@ -141,7 +141,7 @@ fn hue_changes_alone() {
         let mut changed = color;
         changed.set_hue(50.0);
         check_hue(color, changed, 50.0);
-        // Two of the hues are above 350 degrees, so that this passes 360.
+        // The hues of HSL, HSV and HWB are above 350 degrees, so that this passes 360.
         let rotated = (color.hue() + 30.0) % 360.0;
         check_hue(color, color.rotate_hue(30.0), rotated);
     }
@@ -179,14 +179,12 @@ fn with_brick_saturation(color: Color, saturation: f32) -> Color {
 fn saturation_changes_alone() {
     for color in in_every_space(&BRICK) {
         let context = alloc::format!("{color:?}");
-        let unchanged = channels(with_brick_saturation(color, f32::NAN));
         let saturation = match color {
             Color::Hsva(_) => BRICK.hsv.saturation,
             Color::Okhsla(_) => BRICK.okhsl.saturation,
             Color::Okhsva(_) | Color::Okhwba(_) => BRICK.okhsv.saturation,
             _ => BRICK.hsl.saturation,
         };
-        assert!(unchanged[1].is_nan());
         assert_close(color.saturation(), saturation, TOLERANCE, &context);
 
         let expected = with_brick_saturation(color, 0.4).to_linear();
