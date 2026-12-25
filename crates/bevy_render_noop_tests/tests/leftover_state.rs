@@ -11,6 +11,21 @@
 //! like a camera that never had it. The leftovers that upstream has today are
 //! listed with each feature. A new one fails the test, and so does a listed
 //! one that is gone.
+//!
+//! The camera that never had the feature is a copy of the first one, made
+//! after the feature was removed, so that the two differ in nothing else. That
+//! comparison hides one kind of leftover. A component can require others, and
+//! a system can add more for it. Removing the component leaves those on the
+//! camera in the main world. The copy gets them too, and with them everything
+//! that the render world makes of them. So the camera is also compared with
+//! itself before it had the feature, and what stays for that reason is listed
+//! with each feature as kept.
+//!
+//! Not covered: `AtmosphereEnvironmentMapLight`, because the atmosphere
+//! plugin doesn't load on the noop backend (see `DeviceProfile`). It works
+//! through `GeneratedEnvironmentMapLight`, whose prepare systems put
+//! `IntermediateTextures` and `GeneratorBindGroups` on the view, and whose
+//! `Target` names neither. So by the code both stay behind.
 
 extern crate alloc;
 
@@ -49,6 +64,10 @@ struct Feature {
     leftovers: &'static [&'static str],
     /// Why they stay.
     why: &'static str,
+    /// The components that stay on the render entity because the main world
+    /// keeps what came to the camera with the feature: what the feature's
+    /// component requires, and what a system added for it.
+    kept_through_main_world: &'static [&'static str],
 }
 
 impl Feature {
@@ -73,7 +92,14 @@ impl Feature {
             },
             leftovers,
             why,
+            kept_through_main_world: &[],
         }
+    }
+
+    /// Names what stays because the main world keeps what came with the feature.
+    fn keeping(mut self, kept_through_main_world: &'static [&'static str]) -> Self {
+        self.kept_through_main_world = kept_through_main_world;
+        self
     }
 }
 
@@ -113,7 +139,13 @@ fn effects() -> Vec<Feature> {
                 "MotionBlurPipelineId",
             ],
             ONLY_SOURCE_IS_REMOVED,
-        ),
+        )
+        .keeping(&[
+            "BackgroundMotionVectorsBindGroup",
+            "BackgroundMotionVectorsPipelineId",
+            "MotionVectorPrepass",
+            "ViewPrepassTextures",
+        ]),
         Feature::leaving::<ChromaticAberration>(
             "ChromaticAberration",
             &["PostProcessingUniformBufferOffsets"],
@@ -136,7 +168,16 @@ fn effects() -> Vec<Feature> {
             &["DynamicUniformIndex<CasUniform>"],
             ONLY_SOURCE_IS_REMOVED,
         ),
-        Feature::clean::<TemporalAntiAliasing>("TemporalAntiAliasing"),
+        Feature::clean::<TemporalAntiAliasing>("TemporalAntiAliasing").keeping(&[
+            "BackgroundMotionVectorsBindGroup",
+            "BackgroundMotionVectorsPipelineId",
+            "DepthPrepass",
+            "MipBias",
+            "MotionVectorPrepass",
+            "PreviousTemporalJitter",
+            "TemporalJitter",
+            "ViewPrepassTextures",
+        ]),
         Feature::leaving::<AutoExposure>(
             "AutoExposure",
             &["Hdr", "ViewAutoExposurePipeline"],
@@ -159,14 +200,31 @@ fn passes() -> Vec<Feature> {
             "DeferredPrepass",
             &["DeferredLightingIdDepthTexture"],
             "The texture is prepared for views with the prepass and never taken away.",
-        ),
+        )
+        .keeping(&[
+            "DynamicUniformIndex<PbrDeferredLightingDepthId>",
+            "PbrDeferredLightingDepthId",
+        ]),
         Feature::clean::<OrderIndependentTransparencySettings>(
             "OrderIndependentTransparencySettings",
         ),
-        Feature::clean::<ScreenSpaceAmbientOcclusion>("ScreenSpaceAmbientOcclusion"),
-        Feature::clean::<ScreenSpaceReflections>("ScreenSpaceReflections"),
+        Feature::clean::<ScreenSpaceAmbientOcclusion>("ScreenSpaceAmbientOcclusion").keeping(&[
+            "DepthPrepass",
+            "NormalPrepass",
+            "ViewPrepassTextures",
+        ]),
+        Feature::clean::<ScreenSpaceReflections>("ScreenSpaceReflections").keeping(&[
+            "DeferredLightingIdDepthTexture",
+            "DeferredLightingPipeline",
+            "DeferredPrepass",
+            "DepthPrepass",
+            "DynamicUniformIndex<PbrDeferredLightingDepthId>",
+            "PbrDeferredLightingDepthId",
+            "ViewPrepassTextures",
+        ]),
         Feature::clean::<DistanceFog>("DistanceFog"),
-        Feature::clean::<ContactShadows>("ContactShadows"),
+        Feature::clean::<ContactShadows>("ContactShadows")
+            .keeping(&["DepthPrepass", "ViewPrepassTextures"]),
         Feature::clean::<ScreenSpaceTransmission>("ScreenSpaceTransmission"),
     ]
 }
@@ -198,13 +256,25 @@ fn main_components(app: &RenderTestApp, entity: Entity) -> BTreeSet<String> {
         .collect()
 }
 
-/// Puts the feature on a new camera, takes it off again, and compares the
-/// camera's render entity with that of a copy that never had the feature.
-fn complaints(app: &mut RenderTestApp, feature: &Feature) -> Vec<String> {
-    let name = feature.name;
+/// The components of a camera's render entity at each step of a feature's life.
+struct Seen {
+    /// Before the camera had the feature.
+    before: BTreeSet<String>,
+    /// While it had the feature.
+    with: BTreeSet<String>,
+    /// After the feature was removed.
+    after: BTreeSet<String>,
+    /// Those of a copy of the camera, made after the feature was removed.
+    copy: BTreeSet<String>,
+    /// Whether the copy has the camera's components in the main world.
+    is_copy_faithful: bool,
+}
+
+/// Puts the feature on a new camera and takes it off again.
+fn observe(app: &mut RenderTestApp, feature: &Feature) -> Seen {
     let camera = spawn_camera(app);
     app.settle();
-    let without = app.render_components(camera);
+    let before = app.render_components(camera);
 
     (feature.insert)(&mut app.main_world_mut().entity_mut(camera));
     app.settle();
@@ -213,57 +283,82 @@ fn complaints(app: &mut RenderTestApp, feature: &Feature) -> Vec<String> {
     (feature.remove)(&mut app.main_world_mut().entity_mut(camera));
     let copy = spawn_copy(app, camera);
     app.settle();
-    let after = app.render_components(camera);
-    let expected = app.render_components(copy);
-
-    let mut complaints = Vec::new();
-    if with == without {
-        complaints.push(format!(
-            "{name}: it adds nothing to the render world, so nothing is checked"
-        ));
-    }
-    if main_components(app, camera) != main_components(app, copy) {
-        complaints.push(format!(
-            "{name}: the copy differs from the camera in the main world"
-        ));
-    }
-    for lost in expected.difference(&after) {
-        complaints.push(format!(
-            "{name}: the camera lost `{lost}`, which a fresh one has"
-        ));
-    }
-    let left: BTreeSet<&str> = after.difference(&expected).map(String::as_str).collect();
-    complaints.extend(leftover_changes(feature, &left));
+    let seen = Seen {
+        before,
+        with,
+        after: app.render_components(camera),
+        copy: app.render_components(copy),
+        is_copy_faithful: main_components(app, camera) == main_components(app, copy),
+    };
 
     let world = app.main_world_mut();
     world.despawn(camera);
     world.despawn(copy);
+    seen
+}
+
+/// Compares what was seen with what is known about the feature.
+fn complaints(feature: &Feature, seen: &Seen) -> Vec<String> {
+    let Feature { name, why, .. } = feature;
+    let mut complaints = Vec::new();
+    if seen.with == seen.before {
+        complaints.push(format!(
+            "{name}: it adds nothing to the render world, so nothing is checked"
+        ));
+    }
+    if !seen.is_copy_faithful {
+        complaints.push(format!(
+            "{name}: the copy differs from the camera in the main world"
+        ));
+    }
+    for lost in seen.copy.difference(&seen.after) {
+        complaints.push(format!(
+            "{name}: the camera lost `{lost}`, which a fresh one has"
+        ));
+    }
+    let left = names(seen.after.difference(&seen.copy));
+    complaints.extend(list_changes(
+        name,
+        &left,
+        feature.leftovers,
+        "stays on the render entity after the feature is removed. Remove it with the \
+        feature, or list it with the reason",
+        &format!("is listed as left behind ({why}), which is no longer so"),
+    ));
+    let kept = names(seen.copy.difference(&seen.before));
+    complaints.extend(list_changes(
+        name,
+        &kept,
+        feature.kept_through_main_world,
+        "stays on the render entity, and the copy has it too: the main world keeps \
+        something that came with the feature, such as a required component. List it as kept",
+        "is listed as kept through the main world, which is no longer so",
+    ));
     complaints
 }
 
-fn leftover_changes(feature: &Feature, left: &BTreeSet<&str>) -> Vec<String> {
-    let Feature {
-        name,
-        leftovers,
-        why,
-        ..
-    } = feature;
-    let new = left
+fn names<'a>(components: impl Iterator<Item = &'a String>) -> BTreeSet<&'a str> {
+    components.map(String::as_str).collect()
+}
+
+/// One line for each found name that isn't known, and for each known one
+/// that wasn't found.
+fn list_changes(
+    feature: &str,
+    found: &BTreeSet<&str>,
+    known: &[&str],
+    when_new: &str,
+    when_gone: &str,
+) -> Vec<String> {
+    let new = found
         .iter()
-        .filter(|left| !leftovers.contains(left))
-        .map(|left| {
-            format!(
-                "{name}: `{left}` stays on the render entity after the feature is removed. \
-            Remove it with the feature, or list it with the reason"
-            )
-        });
-    let stale = leftovers
+        .filter(|found| !known.contains(found))
+        .map(|found| format!("{feature}: `{found}` {when_new}"));
+    let gone = known
         .iter()
-        .filter(|known| !left.contains(*known))
-        .map(|known| {
-            format!("{name}: `{known}` is listed as left behind ({why}), which is no longer so")
-        });
-    new.chain(stale).collect()
+        .filter(|known| !found.contains(*known))
+        .map(|known| format!("{feature}: `{known}` {when_gone}"));
+    new.chain(gone).collect()
 }
 
 /// Checks the features one after another in one app, each on a camera of its own.
@@ -272,7 +367,7 @@ fn assert_only_known_leftovers(features: &[Feature]) {
 
     let complaints: Vec<String> = features
         .iter()
-        .flat_map(|feature| complaints(&mut app, feature))
+        .flat_map(|feature| complaints(feature, &observe(&mut app, feature)))
         .collect();
 
     assert!(complaints.is_empty(), "\n{}\n", complaints.join("\n"));
