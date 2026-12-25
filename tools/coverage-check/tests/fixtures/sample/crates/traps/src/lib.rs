@@ -1,10 +1,15 @@
 //! Code that made an earlier version of the tool draw wrong conclusions.
 
+pub mod inner;
+pub mod local;
 pub mod long;
+pub mod neighbors;
+pub mod pick;
 pub mod removed;
 pub mod repeated;
 pub mod silent;
 pub mod sometimes;
+pub mod spelled;
 
 fn log(text: &str) -> usize {
     text.len()
@@ -39,7 +44,7 @@ pub(crate) mod cfg {
 
 #[cfg(test)]
 mod tests {
-    use crate::{removed, repeated, silent, sometimes};
+    use crate::{inner, local, removed, repeated, silent, sometimes, spelled};
 
     #[test]
     fn runs_what_is_compiled() {
@@ -52,6 +57,12 @@ mod tests {
         assert_eq!(repeated::adds(1) + repeated::adds(2), 4);
         assert_eq!(silent::silent(), 3);
         assert_eq!(sometimes::port(sometimes::Source::Local), 0);
+        assert_eq!(inner::statements(), 3);
+        assert_eq!(local::with_items(), 3);
+        assert_eq!(spelled::literals(), 3);
+        assert_eq!(spelled::compiled(), 5);
+        #[cfg(feature = "lines")]
+        assert_eq!(spelled::raw(), 3);
     }
 
     #[test]
