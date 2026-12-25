@@ -21,10 +21,14 @@ wgpu-types = { version = "31", default-features = false }
 serde = { version = "1", features = ["derive"] }
 thiserror = { version = "2", default-features = false }
 derive_more = { version = "2", default-features = false, features = ["from"] }
-wesl = { version = "0.6.0", features = ["naga-ext"] }
+# `wesl_driver.rs` works around bugs of exactly this version. Check it against a new one.
+wesl = { version = "=0.6.0", features = ["naga-ext"] }
 # The names WGSL builtins have. Keep the version and features the same as wesl's.
-wgsl-types = { version = "0.6.0", features = ["naga-ext"] }
+wgsl-types = { version = "=0.6.0", features = ["naga-ext"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen = "0.2"
 
 [lints]
 workspace = true

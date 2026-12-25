@@ -1046,6 +1046,31 @@ mod tests {
     }
 
     #[test]
+    fn loading_ids_are_those_of_loads_in_progress() {
+        let path = "a.cool.ron";
+        let dir = Dir::default();
+        dir.insert_asset_text(
+            Path::new(path),
+            r#"(text: "a", dependencies: [], embedded_dependencies: [], sub_texts: [])"#,
+        );
+        let (mut app, gate_opener) = create_app_with_gate(dir);
+        app.init_asset::<CoolText>()
+            .register_asset_loader(CoolTextLoader);
+        let asset_server = app.world().resource::<AssetServer>().clone();
+        assert!(asset_server.loading_ids().is_empty());
+
+        let handle: Handle<CoolText> = asset_server.load(path);
+        app.update();
+        assert_eq!(asset_server.loading_ids(), [handle.id().untyped()]);
+
+        gate_opener.open(path);
+        run_app_until(&mut app, |_| {
+            asset_server.loading_ids().is_empty().then_some(())
+        });
+        assert!(asset_server.is_loaded(&handle));
+    }
+
+    #[test]
     fn preregistered_loader_notifies_pending_loads() {
         let (mut app, _) = create_app();
         app.preregister_asset_loader::<CoolTextLoader>(&["cool.ron"]);

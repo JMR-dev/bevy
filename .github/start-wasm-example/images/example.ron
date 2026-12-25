@@ -1,0 +1,11 @@
+// For examples that show one scene
+(
+    setup: (
+        fixed_frame_time: Some(0.05),
+        ready_timeout: Some(120.0),
+    ),
+    events: [
+        (20, NamedScreenshot("image")),
+        (21, AppExit),
+    ],
+)

@@ -1,0 +1,27 @@
+[
+  {
+    "api": "webgl2",
+    "config": "testbed.ron",
+    "examples": ["testbed_2d", "testbed_3d", "testbed_ui"],
+    "browsers": ["chromium", "firefox", "webkit"]
+  },
+  {
+    "api": "webgl2",
+    "config": "example.ron",
+    "examples": [
+      "array_texture",
+      "deferred_rendering",
+      "extended_material",
+      "shader_defs",
+      "shader_material",
+      "tonemapping"
+    ],
+    "browsers": ["chromium", "firefox", "webkit"]
+  },
+  {
+    "api": "webgpu",
+    "config": "example.ron",
+    "examples": ["atmosphere", "storage_buffer", "volumetric_fog"],
+    "browsers": ["chromium"]
+  }
+]

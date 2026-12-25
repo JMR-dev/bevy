@@ -1136,6 +1136,15 @@ impl AssetServer {
             .unwrap_or(RecursiveDependencyLoadState::NotLoaded)
     }
 
+    /// Retrieves the ids of all assets that are loading, in no particular order.
+    pub fn loading_ids(&self) -> Vec<UntypedAssetId> {
+        self.read_infos()
+            .iter()
+            .filter(|(_, info)| info.load_state.is_loading())
+            .map(|(index, _)| index.into())
+            .collect()
+    }
+
     /// Convenience method that returns true if the asset has been loaded.
     pub fn is_loaded(&self, id: impl Into<UntypedAssetId>) -> bool {
         matches!(self.load_state(id), LoadState::Loaded)

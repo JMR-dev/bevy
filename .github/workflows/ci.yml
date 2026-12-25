@@ -107,41 +107,60 @@ jobs:
         # See tools/ci/src/main.rs for the commands this runs
         run: cargo run -p ci -- lints
 
-  miri:
-    runs-on: macos-latest
-    timeout-minutes: 60
+  # See .github/scripts/miri-tests.sh for what these two jobs run
+  miri-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # A failure in one part says nothing about the others, so let them finish
+      fail-fast: false
+      matrix:
+        # Another part only needs another number here
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # key won't match, will rely on restore-keys
-          key: ${{ runner.os }}-nightly--${{ hashFiles('**/Cargo.toml') }}-
-          # See .github/workflows/update-caches.yml for how keys are generated
-          restore-keys: |
-            ${{ runner.os }}-nightly--${{ hashFiles('**/Cargo.toml') }}-
-            ${{ runner.os }}-nightly--
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
       - uses: $/.github/actions/install-rust
         with:
           channel: nightly
-          components: miri
-      - name: CI job
-        # To run the tests one item at a time for troubleshooting, use
-        # cargo --quiet test --lib -- --list | sed 's/: test$//' | MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-disable-weak-memory-emulation" xargs -n1 cargo miri test -p bevy_ecs --lib -- --exact
-        run: cargo miri test -p bevy_ecs --features bevy_utils/debug
+          components: miri,rust-src
+      - name: Run a part of the unit tests under Miri
         env:
-          # -Zrandomize-layout makes sure we dont rely on the layout of anything that might change
-          RUSTFLAGS: -Zrandomize-layout
-          # https://github.com/rust-lang/miri#miri--z-flags-and-environment-variables
-          # -Zmiri-disable-isolation is needed because our executor uses `fastrand` which accesses system time.
-          MIRIFLAGS: -Zmiri-disable-isolation
+          PART: ${{ strategy.job-index }}
+          PARTS: ${{ strategy.job-total }}
+        run: .github/scripts/miri-tests.sh unit "$PART" "$PARTS"
+
+  miri-other-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/install-rust
+        with:
+          channel: nightly
+          components: miri,rust-src
+      - name: Run the other tests under Miri
+        run: .github/scripts/miri-tests.sh rest
+
+  # The ruleset of the main branch requires a check with this name
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [miri-unit-tests, miri-other-tests]
+    # Otherwise GitHub would skip this job after a failure, and a skipped check counts as passed
+    if: always()
+    steps:
+      - name: Check that all Miri jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
 
   check-compiles:
     runs-on: ubuntu-latest
