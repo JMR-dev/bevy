@@ -1,6 +1,7 @@
 //! Random edits that fit a tree, from a seed.
 
 use bevy_math::{BVec2, Rot2, UVec2, Vec2};
+use bevy_text::FontSize;
 use bevy_ui::{UiTransform, Val, Val2};
 
 use super::{
@@ -20,7 +21,7 @@ const TEXTS: [&str; 3] = [
     "two words",
     "a line that is long enough to wrap around",
 ];
-const FONT_SIZES: [f32; 3] = [10., 16., 24.];
+const FONT_SIZES: [FontSize; 3] = [FontSize::Px(10.), FontSize::Px(16.), FontSize::Px(24.)];
 
 const SCROLLS: [Vec2; 6] = [
     Vec2::ZERO,

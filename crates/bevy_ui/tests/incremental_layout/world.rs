@@ -98,9 +98,9 @@ fn outline_of((width, offset): (Val, Val)) -> Outline {
     }
 }
 
-fn font_of(size: f32) -> TextFont {
+fn font_of(font_size: FontSize) -> TextFont {
     TextFont {
-        font_size: FontSize::Px(size),
+        font_size,
         ..Default::default()
     }
 }
@@ -367,7 +367,7 @@ fn insert_parts(
             .map(|use_rounding| LayoutConfig { use_rounding }),
     );
     set_component(entity, parts.ignore_scroll.map(IgnoreScroll));
-    set_component(entity, parts.font_size.map(font_of));
+    set_component(entity, parts.font_size.clone().map(font_of));
     insert_content(entity, &parts.content, images);
 }
 

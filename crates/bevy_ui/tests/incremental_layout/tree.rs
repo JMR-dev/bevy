@@ -1,6 +1,7 @@
 //! A UI tree and the edits to it, as plain data. Nothing here touches a `World`.
 
 use bevy_math::{BVec2, UVec2, Vec2};
+use bevy_text::FontSize;
 use bevy_ui::{Node, UiTransform, Val};
 
 use super::style::StyleChange;
@@ -39,7 +40,7 @@ pub struct Parts {
     pub ignore_scroll: Option<BVec2>,
     pub scroll: Vec2,
     pub transform: UiTransform,
-    pub font_size: Option<f32>,
+    pub font_size: Option<FontSize>,
     pub content: Content,
 }
 
@@ -81,7 +82,7 @@ pub enum PartChange {
     Transform(UiTransform),
     /// Gives a `TextFont`, or changes its size. No change takes one away: by design a node
     /// then keeps the `EmSize` of the font it had, which a node from scratch never had.
-    FontSize(f32),
+    FontSize(FontSize),
     Content(Content),
 }
 

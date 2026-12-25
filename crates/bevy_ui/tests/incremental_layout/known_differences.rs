@@ -4,6 +4,7 @@
 //! module `known`, and `remove_text_and_image` in the module `world`.
 
 use bevy_math::Vec2;
+use bevy_text::FontSize;
 use bevy_ui::{
     prelude::{ImageNode, Text},
     Overflow,
@@ -70,7 +71,7 @@ fn a_removed_text_leaves_its_measure() {
         0,
         None,
         vec![
-            PartChange::FontSize(16.),
+            PartChange::FontSize(FontSize::Px(16.)),
             PartChange::Content(Content::Text("two words")),
         ],
     )]);

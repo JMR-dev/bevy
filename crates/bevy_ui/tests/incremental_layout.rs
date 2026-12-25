@@ -31,6 +31,8 @@ mod upstream_fixes;
 
 use core::ops::Range;
 
+use bevy_text::FontSize;
+
 use harness::{
     case::{built, spawn, tree_after},
     random::random_edits,
@@ -130,7 +132,7 @@ fn incremental_layout_matches_layout_from_scratch_for_seeds_304_to_399() {
 #[test]
 fn text_and_images_are_laid_out_without_a_renderer() {
     let text = vec![
-        PartChange::FontSize(16.),
+        PartChange::FontSize(FontSize::Px(16.)),
         PartChange::Content(Content::Text("two words")),
     ];
     let image = vec![PartChange::Content(Content::Image(1))];
