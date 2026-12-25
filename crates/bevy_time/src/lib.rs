@@ -197,6 +197,12 @@ pub fn time_system(
 #[cfg(test)]
 #[expect(clippy::print_stdout, reason = "Allowed in tests.")]
 mod tests {
+    mod clocks;
+    mod log_capture;
+    #[cfg(feature = "bevy_reflect")]
+    mod reflection;
+    mod timers;
+
     use crate::{Fixed, Time, TimePlugin, TimeUpdateStrategy, Virtual};
     use bevy_app::{App, FixedUpdate, Startup, Update};
     use bevy_ecs::{

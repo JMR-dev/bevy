@@ -18,6 +18,7 @@ use crate::Time;
 pub struct Moment<C = ()> {
     // How much time has elapsed since the source clock has been added to the world.
     elapsed: Duration,
+    #[cfg_attr(feature = "bevy_reflect", reflect(ignore, clone))]
     boo: PhantomData<C>,
 }
 
