@@ -31,7 +31,8 @@ impl Inset for Triangle2d {
         fn find_inset_point(a: Vec2, b: Vec2, c: Vec2, distance: f32) -> Vec2 {
             let unit_vector_ab = (b - a).normalize();
             let unit_vector_ac = (c - a).normalize();
-            let half_angle_bac = unit_vector_ab.angle_to(unit_vector_ac) / 2.0;
+            // The angle is negative if the triangle is clockwise.
+            let half_angle_bac = ops::abs(unit_vector_ab.angle_to(unit_vector_ac)) / 2.0;
             let mean = (unit_vector_ab + unit_vector_ac) / 2.0;
             let direction = mean.normalize();
             let magnitude = distance / ops::sin(half_angle_bac);
