@@ -1,4 +1,4 @@
-import { test, expect, type ConsoleMessage } from '@playwright/test';
+import { test, expect, type ConsoleMessage, type Page } from '@playwright/test';
 
 test.describe('Wasm example', () => {
   // The limit for the whole test is `timeout` in `playwright.config.ts`
@@ -25,6 +25,9 @@ test.describe('Wasm example', () => {
 
     await page.goto('http://localhost:8000/');
     await finished;
+    if (await hasLostContext(page)) {
+      errors.unshift('The browser lost the WebGL context. Any errors below are likely a result of that');
+    }
     expect(errors).toEqual([]);
 
     const prefix = process.env.SCREENSHOT_PREFIX ?? 'screenshot';
@@ -32,6 +35,14 @@ test.describe('Wasm example', () => {
   });
 
 });
+
+// `getContext` returns the context that the example created, or null if that isn't one for WebGL 2
+function hasLostContext(page: Page) {
+  return page.evaluate(() => {
+    const context = document.querySelector('canvas')?.getContext('webgl2');
+    return context?.isContextLost() ?? false;
+  });
+}
 
 function isError(message: ConsoleMessage) {
   // Bevy logs everything with `console.log`, and the level is part of the text. Chromium leaves in
