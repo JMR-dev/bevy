@@ -85,6 +85,25 @@ fn an_expression_can_hold_its_condition_inside() {
 }
 
 #[test]
+fn functions_of_items_inside_an_expression_can_be_wrapped() {
+    let file = "traps/src/local.rs";
+    let condition = "if any(test, feature = \"remote\"): pub fn never() -> usize {";
+    let unclear = [
+        format!("11-13: maybe not compiled in with_items::local::never {condition}"),
+        format!(
+            "17-19: maybe not compiled in with_items::crate::silent::Nothing::never {condition}"
+        ),
+    ];
+    assert_eq!(findings(&[DEFAULT], file), unclear);
+    // Without the other build, the report tells that nothing ran them.
+    for reports in [&[LIBRARY][..], &[LIBRARY, DEFAULT], &[DEFAULT, LIBRARY]] {
+        let found = findings(reports, file);
+        assert!(found.iter().all(|line| line.contains(": uncovered in ")));
+        assert_eq!(found.len(), 6, "{found:?}");
+    }
+}
+
+#[test]
 fn compiled_code_needs_no_lines() {
     let file = "traps/src/silent.rs";
     assert_eq!(findings(&[FEATURES], file), [""; 0]);

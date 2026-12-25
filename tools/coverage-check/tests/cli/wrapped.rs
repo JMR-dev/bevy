@@ -74,7 +74,7 @@ fn unclear_code_needs_an_exception_of_its_own_kind() {
     let excused = temporary("unclear.toml", &entry("unclear"));
     let outcome = check(&report, &excused, &["traps"]);
     assert!(
-        outcome.output.contains("2 unclear, 1 excepted"),
+        outcome.output.contains("4 unclear, 1 excepted"),
         "{}",
         outcome.output
     );

@@ -25,6 +25,7 @@ pub(super) fn walk(file: &File, path: &str) -> Result<Source, (usize, String)> {
         conditions: Vec::new(),
         folders: Folders::of_file(path),
         in_function: false,
+        is_nested: false,
         source: Source::default(),
         error: None,
     };
@@ -50,6 +51,9 @@ struct Walk {
     /// Whether the code around is in a function or closure. Otherwise only
     /// the compiler runs it, and reports leave it out.
     in_function: bool,
+    /// Whether there is a function or closure further out too, such as around
+    /// the module that the code is in.
+    is_nested: bool,
     source: Source,
     /// The first error. Visiting goes on, but its results are of no use then.
     error: Option<(usize, String)>,
@@ -99,6 +103,14 @@ impl Walk {
         self.conditions.pop();
     }
 
+    /// Visits the code of a function or closure.
+    fn body(&mut self, inside: impl FnOnce(&mut Self)) {
+        let outside = (self.in_function, self.is_nested);
+        (self.in_function, self.is_nested) = (true, true);
+        inside(self);
+        (self.in_function, self.is_nested) = outside;
+    }
+
     /// Notes code that the check has to account for.
     fn piece(&mut self, span: Span, can_be_wrapped: bool) {
         let condition = Condition::all(self.conditions.clone());
@@ -122,13 +134,13 @@ impl Walk {
     ) {
         let is_inner = self.in_function;
         self.item(attrs, item, signature.ident.to_string(), |walk| {
-            walk.in_function = true;
             if !is_inner {
-                walk.piece(Span::new(lines(signature).first, lines(block).last), false);
+                let span = Span::new(lines(signature).first, lines(block).last);
+                walk.piece(span, walk.is_nested);
             } else if walk.has_own_condition() {
                 walk.piece(lines(item), true);
             }
-            walk.visit_block(block);
+            walk.body(|walk| walk.visit_block(block));
         });
     }
 
@@ -346,11 +358,9 @@ impl<'ast> Visit<'ast> for Walk {
 
     fn visit_expr_closure(&mut self, closure: &'ast ExprClosure) {
         if !self.in_function {
-            self.piece(lines(closure), false);
+            self.piece(lines(closure), self.is_nested);
         }
-        let was_in_function = core::mem::replace(&mut self.in_function, true);
-        visit::visit_expr_closure(self, closure);
-        self.in_function = was_in_function;
+        self.body(|walk| visit::visit_expr_closure(walk, closure));
     }
 
     fn visit_arm(&mut self, arm: &'ast syn::Arm) {
