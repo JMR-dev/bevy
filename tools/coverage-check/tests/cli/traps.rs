@@ -149,18 +149,17 @@ fn a_record_that_lacks_one_of_the_builds_is_refused() {
 fn a_report_needs_a_record_of_its_builds() {
     let exceptions = temporary("record.toml", "");
     let text = fs::read_to_string(fixtures().join(DEFAULT)).unwrap();
-    let report = [temporary("unrecorded.lcov", &text)];
-    let record = temporary("unrecorded.lcov.builds", "");
-    fs::remove_file(&record).unwrap();
-
+    // No test writes a record for this one.
+    let report = [temporary("never-recorded.lcov", &text)];
     let missing = check(&report, &exceptions, &["plain"]);
     assert_eq!(missing.code, Some(2));
     assert!(
-        missing.errors.contains("unrecorded.lcov.builds"),
+        missing.errors.contains("never-recorded.lcov.builds"),
         "{}",
         missing.errors
     );
 
+    let report = [temporary("unrecorded.lcov", &text)];
     let builds = fs::read_to_string(fixtures().join("default.lcov.builds")).unwrap();
     let mut is_other = true;
     let others = builds.split_inclusive('\n').filter(|line| {
