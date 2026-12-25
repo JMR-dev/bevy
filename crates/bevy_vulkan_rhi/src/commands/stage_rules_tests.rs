@@ -75,7 +75,7 @@ fn optional_stages_need_their_features() {
         let with_others = stage | Stages::ALL_COMMANDS | Stages::VERTEX_SHADER;
         let off = check_stages(with_others, EVERY_QUEUE, |_| false);
         assert_eq!(missing_feature(off), Some(feature), "{stage:?}");
-        let on = check_stages(with_others, EVERY_QUEUE, |name| name == feature);
+        let on = check_stages(with_others, EVERY_QUEUE, |needed| needed.name() == feature);
         assert_eq!(missing_feature(on), None, "{stage:?}");
     }
 }
@@ -90,7 +90,7 @@ fn older_vendor_features_allow_their_stages_too() {
         (Stages::RAY_TRACING_SHADER_KHR, "VK_NV_ray_tracing"),
     ];
     for (stage, feature) in cases {
-        let on = check_stages(stage, EVERY_QUEUE, |name| name == feature);
+        let on = check_stages(stage, EVERY_QUEUE, |needed| needed.name() == feature);
         assert_eq!(missing_feature(on), None, "{stage:?}");
     }
 }

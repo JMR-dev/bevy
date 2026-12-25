@@ -12,13 +12,14 @@ use super::recorder::CommandRecorder;
 use super::CommandError;
 use crate::barrier::{image_masks, memory_masks, Access, BarrierMasks, Contents};
 use crate::buffer::Buffer;
+use crate::capabilities::capability::Feature;
 use crate::error::VulkanError;
 
 /// The features that let shaders read attachments as tile images.
-const TILE_IMAGE_READS: [&str; 3] = [
-    "shaderTileImageColorReadAccess",
-    "shaderTileImageDepthReadAccess",
-    "shaderTileImageStencilReadAccess",
+const TILE_IMAGE_READS: [Feature; 3] = [
+    Feature::SHADER_TILE_IMAGE_COLOR_READ_ACCESS,
+    Feature::SHADER_TILE_IMAGE_DEPTH_READ_ACCESS,
+    Feature::SHADER_TILE_IMAGE_STENCIL_READ_ACCESS,
 ];
 
 impl CommandRecorder<'_> {
@@ -163,9 +164,9 @@ impl CommandRecorder<'_> {
 
     fn local_reads(&self) -> LocalReads {
         let features = self.device_shared().enabled_features();
-        if features.is_on("dynamicRenderingLocalRead") {
+        if features.has(Feature::DYNAMIC_RENDERING_LOCAL_READ) {
             LocalReads::On
-        } else if TILE_IMAGE_READS.iter().any(|name| features.is_on(name)) {
+        } else if TILE_IMAGE_READS.iter().any(|read| features.has(*read)) {
             LocalReads::TileImages
         } else {
             LocalReads::Off

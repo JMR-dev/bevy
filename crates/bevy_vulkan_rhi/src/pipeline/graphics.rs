@@ -338,7 +338,7 @@ fn check_subpass(
         tests_depth_stencil: tests_depth_stencil(state),
     };
     let unattached = device.limits().framebuffer_no_attachments_sample_counts;
-    let mixing = SampleMixing::of(|name| device.has_enabled(name));
+    let mixing = SampleMixing::of(|needed| device.has(needed));
     check_pipeline_samples(samples, targets.samples, mixing, unattached)?;
     check_coverage_reduction(device, state, targets.samples)
 }
