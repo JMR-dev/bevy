@@ -11,7 +11,7 @@ everything_but_harmless=(
   ':(exclude).github/workflows'
   ':(exclude)_release-content'
   ':(exclude)benches'
-  # The example doesn't depend on these two, nor does any other crate
+  # Nothing outside these two crates depends on them
   ':(exclude)crates/bevy_vulkan'
   ':(exclude)crates/bevy_vulkan_rhi'
   ':(exclude)docs'
