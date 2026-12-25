@@ -145,6 +145,8 @@ mod srgba;
 mod test_colors;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod tests;
 mod xyza;
 
 /// The color prelude.
