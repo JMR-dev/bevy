@@ -2,6 +2,7 @@
 
 mod exceptions;
 mod notes;
+mod recording;
 mod systems;
 mod traps;
 mod tricks;

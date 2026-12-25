@@ -1,8 +1,8 @@
 //! Records which conditions held in each build of a crate, and reads that.
 //!
 //! Cargo calls this tool in place of rustc if `RUSTC_WORKSPACE_WRAPPER` names
-//! it. It then asks rustc what holds with the arguments of that call, notes it
-//! in the file that `COVERAGE_CHECK_RECORD` names, and lets rustc do its work.
+//! it. It then lets rustc do its work, asks it what holds with the arguments of
+//! that call, and notes it in the file that `COVERAGE_CHECK_RECORD` names.
 
 use crate::{error::Error, lcov::Report};
 use alloc::collections::BTreeSet;
@@ -28,27 +28,27 @@ pub struct Build {
     pub conditions: BTreeSet<String>,
 }
 
-/// Runs the command, a call of rustc, and records it first if it compiles a
-/// crate.
+/// Runs the command, a call of rustc, and records it if it compiled a crate.
 pub fn run(record: &Path, command: &[OsString]) -> Result<ExitStatus, Error> {
     let Some((rustc, arguments)) = command.split_first() else {
         return Err(Error::Mismatch("Cargo gave no command to run".to_owned()));
     };
     let rustc = Path::new(rustc);
+    let status = Command::new(rustc).args(arguments).status();
+    let status = status.map_err(Error::unreadable(rustc))?;
     // Cargo also asks for the version, and for facts about no real crate.
     let has = |option: &str| {
         let mut names = arguments.iter().map(|name| name.to_string_lossy());
         names.any(|name| name.starts_with(option))
     };
-    if has("--crate-name") && !has("--print") {
+    if status.success() && has("--crate-name") && !has("--print") {
         let entry = describe(rustc, arguments)?;
         let file = OpenOptions::new().create(true).append(true).open(record);
         // One write for each entry, since Cargo runs several calls at a time.
         file.and_then(|mut file| file.write_all(entry.as_bytes()))
             .map_err(Error::unreadable(record))?;
     }
-    let status = Command::new(rustc).args(arguments).status();
-    status.map_err(Error::unreadable(rustc))
+    Ok(status)
 }
 
 /// The entry for a call: the crate's name and first file, and a line for each
