@@ -1,8 +1,14 @@
 # This action installs what `.github/start-wasm-example` needs to test an example in a browser: pnpm,
-# in the version that folder's `package.json` names, its packages, and Chromium and Firefox.
+# in the version that folder's `package.json` names, its packages, and Chromium and Firefox. Pass
+# other `browsers`, or none if they are there already.
 
 name: Install Playwright
 description: Installs pnpm, Playwright, and the browsers that test Wasm examples.
+
+inputs:
+  browsers:
+    description: The browsers to install, separated by spaces.
+    default: chromium firefox
 
 runs:
   using: composite
@@ -15,6 +21,11 @@ runs:
     - name: Install Playwright
       shell: bash
       working-directory: .github/start-wasm-example
+      env:
+        BROWSERS: ${{ inputs.browsers }}
       run: |
         pnpm install --frozen-lockfile
-        pnpm exec playwright install --with-deps chromium firefox
+        read -r -a browsers <<< "$BROWSERS"
+        if ((${#browsers[@]} > 0)); then
+          pnpm exec playwright install --with-deps "${browsers[@]}"
+        fi
