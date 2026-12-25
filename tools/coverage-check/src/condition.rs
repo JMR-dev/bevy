@@ -4,10 +4,11 @@ use crate::source::compact;
 use alloc::collections::BTreeSet;
 use core::fmt;
 use proc_macro2::TokenStream;
+use quote::ToTokens;
 use syn::{
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
-    LitBool, Meta, Token,
+    LitBool, LitStr, Meta, Token,
 };
 
 /// A condition such as `all(unix, not(feature = "a"))`.
@@ -98,8 +99,15 @@ impl Parse for Condition {
             return Ok(Self::Is(input.parse::<LitBool>()?.value.to_string()));
         }
         let meta: Meta = input.parse()?;
-        let Meta::List(list) = &meta else {
-            return Ok(Self::Is(compact(&meta)));
+        let list = match &meta {
+            Meta::Path(path) => return Ok(Self::Is(compact(path))),
+            Meta::NameValue(pair) => {
+                // By its value, since `r"a"` is the same as `"a"`.
+                let value: LitStr = syn::parse2(pair.value.to_token_stream())?;
+                let name = compact(&pair.path);
+                return Ok(Self::Is(format!("{name}=\"{}\"", value.value())));
+            }
+            Meta::List(list) => list,
         };
         let parts = || list.parse_args_with(Punctuated::<Self, Token![,]>::parse_terminated);
         let name = list.path.get_ident().map(ToString::to_string);
@@ -169,6 +177,11 @@ mod tests {
             ("all(unix, 5)", None),
             ("not(unix, windows)", None),
             ("unix windows", None),
+            ("feature = r\"a\"", Some(true)),
+            ("feature = r#\"a\"#", Some(true)),
+            ("feature = \"\\x61\"", Some(true)),
+            ("feature = b\"a\"", None),
+            ("feature = 1", None),
             ("crate::cfg::std", None),
             ("all(crate::cfg::std, windows)", Some(false)),
             ("all(crate::cfg::std, unix)", None),

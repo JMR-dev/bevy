@@ -61,6 +61,17 @@ fn conditions_can_hold_true_and_false() {
 }
 
 #[test]
+fn a_feature_can_be_a_raw_string() {
+    let mut found = findings(&[FEATURES], "traps/src/spelled.rs");
+    found.retain(|finding| finding.contains(" in raw "));
+    assert_eq!(found, [""; 0]);
+    let mut found = findings(&[DEFAULT], "traps/src/spelled.rs");
+    found.retain(|finding| finding.contains(" in raw "));
+    let expected = ["20-22: not compiled in raw if feature = \"lines\": pub fn raw() -> usize {"];
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn a_condition_that_a_macro_is_given_is_unknown() {
     let found = findings(&[DEFAULT], "traps/src/spelled.rs");
     let gated: Vec<_> = found
