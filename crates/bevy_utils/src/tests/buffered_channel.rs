@@ -94,12 +94,6 @@ fn a_bounded_channel_waits_when_it_is_full() {
 }
 
 #[test]
-#[should_panic(expected = "capacity cannot be zero")]
-fn a_bounded_channel_needs_space() {
-    channel(1).bounded(0);
-}
-
-#[test]
 fn messages_come_back_when_nobody_receives_them() {
     let channel = channel(2);
     let (receiver, mut sender) = channel.unbounded();

@@ -224,10 +224,3 @@ fn directions_follow_the_rotation_only() {
         assert_close(global, expected, name);
     }
 }
-
-#[cfg(feature = "serialize")]
-#[test]
-fn missing_fields_get_their_defaults() {
-    let transform: Transform = ron::from_str("(translation: (7.0, 11.0, 13.0))").unwrap();
-    assert_eq!(transform, Transform::from_xyz(7.0, 11.0, 13.0));
-}

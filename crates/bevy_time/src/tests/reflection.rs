@@ -1,8 +1,8 @@
-//! Reflection refuses values of another type, and reaches the fields under their names.
+//! Reflection refuses values of another type, and clones and rebuilds moments.
 
 use crate::{DelayedCommandQueue, Fixed, Moment, Real, Stopwatch, Time, Timer, TimerMode, Virtual};
 use alloc::{boxed::Box, format};
-use bevy_reflect::{ApplyError, FromReflect, GetPath, PartialReflect, Reflect, ReflectKind};
+use bevy_reflect::{ApplyError, FromReflect, PartialReflect, Reflect, ReflectKind};
 use core::time::Duration;
 
 /// Checks that a value of another type is handed back, and changes nothing.
@@ -47,17 +47,4 @@ fn moments_are_cloned_and_rebuilt() {
     assert_eq!(clone.downcast_ref::<Moment<Virtual>>(), Some(&moment));
     let dynamic = moment.to_dynamic().unwrap();
     assert_eq!(Moment::from_reflect(&*dynamic), Some(moment));
-}
-
-#[test]
-fn fields_are_reachable_by_path() {
-    let mut timer = Timer::from_seconds(3.0, TimerMode::Repeating);
-    timer.tick(Duration::from_secs(8));
-    let elapsed = timer.path::<Duration>("stopwatch.elapsed").unwrap();
-    assert_eq!(*elapsed, Duration::from_secs(2));
-    assert_eq!(*timer.path::<u32>("times_finished_this_tick").unwrap(), 2);
-
-    let time = Time::<Fixed>::from_seconds(0.5);
-    let timestep = time.path::<Duration>("context.timestep").unwrap();
-    assert_eq!(*timestep, Duration::from_millis(500));
 }

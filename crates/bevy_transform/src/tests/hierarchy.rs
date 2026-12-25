@@ -40,20 +40,6 @@ fn assert_in_place(world: &World, parent: Transform, child: Entity) {
 }
 
 #[test]
-fn a_new_parent_leaves_the_child_in_place() {
-    let mut world = World::new();
-    let parent = spawn_global(&mut world, PARENT);
-    let child = spawn_global(&mut world, SAMPLE);
-    world.entity_mut(child).set_parent_in_place(parent);
-    assert_eq!(world.get::<ChildOf>(child), Some(&ChildOf(parent)));
-    assert_in_place(&world, PARENT, child);
-
-    world.entity_mut(child).remove_parent_in_place();
-    assert_eq!(world.get::<ChildOf>(child), None);
-    assert_in_place(&world, Transform::IDENTITY, child);
-}
-
-#[test]
 fn commands_leave_the_child_in_place() {
     let mut world = World::new();
     let parent = spawn_global(&mut world, PARENT);

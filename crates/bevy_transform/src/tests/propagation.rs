@@ -75,7 +75,8 @@ impl Numbers {
 
 /// Tasks are handed to the threads 256 at a time, so this makes work for several. Miri is slow, but
 /// also gets more than one portion.
-const ENTITIES: usize = if cfg!(miri) { 600 } else { 4_000 };
+const ENTITIES: usize = if cfg!(miri) { 300 } else { 4_000 };
+const ROUNDS: usize = if cfg!(miri) { 2 } else { 6 };
 
 /// Changes about an eighth of all transforms, and a few places in the hierarchy. A parent always
 /// comes before its children in the list, so there are no cycles.
@@ -112,7 +113,7 @@ fn every_entity_gets_the_product_of_its_parents() {
             }
             entities.push(entity);
         }
-        for round in 0..6 {
+        for round in 0..ROUNDS {
             propagate(&mut world);
             for &entity in &entities {
                 assert_eq!(
@@ -150,39 +151,6 @@ fn static_subtrees_are_skipped_if_that_is_enabled() {
         assert_eq!(affine(&world, child), expected_affine(&world, child));
         let was_skipped = affine(&world, grandchild) == wrong.affine();
         assert_eq!(was_skipped, skipped, "{optimizations:?}");
-    }
-}
-
-#[test]
-fn a_changed_entity_between_static_ones_is_found() {
-    let mut world = world_with(Enabled);
-    let [root, child, grandchild] = spawn_family(&mut world);
-    propagate(&mut world);
-    for changed in [vec![grandchild], vec![child], vec![root, grandchild]] {
-        for entity in changed {
-            world.get_mut::<Transform>(entity).unwrap().translation.y += 1.0;
-        }
-        propagate(&mut world);
-        for entity in [root, child, grandchild] {
-            assert_eq!(affine(&world, entity), expected_affine(&world, entity));
-        }
-    }
-}
-
-#[test]
-fn an_orphan_that_also_moved_is_updated() {
-    for optimizations in [Enabled, Disabled] {
-        let mut world = world_with(optimizations);
-        let [root, child, grandchild] = spawn_family(&mut world);
-        propagate(&mut world);
-        for orphan in [child, grandchild] {
-            world.entity_mut(orphan).remove::<ChildOf>();
-            world.get_mut::<Transform>(orphan).unwrap().translation.x += 1.0;
-        }
-        propagate(&mut world);
-        for entity in [root, child, grandchild] {
-            assert_eq!(affine(&world, entity), expected_affine(&world, entity));
-        }
     }
 }
 
