@@ -27,7 +27,7 @@ pub fn update_clipping_system(
         &Node,
         &ComputedNode,
         &ComputedLayout,
-        &UiGlobalTransform,
+        Ref<UiGlobalTransform>,
         Option<&mut CalculatedClip>,
         Has<OverrideClip>,
         Has<FixedNode>,
@@ -56,7 +56,7 @@ fn update_clipping(
         &Node,
         &ComputedNode,
         &ComputedLayout,
-        &UiGlobalTransform,
+        Ref<UiGlobalTransform>,
         Option<&mut CalculatedClip>,
         Has<OverrideClip>,
         Has<FixedNode>,
@@ -108,6 +108,8 @@ fn update_clipping(
         maybe_inherited_clip = Some(CalculatedClip::FullyClipped);
     }
 
+    let clip_changed = maybe_calculated_clip.as_deref() != maybe_inherited_clip.as_ref();
+
     // Update this node's CalculatedClip component
     if let Some(mut calculated_clip) = maybe_calculated_clip {
         if let Some(inherited_clip) = maybe_inherited_clip.as_ref() {
@@ -145,8 +147,13 @@ fn update_clipping(
         Some(CalculatedClip::FullyClipped)
     };
 
+    // A node's clip rect is relative to the node, so its descendants need a new one if the
+    // node has moved, also with nothing else about it changed. They need a new clip as well
+    // if the node inherits another one than before.
     let propagated_force_update = force_update
         || (has_ghost_node && tree_changed.is_changed())
+        || transform.is_changed()
+        || clip_changed
         || computed_layout.layout_dirty()
         || computed_layout.self_dirty();
     for &child in ui_children.get(entity).into_iter().flatten() {
