@@ -5,6 +5,7 @@
 ## What differs
 
 - pnpm installs and starts Playwright, not npm. `pnpm-lock.yaml` replaces `package-lock.json`, and `package.json` pins the version of pnpm.
+- The test in `wasm_example.spec.ts` also fails on uncaught errors and on errors in the console, such as those of shaders that don't compile. Upstream's only waits for the example to finish.
 - The CI installs the version of `wasm-bindgen-cli` that matches the crate Cargo resolved, not the newest one.
 - The steps for both are actions, `install-playwright` and `install-wasm-bindgen` in `.github/actions/`. They install Chromium and Firefox, but not WebKit, which no job uses.
 - `build-wasm-example` has two more options, `--ci-testing-config` and `--out-dir`.

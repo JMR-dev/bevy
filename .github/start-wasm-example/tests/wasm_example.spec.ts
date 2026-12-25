@@ -1,51 +1,49 @@
-import { test, expect } from '@playwright/test';
-
-test.beforeEach(async ({ page }) => {
-  await page.goto('http://localhost:8000/');
-});
-
-const MAX_TIMEOUT_FOR_TEST = 300_000;
+import { test, expect, type ConsoleMessage } from '@playwright/test';
 
 test.describe('Wasm example', () => {
+  // The limit for the whole test is `timeout` in `playwright.config.ts`
   test('Wait for success', async ({ page }, testInfo) => {
-    let start = new Date().getTime();
+    const errors: string[] = [];
 
-    let found = false;
-    while (new Date().getTime() - start < MAX_TIMEOUT_FOR_TEST) {
-      let msg = await promiseWithTimeout(100, onConsole(page), "no log found");
-      if (msg.includes("no log found")) {
-        continue;
-      }
-      console.log(msg);
-      if (msg.includes("Test successful")) {
-        let prefix = process.env.SCREENSHOT_PREFIX === undefined ? "screenshot" : process.env.SCREENSHOT_PREFIX;
-        await page.screenshot({ path: `${prefix}-${testInfo.project.name}.png`, fullPage: true });
-        found = true;
-        break;
-      }
-    }
+    // Listen before the page loads, to miss nothing
+    const finished = new Promise<void>(resolve => {
+      page.on('pageerror', error => {
+        errors.push(String(error));
+        resolve();
+      });
+      page.on('console', message => {
+        const text = message.text();
+        console.log(text);
+        if (isError(message)) {
+          errors.push(text);
+          resolve();
+        } else if (text.includes('Test successful')) {
+          resolve();
+        }
+      });
+    });
 
-    expect(found).toBe(true);
+    await page.goto('http://localhost:8000/');
+    await finished;
+    expect(errors).toEqual([]);
+
+    const prefix = process.env.SCREENSHOT_PREFIX ?? 'screenshot';
+    await page.screenshot({ path: `${prefix}-${testInfo.project.name}.png`, fullPage: true });
   });
 
 });
 
-function onConsole(page) {
-  return new Promise(resolve => {
-    page.on('console', msg => resolve(msg.text()));
-  });
+function isError(message: ConsoleMessage) {
+  // Bevy logs everything with `console.log`, and the level is part of the text. Chromium leaves in
+  // the `%c` that stands for a color
+  if (/^(%c)?ERROR\b/.test(message.text())) {
+    return true;
+  }
+  return message.type() === 'error' && !isMissingMetaFile(message);
 }
 
-async function promiseWithTimeout(timeLimit, task, failureValue) {
-  let timeout;
-  const timeoutPromise = new Promise((resolve, reject) => {
-    timeout = setTimeout(() => {
-      resolve(failureValue);
-    }, timeLimit);
-  });
-  const response = await Promise.race([task, timeoutPromise]);
-  if (timeout) {
-    clearTimeout(timeout);
-  }
-  return response;
+// Bevy asks for a `.meta` file next to each asset, which most assets don't have. Chromium reports that
+function isMissingMetaFile(message: ConsoleMessage) {
+  return message.text().startsWith('Failed to load resource: the server responded with a status of 404')
+    && message.location().url.endsWith('.meta');
 }
