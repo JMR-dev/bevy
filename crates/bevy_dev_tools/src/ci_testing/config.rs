@@ -26,6 +26,18 @@ pub struct CiTestingSetup {
     ///
     /// [`TimeUpdateStrategy::ManualDuration`]: bevy_time::TimeUpdateStrategy::ManualDuration
     pub fixed_frame_time: Option<f32>,
+    /// Makes events wait until the app is ready, for at most this many seconds. If it takes longer,
+    /// the app says what it is waiting for, and exits with an error.
+    ///
+    /// The app is ready once no asset is loading, no pipeline is waiting to be compiled and no
+    /// screenshot is being taken, for a few frames in a row. Until then, the frames of all events
+    /// move back, and with [`fixed_frame_time`](Self::fixed_frame_time) time stands still. So
+    /// events come at the same time of the app, however long loading takes.
+    ///
+    /// Use [`CiTestingEvent::NamedScreenshot`] with this, as the names of other screenshots contain
+    /// the frame.
+    #[serde(default)]
+    pub ready_timeout: Option<f32>,
 }
 
 /// An event to send at a given frame, used for CI testing.
@@ -88,6 +100,7 @@ mod tests {
         let expected = CiTestingConfig {
             setup: CiTestingSetup {
                 fixed_frame_time: Some(0.03),
+                ready_timeout: None,
             },
             events: vec![
                 CiTestingEventOnFrame(100, CiTestingEvent::Custom("Hello, world!".into())),
