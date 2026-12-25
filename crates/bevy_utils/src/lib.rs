@@ -64,6 +64,8 @@ mod debug_info;
 mod default;
 pub mod memory_size;
 mod once;
+#[cfg(test)]
+mod tests;
 
 #[doc(hidden)]
 pub use once::OnceFlag;

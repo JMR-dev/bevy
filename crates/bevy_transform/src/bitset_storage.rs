@@ -1,21 +1,8 @@
 #![expect(unsafe_code, reason = "Exposing unchecked operations requires unsafe")]
 
-#[cfg(feature = "multi_threaded")]
-use core::sync::atomic::{AtomicU64, Ordering};
-
-#[cfg(not(feature = "multi_threaded"))]
-use core::cell::Cell;
-
+use crate::task_state::{Chunk, SharedBits};
 use alloc::{boxed::Box, vec::Vec};
 use bevy_ecs::storage::{TableId, TableRow};
-
-type Chunk = cfg_select! {
-    all(feature = "multi_threaded", target_has_atomic = "64") => AtomicU64,
-    all(feature = "multi_threaded", target_has_atomic = "32") => AtomicU32,
-    all(feature = "multi_threaded", target_has_atomic = "16") => AtomicU16,
-    all(feature = "multi_threaded", target_has_atomic = "8") => AtomicU8,
-    not(feature = "multi_threaded") => Cell::<u64>,
-};
 
 const BITS: usize = 8 * size_of::<Chunk>();
 
@@ -38,28 +25,14 @@ impl BitsetChunk {
 
     #[inline(always)]
     pub fn get(&self, row: TableRow) -> bool {
-        #[cfg(feature = "multi_threaded")]
-        let bits = self.chunk.load(Ordering::Relaxed);
-
-        #[cfg(not(feature = "multi_threaded"))]
-        let bits = self.chunk.get();
-
-        bits & (1 << BitsetChunk::index_in_chunk_for(row)) != 0
+        self.chunk.bits() & (1 << BitsetChunk::index_in_chunk_for(row)) != 0
     }
 
     #[inline(always)]
     pub fn set(&self, row: TableRow) -> bool {
         let mask = 1 << BitsetChunk::index_in_chunk_for(row);
 
-        #[cfg(feature = "multi_threaded")]
-        let old = self.chunk.fetch_or(mask, Ordering::Relaxed);
-
-        #[cfg(not(feature = "multi_threaded"))]
-        let old = self.chunk.get();
-        #[cfg(not(feature = "multi_threaded"))]
-        self.chunk.set(self.chunk.get() | mask);
-
-        (old & mask) != 0
+        (self.chunk.set_bits(mask) & mask) != 0
     }
 
     #[inline(always)]
@@ -149,3 +122,6 @@ impl BitsetStorage {
         bits.set(row)
     }
 }
+
+#[cfg(test)]
+mod tests;
