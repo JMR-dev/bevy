@@ -159,6 +159,23 @@ async function watch(session: Session, limit: number): Promise<string> {
   return endAfterError < end ? 'failed' : `not finished after ${Math.round(limit / second)} s: ${last}`;
 }
 
+/** Writes the WebGPU shaders of an example to files, and the browser's messages about them. */
+async function collectShaders(session: Session, folder: string) {
+  const shaders = await session.run<{ pipelines: string[] }[]>(`
+    return (window.recording?.shaders ?? [])
+      .map(({ label, pipelines, messages }) => ({ label, pipelines, messages }));`);
+  if (shaders.length === 0) {
+    return;
+  }
+  mkdirSync(join(folder, 'shaders'));
+  for (const [index, { pipelines: [pipeline = 'unused'] }] of shaders.entries()) {
+    const code = await session.run<string>('return window.recording.shaders[arguments[0]].code;', index);
+    const name = `${String(index).padStart(3, '0')}-${pipeline.replace(/[^\w.-]+/g, '_').slice(0, 80)}.wgsl`;
+    writeFileSync(join(folder, 'shaders', name), code);
+  }
+  writeFileSync(join(folder, 'shaders.json'), JSON.stringify(shaders, null, 2));
+}
+
 /** Writes the images and the log of an example to its folder, and returns what the report needs. */
 async function collect(session: Session, folder: string) {
   const progress = await progressOf(session);
@@ -177,7 +194,9 @@ async function collect(session: Session, folder: string) {
   return { frames: progress?.frames ?? 0, errors: progress?.errors ?? [], lines: lines.slice(-25), images };
 }
 
-async function runExample(build: string): Promise<Result> {
+/** With `options`, which go into the page's address, the results have another name. */
+async function runExample(example: string, options = ''): Promise<Result> {
+  const build = `${example}${options}`;
   const folder = join(out, build);
   mkdirSync(folder, { recursive: true });
   const result = { build, succeeded: false, seconds: 0, frames: 0, errors: [], lines: [], images: [] };
@@ -195,7 +214,7 @@ async function runExample(build: string): Promise<Result> {
   const secondsSoFar = () => Math.round((Date.now() - start) / second);
   try {
     // The recorder sees why a page doesn't load, so go on without an answer
-    await session.goTo(`${site}/?build=${build}&record`)
+    await session.goTo(`${site}/?build=${example}&record${options}`)
       .catch(error => report.addFact(`${build}: loading the page`, `FAILED: ${error}`));
     const outcome = await watch(session, limit);
     const seconds = secondsSoFar();
@@ -204,6 +223,7 @@ async function runExample(build: string): Promise<Result> {
     }
     writeFileSync(join(folder, 'window.png'), await session.screenshot());
     const found = await collect(session, folder);
+    await collectShaders(session, folder);
     if (outcome === 'finished' && found.images.length === 0) {
       return { build, outcome: 'finished without an image', succeeded: false, seconds, ...found };
     }
@@ -246,7 +266,11 @@ async function runTrial(names: string[]) {
     }
     await probeAll();
     for (const name of names) {
-      report.addResult(await runExample(name));
+      const result = await runExample(name);
+      report.addResult(result);
+      if (name.startsWith('webgpu/') && !result.succeeded) {
+        report.addResult(await runExample(name, '&inline-lets'));
+      }
     }
   } finally {
     driverProcess?.kill();
@@ -266,6 +290,8 @@ try {
 if (isSafari) {
   report.addFact('logs of safaridriver', mac.copyDriverLogs(join(out, 'webdriver-logs')));
 }
-const succeeded = report.results.filter(result => result.succeeded).length;
+// Without the repeats
+const succeeded = report.results
+  .filter(({ build, succeeded }) => succeeded && names.includes(build)).length;
 console.log(`${succeeded} of ${names.length} examples ran to their end`);
 process.exitCode = names.length > 0 && succeeded === names.length ? 0 : 1;
