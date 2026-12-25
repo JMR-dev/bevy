@@ -2,22 +2,34 @@ use crate::{sampling::FromRng, Dir2, Dir3, Dir3A, Rot2, Vec2, Vec3};
 use alloc::vec::Vec;
 use rand::{rngs::StdRng, SeedableRng};
 
-const SAMPLES: usize = 20_000;
+const SAMPLES: usize = 100_000;
 
-/// Checks that the points are spread evenly over a circle or a sphere. Each coordinate then has a
-/// mean of 0, and a mean square of 1 / `dimensions`. The mean of `SAMPLES` values is off by less
-/// than 0.03, or six standard deviations, for practically every seed.
+/// Five standard deviations of each mean below, so it is enough for practically every seed.
+const TOLERANCE: f32 = 0.012;
+
+/// Checks that the points are spread evenly over a circle or a sphere, in n dimensions. Each
+/// coordinate then has a mean of 0, a mean square of 1 / n, and a mean fourth power of
+/// 3 / (n (n + 2)). Points of a cube that are moved to the sphere only differ in the last one: it
+/// is 0.18 instead of 0.2.
 #[track_caller]
 fn assert_uniform(points: Vec<Vec3>, dimensions: f32) {
-    let count = points.len() as f32;
-    let mean = points.iter().sum::<Vec3>() / count;
-    let mean_square = points.iter().map(|point| point * point).sum::<Vec3>() / count;
     let is_used = Vec3::new(1.0, 1.0, dimensions - 2.0);
-    assert!(mean.abs_diff_eq(Vec3::ZERO, 0.03), "{mean}");
-    assert!(
-        mean_square.abs_diff_eq(is_used / dimensions, 0.03),
-        "{mean_square}"
-    );
+    let fourth_power = 3.0 / (dimensions * (dimensions + 2.0));
+    let means: [(&str, fn(Vec3) -> Vec3, f32); 3] = [
+        ("mean", |point| point, 0.0),
+        ("mean square", |point| point * point, 1.0 / dimensions),
+        (
+            "mean fourth power",
+            |point| point * point * point * point,
+            fourth_power,
+        ),
+    ];
+    for (name, power, expected) in means {
+        let sum: Vec3 = points.iter().copied().map(power).sum();
+        let mean = sum / points.len() as f32;
+        let is_expected = mean.abs_diff_eq(is_used * expected, TOLERANCE);
+        assert!(is_expected, "{name}: {mean} is not {expected}");
+    }
     assert!(points.iter().all(|point| point.is_normalized()));
 }
 
