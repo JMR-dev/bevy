@@ -14,6 +14,7 @@ impl Feature {
         Self::new("attachmentFragmentShadingRate");
     pub(crate) const BRESENHAM_LINES: Self = Self::new("bresenhamLines");
     pub(crate) const COLOR_WRITE_ENABLE: Self = Self::new("colorWriteEnable");
+    pub(crate) const COMPUTE_FULL_SUBGROUPS: Self = Self::new("computeFullSubgroups");
     pub(crate) const CONDITIONAL_RENDERING: Self = Self::new("conditionalRendering");
     pub(crate) const CORNER_SAMPLED_IMAGE: Self = Self::new("cornerSampledImage");
     pub(crate) const COVERAGE_REDUCTION_MODE: Self = Self::new("coverageReductionMode");
@@ -21,6 +22,7 @@ impl Feature {
     pub(crate) const DEPTH_BIAS_CLAMP: Self = Self::new("depthBiasClamp");
     pub(crate) const DEPTH_BIAS_CONTROL: Self = Self::new("depthBiasControl");
     pub(crate) const DEPTH_BIAS_EXACT: Self = Self::new("depthBiasExact");
+    pub(crate) const DEPTH_BOUNDS: Self = Self::new("depthBounds");
     pub(crate) const DEPTH_CLAMP: Self = Self::new("depthClamp");
     pub(crate) const DEPTH_CLIP_CONTROL: Self = Self::new("depthClipControl");
     pub(crate) const DEPTH_CLIP_ENABLE: Self = Self::new("depthClipEnable");
@@ -117,6 +119,7 @@ impl Feature {
     pub(crate) const FRAGMENT_DENSITY_MAP: Self = Self::new("fragmentDensityMap");
     pub(crate) const FRAGMENT_DENSITY_MAP_OFFSET: Self = Self::new("fragmentDensityMapOffset");
     pub(crate) const GEOMETRY_SHADER: Self = Self::new("geometryShader");
+    pub(crate) const GEOMETRY_STREAMS: Self = Self::new("geometryStreams");
     pub(crate) const GRAPHICS_PIPELINE_LIBRARY: Self = Self::new("graphicsPipelineLibrary");
     pub(crate) const HOST_IMAGE_COPY: Self = Self::new("hostImageCopy");
     pub(crate) const IMAGE2_D_VIEW_OF3_D: Self = Self::new("image2DViewOf3D");
@@ -172,6 +175,7 @@ impl Feature {
     pub(crate) const RAY_TRACING_PIPELINE_TRACE_RAYS_INDIRECT2: Self =
         Self::new("rayTracingPipelineTraceRaysIndirect2");
     pub(crate) const RECTANGULAR_LINES: Self = Self::new("rectangularLines");
+    pub(crate) const REPRESENTATIVE_FRAGMENT_TEST: Self = Self::new("representativeFragmentTest");
     pub(crate) const ROBUST_BUFFER_ACCESS: Self = Self::new("robustBufferAccess");
     pub(crate) const ROBUST_BUFFER_ACCESS2: Self = Self::new("robustBufferAccess2");
     pub(crate) const SAMPLER2_D_VIEW_OF3_D: Self = Self::new("sampler2DViewOf3D");
@@ -202,6 +206,7 @@ impl Feature {
     pub(crate) const SPARSE_IMAGE_FLOAT32_ATOMIC_MIN_MAX: Self =
         Self::new("sparseImageFloat32AtomicMinMax");
     pub(crate) const SPARSE_IMAGE_INT64_ATOMICS: Self = Self::new("sparseImageInt64Atomics");
+    pub(crate) const SUBGROUP_SIZE_CONTROL: Self = Self::new("subgroupSizeControl");
     pub(crate) const SUBPASS_SHADING: Self = Self::new("subpassShading");
     pub(crate) const SWAPCHAIN_MAINTENANCE1: Self = Self::new("swapchainMaintenance1");
     pub(crate) const TASK_SHADER: Self = Self::new("taskShader");

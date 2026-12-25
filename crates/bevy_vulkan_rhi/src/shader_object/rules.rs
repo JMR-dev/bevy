@@ -7,11 +7,12 @@ use ash::vk::DynamicState as S;
 use ash::vk::ShaderCreateFlagsEXT as F;
 use ash::vk::ShaderStageFlags as Stage;
 
+use crate::capabilities::capability::{Capability, Feature};
 use crate::pipeline::PipelineError;
 
 /// Each stage a shader object may have, the stages that may follow it,
 /// and the feature it needs.
-const STAGES: [(Stage, Stage, Option<&str>); 8] = [
+const STAGES: [(Stage, Stage, Option<Feature>); 8] = [
     (
         Stage::VERTEX,
         Stage::from_raw(
@@ -24,18 +25,22 @@ const STAGES: [(Stage, Stage, Option<&str>); 8] = [
     (
         Stage::TESSELLATION_CONTROL,
         Stage::TESSELLATION_EVALUATION,
-        Some("tessellationShader"),
+        Some(Feature::TESSELLATION_SHADER),
     ),
     (
         Stage::TESSELLATION_EVALUATION,
         Stage::from_raw(Stage::GEOMETRY.as_raw() | Stage::FRAGMENT.as_raw()),
-        Some("tessellationShader"),
+        Some(Feature::TESSELLATION_SHADER),
     ),
-    (Stage::GEOMETRY, Stage::FRAGMENT, Some("geometryShader")),
+    (
+        Stage::GEOMETRY,
+        Stage::FRAGMENT,
+        Some(Feature::GEOMETRY_SHADER),
+    ),
     (Stage::FRAGMENT, Stage::empty(), None),
     (Stage::COMPUTE, Stage::empty(), None),
-    (Stage::TASK_EXT, Stage::MESH_EXT, Some("taskShader")),
-    (Stage::MESH_EXT, Stage::FRAGMENT, Some("meshShader")),
+    (Stage::TASK_EXT, Stage::MESH_EXT, Some(Feature::TASK_SHADER)),
+    (Stage::MESH_EXT, Stage::FRAGMENT, Some(Feature::MESH_SHADER)),
 ];
 
 /// State every graphics draw with shader objects reads.
@@ -57,7 +62,7 @@ const RASTERIZATION_STATES: [S; 13] = [
 
 /// State a bound stage reads, and the feature or extension that adds it,
 /// if any.
-const STAGE_STATES: [(Stage, S, Option<&str>); 30] = [
+const STAGE_STATES: [(Stage, S, Option<Capability>); 30] = [
     (Stage::VERTEX, S::PRIMITIVE_TOPOLOGY, None),
     (Stage::VERTEX, S::PRIMITIVE_RESTART_ENABLE, None),
     (Stage::VERTEX, S::VERTEX_INPUT_EXT, None),
@@ -73,108 +78,128 @@ const STAGE_STATES: [(Stage, S, Option<&str>); 30] = [
     ),
     (Stage::FRAGMENT, S::COLOR_BLEND_ENABLE_EXT, None),
     (Stage::FRAGMENT, S::COLOR_WRITE_MASK_EXT, None),
-    (Stage::FRAGMENT, S::LOGIC_OP_ENABLE_EXT, Some("logicOp")),
+    (
+        Stage::FRAGMENT,
+        S::LOGIC_OP_ENABLE_EXT,
+        Some(Capability::Feature(Feature::LOGIC_OP)),
+    ),
     (
         Stage::FRAGMENT,
         S::COLOR_WRITE_ENABLE_EXT,
-        Some("colorWriteEnable"),
+        Some(Capability::Feature(Feature::COLOR_WRITE_ENABLE)),
     ),
     (
         Stage::FRAGMENT,
         S::ALPHA_TO_ONE_ENABLE_EXT,
-        Some("alphaToOne"),
+        Some(Capability::Feature(Feature::ALPHA_TO_ONE)),
     ),
-    (Stage::ALL, S::DEPTH_BOUNDS_TEST_ENABLE, Some("depthBounds")),
-    (Stage::ALL, S::DEPTH_CLAMP_ENABLE_EXT, Some("depthClamp")),
+    (
+        Stage::ALL,
+        S::DEPTH_BOUNDS_TEST_ENABLE,
+        Some(Capability::Feature(Feature::DEPTH_BOUNDS)),
+    ),
+    (
+        Stage::ALL,
+        S::DEPTH_CLAMP_ENABLE_EXT,
+        Some(Capability::Feature(Feature::DEPTH_CLAMP)),
+    ),
     (
         Stage::ALL,
         S::DEPTH_CLIP_ENABLE_EXT,
-        Some("depthClipEnable"),
+        Some(Capability::Feature(Feature::DEPTH_CLIP_ENABLE)),
     ),
     (
         Stage::ALL,
         S::DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
-        Some("depthClipControl"),
+        Some(Capability::Feature(Feature::DEPTH_CLIP_CONTROL)),
     ),
     (
         Stage::GEOMETRY,
         S::RASTERIZATION_STREAM_EXT,
-        Some("geometryStreams"),
+        Some(Capability::Feature(Feature::GEOMETRY_STREAMS)),
     ),
     (
         Stage::VERTEX,
         S::PROVOKING_VERTEX_MODE_EXT,
-        Some("VK_EXT_provoking_vertex"),
+        Some(Capability::Extension(ash::ext::provoking_vertex::NAME)),
     ),
     (
         Stage::FRAGMENT,
         S::ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT,
-        Some("attachmentFeedbackLoopDynamicState"),
+        Some(Capability::Feature(
+            Feature::ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE,
+        )),
     ),
     (
         Stage::ALL,
         S::CONSERVATIVE_RASTERIZATION_MODE_EXT,
-        Some("VK_EXT_conservative_rasterization"),
+        Some(Capability::Extension(
+            ash::ext::conservative_rasterization::NAME,
+        )),
     ),
     (
         Stage::ALL,
         S::SAMPLE_LOCATIONS_ENABLE_EXT,
-        Some("VK_EXT_sample_locations"),
+        Some(Capability::Extension(ash::ext::sample_locations::NAME)),
     ),
     (
         Stage::ALL,
         S::DISCARD_RECTANGLE_ENABLE_EXT,
-        Some("VK_EXT_discard_rectangles"),
+        Some(Capability::Extension(ash::ext::discard_rectangles::NAME)),
     ),
     (
         Stage::ALL,
         S::FRAGMENT_SHADING_RATE_KHR,
-        Some("pipelineFragmentShadingRate"),
+        Some(Capability::Feature(Feature::PIPELINE_FRAGMENT_SHADING_RATE)),
     ),
     (
         Stage::ALL,
         S::EXCLUSIVE_SCISSOR_ENABLE_NV,
-        Some("exclusiveScissor"),
+        Some(Capability::Feature(Feature::EXCLUSIVE_SCISSOR)),
     ),
     (
         Stage::ALL,
         S::VIEWPORT_W_SCALING_ENABLE_NV,
-        Some("VK_NV_clip_space_w_scaling"),
+        Some(Capability::Extension(ash::nv::clip_space_w_scaling::NAME)),
     ),
     (
         Stage::ALL,
         S::VIEWPORT_SWIZZLE_NV,
-        Some("VK_NV_viewport_swizzle"),
+        Some(Capability::Extension(ash::nv::viewport_swizzle::NAME)),
     ),
     (
         Stage::ALL,
         S::COVERAGE_TO_COLOR_ENABLE_NV,
-        Some("VK_NV_fragment_coverage_to_color"),
+        Some(Capability::Extension(
+            ash::nv::fragment_coverage_to_color::NAME,
+        )),
     ),
     (
         Stage::ALL,
         S::COVERAGE_MODULATION_MODE_NV,
-        Some("VK_NV_framebuffer_mixed_samples"),
+        Some(Capability::Extension(
+            ash::nv::framebuffer_mixed_samples::NAME,
+        )),
     ),
     (
         Stage::ALL,
         S::SHADING_RATE_IMAGE_ENABLE_NV,
-        Some("shadingRateImage"),
+        Some(Capability::Feature(Feature::SHADING_RATE_IMAGE)),
     ),
     (
         Stage::ALL,
         S::VIEWPORT_COARSE_SAMPLE_ORDER_NV,
-        Some("shadingRateImage"),
+        Some(Capability::Feature(Feature::SHADING_RATE_IMAGE)),
     ),
     (
         Stage::ALL,
         S::REPRESENTATIVE_FRAGMENT_TEST_ENABLE_NV,
-        Some("representativeFragmentTest"),
+        Some(Capability::Feature(Feature::REPRESENTATIVE_FRAGMENT_TEST)),
     ),
     (
         Stage::ALL,
         S::COVERAGE_REDUCTION_MODE_NV,
-        Some("coverageReductionMode"),
+        Some(Capability::Feature(Feature::COVERAGE_REDUCTION_MODE)),
     ),
 ];
 
@@ -222,16 +247,18 @@ pub(crate) fn check_next_stage(stage: Stage, next: Stage) -> Result<(), Pipeline
     Ok(())
 }
 
-/// The first feature one of `stages` needs that isn't on, if any.
+/// The first feature one of `stages` needs that isn't on, if any, as
+/// `has` says.
 pub(crate) fn missing_stage_feature(
     stages: Stage,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Option<&'static str> {
     STAGES
         .iter()
         .filter(|(stage, _, _)| stages.contains(*stage))
         .filter_map(|(_, _, feature)| *feature)
-        .find(|feature| !is_on(feature))
+        .find(|feature| !has((*feature).into()))
+        .map(Feature::name)
 }
 
 /// Checks shaders made linked: at least one, each a different graphics or
@@ -290,12 +317,12 @@ fn check_link_order(entries: &[LinkEntry], linked: Stage) -> Result<(), Pipeline
 }
 
 /// The stages a draw needs a binding for, null or not: vertex and
-/// fragment, plus each stage whose feature `is_on`.
-pub(crate) fn required_stages(is_on: impl Fn(&str) -> bool) -> Stage {
+/// fragment, plus each stage whose feature the device `has`.
+pub(crate) fn required_stages(has: impl Fn(Capability) -> bool) -> Stage {
     STAGES
         .iter()
         .filter(|(stage, _, _)| *stage != Stage::COMPUTE)
-        .filter(|(_, _, feature)| feature.is_some_and(&is_on))
+        .filter(|(_, _, feature)| feature.is_some_and(|feature| has(feature.into())))
         .fold(BASE_STAGES, |stages, (stage, _, _)| stages | *stage)
 }
 
@@ -327,16 +354,16 @@ pub(crate) fn check_bound_stages(bound: Stage, required: Stage) -> Result<(), &'
 }
 
 /// The dynamic state a draw with `shown` (non-null) stages reads, given
-/// which features and extensions are on. With rasterizer discard on, the
+/// which features and extensions it `has`. With rasterizer discard on, the
 /// recorder asks for less. State Vulkan needs only for some values of
 /// other state, such as the depth compare op with depth tests on, is left
 /// to the caller.
-pub(crate) fn draw_states(shown: Stage, is_on: impl Fn(&str) -> bool) -> Vec<S> {
+pub(crate) fn draw_states(shown: Stage, has: impl Fn(Capability) -> bool) -> Vec<S> {
     let mut states = RASTERIZATION_STATES.to_vec();
     let added = STAGE_STATES
         .iter()
         .filter(|(stage, _, _)| *stage == Stage::ALL || shown.intersects(*stage))
-        .filter(|(_, _, feature)| feature.is_none_or(&is_on))
+        .filter(|(_, _, needed)| needed.is_none_or(&has))
         .map(|(_, state, _)| *state);
     states.extend(added);
     states
@@ -345,30 +372,30 @@ pub(crate) fn draw_states(shown: Stage, is_on: impl Fn(&str) -> bool) -> Vec<S> 
 /// Each create flag a caller may pass, the stages it's for, and the
 /// feature it needs. Linking isn't among them: the linked constructor
 /// sets it.
-const CREATE_FLAGS: [(F, Stage, Option<&str>); 6] = [
+const CREATE_FLAGS: [(F, Stage, Option<Feature>); 6] = [
     (
         F::ALLOW_VARYING_SUBGROUP_SIZE,
         Stage::ALL,
-        Some("subgroupSizeControl"),
+        Some(Feature::SUBGROUP_SIZE_CONTROL),
     ),
     (
         F::REQUIRE_FULL_SUBGROUPS,
         Stage::from_raw(
             Stage::COMPUTE.as_raw() | Stage::TASK_EXT.as_raw() | Stage::MESH_EXT.as_raw(),
         ),
-        Some("computeFullSubgroups"),
+        Some(Feature::COMPUTE_FULL_SUBGROUPS),
     ),
     (F::NO_TASK_SHADER, Stage::MESH_EXT, None),
     (F::DISPATCH_BASE, Stage::COMPUTE, None),
     (
         F::FRAGMENT_SHADING_RATE_ATTACHMENT,
         Stage::FRAGMENT,
-        Some("attachmentFragmentShadingRate"),
+        Some(Feature::ATTACHMENT_FRAGMENT_SHADING_RATE),
     ),
     (
         F::FRAGMENT_DENSITY_MAP_ATTACHMENT,
         Stage::FRAGMENT,
-        Some("fragmentDensityMap"),
+        Some(Feature::FRAGMENT_DENSITY_MAP),
     ),
 ];
 
@@ -377,7 +404,7 @@ const CREATE_FLAGS: [(F, Stage, Option<&str>); 6] = [
 pub(crate) fn check_create_flags(
     stage: Stage,
     flags: F,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Capability) -> bool,
 ) -> Result<(), PipelineError> {
     let known = CREATE_FLAGS
         .iter()
@@ -394,9 +421,9 @@ pub(crate) fn check_create_flags(
             ));
         }
         if let Some(feature) = feature
-            && !is_on(feature)
+            && !has((*feature).into())
         {
-            return Err(PipelineError::FeatureNotEnabled(feature));
+            return Err(PipelineError::FeatureNotEnabled(feature.name()));
         }
     }
     Ok(())

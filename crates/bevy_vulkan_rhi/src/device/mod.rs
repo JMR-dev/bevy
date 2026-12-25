@@ -180,13 +180,6 @@ impl DeviceShared {
         }
     }
 
-    /// Whether the feature or device extension `name` was enabled.
-    pub(crate) fn has_enabled(&self, name: &str) -> bool {
-        let mut extensions = self.enabled_extensions().iter();
-        self.enabled_features().is_on(name)
-            || extensions.any(|extension| extension.to_bytes() == name.as_bytes())
-    }
-
     /// The physical device this device was opened on.
     pub fn physical_device(&self) -> vk::PhysicalDevice {
         self.physical_device
@@ -479,7 +472,7 @@ mod tests {
             "multiview",
             "variablePointersStorageBuffer",
         ] {
-            assert!(test.device.has_enabled(needed), "{needed}");
+            assert!(test.device.enabled_features().is_on(needed), "{needed}");
         }
         test.finish();
     }
