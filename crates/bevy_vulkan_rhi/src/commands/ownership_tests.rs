@@ -12,7 +12,7 @@ use crate::device_request::DeviceRequest;
 use crate::image::{full_range, Image, ImageDesc};
 use crate::memory::{AllocatorConfig, Lifetime, MemoryAllocator, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::test_device_with;
+use crate::test_support::{skip, test_device_with};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -40,6 +40,11 @@ fn moves_a_buffer_and_an_image_to_another_queue() {
     let Some(test) = test_device_with(TEST, &request) else {
         return;
     };
+    let transfer = test.device.queue(QueueRole::Transfer).unwrap().slot();
+    if test.device.graphics_queue().slot() == transfer {
+        skip(TEST, &"both roles share a queue");
+        return test.finish();
+    }
     let allocator = MemoryAllocator::new(&test.device, AllocatorConfig::default()).unwrap();
     let uploads = QueueTimeline::new(&test.device, QueueRole::Transfer).unwrap();
     let graphics = QueueTimeline::new(&test.device, QueueRole::Graphics).unwrap();
