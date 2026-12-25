@@ -6,6 +6,7 @@ use crate::{
 };
 use alloc::format;
 use approx::{assert_abs_diff_eq, assert_abs_diff_ne, assert_ulps_eq, assert_ulps_ne};
+#[cfg(debug_assertions)]
 use std::panic::catch_unwind;
 
 /// Checks one of the types, for a vector of length 1 whose parts all differ.
