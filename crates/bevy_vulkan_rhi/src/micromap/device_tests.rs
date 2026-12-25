@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
-use super::test_checks::check_a_list_keeps_what_its_commands_use;
+use super::test_retention::check_a_list_keeps_what_its_commands_use;
 use super::{
     attached_usage_counts, index_bytes, micromap_build_sizes, micromap_limits, triangle_bytes,
     AttachedMicromap, Micromap, MicromapBuildDesc, MicromapError, MicromapTriangle, OpacityFormat,

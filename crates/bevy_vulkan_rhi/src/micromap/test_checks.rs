@@ -1,26 +1,17 @@
 //! Checks that the device tests beside this file make as well, kept apart
 //! so that those stay short: what a recorded deserialization leaves in a
-//! micromap, the attachments a size query refuses for their micromap or
-//! indices, and what a list keeps alive. Nothing here is submitted.
+//! micromap, and the attachments a size query refuses for their micromap
+//! or indices. Nothing here is submitted.
 
 use alloc::sync::Arc;
 
-use ash::vk;
-
-use super::device_tests::{
-    attached_triangle, Flags, Inputs, OPAQUE, TRIANGLES, TRIANGLE_ARRAY_OFFSET,
-};
-use super::{
-    micromap_build_sizes, usage_counts, AttachedMicromap, Micromap, MicromapBuildDesc,
-    MicromapError,
-};
-use crate::accel::test_checks::{Mismatches, Watched};
+use super::device_tests::{attached_triangle, Flags, Inputs, TRIANGLES, TRIANGLE_ARRAY_OFFSET};
+use super::{micromap_build_sizes, usage_counts, AttachedMicromap, Micromap, MicromapError};
+use crate::accel::test_checks::{from_aligned_address, Mismatches};
 use crate::accel::test_scene::{Scene, BUILD};
 use crate::accel::{build_sizes, AccelError, BufferSlice, Level};
 use crate::barrier::Access;
-use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandRecorder, CopyMode};
-use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 use crate::test_support::TestDevice;
 
@@ -36,20 +27,10 @@ const INPUT_USAGE: AccelError =
 
 /// Orders micromap writes before the next command; a write covers its
 /// reads too.
-fn order_micromaps(recorder: &mut CommandRecorder<'_>) {
+pub(super) fn order_micromaps(recorder: &mut CommandRecorder<'_>) {
     recorder
         .memory_barrier(&[Access::MicromapWrite], &[Access::MicromapWrite])
         .unwrap();
-}
-
-/// `buffer` from its first 256-byte aligned address on, where serialized
-/// data may start.
-fn serial_memory(buffer: &Arc<Buffer>) -> BufferSlice<'_> {
-    let address = buffer.device_address().unwrap();
-    BufferSlice {
-        buffer,
-        offset: address.next_multiple_of(256) - address,
-    }
 }
 
 fn micromap(scene: &Scene, name: &str, size: u64) -> Arc<Micromap> {
@@ -76,7 +57,8 @@ pub(super) fn check_what_deserializing_leaves(test: &TestDevice, scene: &Scene, 
             let sized = recorder.write_micromap_properties(&[&restored], &compacted, 0);
             differences.accepted("its compacted size", sized);
             order_micromaps(recorder);
-            let read = recorder.deserialize_micromap(serial_memory(&scene.scratch), &restored);
+            let read =
+                recorder.deserialize_micromap(from_aligned_address(&scene.scratch), &restored);
             differences.accepted("deserializing over it", read);
             order_micromaps(recorder);
             let sized = recorder.write_micromap_properties(&[&restored], &compacted, 0);
@@ -100,7 +82,8 @@ fn deserialized(scene: &Scene, size: u64) -> Arc<Micromap> {
     let restored = micromap(scene, "restored", size);
     drop(scene.list(|recorder| {
         // SAFETY: the list is never submitted.
-        unsafe { recorder.deserialize_micromap(serial_memory(&scene.scratch), &restored) }.unwrap();
+        unsafe { recorder.deserialize_micromap(from_aligned_address(&scene.scratch), &restored) }
+            .unwrap();
     }));
     restored
 }
@@ -156,85 +139,4 @@ pub(super) fn check_attached_micromaps_and_indices(
     );
     differences.accepted("a deserialized micromap", sizes(&restored, None, 1));
     differences.assert_none();
-}
-
-/// A buffer of the test's own, with an address.
-fn own_buffer(scene: &Scene, name: &str, usage: vk::BufferUsageFlags) -> Arc<Buffer> {
-    let desc = BufferDesc {
-        name,
-        size: 1 << 20,
-        usage: usage | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
-        memory: MemoryUsage::DeviceLocal,
-        lifetime: Lifetime::General,
-        priority: None,
-    };
-    Buffer::new(&scene.allocator, &desc).unwrap()
-}
-
-/// Checks that a list keeps every micromap, buffer and pool that its
-/// micromap commands read or write, until it is dropped.
-pub(super) fn check_a_list_keeps_what_its_commands_use(test: &TestDevice, scene: &Scene) {
-    let inputs = Inputs::new(scene, OPAQUE, &[]);
-    let scratch = own_buffer(scene, "own scratch", vk::BufferUsageFlags::STORAGE_BUFFER);
-    let memory = own_buffer(scene, "own memory", vk::BufferUsageFlags::empty());
-    let size = micromap_build_sizes(&test.device, &TRIANGLES, COMPACTABLE)
-        .unwrap()
-        .micromap;
-    let names = ["built", "copied", "copy", "sized", "serialized", "restored"];
-    let [built, copied, copy, sized, serialized, restored] =
-        names.map(|name| micromap(scene, name, size));
-    let kind = QueryKind::MicromapSerializationSize;
-    let pool = QueryPool::new(&test.device, "sizes", kind, 1).unwrap();
-    // What is recorded into these stays once the list is dropped, and
-    // nothing else keeps them.
-    drop(scene.list(|recorder| {
-        for source in [&copied, &sized, &serialized] {
-            order_micromaps(recorder);
-            // SAFETY: the list is never submitted.
-            unsafe { recorder.build_micromap(&inputs.build(scene, source, COMPACTABLE)) }.unwrap();
-        }
-    }));
-    let serial = serial_memory(&memory);
-    let build = MicromapBuildDesc {
-        scratch: BufferSlice::whole(&scratch),
-        ..inputs.build(scene, &built, COMPACTABLE)
-    };
-    let list = scene.list(|recorder| {
-        // SAFETY: the list is never submitted.
-        unsafe {
-            recorder.build_micromap(&build).unwrap();
-            order_micromaps(recorder);
-            recorder
-                .copy_micromap(&copied, &copy, CopyMode::Clone)
-                .unwrap();
-            recorder
-                .write_micromap_properties(&[&sized], &pool, 0)
-                .unwrap();
-            recorder.serialize_micromap(&serialized, serial).unwrap();
-            recorder
-                .memory_barrier(
-                    &[Access::MicromapSerialWrite],
-                    &[Access::MicromapSerialRead],
-                )
-                .unwrap();
-            recorder.deserialize_micromap(serial, &restored).unwrap();
-        }
-    });
-    let mut watched = Watched::default();
-    watched.watch("the data and triangles", inputs.buffer());
-    watched.watch("the scratch memory", &scratch);
-    watched.watch("the serialized memory", &memory);
-    for (name, micromap) in
-        names
-            .into_iter()
-            .zip([&built, &copied, &copy, &sized, &serialized, &restored])
-    {
-        watched.watch(name, micromap);
-    }
-    watched.watch("the query pool", &pool);
-    drop((inputs, scratch, memory, pool));
-    drop((built, copied, copy, sized, serialized, restored));
-    assert_eq!(watched.alive(), watched.names(), "while the list lives");
-    drop(list);
-    assert_eq!(watched.alive(), [""; 0], "once the list is dropped");
 }

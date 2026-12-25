@@ -7,9 +7,11 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::serial_device_tests::serial_buffer;
-use super::test_checks::Watched;
+use super::test_checks::{from_aligned_address, Watched};
 use super::test_scene::{order_builds, ray_device, Scene, BUILD, INPUT};
-use super::{AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Level, Triangles};
+use super::{
+    AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Level, Triangles,
+};
 use crate::barrier::Access;
 use crate::buffer::{Buffer, BufferDesc};
 use crate::commands::{CommandList, CopyMode};
@@ -21,14 +23,69 @@ type Structure = Arc<AccelerationStructure>;
 
 const UPDATABLE: Flags = Flags::from_raw(BUILD.as_raw() | Flags::ALLOW_UPDATE.as_raw());
 
+fn buffer(
+    scene: &Scene,
+    name: &str,
+    (size, usage): (u64, vk::BufferUsageFlags),
+    memory: MemoryUsage,
+) -> Arc<Buffer> {
+    let desc = BufferDesc {
+        name,
+        size,
+        usage,
+        memory,
+        lifetime: Lifetime::General,
+        priority: None,
+    };
+    Buffer::new(&scene.allocator, &desc).unwrap()
+}
+
+/// One triangle's vertices, indices and transform, each in a buffer of the
+/// test's own. Nothing builds from them on the device, so they hold
+/// nothing.
+struct Inputs {
+    vertices: Arc<Buffer>,
+    indices: Arc<Buffer>,
+    transform: Arc<Buffer>,
+}
+
+impl Inputs {
+    fn new(scene: &Scene) -> Self {
+        // Room to start on an address that suits any input.
+        let aligned = (64 + 256, INPUT);
+        Self {
+            vertices: buffer(scene, "own vertices", (36, INPUT), MemoryUsage::Upload),
+            indices: buffer(scene, "own indices", aligned, MemoryUsage::Upload),
+            transform: buffer(scene, "own transform", aligned, MemoryUsage::Upload),
+        }
+    }
+
+    fn geometry<'a>(&'a self, scene: &'a Scene) -> [Geometry<'a>; 1] {
+        let Geometry::Triangles(triangles) = scene.triangle() else {
+            unreachable!("the scene's geometry is a triangle");
+        };
+        let indices = Indices {
+            slice: from_aligned_address(&self.indices),
+            index_type: vk::IndexType::UINT32,
+        };
+        [Geometry::Triangles(Triangles {
+            vertices: BufferSlice::whole(&self.vertices),
+            indices: Some(indices),
+            transform: Some(from_aligned_address(&self.transform)),
+            ..triangles
+        })]
+    }
+}
+
 /// What one list's commands read and write, all of it the test's own.
 struct Used {
-    vertices: Arc<Buffer>,
+    inputs: Inputs,
     scratch: Arc<Buffer>,
     memory: Arc<Buffer>,
     memory_start: u64,
-    /// Read by an update, a copy, a property query and a serialization.
-    sources: [Structure; 4],
+    /// Read by an update, a copy, a property query of two and a
+    /// serialization.
+    sources: [Structure; 5],
     /// Written by the update, the copy and a deserialization.
     destinations: [Structure; 3],
     sizes: Arc<QueryPool>,
@@ -36,35 +93,27 @@ struct Used {
 
 impl Used {
     fn new(scene: &Scene) -> Self {
-        let buffer = |name, size, usage, memory| {
-            let desc = BufferDesc {
-                name,
-                size,
-                usage,
-                memory,
-                lifetime: Lifetime::General,
-                priority: None,
-            };
-            Buffer::new(&scene.allocator, &desc).unwrap()
-        };
+        let inputs = Inputs::new(scene);
         let storage =
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
-        let structure = || scene.structure(Level::Bottom, UPDATABLE, scene.triangle());
+        let scratch = (1 << 20, storage);
+        let structure = || scene.structure(Level::Bottom, UPDATABLE, inputs.geometry(scene)[0]);
+        let (sources, destinations) =
+            ([(); 5].map(|()| structure()), [(); 3].map(|()| structure()));
         let (memory, memory_start) = serial_buffer(scene, 4096);
         let kind = QueryKind::AccelerationStructureSerializationSize;
         Self {
-            vertices: buffer("own vertices", 36, INPUT, MemoryUsage::Upload),
-            scratch: buffer("own scratch", 1 << 20, storage, MemoryUsage::DeviceLocal),
+            inputs,
+            scratch: buffer(scene, "own scratch", scratch, MemoryUsage::DeviceLocal),
             memory,
             memory_start,
-            sources: [(); 4].map(|()| structure()),
-            destinations: [(); 3].map(|()| structure()),
-            sizes: QueryPool::new(scene.allocator.device(), "sizes", kind, 1).unwrap(),
+            sources,
+            destinations,
+            sizes: QueryPool::new(scene.allocator.device(), "sizes", kind, 2).unwrap(),
         }
     }
 
-    /// A build of the triangle in the test's own vertices, with its own
-    /// scratch memory.
+    /// A build from the test's own inputs, with its own scratch memory.
     fn build<'a>(
         &'a self,
         geometries: &'a [Geometry<'a>],
@@ -80,25 +129,15 @@ impl Used {
         }
     }
 
-    fn triangle<'a>(&'a self, scene: &'a Scene) -> [Geometry<'a>; 1] {
-        let Geometry::Triangles(triangles) = scene.triangle() else {
-            unreachable!("the scene's geometry is a triangle");
-        };
-        [Geometry::Triangles(Triangles {
-            vertices: BufferSlice::whole(&self.vertices),
-            ..triangles
-        })]
-    }
-
     /// Builds the sources in a list that is dropped: what was recorded
     /// into them stays, and nothing else keeps them.
     fn record_sources(&self, scene: &Scene) {
-        let triangle = self.triangle(scene);
+        let geometry = self.inputs.geometry(scene);
         drop(scene.list(|recorder| {
             for source in &self.sources {
                 order_builds(recorder);
                 // SAFETY: the list is never submitted.
-                unsafe { recorder.build_acceleration_structure(&self.build(&triangle, source)) }
+                unsafe { recorder.build_acceleration_structure(&self.build(&geometry, source)) }
                     .unwrap();
             }
         }));
@@ -107,8 +146,8 @@ impl Used {
     /// A list with one command of each kind that reads or writes a
     /// structure.
     fn list(&self, scene: &Scene) -> CommandList {
-        let triangle = self.triangle(scene);
-        let [updated, copied, sized, serialized] = &self.sources;
+        let geometry = self.inputs.geometry(scene);
+        let [updated, copied, sized, also_sized, serialized] = &self.sources;
         let [update_into, copy_into, restored] = &self.destinations;
         let memory = BufferSlice {
             buffer: &self.memory,
@@ -116,7 +155,7 @@ impl Used {
         };
         let update = BuildDesc {
             mode: BuildMode::Update { source: updated },
-            ..self.build(&triangle, update_into)
+            ..self.build(&geometry, update_into)
         };
         let (written, read) = (
             [Access::AccelerationStructureSerialWrite],
@@ -130,8 +169,9 @@ impl Used {
                 recorder
                     .copy_acceleration_structure(copied, copy_into, CopyMode::Clone)
                     .unwrap();
+                let both = [sized, also_sized];
                 recorder
-                    .write_acceleration_structure_properties(&[sized], &self.sizes, 0)
+                    .write_acceleration_structure_properties(&both, &self.sizes, 0)
                     .unwrap();
                 recorder
                     .serialize_acceleration_structure(serialized, memory)
@@ -146,13 +186,16 @@ impl Used {
 
     fn watch(&self) -> Watched {
         let mut watched = Watched::default();
-        watched.watch("the vertices", &self.vertices);
+        watched.watch("the vertices", &self.inputs.vertices);
+        watched.watch("the indices", &self.inputs.indices);
+        watched.watch("the transform", &self.inputs.transform);
         watched.watch("the scratch memory", &self.scratch);
         watched.watch("the serialized memory", &self.memory);
         let sources = [
             "what an update starts from",
             "what a copy reads",
-            "what a query sizes",
+            "what a query sizes first",
+            "what a query sizes second",
             "what is serialized",
         ];
         for (name, source) in sources.into_iter().zip(&self.sources) {

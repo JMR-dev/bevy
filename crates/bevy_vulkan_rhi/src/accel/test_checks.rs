@@ -8,7 +8,19 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use super::BufferSlice;
+use crate::buffer::Buffer;
 use crate::error::VulkanError;
+
+/// `buffer` from its first 256-byte aligned address on, which suits every
+/// input of a build, and serialized data.
+pub(crate) fn from_aligned_address(buffer: &Arc<Buffer>) -> BufferSlice<'_> {
+    let address = buffer.device_address().unwrap();
+    BufferSlice {
+        buffer,
+        offset: address.next_multiple_of(256) - address,
+    }
+}
 
 /// The results that differ from what a test expects of them, collected so
 /// that one run reports them all.
