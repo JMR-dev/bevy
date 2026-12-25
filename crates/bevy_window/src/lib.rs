@@ -23,6 +23,8 @@ mod event;
 mod monitor;
 mod raw_handle;
 mod system;
+#[cfg(test)]
+mod tests;
 mod window;
 
 pub use crate::raw_handle::*;

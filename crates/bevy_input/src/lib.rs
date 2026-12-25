@@ -21,6 +21,15 @@ mod axis;
 mod button_input;
 /// Common run conditions
 pub mod common_conditions;
+#[cfg(all(
+    test,
+    feature = "gamepad",
+    feature = "gestures",
+    feature = "keyboard",
+    feature = "mouse",
+    feature = "touch"
+))]
+mod tests;
 mod timestamp;
 
 #[cfg(feature = "gamepad")]
