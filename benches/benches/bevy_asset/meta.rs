@@ -2,11 +2,10 @@
 //! and the processor reads and writes up to two for each file that it processes.
 
 use crate::{
-    config,
     document::{DocumentLoader, DocumentSettings, EXTENSION},
     single_thread::{init_task_pools, run},
 };
-use benches::bench;
+use benches::{bench, config};
 use bevy_asset::{
     io::{
         memory::{Dir, MemoryAssetReader, MemoryAssetWriter},

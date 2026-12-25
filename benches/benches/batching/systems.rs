@@ -5,10 +5,9 @@
 
 use crate::{
     checks::{self, forget_2d, forget_3d, reverse_bins, reverse_items},
-    config,
     scene::{self, Drawing, Sharing},
 };
-use benches::bench;
+use benches::{bench, config};
 use bevy_app::App;
 use bevy_core_pipeline::{
     core_2d::{Opaque2d, Transparent2d},

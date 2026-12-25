@@ -1,11 +1,8 @@
 //! Entities that enter and leave the bins of a phase, as they do when they spawn, become visible,
 //! get another mesh or despawn.
 
-use crate::{
-    config,
-    scene::{entity_count, Sharing},
-};
-use benches::bench;
+use crate::scene::{entity_count, Sharing};
+use benches::{bench, config};
 use bevy_asset::Assets;
 use bevy_core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey};
 use bevy_ecs::entity::Entity;

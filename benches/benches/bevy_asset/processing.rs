@@ -1,11 +1,10 @@
 //! The asset processor, from its start until it has processed each file.
 
 use crate::{
-    config,
     document::{Document, DocumentLoader, DocumentSaver, EXTENSION},
     single_thread::{init_task_pools, run, run_io_tasks},
 };
-use benches::bench;
+use benches::{bench, config};
 use bevy_asset::{
     io::{
         memory::{Data, Dir, MemoryAssetReader, MemoryAssetWriter},

@@ -6,11 +6,10 @@
 //! There is no opaque 3D scene, since batching takes only a few percent of its frames.
 
 use crate::{
-    config,
     headless::{time_render_world, update_and_assert_renders},
     scene::{self, Sharing},
 };
-use benches::bench;
+use benches::{bench, config};
 use bevy_app::App;
 use criterion::{criterion_group, Criterion, Throughput};
 use std::cell::LazyCell;

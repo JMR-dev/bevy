@@ -1,11 +1,10 @@
 //! Loading through the [`AssetServer`], until each asset and its dependencies are in the app.
 
 use crate::{
-    config,
     document::{Document, DocumentLoader, DocumentSettings, Part, EXTENSION},
     single_thread::{init_task_pools, run_io_tasks},
 };
-use benches::bench;
+use benches::{bench, config};
 use bevy_app::App;
 use bevy_asset::{
     io::{

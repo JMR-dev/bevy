@@ -31,6 +31,15 @@ cargo bench -p benches -- --save-baseline before
 cargo bench -p benches -- --baseline before
 ```
 
+## Comparing two versions
+
+A difference of a few percent is easily noise. These steps make it smaller:
+
+- Keep the benchmark on one core, for example with `taskset -c 8` on Linux. Many CPUs have fast and slow cores, and moving between them looks like a regression.
+- Run nothing else at the same time. On a busy computer, the same benchmark can take 20% longer.
+- If other programs have to run, measure the two versions in turn several times, and compare each pair. Both are then slowed down about equally.
+- Build both versions with the same features.
+
 ## Criterion
 
 Bevy's benchmarks use [Criterion](https://crates.io/crates/criterion). If you want to learn more about using Criterion for comparing performance against a baseline or generating detailed reports, you can read the [Criterion.rs documentation](https://bheisler.github.io/criterion.rs/book/criterion_rs.html).
