@@ -1,6 +1,7 @@
 //! Splits macros that pick what to compile into their arms.
 
 use super::{
+    lines,
     tokens::{is_punct, is_word},
     Span,
 };
@@ -53,7 +54,12 @@ pub(super) fn arms(mac: &Macro) -> Vec<Arm> {
     match name.as_deref() {
         Some("cfg_select" | "switch") => arms_with_arrows(&trees),
         _ if trees.first().is_some_and(|first| is_word(first, "if")) => arms_of_if(&trees),
-        _ => Vec::new(),
+        // Only asks for the condition, like `cfg!`.
+        _ if trees.is_empty() => Vec::new(),
+        _ => vec![Arm {
+            span: lines(mac),
+            code: trees.into_iter().collect(),
+        }],
     }
 }
 

@@ -2,11 +2,10 @@
 
 use super::{
     arms::{self, is_conditional},
-    attributes, names, tokens, Source, Span,
+    attributes, lines, names, tokens, Source, Span,
 };
 use quote::ToTokens;
 use syn::{
-    spanned::Spanned,
     visit::{self, Visit},
     Arm, Attribute, Block, Expr, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
     ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro,
@@ -292,13 +291,5 @@ impl<'ast> Visit<'ast> for Walk {
             self.conditional(lines(arm));
         }
         visit::visit_arm(self, arm);
-    }
-}
-
-fn lines(tokens: &impl ToTokens) -> Span {
-    let span = tokens.span();
-    Span {
-        first: span.start().line,
-        last: span.end().line,
     }
 }

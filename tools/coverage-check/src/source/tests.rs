@@ -91,6 +91,18 @@ fn an_arm_starts_with_its_condition() {
 }
 
 #[test]
+fn macros_that_only_ask_for_a_condition_have_no_arms() {
+    let source = parse(
+        "fn a() {
+             if crate::cfg::std!() {
+                 crate::cfg::std! { b() }
+             }
+         }",
+    );
+    assert_eq!(piece_lines(&source), [(1, 5), (3, 3)]);
+}
+
+#[test]
 fn arms_need_no_braces() {
     let source = parse(
         "fn a() {

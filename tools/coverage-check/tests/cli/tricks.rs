@@ -41,6 +41,15 @@ fn functions_in_the_arguments_of_any_macro_are_found() {
 }
 
 #[test]
+fn macros_with_code_instead_of_arms_are_conditional() {
+    let outcome = check_tricks(&[DEFAULT, FEATURES]);
+    let mut findings = findings_in(&outcome, "arms.rs");
+    findings.retain(|finding| finding.contains("counted"));
+    let expected = ["26: not compiled in counted: crate::cfg::web! {"];
+    assert_eq!(findings, expected);
+}
+
+#[test]
 fn tests_that_a_macro_writes_are_test_code() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     assert_eq!(findings_in(&outcome, "test_macro.rs"), [""; 0]);

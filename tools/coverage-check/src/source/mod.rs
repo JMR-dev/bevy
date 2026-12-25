@@ -14,6 +14,8 @@ pub use modules::Module;
 
 use crate::error::Error;
 use proc_macro2::{TokenStream, TokenTree};
+use quote::ToTokens;
+use syn::spanned::Spanned;
 
 /// How deep brackets may be nested. Parsing and walking recurse as deep as
 /// the code is nested, and this keeps them far from the end of the stack.
@@ -32,6 +34,15 @@ impl Span {
     /// Whether the line is one of these.
     pub fn contains(self, line: usize) -> bool {
         (self.first..=self.last).contains(&line)
+    }
+}
+
+/// The lines from the first to the last of these tokens.
+fn lines(tokens: &impl ToTokens) -> Span {
+    let span = tokens.span();
+    Span {
+        first: span.start().line,
+        last: span.end().line,
     }
 }
 
