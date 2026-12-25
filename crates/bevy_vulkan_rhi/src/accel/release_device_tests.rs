@@ -21,7 +21,7 @@ use crate::device_request::DeviceRequest;
 use crate::error::VulkanError;
 use crate::memory::{Lifetime, MemoryError, MemoryUsage};
 use crate::queue_selection::QueueRole;
-use crate::test_support::{test_device_with, TestDevice};
+use crate::test_support::{skip, test_device_with, TestDevice};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -474,15 +474,28 @@ fn at_next_value(timeline: &QueueTimeline) -> vk::SemaphoreSubmitInfo<'static> {
         .stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
 }
 
-#[test]
-#[ignore = "needs a Vulkan device"]
-fn another_queues_build_is_replaced_only_once_it_has_finished() {
-    let name = "another_queues_build_is_replaced_only_once_it_has_finished";
+/// A device whose graphics and async compute roles have a queue each.
+fn device_with_two_queues(test_name: &'static str) -> Option<TestDevice> {
     let request = DeviceRequest {
         queue_roles: vec![QueueRole::Graphics, QueueRole::AsyncCompute],
         ..ray_request()
     };
-    let Some(test) = test_device_with(name, &request) else {
+    let test = test_device_with(test_name, &request)?;
+    let compute = test.device.queue(QueueRole::AsyncCompute).unwrap().slot();
+    if test.device.graphics_queue().slot() == compute {
+        skip(test_name, &"both roles share a queue");
+        test.finish();
+        return None;
+    }
+    Some(test)
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn another_queues_build_is_replaced_only_once_it_has_finished() {
+    let Some(test) =
+        device_with_two_queues("another_queues_build_is_replaced_only_once_it_has_finished")
+    else {
         return;
     };
     let graphics = Scene::new(&test);
