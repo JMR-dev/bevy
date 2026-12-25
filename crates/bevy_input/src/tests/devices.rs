@@ -211,6 +211,15 @@ fn touch_that_rests_has_no_delta() {
     assert_eq!(touch(&app).delta(), Vec2::ZERO);
     assert_eq!(touch(&app).previous_force(), Some(force(10.0, 20.0)));
 
+    let harder = TouchInput {
+        force: Some(force(30.0, 40.0)),
+        ..finger(window, TouchPhase::Moved, 10.0, 20.0)
+    };
+    frame(&mut app, [harder]);
+    assert_eq!(touch(&app).previous_force(), Some(force(10.0, 20.0)));
+    idle_frame(&mut app);
+    assert_eq!(touch(&app).previous_force(), Some(force(30.0, 40.0)));
+
     let last_changed = |app: &App| app.world().resource_ref::<Touches>().last_changed();
     let before = last_changed(&app);
     idle_frame(&mut app);

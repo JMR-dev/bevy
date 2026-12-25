@@ -100,7 +100,9 @@ fn average_recovers_from_an_infinite_value() {
 }
 
 /// The documentation of `with_smoothing_factor` says that values further apart than the factor
-/// aren't smoothed, and closer ones the more, the closer they are.
+/// aren't smoothed, and closer ones the more, the closer they are. Worked out by hand, a value that
+/// comes after four fifths of the factor moves the result by four fifths of the difference: from 10
+/// to 18 and to 19.6. After one fifth, it's 12 and 13.6.
 #[test]
 fn values_in_quick_succession_are_smoothed() {
     let smoothed = |seconds| {
@@ -111,7 +113,8 @@ fn values_in_quick_succession_are_smoothed() {
     };
     assert_eq!(smoothed(0.6), 20.0);
     let (close, closer) = (smoothed(0.4), smoothed(0.1));
-    assert!(20.0 > close && close > closer && closer > 10.0);
+    assert!((close - 19.6).abs() < 1e-6, "{close}");
+    assert!((closer - 13.6).abs() < 1e-6, "{closer}");
 }
 
 #[test]

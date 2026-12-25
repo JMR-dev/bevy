@@ -6,15 +6,19 @@ use bevy_ecs::{
 };
 use bevy_platform::collections::HashSet;
 
-/// What the condition says in three frames: in the first the input `7` is pressed, in the second
-/// it's held, and in the third it's released.
-fn in_three_frames<M>(condition: impl IntoSystem<(), bool, M>) -> [bool; 3] {
+/// What the condition says in four frames, in which the input `7` is pressed, held, released, and
+/// pressed again.
+fn in_four_frames<M>(condition: impl IntoSystem<(), bool, M>) -> [bool; 4] {
     let mut world = World::new();
     let mut condition = IntoSystem::into_system(condition);
     condition.initialize(&mut world);
     world.init_resource::<ButtonInput<u8>>();
-    let actions: [fn(&mut ButtonInput<u8>); 3] =
-        [|input| input.press(7), |_| {}, |input| input.release(7)];
+    let actions: [fn(&mut ButtonInput<u8>); 4] = [
+        |input| input.press(7),
+        |_| {},
+        |input| input.release(7),
+        |input| input.press(7),
+    ];
     actions.map(|action| {
         let mut input = world.resource_mut::<ButtonInput<u8>>();
         input.clear();
@@ -25,23 +29,22 @@ fn in_three_frames<M>(condition: impl IntoSystem<(), bool, M>) -> [bool; 3] {
 
 #[test]
 fn conditions_follow_the_input_through_its_frames() {
-    assert_eq!(in_three_frames(input_pressed(7_u8)), [true, true, false]);
-    assert_eq!(
-        in_three_frames(input_just_pressed(7_u8)),
-        [true, false, false]
-    );
-    assert_eq!(
-        in_three_frames(input_just_released(7_u8)),
-        [false, false, true]
-    );
-    assert_eq!(in_three_frames(input_pressed(8_u8)), [false; 3]);
+    let pressed = in_four_frames(input_pressed(7_u8));
+    assert_eq!(pressed, [true, true, false, true]);
+    let just_pressed = in_four_frames(input_just_pressed(7_u8));
+    assert_eq!(just_pressed, [true, false, false, true]);
+    let just_released = in_four_frames(input_just_released(7_u8));
+    assert_eq!(just_released, [false, false, true, false]);
+    assert_eq!(in_four_frames(input_pressed(8_u8)), [false; 4]);
 }
 
 #[test]
 fn toggle_changes_with_each_press_and_stays() {
-    assert_eq!(in_three_frames(input_toggle_active(false, 7_u8)), [true; 3]);
-    assert_eq!(in_three_frames(input_toggle_active(true, 7_u8)), [false; 3]);
-    assert_eq!(in_three_frames(input_toggle_active(true, 8_u8)), [true; 3]);
+    let toggled = in_four_frames(input_toggle_active(false, 7_u8));
+    assert_eq!(toggled, [true, true, true, false]);
+    let toggled = in_four_frames(input_toggle_active(true, 7_u8));
+    assert_eq!(toggled, [false, false, false, true]);
+    assert_eq!(in_four_frames(input_toggle_active(true, 8_u8)), [true; 4]);
 }
 
 #[test]

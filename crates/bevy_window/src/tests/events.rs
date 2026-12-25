@@ -17,7 +17,7 @@ use bevy_input::{
     keyboard::{Key, KeyCode, KeyboardFocusLost, KeyboardInput},
     mouse::{MouseButton, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel},
     touch::{TouchInput, TouchPhase},
-    ButtonState, InputPlugin,
+    ButtonInput, ButtonState, InputPlugin,
 };
 use bevy_math::{DVec2, IVec2, Vec2};
 use core::fmt::Debug;
@@ -141,6 +141,24 @@ fn input_events_arrive_as_messages() {
         window,
     });
     check_arrives(|_| KeyboardFocusLost);
+}
+
+/// The input systems need the split messages, or a key would only count a frame later.
+#[test]
+fn key_counts_in_the_frame_of_its_window_event() {
+    let mut app = app();
+    let window = app.world_mut().spawn(Window::default()).id();
+    let event = KeyboardInput {
+        key_code: KeyCode::KeyQ,
+        logical_key: Key::Character("a".into()),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    };
+    messages_from::<KeyboardInput>(&mut app, event);
+    let keys = app.world().resource::<ButtonInput<KeyCode>>();
+    assert!(keys.just_pressed(KeyCode::KeyQ));
 }
 
 fn move_cursor(app: &mut App, window: Entity, x: f64, y: f64) -> Vec<CursorMoved> {

@@ -157,18 +157,22 @@ fn new_gamepad_has_all_standard_axes_and_buttons_at_rest() {
 #[test]
 fn value_that_is_not_a_number_is_ignored() {
     let mut app = app();
-    let gamepad = connect(&mut app);
-    let (dial, key) = (GamepadAxis::Other(4), GamepadButton::Other(3));
-    let values = |value| [axis(gamepad, dial, value), button(gamepad, key, value)];
-    frame(&mut app, values(f32::NAN));
-    assert_eq!(events(&app), []);
-    frame(&mut app, values(0.5));
-    assert_eq!(events(&app).len(), 2);
-    let gamepad = app.world().get::<Gamepad>(gamepad).unwrap();
-    assert_eq!(
-        (gamepad.get(dial), gamepad.get(key)),
-        (Some(0.5), Some(0.5))
-    );
+    let entity = connect(&mut app);
+    for (dial, key) in [
+        (GamepadAxis::Other(4), GamepadButton::Other(3)),
+        (GamepadAxis::LeftStickX, South),
+    ] {
+        let values = |value| [axis(entity, dial, value), button(entity, key, value)];
+        frame(&mut app, values(f32::NAN));
+        assert_eq!(events(&app), []);
+        frame(&mut app, values(0.5));
+        assert_eq!(events(&app).len(), 2);
+        frame(&mut app, values(f32::NAN));
+        assert_eq!(events(&app), []);
+        let gamepad = app.world().get::<Gamepad>(entity).unwrap();
+        assert_eq!(gamepad.get(dial), Some(0.5));
+        assert_eq!(gamepad.get(key), Some(0.5));
+    }
 }
 
 /// Between the thresholds for a release (0.65) and a press (0.75), a button keeps its state.
