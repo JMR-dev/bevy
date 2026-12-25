@@ -97,9 +97,11 @@ impl Crates {
             }
         }
         missing.map_or(Ok(None), |path| {
-            Err(format!(
-                "there is no {path} here, so the report is from another commit"
-            ))
+            Err(if path.ends_with(".rs") {
+                format!("there is no {path} here, so the report is from another commit")
+            } else {
+                format!("{path} has code but doesn't end in `.rs`, so it can't be checked")
+            })
         })
     }
 
@@ -228,5 +230,14 @@ mod tests {
     fn a_reported_file_that_does_not_exist_is_an_error() {
         let result = sample().locate("/build/bevy/crates/shapes/src/gone.rs");
         assert!(result.unwrap_err().contains("crates/shapes/src/gone.rs"));
+    }
+
+    #[test]
+    fn code_included_from_another_kind_of_file_is_not_blamed_on_the_commit() {
+        let result = sample().locate("/build/bevy/crates/shapes/src/table.in");
+        let problem = result.unwrap_err();
+        assert!(!problem.contains("commit"), "{problem}");
+        assert!(problem.contains("crates/shapes/src/table.in"), "{problem}");
+        assert!(problem.contains("`.rs`"), "{problem}");
     }
 }
