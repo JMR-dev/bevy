@@ -296,6 +296,28 @@ fn modules_need_what_the_modules_around_them_need() {
 }
 
 #[test]
+fn constants_in_impls_and_traits_can_have_conditions() {
+    let source = parse(
+        "impl A { #[cfg(unix)] const B: fn() = || c(); }
+         trait D { #[cfg(windows)] const E: fn() = || f(); }",
+    );
+    let pieces = source.pieces.iter();
+    let conditions: Vec<_> = pieces.map(|piece| piece.condition.to_string()).collect();
+    assert_eq!(conditions, ["unix", "windows"]);
+    assert_eq!(source.place(1), "A::B");
+}
+
+#[test]
+fn attributes_of_the_crate_are_no_conditions() {
+    let source = parse(
+        "#![cfg_attr(docsrs, feature(doc_cfg))]
+         #![cfg_attr(not(feature = \"std\"), no_std)]
+         fn a() {}",
+    );
+    assert_eq!(source.pieces[0].condition, Condition::ALWAYS);
+}
+
+#[test]
 fn conditions_come_from_everything_around_the_code() {
     let source = parse(
         "#[cfg(unix)] impl A {

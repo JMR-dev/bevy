@@ -48,6 +48,7 @@ mod tests {
         assert_eq!(removed::with_test_code(), 3);
         assert_eq!(removed::chosen(), 8);
         assert_eq!(removed::named(), 8);
+        removed::named_alone();
         assert_eq!(repeated::adds(1) + repeated::adds(2), 4);
         assert_eq!(silent::silent(), 3);
         assert_eq!(sometimes::port(sometimes::Source::Local), 0);

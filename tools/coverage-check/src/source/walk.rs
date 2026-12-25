@@ -12,8 +12,8 @@ use syn::{
     parse::Parse,
     visit::{self, Visit},
     Attribute, Block, Expr, ExprArray, ExprCall, ExprClosure, ExprMethodCall, ExprTuple,
-    FieldValue, File, ImplItemFn, ImplItemMacro, Item, ItemFn, ItemMacro, ItemMod, Macro,
-    Signature, Stmt, TraitItemFn, TraitItemMacro, TypeMacro,
+    FieldValue, File, ImplItemConst, ImplItemFn, ImplItemMacro, Item, ItemFn, ItemMacro, ItemMod,
+    Macro, Signature, Stmt, TraitItemConst, TraitItemFn, TraitItemMacro, TypeMacro,
 };
 
 /// Everything about the file at `path` but its lines, or the line of an error
@@ -272,6 +272,18 @@ impl<'ast> Visit<'ast> for Walk {
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {
         self.function(&item.attrs, item, &item.sig, &item.block, |walk| {
             visit::visit_item_fn(walk, item);
+        });
+    }
+
+    fn visit_impl_item_const(&mut self, item: &'ast ImplItemConst) {
+        self.item(&item.attrs, item, item.ident.to_string(), |walk| {
+            visit::visit_impl_item_const(walk, item);
+        });
+    }
+
+    fn visit_trait_item_const(&mut self, item: &'ast TraitItemConst) {
+        self.item(&item.attrs, item, item.ident.to_string(), |walk| {
+            visit::visit_trait_item_const(walk, item);
         });
     }
 

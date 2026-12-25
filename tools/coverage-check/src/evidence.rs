@@ -37,16 +37,14 @@ fn verdict(piece: &Piece, lines: &Lines, builds: &[BTreeSet<String>]) -> Verdict
     if held.iter().all(|holds| *holds == Some(false)) {
         return Verdict::NotCompiled;
     }
-    let mut counts = (piece.span.first..=piece.span.last).map(|line| lines.contains_key(&line));
-    // An expression around removed code gives all of its lines a count, also
-    // those without code like the one with the condition.
-    if piece.can_be_wrapped && counts.clone().all(|has_count| has_count) {
-        return Verdict::Unclear;
-    }
-    if counts.any(|has_count| has_count) || held.contains(&Some(true)) {
-        Verdict::Compiled
-    } else {
-        Verdict::NotCompiled
+    let length = piece.span.last - piece.span.first + 1;
+    match lines.range(piece.span.first..=piece.span.last).count() {
+        0 if held.contains(&Some(true)) => Verdict::Unclear,
+        0 => Verdict::NotCompiled,
+        // An expression around removed code gives all of its lines a count,
+        // also those without code like the one with the condition.
+        counted if counted == length && piece.can_be_wrapped => Verdict::Unclear,
+        _ => Verdict::Compiled,
     }
 }
 
@@ -82,8 +80,8 @@ mod tests {
         let builds = [true, false];
         assert_eq!(verdict_for(&[1, 4, 6], &builds), Verdict::Compiled);
         assert_eq!(verdict_for(&[1, 2, 3, 4, 5, 6], &builds), Verdict::Unclear);
-        // Compiled by one of them, and without anything to run.
-        assert_eq!(verdict_for(&[1, 6], &builds), Verdict::Compiled);
+        // The build that had it may be from another run.
+        assert_eq!(verdict_for(&[1, 6], &builds), Verdict::Unclear);
     }
 
     #[test]

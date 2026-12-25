@@ -63,3 +63,14 @@ pub fn named() -> usize {
         }
     })
 }
+
+/// The same without an expression around it.
+pub fn named_alone() {
+    crate::cfg::sound! {
+        if {
+            log("compiled");
+        } else {
+            log("removed");
+        }
+    }
+}

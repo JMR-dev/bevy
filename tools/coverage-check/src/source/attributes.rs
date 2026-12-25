@@ -10,10 +10,10 @@ use syn::{parse::Parser, punctuated::Punctuated, Attribute, Meta, MetaList, Toke
 /// them.
 const HARMLESS: &str = "\
     allow clippy cold deny deprecated derive diagnostic doc expect \
-    export_name forbid global_allocator ignore inline macro_export macro_use \
-    must_use no_mangle non_exhaustive panic_handler path proc_macro \
-    proc_macro_attribute proc_macro_derive repr rustfmt should_panic \
-    target_feature track_caller unsafe warn";
+    export_name feature forbid global_allocator ignore inline macro_export \
+    macro_use must_use no_mangle no_std non_exhaustive panic_handler path \
+    proc_macro proc_macro_attribute proc_macro_derive recursion_limit repr \
+    rustfmt should_panic target_feature track_caller unsafe warn";
 
 /// What has to hold for code with these attributes to be compiled. Any other
 /// attribute may be a macro that does what it wants with the code.

@@ -27,6 +27,7 @@ fn removed_code_proves_nothing_about_itself() {
         "47-49: not compiled in chosen if all(not(windows), feature = \"n3\"): } else if #[cfg(feature = \"n3\")] {",
         "59-61: maybe not compiled in named if crate::cfg::sound: if {",
         "61-63: maybe not compiled in named if not(crate::cfg::sound): } else {",
+        "72-74: not compiled in named_alone if not(crate::cfg::sound): } else {",
     ];
     assert_eq!(
         findings(&[DEFAULT, FEATURES], "traps/src/removed.rs"),
