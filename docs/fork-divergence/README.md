@@ -28,6 +28,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [Color conversions](color-conversions.md)
 - [Curves and shapes](curves-and-shapes.md)
 - [GitHub workflows](github-workflows.md)
+- [`Once` and `OnceLock` without `std`](platform-without-std.md)
 - [Reflection of `Moment`](moment-reflection.md)
 - [Threads in transform propagation](transform-threads.md)
 - [`Transform::align` with opposite second axes](transform-align.md)

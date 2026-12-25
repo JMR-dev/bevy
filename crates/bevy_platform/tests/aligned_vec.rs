@@ -1,4 +1,5 @@
 //! Tests for [`bevy_platform::collections::AlignedVec`]
+#![cfg(feature = "alloc")]
 #![expect(unsafe_code, reason = "The Test need to interact with raw memory")]
 #![expect(
     clippy::undocumented_unsafe_blocks,
@@ -329,6 +330,8 @@ fn test_debug_fmt() {
 fn test_leak() {
     let mut v = AlignedVec::new(16);
     v.extend_from_slice(&[1, 2, 3]);
+    // Only then the slice covers all of the memory, so that it can be used to free it.
+    v.shrink_to_fit();
     let leaked: &'static mut [u8] = v.leak();
     assert_eq!(leaked, &[1, 2, 3]);
     leaked[0] += 1;

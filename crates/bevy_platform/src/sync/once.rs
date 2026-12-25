@@ -7,6 +7,7 @@ use std::sync as implementation;
 
 #[cfg(not(feature = "std"))]
 mod implementation {
+    use crate::sync::atomic::{AtomicBool, Ordering};
     use core::{
         fmt,
         panic::{RefUnwindSafe, UnwindSafe},
@@ -15,6 +16,9 @@ mod implementation {
     /// Fallback implementation of `OnceLock` from the standard library.
     pub struct OnceLock<T> {
         inner: spin::Once<T>,
+        /// Locked while a value is computed. `spin::Once` can't do this, since a panic in its
+        /// closure would poison it for good.
+        initializing: spin::Mutex<()>,
     }
 
     impl<T> OnceLock<T> {
@@ -25,6 +29,7 @@ mod implementation {
         pub const fn new() -> Self {
             Self {
                 inner: spin::Once::new(),
+                initializing: spin::Mutex::new(()),
             }
         }
 
@@ -48,7 +53,7 @@ mod implementation {
         pub fn set(&self, value: T) -> Result<(), T> {
             let mut value = Some(value);
 
-            self.inner.call_once(|| value.take().unwrap());
+            self.get_or_init(|| value.take().unwrap());
 
             match value {
                 Some(value) => Err(value),
@@ -57,14 +62,21 @@ mod implementation {
         }
 
         /// Gets the contents of the cell, initializing it with `f` if the cell
-        /// was empty.
+        /// was empty. If `f` panics, the cell stays empty.
         ///
         /// See the standard library for further details.
         pub fn get_or_init<F>(&self, f: F) -> &T
         where
             F: FnOnce() -> T,
         {
-            self.inner.call_once(f)
+            // A panic in `f` drops the guard, so that the next caller can try again.
+            let _guard = self.get().is_none().then(|| self.initializing.lock());
+
+            // Asks again, since another thread may have been here before the lock was free.
+            self.get().unwrap_or_else(|| {
+                let value = f();
+                self.inner.call_once(|| value)
+            })
         }
 
         /// Consumes the `OnceLock`, returning the wrapped value. Returns
@@ -139,6 +151,9 @@ mod implementation {
     /// Fallback implementation of `Once` from the standard library.
     pub struct Once {
         inner: OnceLock<()>,
+        /// Whether a closure ran before. While `inner` is empty, this means that it panicked. Only
+        /// used by the thread that initializes `inner`.
+        poisoned: AtomicBool,
     }
 
     impl Once {
@@ -149,6 +164,7 @@ mod implementation {
         pub const fn new() -> Self {
             Self {
                 inner: OnceLock::new(),
+                poisoned: AtomicBool::new(false),
             }
         }
 
@@ -156,18 +172,33 @@ mod implementation {
         /// will be executed if this is the first time `call_once` has been called,
         /// and otherwise the routine will *not* be invoked.
         ///
+        /// # Panics
+        ///
+        /// Panics if the closure of an earlier call did, unless [`call_once_force`] succeeded since.
+        ///
+        /// [`call_once_force`]: Once::call_once_force
+        ///
         /// See the standard library for further details.
         pub fn call_once<F: FnOnce()>(&self, f: F) {
-            self.inner.get_or_init(f);
+            self.call_once_force(|state| {
+                assert!(
+                    !state.is_poisoned(),
+                    "Once instance has previously been poisoned"
+                );
+                f();
+            });
         }
 
         /// Performs the same function as [`call_once()`] except ignores poisoning.
         ///
         /// See the standard library for further details.
         pub fn call_once_force<F: FnOnce(&OnceState)>(&self, f: F) {
-            const STATE: OnceState = OnceState { _private: () };
-
-            self.call_once(move || f(&STATE));
+            self.inner.get_or_init(|| {
+                // Set before `f` runs, since nothing here would after a panic. If `f` returns,
+                // nobody asks again.
+                let poisoned = self.poisoned.swap(true, Ordering::Relaxed);
+                f(&OnceState { poisoned });
+            });
         }
 
         /// Returns `true` if some [`call_once()`] call has completed
@@ -194,7 +225,7 @@ mod implementation {
 
     /// Fallback implementation of `OnceState` from the standard library.
     pub struct OnceState {
-        _private: (),
+        poisoned: bool,
     }
 
     impl OnceState {
@@ -203,7 +234,7 @@ mod implementation {
         ///
         /// See the standard library for further details.
         pub fn is_poisoned(&self) -> bool {
-            false
+            self.poisoned
         }
     }
 
