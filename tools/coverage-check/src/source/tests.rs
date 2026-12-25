@@ -91,6 +91,20 @@ fn an_arm_starts_with_its_condition() {
 }
 
 #[test]
+fn arms_need_no_braces() {
+    let source = parse(
+        "fn a() {
+             cfg_select! {
+                 windows => b(1, 2),
+                 unix => { c() }
+                 _ => d()
+             }
+         }",
+    );
+    assert_eq!(piece_lines(&source), [(1, 7), (3, 3), (4, 4), (5, 5)]);
+}
+
+#[test]
 fn finds_the_arms_of_bevys_own_conditional_macros() {
     let source = parse(
         "fn a() {
@@ -290,6 +304,22 @@ fn attributes_in_macros_decide_what_is_a_test() {
     let are_tests: Vec<_> = [3, 6, 8, 10].map(|line| source.is_test(line)).into();
     assert_eq!(are_tests, [false, true, true, false]);
     assert_eq!(piece_lines(&source), [(3, 3), (10, 10)]);
+}
+
+#[test]
+fn an_arm_that_cannot_be_read_is_an_error_with_its_line() {
+    let cases = [
+        ("cfg_select! {\n windows => {\n let = 1;\n }\n }", 4),
+        // The error is at the end of the arm, which has no place of its own.
+        ("cfg_select! {\n windows => {\n let a =\n }\n }", 3),
+    ];
+    for (code, line) in cases {
+        let text = format!("fn a() {{\n{code}\n}}");
+        let error = Source::parse("crates/a/src/lib.rs", &text).unwrap_err();
+        let error = error.to_string();
+        let expected = format!("crates/a/src/lib.rs:{line}: `cfg_select!`: ");
+        assert!(error.starts_with(&expected), "{error}");
+    }
 }
 
 #[test]

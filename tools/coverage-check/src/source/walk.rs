@@ -1,6 +1,9 @@
 //! Walks through a parsed file and notes its functions, items and tests.
 
-use super::{attributes, names, tokens, Source, Span};
+use super::{
+    arms::{self, is_conditional},
+    attributes, names, tokens, Source, Span,
+};
 use quote::ToTokens;
 use syn::{
     spanned::Spanned,
@@ -10,13 +13,15 @@ use syn::{
     Signature, Stmt, TraitItemFn, TraitItemMacro, Type, TypeMacro,
 };
 
-/// Everything about a file but its lines.
-pub(super) fn walk(file: &File) -> Source {
+/// Everything about a file but its lines and modules, or the line of an error
+/// with what is wrong there.
+pub(super) fn walk(file: &File) -> Result<Source, (usize, String)> {
     let mut walk = Walk {
         path: Vec::new(),
         in_function: false,
         self_is_never: false,
         source: Source::default(),
+        error: None,
     };
     if attributes::is_test_only(&file.attrs) {
         walk.source.tests.push(Span {
@@ -26,7 +31,10 @@ pub(super) fn walk(file: &File) -> Source {
     }
     walk.visit_file(file);
     walk.source.pieces.sort_by_key(|span| span.first);
-    walk.source
+    match walk.error {
+        Some(error) => Err(error),
+        None => Ok(walk.source),
+    }
 }
 
 struct Walk {
@@ -38,6 +46,8 @@ struct Walk {
     /// Whether this is an impl for the type `!`.
     self_is_never: bool,
     source: Source,
+    /// The first error. Visiting goes on, but its results are of no use then.
+    error: Option<(usize, String)>,
 }
 
 impl Walk {
@@ -94,6 +104,14 @@ impl Walk {
         }
     }
 
+    /// The value, or an empty one after noting the error.
+    fn expect<T: Default>(&mut self, result: Result<T, (usize, String)>) -> T {
+        result.unwrap_or_else(|error| {
+            self.error.get_or_insert(error);
+            T::default()
+        })
+    }
+
     /// Notes code inside a function that has to be in the report if compiled.
     fn conditional(&mut self, span: Span) {
         if self.in_function {
@@ -102,12 +120,18 @@ impl Walk {
     }
 }
 
-/// Whether a statement does something. Items are noted by themselves, and a
-/// `let` without a value does nothing.
+/// Says in which macro an error is.
+fn in_macro(name: &str, (line, error): &(usize, syn::Error)) -> (usize, String) {
+    (*line, format!("`{name}`: {error}"))
+}
+
+/// Whether a statement does something. Items are noted by themselves, while
+/// `()` and a `let` without a value do nothing.
 fn is_executable(statement: &Stmt) -> bool {
     match statement {
         Stmt::Item(_) => false,
         Stmt::Local(local) => local.init.is_some(),
+        Stmt::Expr(Expr::Tuple(tuple), _) => !tuple.elems.is_empty(),
         Stmt::Expr(..) | Stmt::Macro(_) => true,
     }
 }
@@ -217,7 +241,9 @@ impl<'ast> Visit<'ast> for Walk {
 
     fn visit_stmt(&mut self, statement: &'ast Stmt) {
         if is_executable(statement) {
+            let line = lines(statement).first;
             let attrs = attributes::of_statement(statement);
+            let attrs = self.expect(attrs.map_err(|error| (line, error.to_string())));
             if attributes::is_test_only(&attrs) {
                 self.source.tests.push(lines(statement));
                 return;
@@ -230,16 +256,20 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        if !tokens::is_conditional(&mac.path) {
-            self.path.push(format!("{}!", names::compact(&mac.path)));
+        let name = format!("{}!", names::compact(&mac.path));
+        if !is_conditional(&mac.path) {
+            self.path.push(name);
             self.macro_functions(mac);
             self.path.pop();
+            return;
         }
-        for arm in tokens::conditional_arms(mac) {
-            if arm.statements.iter().any(is_executable) {
+        for arm in arms::arms(mac) {
+            let statements = arm.parse(Block::parse_within);
+            let statements = self.expect(statements.map_err(|error| in_macro(&name, &error)));
+            if statements.iter().any(is_executable) {
                 self.conditional(arm.span);
             }
-            for statement in &arm.statements {
+            for statement in &statements {
                 Visit::visit_stmt(self, statement);
             }
         }

@@ -1,8 +1,8 @@
 //! Finds code in the tokens of a macro, which `syn` doesn't parse.
 
 use super::{attributes, Span};
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
-use syn::{parse::Parser, Block, Macro, Path, Stmt};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::Path;
 
 /// Macros that turn code into data and don't compile it where it is.
 const QUOTING: &[&str] = &[
@@ -120,78 +120,10 @@ fn name(trees: &[TokenTree]) -> Option<String> {
     }
 }
 
-/// Code that a macro compiles under some condition.
-pub(super) struct Arm {
-    pub(super) span: Span,
-    /// Empty if the code can't be parsed.
-    pub(super) statements: Vec<Stmt>,
-}
-
-/// The arms in braces of macros such as `cfg_select!`, `cfg_if!` and Bevy's
-/// own `cfg::switch!` and `cfg::std!`. None for other macros.
-pub(super) fn conditional_arms(mac: &Macro) -> Vec<Arm> {
-    if !is_conditional(&mac.path) {
-        return Vec::new();
-    }
-    let mut trees: Vec<_> = mac.tokens.clone().into_iter().collect();
-    // A second pair of braces makes the result a value.
-    if let [TokenTree::Group(inner)] = trees.as_slice() {
-        trees = inner.stream().into_iter().collect();
-    }
-    let mut arms = Vec::new();
-    let mut start = 0;
-    for index in 1..trees.len() {
-        if let TokenTree::Group(group) = &trees[index]
-            && group.delimiter() == Delimiter::Brace
-            && comes_before_arm(&trees[index - 1])
-        {
-            arms.push(arm(&trees[start], group));
-            start = index + 1;
-        } else if is_punct(&trees[index], ',') {
-            start = index + 1;
-        }
-    }
-    arms
-}
-
-/// Whether this macro picks what to compile, such as `cfg_select!`, `cfg_if!`
-/// and those in a module called `cfg`.
-pub(super) fn is_conditional(path: &Path) -> bool {
-    let names: Vec<_> = path.segments.iter().map(|part| &part.ident).collect();
-    match names.as_slice() {
-        [.., module, _] if *module == "cfg" => true,
-        [.., name] => *name == "cfg_select" || *name == "cfg_if",
-        [] => false,
-    }
-}
-
-/// Whether this is the end of `=>` or of `if #[cfg(...)]`, or a bare `if` or
-/// `else`.
-fn comes_before_arm(tree: &TokenTree) -> bool {
-    match tree {
-        TokenTree::Punct(_) => is_punct(tree, '>'),
-        TokenTree::Group(group) => group.delimiter() == Delimiter::Bracket,
-        TokenTree::Ident(word) => word == "if" || word == "else",
-        TokenTree::Literal(_) => false,
-    }
-}
-
-fn arm(start: &TokenTree, group: &Group) -> Arm {
-    Arm {
-        span: Span {
-            first: start.span().start().line,
-            last: group.span_close().end().line,
-        },
-        statements: Block::parse_within
-            .parse2(group.stream())
-            .unwrap_or_default(),
-    }
-}
-
-fn is_word(tree: &TokenTree, word: &str) -> bool {
+pub(super) fn is_word(tree: &TokenTree, word: &str) -> bool {
     matches!(tree, TokenTree::Ident(ident) if ident == word)
 }
 
-fn is_punct(tree: &TokenTree, character: char) -> bool {
+pub(super) fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }

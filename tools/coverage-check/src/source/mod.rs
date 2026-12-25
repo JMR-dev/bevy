@@ -1,5 +1,6 @@
 //! Reads from a source file which code a report has to mention.
 
+mod arms;
 mod attributes;
 mod modules;
 mod names;
@@ -79,7 +80,8 @@ impl Source {
             let line = error.span().start().line;
             Error::malformed(path, line, error.to_string())
         })?;
-        let mut source = walk::walk(&file);
+        let mut source =
+            walk::walk(&file).map_err(|(line, problem)| Error::malformed(path, line, problem))?;
         source.modules = modules::declared(&file, path);
         source.lines = text.lines().map(str::to_owned).collect();
         Ok(source)

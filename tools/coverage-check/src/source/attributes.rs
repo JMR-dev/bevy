@@ -47,11 +47,11 @@ fn requires_test(condition: Meta) -> bool {
 
 /// The attributes before a statement. `syn` hides those of an expression in
 /// whichever part of it comes first, so they are read from the tokens.
-pub(super) fn of_statement(statement: &Stmt) -> Vec<Attribute> {
+pub(super) fn of_statement(statement: &Stmt) -> syn::Result<Vec<Attribute>> {
     let read = |input: syn::parse::ParseStream| {
         let attributes = input.call(Attribute::parse_outer)?;
         input.parse::<TokenStream>()?;
         Ok(attributes)
     };
-    read.parse2(statement.to_token_stream()).unwrap_or_default()
+    read.parse2(statement.to_token_stream())
 }
