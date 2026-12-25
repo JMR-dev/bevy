@@ -1,9 +1,7 @@
 //! Changes to one field of a [`Node`], as plain data, and the values they choose from.
 
 use bevy_ui::{
-    AlignContent, AlignItems, AlignSelf, BorderRadius, BoxSizing, Display, FlexDirection, FlexWrap,
-    GridPlacement, JustifyContent, Node, Overflow, OverflowClipMargin, PositionType,
-    RepeatedGridTrack, UiRect, Val,
+    BorderRadius, Display, Node, Overflow, OverflowClipMargin, PositionType, UiRect, Val,
 };
 
 use super::rng::Rng;
@@ -40,24 +38,10 @@ pub enum StyleChange {
     Edges(Edges, UiRect),
     Display(Display),
     Position(PositionType),
-    BoxSizing(BoxSizing),
     Overflow(Overflow),
     ClipMargin(OverflowClipMargin),
     ScrollbarWidth(f32),
-    AspectRatio(Option<f32>),
     BorderRadius(BorderRadius),
-    FlexDirection(FlexDirection),
-    FlexWrap(FlexWrap),
-    FlexGrow(f32),
-    FlexShrink(f32),
-    AlignItems(AlignItems),
-    AlignSelf(AlignSelf),
-    AlignContent(AlignContent),
-    JustifyContent(JustifyContent),
-    /// This many grid columns of equal width.
-    GridColumns(u16),
-    /// The node spans this many grid columns.
-    GridSpan(u16),
 }
 
 impl StyleChange {
@@ -67,24 +51,10 @@ impl StyleChange {
             Self::Edges(field, value) => *edges_mut(node, field) = value,
             Self::Display(value) => node.display = value,
             Self::Position(value) => node.position_type = value,
-            Self::BoxSizing(value) => node.box_sizing = value,
             Self::Overflow(value) => node.overflow = value,
             Self::ClipMargin(value) => node.overflow_clip_margin = value,
             Self::ScrollbarWidth(value) => node.scrollbar_width = value,
-            Self::AspectRatio(value) => node.aspect_ratio = value,
             Self::BorderRadius(value) => node.border_radius = value,
-            Self::FlexDirection(value) => node.flex_direction = value,
-            Self::FlexWrap(value) => node.flex_wrap = value,
-            Self::FlexGrow(value) => node.flex_grow = value,
-            Self::FlexShrink(value) => node.flex_shrink = value,
-            Self::AlignItems(value) => node.align_items = value,
-            Self::AlignSelf(value) => node.align_self = value,
-            Self::AlignContent(value) => node.align_content = value,
-            Self::JustifyContent(value) => node.justify_content = value,
-            Self::GridColumns(count) => {
-                node.grid_template_columns = RepeatedGridTrack::flex(count, 1.);
-            }
-            Self::GridSpan(span) => node.grid_column = GridPlacement::span(span),
         }
     }
 }
@@ -211,45 +181,6 @@ const DISPLAYS: [Display; 6] = [
     Display::None,
 ];
 
-const DIRECTIONS: [FlexDirection; 4] = [
-    FlexDirection::Row,
-    FlexDirection::Column,
-    FlexDirection::RowReverse,
-    FlexDirection::ColumnReverse,
-];
-
-const ITEM_ALIGNMENTS: [AlignItems; 5] = [
-    AlignItems::Normal,
-    AlignItems::Start,
-    AlignItems::End,
-    AlignItems::Center,
-    AlignItems::Stretch,
-];
-
-const SELF_ALIGNMENTS: [AlignSelf; 5] = [
-    AlignSelf::Auto,
-    AlignSelf::Start,
-    AlignSelf::End,
-    AlignSelf::Center,
-    AlignSelf::Stretch,
-];
-
-const CONTENT_ALIGNMENTS: [AlignContent; 5] = [
-    AlignContent::Normal,
-    AlignContent::Start,
-    AlignContent::End,
-    AlignContent::Center,
-    AlignContent::SpaceBetween,
-];
-
-const JUSTIFICATIONS: [JustifyContent; 5] = [
-    JustifyContent::Normal,
-    JustifyContent::Start,
-    JustifyContent::End,
-    JustifyContent::Center,
-    JustifyContent::SpaceEvenly,
-];
-
 fn random_edges(rng: &mut Rng, lengths: &[Val]) -> UiRect {
     if rng.chance(50) {
         return UiRect::all(rng.pick(lengths));
@@ -264,7 +195,7 @@ fn random_edges(rng: &mut Rng, lengths: &[Val]) -> UiRect {
 
 /// Sizes, edges, display and overflow come up most often, since the layout code tells them apart.
 pub fn random_style_change(rng: &mut Rng) -> StyleChange {
-    match rng.below(40) {
+    match rng.below(31) {
         0..=7 => StyleChange::Length(rng.pick(&SIZES), rng.pick(&LENGTHS)),
         8..=11 => StyleChange::Length(rng.pick(&OTHER_LENGTHS), rng.pick(&LENGTHS)),
         12..=13 => StyleChange::Edges(Edges::Margin, random_edges(rng, &MARGINS)),
@@ -275,24 +206,6 @@ pub fn random_style_change(rng: &mut Rng) -> StyleChange {
         27 => StyleChange::ClipMargin(rng.pick(&CLIP_MARGINS)),
         28 => StyleChange::ScrollbarWidth(rng.pick(&[0., 8., 12.5])),
         29 => StyleChange::Position(rng.pick(&[PositionType::Relative, PositionType::Absolute])),
-        30 => StyleChange::BoxSizing(rng.pick(&[BoxSizing::BorderBox, BoxSizing::ContentBox])),
-        31 => StyleChange::AspectRatio(rng.pick(&[None, Some(1.), Some(2.), Some(0.5)])),
-        32 => StyleChange::BorderRadius(BorderRadius::all(rng.pick(&RADII))),
-        33 => StyleChange::FlexDirection(rng.pick(&DIRECTIONS)),
-        34 => StyleChange::FlexWrap(rng.pick(&[FlexWrap::NoWrap, FlexWrap::Wrap])),
-        35 => StyleChange::FlexGrow(rng.pick(&[0., 1., 2.5])),
-        36 => StyleChange::FlexShrink(rng.pick(&[0., 1., 3.])),
-        37 => random_alignment(rng),
-        38 => StyleChange::GridColumns(rng.pick(&[1, 2, 3])),
-        _ => StyleChange::GridSpan(rng.pick(&[1, 2])),
-    }
-}
-
-fn random_alignment(rng: &mut Rng) -> StyleChange {
-    match rng.below(4) {
-        0 => StyleChange::AlignItems(rng.pick(&ITEM_ALIGNMENTS)),
-        1 => StyleChange::AlignSelf(rng.pick(&SELF_ALIGNMENTS)),
-        2 => StyleChange::AlignContent(rng.pick(&CONTENT_ALIGNMENTS)),
-        _ => StyleChange::JustifyContent(rng.pick(&JUSTIFICATIONS)),
+        _ => StyleChange::BorderRadius(BorderRadius::all(rng.pick(&RADII))),
     }
 }

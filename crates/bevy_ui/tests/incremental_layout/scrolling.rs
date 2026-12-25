@@ -16,13 +16,17 @@ fn style(change: StyleChange) -> PartChange {
     PartChange::Style(change)
 }
 
+/// A size that is also the least a node takes. Or a child would shrink to fit, and leave
+/// nothing to scroll.
 fn square(side: f32) -> Vec<PartChange> {
-    vec![
-        style(StyleChange::Length(Length::Width, Val::Px(side))),
-        style(StyleChange::Length(Length::Height, Val::Px(side))),
-        // Or a child would shrink to fit, and leave nothing to scroll.
-        style(StyleChange::FlexShrink(0.)),
+    [
+        Length::Width,
+        Length::Height,
+        Length::MinWidth,
+        Length::MinHeight,
     ]
+    .map(|field| style(StyleChange::Length(field, Val::Px(side))))
+    .to_vec()
 }
 
 /// A scroll area of 100 px with a child of 500 px, and a second child that stays where it
