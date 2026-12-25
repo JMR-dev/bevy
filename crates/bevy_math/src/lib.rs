@@ -20,7 +20,7 @@
 //! matrices like [`Mat2`], [`Mat3`] and [`Mat4`] and orientation representations
 //! like [`Quat`].
 
-#[cfg(feature = "std")]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 #[cfg(feature = "alloc")]
@@ -40,6 +40,8 @@ mod rotation2d;
 
 #[cfg(feature = "rand")]
 pub mod sampling;
+#[cfg(test)]
+mod tests;
 
 pub use affine3::*;
 pub use aspect_ratio::AspectRatio;

@@ -342,6 +342,10 @@ impl AssetInfos {
         self.infos.get(&index)
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (ErasedAssetIndex, &AssetInfo)> {
+        self.infos.iter().map(|(index, info)| (*index, info))
+    }
+
     pub(crate) fn contains_key(&self, index: ErasedAssetIndex) -> bool {
         self.infos.contains_key(&index)
     }

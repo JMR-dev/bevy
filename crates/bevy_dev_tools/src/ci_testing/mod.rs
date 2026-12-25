@@ -1,6 +1,9 @@
 //! Utilities for testing in CI environments.
 
 mod config;
+mod readiness;
+#[cfg(test)]
+mod readiness_tests;
 mod systems;
 
 use crate::EasyCameraMovementPlugin;
@@ -78,6 +81,9 @@ impl Plugin for CiTestingPlugin {
                 fixed_frame_time,
             )));
         }
+        if config.setup.ready_timeout.is_some() {
+            app.add_plugins(readiness::plugin);
+        }
         app.add_message::<CiTestingCustomEvent>()
             .insert_resource(config)
             .add_systems(
@@ -86,6 +92,7 @@ impl Plugin for CiTestingPlugin {
                     .before(trigger_screenshots)
                     .before(bevy_window::close_when_requested)
                     .in_set(EventSenderSystems)
+                    .run_if(not(readiness::is_waiting))
                     .ambiguous_with_all(),
             );
 

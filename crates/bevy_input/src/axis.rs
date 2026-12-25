@@ -86,7 +86,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gamepad"))]
 mod tests {
     use crate::{gamepad::GamepadButton, Axis};
 

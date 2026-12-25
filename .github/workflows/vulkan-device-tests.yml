@@ -1,0 +1,86 @@
+name: Vulkan Device Tests
+
+# Runs the tests of the Vulkan crates that need a device, which ci.yml leaves out, on Mesa's
+# software driver. Has no path filter: they depend on much of the workspace, and a new release
+# of naga or ash can break them without any change here, since `Cargo.lock` isn't in git.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{github.workflow}}-${{github.ref}}
+  cancel-in-progress: ${{github.event_name == 'pull_request'}}
+
+# Environment variables must be kept in sync with all workflows that defines them.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # Keep in sync between all workflows
+  RUSTFLAGS: "-C debuginfo=0 -D warnings"
+
+jobs:
+  vulkan-device-tests:
+    # The list of expected skips is for this version's Mesa, so a new `ubuntu-latest` would make
+    # pull requests fail that have nothing to do with it
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # key won't match, will rely on restore-keys
+          key: ${{ runner.os }}-stable--${{ hashFiles('**/Cargo.toml') }}-
+          # See .github/workflows/update-caches.yml for how keys are generated
+          restore-keys: |
+            ${{ runner.os }}-stable--${{ hashFiles('**/Cargo.toml') }}-
+            ${{ runner.os }}-stable--
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+      - uses: $/.github/actions/install-rust
+      - name: Install Linux dependencies
+        uses: $/.github/actions/install-linux-deps
+      # Ubuntu 26.04 has version 1.4.341 of the loader and the validation layer, and both crash in
+      # some of the tests. The loader is from a later Ubuntu, and the layer from the Vulkan SDK
+      - name: Install the Vulkan loader, Mesa's software driver and the validation layer
+        env:
+          VERSION: "1.4.363.0"
+          LOADER_SHA256: e8969db5ca0d05d848d45d037e1a6d377ccd29bbb45251414b4b763cfc7da479
+          SDK_SHA256: 197962f5cbf80baf2775a03336a01cee7c8745686c65aaa70d3f751ade4d7e43
+        run: |
+          mkdir "$RUNNER_TEMP/vulkan"
+          cd "$RUNNER_TEMP/vulkan"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output libvulkan1.deb "https://launchpad.net/ubuntu/+archive/primary/+files/libvulkan1_${VERSION}-1_amd64.deb" \
+            --output sdk.tar.xz "https://sdk.lunarg.com/sdk/download/${VERSION}/linux/vulkansdk-linux-x86_64-${VERSION}.tar.xz"
+          echo "$LOADER_SHA256 libvulkan1.deb" | sha256sum --check --strict
+          echo "$SDK_SHA256 sdk.tar.xz" | sha256sum --check --strict
+          sudo apt-get install --yes --no-install-recommends ./libvulkan1.deb mesa-vulkan-drivers
+          tar --extract --file sdk.tar.xz --strip-components 2 --wildcards '*/x86_64/*khronos_validation*'
+          # The skips to expect depend on these versions
+          dpkg-query --show libvulkan1 mesa-vulkan-drivers
+      # Mesa's software driver shares memory between devices through this kernel module
+      - name: Allow DMA buffers, if the kernel can make them
+        run: |
+          sudo modprobe udmabuf || true
+          if [ -e /dev/udmabuf ]; then
+            sudo chmod a+rw /dev/udmabuf
+            ls -l /dev/udmabuf
+          else
+            echo "This kernel has no /dev/udmabuf, so some tests will skip themselves"
+          fi
+      - name: Run the device tests
+        env:
+          VK_LAYER_PATH: ${{ runner.temp }}/vulkan/share/vulkan/explicit_layer.d
+        run: .github/scripts/vulkan-device-tests.sh

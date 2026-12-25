@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Prints the files changed since the given commit that can affect how an example runs in a browser.
-# Those are all files except the ones known to be harmless, since the example uses most crates.
+# Prints the files changed since the given commit that can affect what examples render in a browser.
+# Those are all files except the ones known to be harmless, since the examples use most crates.
 # Used by web-graphics.yml to end early if there are none. Run it from the root of the repository.
 set -euo pipefail
 
@@ -25,9 +25,11 @@ exceptions=(
   # Cargo chooses the versions of dependencies for the whole workspace
   '*Cargo.toml'
   .github/workflows/web-graphics.yml
-  examples/3d/lighting.rs
+  # The folders of the examples in `.github/start-wasm-example/images/examples.json`
+  examples/3d
+  examples/shader
+  examples/testbed
   examples/helpers
-  examples/wasm
 )
 
 # With renames, git would only name the new place of a file that moved
