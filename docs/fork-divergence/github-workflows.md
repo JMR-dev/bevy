@@ -24,6 +24,7 @@ The three caches are for the slowest jobs. Those for the others take only a minu
 
 Upstream runs some jobs only in its merge queue: those for iOS, Android and browsers, for builds without default features, and for unused dependencies.
 They are in `validation-jobs.yml`, and GitHub shows them as skipped. Starting `ci.yml` by hand doesn't run them either.
+For browsers, `web-graphics.yml` runs one of the examples instead, as [Browser tests](browser-tests.md) describes.
 
 ## In a merge
 
