@@ -3,7 +3,8 @@
 **Files:** `crates/bevy_shader/src/shader.rs`, `shader_cache.rs` and `lib.rs`, `crates/bevy_shader/Cargo.toml`,
 `crates/bevy_render/src/render_resource/pipeline_cache.rs`, `examples/shader/compute_shader_game_of_life.rs`.
 
-New files that belong to this: `hex_floats.rs`, `nesting.rs`, `wesl_*.rs` and `shader_cache/`, all in `crates/bevy_shader/src/`.
+New files that belong to this: `hex_floats.rs`, `nesting.rs`, `wesl_*.rs` and `shader_cache/`, all in `crates/bevy_shader/src/`,
+and `_release-content/migration-guides/shader_cache_error_compiler_unavailable.md`.
 
 ## What differs
 
@@ -14,6 +15,13 @@ New files that belong to this: `hex_floats.rs`, `nesting.rs`, `wesl_*.rs` and `s
 - `ShaderCacheError` and `ShaderLoaderError` have a new variant, `CompilerUnavailable`, for when no thread can start.
   `PipelineCache` and the example try again after it.
 - Hexadecimal floats are rewritten as decimal ones before parsing.
+- The module `nesting` is public. `bevy_vulkan` uses it too.
+
+Some of upstream's code moved:
+
+- The `wesl::CompileOptions` in `shader_cache.rs` are gone. `wesl_driver.rs` always does what they asked for.
+- Finding the modules that a compiled shader uses is in `compile_wesl`.
+- Finding a shader's imports is in `Shader::read_imports`, no longer in `Shader::from_wesl`.
 
 ## Why
 
@@ -24,10 +32,12 @@ Most of this works around bugs in `wesl` 0.6 and `lexical`.
 
 - Keep upstream's changes to what `get_or_compile` does, such as shader defs and imports.
   Keep our call to `on_own_stack` and `compile_wesl`, and our mapping of errors.
+- Apply upstream's changes to code that moved by hand in its new place.
 - If upstream matches on `ShaderCacheError` in a new place, treat `CompilerUnavailable` like `ShaderNotLoaded`.
 - If upstream updates `wesl`, update `wgsl-types` in `Cargo.toml` to the same version and features.
-- Run `cargo test -p bevy_shader`.
+- Run `cargo test -p bevy_shader -p bevy_vulkan`.
 
 ## Goes away when
 
 `wesl` fixes these bugs. Then remove the workarounds one at a time, as their tests keep passing without them.
+`nesting` and `CompilerUnavailable` have to stay for as long as `bevy_vulkan` uses them.
