@@ -33,6 +33,7 @@ RUSTC_WORKSPACE_WRAPPER="$PWD/target/debug/coverage-check" \
 
 Clean before each measurement, and delete the old record.
 Cargo doesn't compile again what it already has, and then the record lacks that build.
+What can lead to that are the options `--no-report` and `--no-clean`, since `cargo llvm-cov` cleans by itself without them.
 A record with builds from an earlier run makes more code unclear.
 
 **Make one report for each set of features and each target.**
@@ -43,10 +44,10 @@ Reports and records from other checkouts and systems work too, if they were made
 ## Check
 
 ```sh
-cargo run -p coverage-check -- --lcov target/default.lcov --lcov target/all.lcov bevy_color
+cargo run -p coverage-check -- --lcov target/all.lcov bevy_color
 ```
 
-- Repeat `--lcov` to join reports. A line counts if any of them has it as executed.
+- Repeat `--lcov` to join reports, such as this one and one with default features. A line counts if any of them has it as executed.
 - Name crates by their folder below `crates/`, such as `bevy_ecs` or `bevy_ecs/macros`. A folder includes the crates inside it. Without a name, all crates are checked.
 - The exit code is 0 if everything passed, 1 if something was found, and 2 if the arguments or files can't be used. A missing record, or one that lacks a build that the report is from, is such an error.
 
@@ -63,6 +64,7 @@ crates/bevy_vulkan_rhi/src/pipeline/cache.rs:410-411: not compiled in sync_paren
 
 - An entry quotes whole lines, and none of them may be executed.
 - It holds the condition of its code as the finding has it, including those of the modules and the `impl` around it. If the condition changes, the entry no longer applies. A `?` stands for what a macro or an unknown attribute decides.
+- All findings that it excuses have to be in its function and have its condition.
 - For code that isn't compiled, or maybe not, it quotes all lines that the finding names. If there are more than 30, it can hold their hash instead, which the finding shows.
 - If the same text occurs more often in the function, covered or not, `after` has to tell the places apart.
 - An uncovered `}` after an `if` without `else` means that the condition was never false.
