@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::timing_rules::check_regions;
 use super::{PresentOptions, PresentWait, Swapchain, SwapchainError};
+use crate::capabilities::capability::Feature;
 use crate::error::{VkResultExt, VulkanError};
 
 /// How NVIDIA low latency mode paces frames.
@@ -32,8 +33,8 @@ impl Swapchain {
             )
             .into());
         }
-        if options.id.is_some() && !self.device.enabled_features().is_on("presentId") {
-            return Err(SwapchainError::FeatureNotEnabled("presentId").into());
+        if options.id.is_some() && !self.device.has(Feature::PRESENT_ID) {
+            return Err(SwapchainError::FeatureNotEnabled(Feature::PRESENT_ID.name()).into());
         }
         if let Some(changed) = options.changed {
             let incremental = ash::khr::incremental_present::NAME;
@@ -63,7 +64,7 @@ impl Swapchain {
             .extension_fns
             .present_wait
             .as_ref()
-            .filter(|_| self.device.enabled_features().is_on("presentWait"))
+            .filter(|_| self.device.has(Feature::PRESENT_WAIT))
             .ok_or(SwapchainError::FeatureNotEnabled("presentWait"))?;
         self.present_ids.check_wait(id)?;
         // SAFETY: the swapchain is live and not retired, and a present with

@@ -8,6 +8,7 @@ use core::ffi::CStr;
 use ash::vk;
 
 use super::{PipelineError, ShaderModule, ShaderModuleIdentifier};
+use crate::capabilities::capability::Feature;
 use crate::device::DeviceShared;
 
 const SPIRV_MAGIC: u32 = 0x0723_0203;
@@ -172,7 +173,7 @@ impl<'a> StageSupport<'a> {
         Self {
             device,
             maintenance5: device.maintenance5().is_some(),
-            module_identifier: device.enabled_features().is_on("shaderModuleIdentifier"),
+            module_identifier: device.has(Feature::SHADER_MODULE_IDENTIFIER),
             flags,
         }
     }
