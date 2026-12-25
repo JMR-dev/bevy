@@ -15,8 +15,8 @@ use crate::VulkanApp;
 /// suspending the app destroys the native window, which cloning the handle
 /// doesn't prevent, and the window gets a new handle later.
 ///
-/// Runs before [`extract_windows`], which copies a new handle once nothing is
-/// left of the old one.
+/// Runs before [`extract_windows`], so that a new handle is copied after what
+/// belonged to the old one is gone.
 pub(crate) fn drop_old_handles(
     mut commands: Commands,
     mut removed: Extract<RemovedComponents<RawHandleWrapper>>,
@@ -38,7 +38,7 @@ pub(crate) fn drop_old_handles(
 /// Copies each window's handles and physical size onto its sub-app entity.
 pub fn extract_windows(
     mut commands: Commands,
-    windows: Extract<Query<(&SubEntity<VulkanApp>, &Window, &RawHandleWrapper)>>,
+    windows: Extract<Query<(&SubEntity<VulkanApp>, &Window, Ref<RawHandleWrapper>)>>,
     mut extracted: Query<&mut ExtractedVulkanWindow>,
 ) {
     for (sub_entity, window, handle) in windows.iter() {
@@ -46,17 +46,19 @@ pub fn extract_windows(
             window.resolution.physical_width(),
             window.resolution.physical_height(),
         );
-        match extracted.get_mut(sub_entity.id()) {
-            Ok(mut existing) => existing.physical_size = physical_size,
-            Err(_) => {
-                commands
-                    .entity(sub_entity.id())
-                    .insert(ExtractedVulkanWindow {
-                        handle: handle.clone(),
-                        physical_size,
-                    });
-            }
+        // What is there for a changed handle is about to be removed.
+        if !handle.is_changed()
+            && let Ok(mut existing) = extracted.get_mut(sub_entity.id())
+        {
+            existing.physical_size = physical_size;
+            continue;
         }
+        commands
+            .entity(sub_entity.id())
+            .insert(ExtractedVulkanWindow {
+                handle: handle.clone(),
+                physical_size,
+            });
     }
 }
 

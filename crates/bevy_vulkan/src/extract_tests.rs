@@ -95,8 +95,7 @@ fn a_replaced_handle_replaces_the_window_in_the_sub_app() {
     app.world_mut()
         .entity_mut(window)
         .insert(NumberedWindow(2).wrapper());
-    // The old window goes in one frame, and the new one comes in the next.
-    app.update();
+    // An app that only updates on input would show nothing until the next one.
     app.update();
     assert_eq!(extracted_handles(&mut app), [NumberedWindow(2).raw()]);
     let world = app.sub_app(VulkanApp).world();
