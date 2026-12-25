@@ -63,7 +63,8 @@ use {
 /// `ButtonInput<KeyCode>` and `ButtonInput<Key>` are tied to window focus. If the user holds a key
 /// while the window loses focus, [`ButtonInput::just_released`] will be triggered. A key that is
 /// still held when the window regains focus only counts as pressed with its next press event, which
-/// can be a repeated one. On macOS, `bevy_winit` sends one for held modifiers.
+/// can be a repeated one. On macOS, `bevy_winit` sends one for held modifiers with the next input
+/// event.
 ///
 /// `ButtonInput<GamepadButton>` is independent of window focus.
 ///
