@@ -8,6 +8,7 @@
 ## What differs, and why
 
 - **Lost focus** releases the keys in `ButtonInput<Key>` too. In upstream it only releases those in `ButtonInput<KeyCode>`, so a logical key can stay pressed: hold A, press Shift, release A, and `a` stays pressed even after switching windows.
+- **Keys pressed after the focus came back** stay pressed. In upstream, the lost focus is handled after the keys of the same frame and releases them, although they are held. `bevy_winit` reports the lost focus one frame later, so both can meet.
 - **A resting touch** has a delta of zero. In upstream, `Touch::delta` keeps the last movement until the next touch event, so `FreeCamera` goes on turning while the finger rests.
 - **Setting a release threshold** of 1.0 above the threshold for presses returns the error that names both, as for other values. In upstream it calls 1.0 out of range.
 - **Gamepad values that aren't numbers** are ignored. In upstream, the first one for a `GamepadAxis::Other` panics, and one for a `GamepadButton::Other` stays forever.

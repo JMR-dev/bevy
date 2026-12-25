@@ -56,6 +56,19 @@ fn no_key_stays_pressed_without_focus() {
     assert_eq!(state(&app), [false; 3]);
 }
 
+/// `bevy_winit` reports the lost focus in the frame after, together with that frame's keys. A key
+/// that was pressed since then is held.
+#[test]
+fn key_pressed_after_the_focus_came_back_stays_pressed() {
+    let mut app = app();
+    let window = spawn(&mut app);
+    app.world_mut().write_message(KeyboardFocusLost);
+    frame(&mut app, [french_a(ButtonState::Pressed, window)]);
+    assert_eq!(state(&app), [true, true, false]);
+    idle_frame(&mut app);
+    assert_eq!(state(&app), [false, true, false]);
+}
+
 #[test]
 fn key_is_known_by_its_place_and_by_its_meaning() {
     let mut app = app();
