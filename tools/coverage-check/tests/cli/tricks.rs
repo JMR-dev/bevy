@@ -18,6 +18,18 @@ fn findings_in(outcome: &Outcome, file: &str) -> Vec<String> {
 }
 
 #[test]
+fn only_functions_that_need_an_impossible_value_are_not_expected() {
+    let outcome = check_tricks(&[DEFAULT, FEATURES]);
+    let expected = [
+        "18: uncovered in <! as Count>::first: fn first(self) -> Option<u32> {",
+        "19: uncovered in <! as Count>::first: None",
+        "20: uncovered in <! as Count>::first: }",
+        "29: not compiled in <! as Default>::default: fn default() -> Self {",
+    ];
+    assert_eq!(findings_in(&outcome, "never.rs"), expected);
+}
+
+#[test]
 fn a_normal_declaration_of_a_file_wins_over_one_for_tests() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     assert_eq!(findings_in(&outcome, "cases.rs"), [""; 0]);

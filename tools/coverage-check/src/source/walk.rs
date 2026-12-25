@@ -5,9 +5,9 @@ use quote::ToTokens;
 use syn::{
     spanned::Spanned,
     visit::{self, Visit},
-    Arm, Attribute, Block, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
+    Arm, Attribute, Block, Expr, ExprClosure, File, ImplItemFn, ImplItemMacro, ItemConst, ItemEnum,
     ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStatic, ItemStruct, ItemTrait, ItemUnion, Macro,
-    Stmt, TraitItemFn, Type, TypeMacro,
+    Signature, Stmt, TraitItemFn, Type, TypeMacro,
 };
 
 /// Everything about a file but its lines.
@@ -15,6 +15,7 @@ pub(super) fn walk(file: &File) -> Source {
     let mut walk = Walk {
         path: Vec::new(),
         in_function: false,
+        self_is_never: false,
         source: Source::default(),
     };
     if attributes::is_test_only(&file.attrs) {
@@ -34,6 +35,8 @@ struct Walk {
     /// Whether the code around is in a function or closure. Otherwise only
     /// the compiler runs it, and reports leave it out.
     in_function: bool,
+    /// Whether this is an impl for the type `!`.
+    self_is_never: bool,
     source: Source,
 }
 
@@ -61,8 +64,14 @@ impl Walk {
 
     /// Notes that a function has to be in the report. Its attributes don't
     /// count, since a macro there may have lines of its own.
-    fn function(&mut self, signature: &impl ToTokens, block: &Block) {
+    fn function(&mut self, signature: &Signature, block: &Block) {
         self.in_function = true;
+        // The compiler leaves out a function that does nothing after it got a
+        // value which can't exist.
+        let needs_never = self.self_is_never && signature.receiver().is_some();
+        if needs_never || is_empty_match(block) {
+            return;
+        }
         self.source.pieces.push(Span {
             first: lines(signature).first,
             last: lines(block).last,
@@ -93,6 +102,14 @@ fn is_executable(statement: &Stmt) -> bool {
         Stmt::Item(_) => false,
         Stmt::Local(local) => local.init.is_some(),
         Stmt::Expr(..) | Stmt::Macro(_) => true,
+    }
+}
+
+/// Whether a function does nothing but `match value {}`.
+fn is_empty_match(block: &Block) -> bool {
+    match block.stmts.as_slice() {
+        [Stmt::Expr(Expr::Match(only), _)] => only.arms.is_empty(),
+        _ => false,
     }
 }
 
@@ -129,16 +146,12 @@ impl<'ast> Visit<'ast> for Walk {
     }
 
     fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
-        // There is no value of the type `!` to call its functions with, and
-        // so reports leave them out.
-        let is_callable = !matches!(*item.self_ty, Type::Never(_));
-        let pieces_before = self.source.pieces.len();
+        let is_never = matches!(*item.self_ty, Type::Never(_));
+        let outer = core::mem::replace(&mut self.self_is_never, is_never);
         self.item(&item.attrs, item, names::of_impl(item), |walk| {
             visit::visit_item_impl(walk, item);
         });
-        if !is_callable {
-            self.source.pieces.truncate(pieces_before);
-        }
+        self.self_is_never = outer;
     }
 
     fn visit_item_trait(&mut self, item: &'ast ItemTrait) {
