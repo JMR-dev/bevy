@@ -1367,6 +1367,22 @@ struct RingMeshBuilderVertexAttributes {
     inner_uvs: Vec<[f32; 2]>,
 }
 
+/// Whether the outline goes clockwise when seen from +Z, by the sign of the area inside.
+fn is_clockwise(outline: &[[f32; 3]]) -> bool {
+    let Some(first) = outline.first() else {
+        return false;
+    };
+    // Relative to the first corner, which keeps the numbers small for shapes far from the origin.
+    let mut last = Vec2::ZERO;
+    let mut doubled_area = 0.0;
+    for corner in outline {
+        let corner = Vec2::new(corner[0] - first[0], corner[1] - first[1]);
+        doubled_area += last.perp_dot(corner);
+        last = corner;
+    }
+    doubled_area < 0.0
+}
+
 impl<P> MeshBuilder for RingMeshBuilder<P>
 where
     P: Primitive2d + Meshable,
@@ -1432,6 +1448,12 @@ where
                 *b = 0;
                 *e = 0;
                 *f = points;
+            }
+            // The indices above face up only if the outline goes counterclockwise.
+            if is_clockwise(&outer_positions) {
+                for [a, b, _] in indices.as_chunks_mut().0 {
+                    mem::swap(a, b);
+                }
             }
 
             let mut positions = outer_positions;

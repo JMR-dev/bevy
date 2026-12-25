@@ -26,6 +26,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 
 - [Browser tests](browser-tests.md)
 - [Color conversions](color-conversions.md)
+- [Curves and shapes](curves-and-shapes.md)
 - [GitHub workflows](github-workflows.md)
 - [`Once` and `OnceLock` without `std`](platform-without-std.md)
 - [Vulkan backend](vulkan-backend.md)

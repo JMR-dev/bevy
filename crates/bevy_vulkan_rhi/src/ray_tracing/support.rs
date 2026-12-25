@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::{RayTracingError, SbtLimits};
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 
 /// The device's ray tracing pipeline limits.
@@ -45,7 +46,7 @@ pub fn ray_tracing_limits(device: &DeviceShared) -> Result<RayTracingLimits, Ray
 pub(crate) fn functions(
     device: &DeviceShared,
 ) -> Result<&ash::khr::ray_tracing_pipeline::Device, RayTracingError> {
-    if !device.enabled_features().is_on("rayTracingPipeline") {
+    if !device.has(Feature::RAY_TRACING_PIPELINE) {
         return Err(RayTracingError::NotEnabled);
     }
     device

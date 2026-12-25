@@ -16,6 +16,7 @@ use super::object::{check_flags, take_one, PipelineTraits};
 use super::stage::check_identifier_libraries;
 use super::state_rules::any_dynamic_topology;
 use super::{GraphicsPipelineDesc, Pipeline, PipelineCache, PipelineError};
+use crate::capabilities::capability::Feature;
 use crate::descriptor::PipelineLayout;
 use crate::device::DeviceShared;
 use crate::error::VulkanError;
@@ -248,8 +249,10 @@ fn require_library_support(device: &DeviceShared) -> Result<(), PipelineError> {
             "VK_EXT_graphics_pipeline_library",
         ));
     }
-    if !device.enabled_features().is_on("graphicsPipelineLibrary") {
-        return Err(PipelineError::FeatureNotEnabled("graphicsPipelineLibrary"));
+    if !device.has(Feature::GRAPHICS_PIPELINE_LIBRARY) {
+        return Err(PipelineError::FeatureNotEnabled(
+            Feature::GRAPHICS_PIPELINE_LIBRARY.name(),
+        ));
     }
     Ok(())
 }

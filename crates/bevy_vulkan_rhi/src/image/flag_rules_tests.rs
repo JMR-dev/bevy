@@ -52,9 +52,9 @@ fn extension_flags_need_what_adds_them() {
     for (flag, needed) in cases {
         let flags = flag | F::MUTABLE_FORMAT;
         assert_eq!(check_enabled(flags, |_| false), OFF, "{flag:?}");
-        let with_others = check_enabled(flags, |name| name != needed);
+        let with_others = check_enabled(flags, |asked| asked.name() != needed);
         assert_eq!(with_others, OFF, "{flag:?}");
-        let with_it = check_enabled(flags, |name| name == needed);
+        let with_it = check_enabled(flags, |asked| asked.name() == needed);
         assert_eq!(with_it, Ok(()), "{flag:?}");
     }
 }

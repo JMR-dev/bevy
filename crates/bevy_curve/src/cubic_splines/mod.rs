@@ -1704,7 +1704,8 @@ impl<P: VectorSpace<Scalar = f32>> RationalCurve<P> {
     #[inline]
     pub fn velocity(&self, t: f32) -> P {
         let (segment, t) = self.segment(t);
-        segment.velocity(t)
+        // The segment's own parameter runs from 0 to 1 over the knot span.
+        segment.velocity(t) / segment.knot_span
     }
 
     /// Compute the second derivative with respect to t at `t`. This is the instantaneous
@@ -1714,7 +1715,7 @@ impl<P: VectorSpace<Scalar = f32>> RationalCurve<P> {
     #[inline]
     pub fn acceleration(&self, t: f32) -> P {
         let (segment, t) = self.segment(t);
-        segment.acceleration(t)
+        segment.acceleration(t) / segment.knot_span.squared()
     }
 
     /// A flexible iterator used to sample curves with arbitrary functions.

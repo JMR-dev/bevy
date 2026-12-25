@@ -82,8 +82,7 @@ impl VideoSession {
         let fns = video_fns(device)?;
         let caps = video_capabilities(device, &desc.profile)?;
         check_session(desc, &caps)?;
-        let features = device.enabled_features();
-        check_session_flags(desc, &caps, |feature| features.is_on(feature))?;
+        check_session_flags(desc, &caps, |feature| device.has(feature))?;
         let family = timeline.queue().slot().family;
         check_family(device, family, &desc.profile)?;
         check_formats(device, desc)?;

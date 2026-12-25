@@ -7,6 +7,7 @@ use ash::vk;
 
 use super::space::SpaceLimits;
 use super::SparseFeatures;
+use crate::capabilities::capability::Feature;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::VulkanError;
 use crate::image::format::image_format_properties;
@@ -47,9 +48,7 @@ pub(super) fn address_space(
     has_extended: impl Fn(&vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV<'_>) -> bool,
 ) -> (bool, SpaceLimits) {
     let standard = device.limits().sparse_address_space_size;
-    let on = device
-        .enabled_features()
-        .is_on("extendedSparseAddressSpace");
+    let on = device.has(Feature::EXTENDED_SPARSE_ADDRESS_SPACE);
     let extended =
         extension_properties::<vk::PhysicalDeviceExtendedSparseAddressSpacePropertiesNV>(
             device,

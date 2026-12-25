@@ -14,6 +14,7 @@ use super::framebuffer_rules::{
 use super::rules::{check_render_pass, clears_needed, count, RenderPassLimits, SubpassTargets};
 use super::shape::PassShape;
 use super::{raw, AttachmentDesc, RenderPassDesc, RenderPassError, SampleMixing};
+use crate::capabilities::capability::Feature;
 use crate::device::{vulkan_1_1_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
 use crate::image::format::image_format_properties;
@@ -37,9 +38,9 @@ impl RenderPass {
         desc: &RenderPassDesc<'_>,
     ) -> Result<Arc<Self>, VulkanError> {
         check_render_pass(desc, &render_pass_limits(device))?;
-        check_attachment_features(desc, |name| device.enabled_features().is_on(name))?;
-        check_dependencies(desc.dependencies, desc.subpasses, |name| {
-            device.has_enabled(name)
+        check_attachment_features(desc, |feature| device.has(feature))?;
+        check_dependencies(desc.dependencies, desc.subpasses, |needed| {
+            device.has(needed)
         })?;
         for attachment in desc.attachments {
             check_samples(device, attachment)?;
@@ -267,11 +268,9 @@ fn render_pass_limits(device: &DeviceShared) -> RenderPassLimits {
     RenderPassLimits {
         max_color_attachments: device.limits().max_color_attachments,
         max_input_attachments: device.limits().max_per_stage_descriptor_input_attachments,
-        multiview: device.enabled_features().is_on("multiview"),
+        multiview: device.has(Feature::MULTIVIEW),
         max_views: vulkan_1_1_properties(device).max_multiview_view_count,
-        mixing: SampleMixing::of(|name| device.has_enabled(name)),
-        mixed_colors: device
-            .enabled_features()
-            .is_on("multisampledRenderToSingleSampled"),
+        mixing: SampleMixing::of(|needed| device.has(needed)),
+        mixed_colors: device.has(Feature::MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED),
     }
 }

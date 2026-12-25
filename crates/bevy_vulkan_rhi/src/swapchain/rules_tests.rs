@@ -7,6 +7,7 @@ use super::rules::{
     check_desc, check_image_limits, check_present_modes, check_scaling, check_usage_features,
     choose_image_count, AcquiredImages, SurfaceOffer, SwapchainDesc, SwapchainError,
 };
+use crate::capabilities::capability::Feature;
 
 const SRGB: vk::SurfaceFormatKHR = vk::SurfaceFormatKHR {
     format: vk::Format::B8G8R8A8_SRGB,
@@ -111,7 +112,8 @@ fn some_usages_need_a_feature() {
     let color = vk::ImageUsageFlags::COLOR_ATTACHMENT;
     let feedback = color | vk::ImageUsageFlags::ATTACHMENT_FEEDBACK_LOOP_EXT;
     assert!(check_usage_features(color, |_| false).is_ok());
-    assert!(check_usage_features(feedback, |name| name == "attachmentFeedbackLoopLayout").is_ok());
+    let on = |feature: Feature| feature.name() == "attachmentFeedbackLoopLayout";
+    assert!(check_usage_features(feedback, on).is_ok());
     assert!(matches!(
         check_usage_features(feedback, |_| false),
         Err(SwapchainError::FeatureNotEnabled(
@@ -196,7 +198,7 @@ fn some_present_modes_need_more_than_a_surface_that_offers_them() {
     let fifo = vk::PresentModeKHR::FIFO;
     let latest_ready = vk::PresentModeKHR::from_raw(1_000_361_000);
     assert!(check_present_modes(&[fifo, vk::PresentModeKHR::MAILBOX], |_| false).is_ok());
-    let on = |name: &str| name == "presentModeFifoLatestReady";
+    let on = |feature: Feature| feature.name() == "presentModeFifoLatestReady";
     assert!(check_present_modes(&[fifo, latest_ready], on).is_ok());
     assert!(matches!(
         check_present_modes(&[fifo, latest_ready], |_| false),
