@@ -6,7 +6,8 @@ use quote::ToTokens;
 use syn::{
     parse::{ParseStream, Parser},
     punctuated::Punctuated,
-    Attribute, Meta, MetaList, Token,
+    AttrStyle, Attribute, Expr, ExprBlock, ExprConst, ExprForLoop, ExprLoop, ExprMatch, ExprUnsafe,
+    ExprWhile, Meta, MetaList, Stmt, Token,
 };
 
 /// Attributes that change neither whether code is compiled nor whether it is
@@ -70,10 +71,37 @@ pub(super) fn condition_of_file(attributes: &[Attribute]) -> Condition {
     }))
 }
 
+/// The attributes of a statement.
+pub(super) fn of_statement(statement: &Stmt) -> syn::Result<Vec<Attribute>> {
+    match statement {
+        Stmt::Expr(expression, _) => of_expression(expression),
+        _ => before(statement),
+    }
+}
+
+/// The attributes of an expression, both before it and at the start of its
+/// block.
+pub(super) fn of_expression(expression: &Expr) -> syn::Result<Vec<Attribute>> {
+    let inside = match expression {
+        Expr::Block(ExprBlock { attrs, .. })
+        | Expr::Const(ExprConst { attrs, .. })
+        | Expr::ForLoop(ExprForLoop { attrs, .. })
+        | Expr::Loop(ExprLoop { attrs, .. })
+        | Expr::Match(ExprMatch { attrs, .. })
+        | Expr::Unsafe(ExprUnsafe { attrs, .. })
+        | Expr::While(ExprWhile { attrs, .. }) => attrs.as_slice(),
+        _ => &[],
+    };
+    let mut attrs = before(expression)?;
+    let is_inside = |attr: &&Attribute| matches!(attr.style, AttrStyle::Inner(_));
+    attrs.extend(inside.iter().filter(is_inside).cloned());
+    Ok(attrs)
+}
+
 /// The attributes before a statement or expression. `syn` hides those of an
 /// expression in whichever part of it comes first, so they are read from the
 /// tokens.
-pub(super) fn before(code: &impl ToTokens) -> syn::Result<Vec<Attribute>> {
+fn before(code: &impl ToTokens) -> syn::Result<Vec<Attribute>> {
     let tokens = code.to_token_stream();
     let first = tokens.clone().into_iter().next();
     if !matches!(first, Some(TokenTree::Punct(first)) if first.as_char() == '#') {

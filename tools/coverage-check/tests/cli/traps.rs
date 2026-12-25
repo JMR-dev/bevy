@@ -72,6 +72,19 @@ fn a_condition_that_a_macro_is_given_is_unknown() {
 }
 
 #[test]
+fn an_expression_can_hold_its_condition_inside() {
+    let expected = [
+        "8-11: not compiled in statements if windows: {",
+        "12-15: not compiled in statements if windows: match log(\"removed\") {",
+        "16-19: not compiled in statements if windows: unsafe {",
+        "20-23: not compiled in statements if windows: loop {",
+        "24-26: not compiled in statements if windows: while log(\"removed\") > 0 {",
+        "27-29: not compiled in statements if windows: for _ in 0..log(\"removed\") {",
+    ];
+    assert_eq!(findings(&[DEFAULT], "traps/src/inner.rs"), expected);
+}
+
+#[test]
 fn compiled_code_needs_no_lines() {
     let file = "traps/src/silent.rs";
     assert_eq!(findings(&[FEATURES], file), [""; 0]);

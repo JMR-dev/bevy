@@ -208,7 +208,7 @@ impl Walk {
     /// any of which can have a condition.
     fn parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a Expr>) {
         for part in parts {
-            let attrs = self.expect(attributes::before(part), part);
+            let attrs = self.expect(attributes::of_expression(part), part);
             self.conditional(&attrs, part, |walk| Visit::visit_expr(walk, part));
         }
     }
@@ -317,7 +317,7 @@ impl<'ast> Visit<'ast> for Walk {
             visit::visit_stmt(self, statement);
             return;
         }
-        let attrs = self.expect(attributes::before(statement), statement);
+        let attrs = self.expect(attributes::of_statement(statement), statement);
         self.conditional(&attrs, statement, |walk| visit::visit_stmt(walk, statement));
     }
 
