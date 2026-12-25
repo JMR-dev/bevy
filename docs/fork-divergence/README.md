@@ -26,6 +26,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 
 - [Browser tests](browser-tests.md)
 - [Color conversions](color-conversions.md)
+- [Computed states with a tuple source](computed-states-from-tuples.md)
 - [Curves and shapes](curves-and-shapes.md)
 - [Diagnostics](diagnostics.md)
 - [GitHub workflows](github-workflows.md)

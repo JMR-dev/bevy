@@ -287,7 +287,7 @@ macro_rules! impl_state_set_sealed_tuples {
                             None
                         };
 
-                        internal_apply_state_transition(message, commands, current_state, previous_state, new_state, false);
+                        internal_apply_state_transition(message, commands, current_state, previous_state, new_state, T::ALLOW_SAME_STATE_TRANSITIONS);
                     };
 
                 schedule.configure_sets((
