@@ -9,8 +9,13 @@
 
 extern crate alloc;
 
+mod barrier;
+mod lazy_lock;
+mod mutex;
 mod once;
 mod once_lock;
+mod poison;
+mod rwlock;
 
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
