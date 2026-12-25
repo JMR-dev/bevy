@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use ash::vk::PipelineCreateFlags2KHR as F;
 
 use super::PipelineError;
+use crate::capabilities::capability::Feature;
 
 /// `VK_PIPELINE_CREATE_2_ENABLE_LEGACY_DITHERING_BIT_EXT`, which ash 0.38
 /// doesn't name.
@@ -23,52 +24,55 @@ pub(super) enum PipelineKind {
 }
 
 /// The features `flags` need, in a fixed order.
-pub(super) fn flag_features(flags: F) -> Vec<&'static str> {
+pub(super) fn flag_features(flags: F) -> Vec<Feature> {
     let needs = [
         (
             F::FAIL_ON_PIPELINE_COMPILE_REQUIRED | F::EARLY_RETURN_ON_FAILURE,
-            "pipelineCreationCacheControl",
+            Feature::PIPELINE_CREATION_CACHE_CONTROL,
         ),
         (
             F::CAPTURE_STATISTICS | F::CAPTURE_INTERNAL_REPRESENTATIONS,
-            "pipelineExecutableInfo",
+            Feature::PIPELINE_EXECUTABLE_INFO,
         ),
         (
             F::NO_PROTECTED_ACCESS_EXT | F::PROTECTED_ACCESS_ONLY_EXT,
-            "pipelineProtectedAccess",
+            Feature::PIPELINE_PROTECTED_ACCESS,
         ),
-        (F::DESCRIPTOR_BUFFER_EXT, "descriptorBuffer"),
-        (F::INDIRECT_BINDABLE_NV, "deviceGeneratedCommands"),
+        (F::DESCRIPTOR_BUFFER_EXT, Feature::DESCRIPTOR_BUFFER),
+        (F::INDIRECT_BINDABLE_NV, Feature::DEVICE_GENERATED_COMMANDS),
         (
             F::LINK_TIME_OPTIMIZATION_EXT | F::RETAIN_LINK_TIME_OPTIMIZATION_INFO_EXT,
-            "graphicsPipelineLibrary",
+            Feature::GRAPHICS_PIPELINE_LIBRARY,
         ),
         (
             F::RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT,
-            "attachmentFragmentShadingRate",
+            Feature::ATTACHMENT_FRAGMENT_SHADING_RATE,
         ),
         (
             F::RENDERING_FRAGMENT_DENSITY_MAP_ATTACHMENT_EXT,
-            "fragmentDensityMap",
+            Feature::FRAGMENT_DENSITY_MAP,
         ),
         (
             F::COLOR_ATTACHMENT_FEEDBACK_LOOP_EXT | F::DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_EXT,
-            "attachmentFeedbackLoopLayout",
+            Feature::ATTACHMENT_FEEDBACK_LOOP_LAYOUT,
         ),
-        (ENABLE_LEGACY_DITHERING, "legacyDithering"),
+        (ENABLE_LEGACY_DITHERING, Feature::LEGACY_DITHERING),
         (
             F::RAY_TRACING_SKIP_TRIANGLES | F::RAY_TRACING_SKIP_AABBS,
-            "rayTraversalPrimitiveCulling",
+            Feature::RAY_TRAVERSAL_PRIMITIVE_CULLING,
         ),
         (
             F::RAY_TRACING_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
-            "rayTracingPipelineShaderGroupHandleCaptureReplay",
+            Feature::RAY_TRACING_PIPELINE_SHADER_GROUP_HANDLE_CAPTURE_REPLAY,
         ),
-        (F::RAY_TRACING_ALLOW_MOTION_NV, "rayTracingMotionBlur"),
-        (F::RAY_TRACING_OPACITY_MICROMAP_EXT, "micromap"),
+        (
+            F::RAY_TRACING_ALLOW_MOTION_NV,
+            Feature::RAY_TRACING_MOTION_BLUR,
+        ),
+        (F::RAY_TRACING_OPACITY_MICROMAP_EXT, Feature::MICROMAP),
         (
             F::RAY_TRACING_DISPLACEMENT_MICROMAP_NV,
-            "displacementMicromap",
+            Feature::DISPLACEMENT_MICROMAP,
         ),
     ];
     needs
@@ -79,11 +83,11 @@ pub(super) fn flag_features(flags: F) -> Vec<&'static str> {
 }
 
 /// Checks the `flags` a caller asks for on a pipeline of `kind`, where
-/// `is_on` tells whether a feature is enabled.
+/// `has` tells whether a feature is enabled.
 pub(super) fn check_asked_flags(
     kind: PipelineKind,
     flags: F,
-    is_on: impl Fn(&str) -> bool,
+    has: impl Fn(Feature) -> bool,
 ) -> Result<(), PipelineError> {
     let compute = kind == PipelineKind::Compute;
     let rules = [
@@ -115,8 +119,11 @@ pub(super) fn check_asked_flags(
     if let Some(&(_, reason)) = rules.iter().find(|(holds, _)| !holds) {
         return Err(PipelineError::Invalid(reason));
     }
-    match flag_features(flags).into_iter().find(|name| !is_on(name)) {
-        Some(missing) => Err(PipelineError::FeatureNotEnabled(missing)),
+    match flag_features(flags)
+        .into_iter()
+        .find(|feature| !has(*feature))
+    {
+        Some(missing) => Err(PipelineError::FeatureNotEnabled(missing.name())),
         None => Ok(()),
     }
 }

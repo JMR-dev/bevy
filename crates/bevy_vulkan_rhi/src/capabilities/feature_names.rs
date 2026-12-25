@@ -41,6 +41,7 @@ impl Feature {
     pub(crate) const DEVICE_GENERATED_COMPUTE: Self = Self::new("deviceGeneratedCompute");
     pub(crate) const DEVICE_GENERATED_COMPUTE_PIPELINES: Self =
         Self::new("deviceGeneratedComputePipelines");
+    pub(crate) const DISPLACEMENT_MICROMAP: Self = Self::new("displacementMicromap");
     pub(crate) const DRAW_INDIRECT_COUNT: Self = Self::new("drawIndirectCount");
     pub(crate) const DUAL_SRC_BLEND: Self = Self::new("dualSrcBlend");
     pub(crate) const DYNAMIC_RENDERING_LOCAL_READ: Self = Self::new("dynamicRenderingLocalRead");
@@ -129,6 +130,7 @@ impl Feature {
     pub(crate) const INVOCATION_MASK: Self = Self::new("invocationMask");
     pub(crate) const LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_REPRESENTATION: Self =
         Self::new("leastRepresentableValueForceUnormRepresentation");
+    pub(crate) const LEGACY_DITHERING: Self = Self::new("legacyDithering");
     pub(crate) const LOGIC_OP: Self = Self::new("logicOp");
     pub(crate) const MAINTENANCE5: Self = Self::new("maintenance5");
     pub(crate) const MAINTENANCE6: Self = Self::new("maintenance6");
@@ -146,11 +148,14 @@ impl Feature {
     pub(crate) const NESTED_COMMAND_BUFFER: Self = Self::new("nestedCommandBuffer");
     pub(crate) const OPTICAL_FLOW: Self = Self::new("opticalFlow");
     pub(crate) const PAGEABLE_DEVICE_LOCAL_MEMORY: Self = Self::new("pageableDeviceLocalMemory");
+    pub(crate) const PIPELINE_CREATION_CACHE_CONTROL: Self =
+        Self::new("pipelineCreationCacheControl");
     pub(crate) const PIPELINE_EXECUTABLE_INFO: Self = Self::new("pipelineExecutableInfo");
     pub(crate) const PIPELINE_FRAGMENT_SHADING_RATE: Self =
         Self::new("pipelineFragmentShadingRate");
     pub(crate) const PIPELINE_LIBRARY_GROUP_HANDLES: Self =
         Self::new("pipelineLibraryGroupHandles");
+    pub(crate) const PIPELINE_PROTECTED_ACCESS: Self = Self::new("pipelineProtectedAccess");
     pub(crate) const PRESENT_ID: Self = Self::new("presentId");
     pub(crate) const PRESENT_WAIT: Self = Self::new("presentWait");
     pub(crate) const PRIMITIVE_FRAGMENT_SHADING_RATE: Self =
@@ -165,6 +170,7 @@ impl Feature {
     pub(crate) const PROVOKING_VERTEX_LAST: Self = Self::new("provokingVertexLast");
     pub(crate) const RAY_QUERY: Self = Self::new("rayQuery");
     pub(crate) const RAY_TRACING_MAINTENANCE1: Self = Self::new("rayTracingMaintenance1");
+    pub(crate) const RAY_TRACING_MOTION_BLUR: Self = Self::new("rayTracingMotionBlur");
     pub(crate) const RAY_TRACING_PIPELINE: Self = Self::new("rayTracingPipeline");
     pub(crate) const RAY_TRACING_PIPELINE_SHADER_GROUP_HANDLE_CAPTURE_REPLAY: Self =
         Self::new("rayTracingPipelineShaderGroupHandleCaptureReplay");
@@ -174,6 +180,9 @@ impl Feature {
         Self::new("rayTracingPipelineTraceRaysIndirect");
     pub(crate) const RAY_TRACING_PIPELINE_TRACE_RAYS_INDIRECT2: Self =
         Self::new("rayTracingPipelineTraceRaysIndirect2");
+    pub(crate) const RAY_TRACING_POSITION_FETCH: Self = Self::new("rayTracingPositionFetch");
+    pub(crate) const RAY_TRAVERSAL_PRIMITIVE_CULLING: Self =
+        Self::new("rayTraversalPrimitiveCulling");
     pub(crate) const RECTANGULAR_LINES: Self = Self::new("rectangularLines");
     pub(crate) const REPRESENTATIVE_FRAGMENT_TEST: Self = Self::new("representativeFragmentTest");
     pub(crate) const ROBUST_BUFFER_ACCESS: Self = Self::new("robustBufferAccess");
