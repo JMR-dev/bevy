@@ -2,7 +2,7 @@
 
 **Files:**
 
-- in `crates/bevy_input/`: `src/keyboard.rs`, `src/button_input.rs`, `src/gamepad.rs`, `src/touch.rs`, the features of the test modules in `src/axis.rs` and `src/common_conditions.rs`, and the declaration of `tests` in `src/lib.rs`
+- in `crates/bevy_input/`: `src/keyboard.rs`, `src/button_input.rs`, `src/gamepad.rs`, `src/touch.rs`, the features of the test modules in `src/axis.rs`, `src/common_conditions.rs` and `src/touch.rs`, and the declaration of `tests` in `src/lib.rs`
 - in `crates/bevy_window/`: `src/event.rs`, `src/cursor/system_cursor.rs`, and the declaration of `tests` in `src/lib.rs`
 
 ## What differs, and why
@@ -13,7 +13,7 @@
 - **Setting a release threshold** of 1.0 above the threshold for presses returns the error that names both, as for other values. In upstream it calls 1.0 out of range.
 - **Gamepad values that aren't numbers** are ignored. In upstream, the first one for a `GamepadAxis::Other` panics, and one for a `GamepadButton::Other` stays forever.
 - **Features on their own:** `bevy_window` compiles with `serialize`, and `bevy_input` with `gamepad`, without `bevy_reflect`. In upstream, they import names that only exist with it.
-- The tests in `src/tests/` of both crates are new. Two of upstream's test modules in `bevy_input` ask for the feature that they need, so that `cargo test -p bevy_input` compiles.
+- The tests in `src/tests/` of both crates are new. Three of upstream's test modules in `bevy_input` ask for the feature that they need, so that `cargo test -p bevy_input` compiles, also with a single device such as `--features mouse`.
 
 ## In a merge
 

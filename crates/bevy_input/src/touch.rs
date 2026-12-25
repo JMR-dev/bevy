@@ -461,7 +461,7 @@ pub fn touch_screen_input_system(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "touch"))]
 mod test {
     use super::Touches;
     use bevy_ecs::{entity::Entity, world::World};
