@@ -197,7 +197,7 @@ impl From<Hwba> for Srgba {
         let w = whiteness;
         let v = 1. - blackness;
 
-        let h = (hue % 360.) / 60.;
+        let h = ops::rem_euclid(hue, 360.) / 60.;
         let i = ops::floor(h);
         let f = h - i;
 
@@ -213,8 +213,8 @@ impl From<Hwba> for Srgba {
             2 => (w, v, n),
             3 => (w, n, v),
             4 => (n, w, v),
-            5 => (v, w, n),
-            _ => unreachable!("i is bounded in [0, 6)"),
+            // 5, or 6 for a hue just below 0, which wraps to 360 after rounding. Then n is w.
+            _ => (v, w, n),
         };
 
         Srgba::new(red, green, blue, alpha)

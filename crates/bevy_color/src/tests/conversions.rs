@@ -98,3 +98,29 @@ fn hue_based_spaces_match_the_examples_of_wikipedia() {
         }
     }
 }
+
+/// Hues are angles, so whole turns make no difference:
+/// <https://www.w3.org/TR/css-color-4/#hue-syntax>.
+#[test]
+fn hues_beyond_a_full_turn_wrap() {
+    let from_hue: [fn(f32) -> Color; 3] = [
+        |hue| Color::hsl(hue, 1.0, 0.5),
+        |hue| Color::hsv(hue, 1.0, 1.0),
+        |hue| Color::hwb(hue, 0.0, 0.0),
+    ];
+    for (hue, rgb) in [
+        (-30.0, Srgba::rgb(1.0, 0.0, 0.5)),
+        (-60.0, Srgba::rgb(1.0, 0.0, 1.0)),
+        (-120.0, Srgba::BLUE),
+        (-480.0, Srgba::BLUE),
+        (390.0, Srgba::rgb(1.0, 0.5, 0.0)),
+        (360.0, Srgba::RED),
+        // This plus 360 is 360 again after rounding.
+        (-1e-9, Srgba::RED),
+    ] {
+        for convert in from_hue {
+            let color = convert(hue);
+            assert_same_color(color.to_srgba(), rgb, &alloc::format!("{color:?}"));
+        }
+    }
+}
