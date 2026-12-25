@@ -7,6 +7,7 @@ use alloc::sync::Arc;
 
 use ash::vk;
 
+use super::test_retention::check_a_list_keeps_what_its_commands_use;
 use super::{
     attached_usage_counts, index_bytes, micromap_build_sizes, micromap_limits, triangle_bytes,
     AttachedMicromap, Micromap, MicromapBuildDesc, MicromapError, MicromapTriangle, OpacityFormat,
@@ -125,12 +126,9 @@ pub(super) fn attached_triangle<'a>(
     scene: &'a Scene,
     attached: AttachedMicromap<'a>,
 ) -> Geometry<'a> {
-    let Geometry::Triangles(triangles) = scene.triangle() else {
-        panic!("the scene's triangle is triangles");
-    };
     Geometry::Triangles(Triangles {
         micromap: Some(attached),
-        ..triangles
+        ..scene.triangles()
     })
 }
 
@@ -215,6 +213,8 @@ fn size_micromap(
     });
 }
 
+/// Also checks that a list keeps what its micromap commands read and write
+/// until it is dropped: [`check_a_list_keeps_what_its_commands_use`].
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn compacts_copies_and_sizes_micromaps() {
@@ -260,6 +260,7 @@ fn compacts_copies_and_sizes_micromaps() {
         };
         assert_eq!(trace_attached(&test, &scene, attached), HITS);
     }
+    check_a_list_keeps_what_its_commands_use(&test, &scene);
     drop((clone, compacted, compacted_pool, serial_pool, inputs, scene));
     test.finish();
 }

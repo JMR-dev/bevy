@@ -222,9 +222,7 @@ fn updates_keep_the_form_of_each_geometry() {
     };
     let scene = Scene::new(&test);
     let flags = BUILD | Flags::ALLOW_UPDATE;
-    let Geometry::Triangles(triangle) = scene.triangle() else {
-        unreachable!("the scene's geometry is a triangle");
-    };
+    let triangle = scene.triangles();
     let geometries = [Geometry::Triangles(triangle)];
     let built = scene.structure(Level::Bottom, flags, geometries[0]);
     let copy = scene.structure(Level::Bottom, flags, geometries[0]);
