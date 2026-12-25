@@ -3,7 +3,7 @@
     "api": "webgl2",
     "config": "testbed.ron",
     "examples": ["testbed_2d", "testbed_3d", "testbed_ui"],
-    "browsers": ["chromium", "firefox", "webkit"]
+    "browsers": ["chromium", "firefox", "webkit", "safari"]
   },
   {
     "api": "webgl2",
@@ -16,12 +16,12 @@
       "shader_material",
       "tonemapping"
     ],
-    "browsers": ["chromium", "firefox", "webkit"]
+    "browsers": ["chromium", "firefox", "webkit", "safari"]
   },
   {
     "api": "webgpu",
     "config": "example.ron",
-    "examples": ["atmosphere", "storage_buffer", "volumetric_fog"],
-    "browsers": ["chromium"]
+    "examples": ["atmosphere", "load_gltf", "storage_buffer", "volumetric_fog"],
+    "browsers": ["chromium", "safari"]
   }
 ]
