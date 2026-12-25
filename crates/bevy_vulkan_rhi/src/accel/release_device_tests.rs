@@ -7,6 +7,7 @@ use core::time::Duration;
 
 use ash::vk;
 
+use super::serial_device_tests::{serial_buffer, serialized_size};
 use super::test_scene::{instance_in, order_builds, ray_device, ray_request, Scene, BUILD, INPUT};
 use super::{
     instance, instance_bytes, AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Level,
@@ -422,6 +423,45 @@ fn lists_never_submitted_or_refused_release_nothing() {
     assert_next_rebuild_releases(&test, &scene, &top, &watched[..1]);
     assert_eq!(alive(&watched), [false, false]);
     drop((top, scene));
+    test.finish();
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
+fn deserializing_lets_go_of_the_old_contents_and_keeps_the_new() {
+    let name = "deserializing_lets_go_of_the_old_contents_and_keeps_the_new";
+    let Some(test) = ray_device(name) else {
+        return;
+    };
+    let scene = Scene::new(&test);
+    let (original, restored) = (top_level(&scene), top_level(&scene));
+    let contents = Contents::new(&scene);
+    scene.run(|recorder| rebuild(recorder, &scene, &original, &contents));
+    let (memory, offset) = serial_buffer(&scene, serialized_size(&scene, &original));
+    let serialized = BufferSlice {
+        buffer: &memory,
+        offset,
+    };
+    scene.run(|recorder| {
+        // SAFETY: the structure was built by an earlier submission, and the
+        // memory holds the size the query reported.
+        unsafe { recorder.serialize_acceleration_structure(&original, serialized) }.unwrap();
+    });
+    drop(original);
+    let watched = [rebuild_and_wait(&scene, &restored), contents.watch()];
+    let list = scene.list(|recorder| {
+        let named = [&contents.bottom];
+        // SAFETY: the host waited for the serialization, whose data this
+        // device wrote and names the bottom level, and for the last build.
+        unsafe { recorder.deserialize_acceleration_structure(serialized, &restored, &named) }
+            .unwrap();
+    });
+    drop(contents);
+    let pending = while_pending(&test, &scene.timeline, list, || alive(&watched));
+    assert_eq!(pending, [true, true]);
+    assert_eq!(alive(&watched), [false, true]);
+    assert_next_rebuild_releases(&test, &scene, &restored, &watched[1..]);
+    drop((restored, memory, scene));
     test.finish();
 }
 
