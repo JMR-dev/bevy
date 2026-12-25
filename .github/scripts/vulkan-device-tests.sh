@@ -5,7 +5,8 @@
 #              software driver, and fails if one skips itself that
 #              vulkan-device-tests-skips.txt doesn't list. Such a test counts as
 #              passed, so without this check nobody would notice that the driver
-#              or the tests' own search for features lost something.
+#              or the tests' own search for features lost something. Also
+#              fails if fewer tests ran than the same file asks for.
 # Usage: vulkan-device-tests.sh
 #   Run it from the root of the repository. VK_DRIVER_FILES can name another
 #   driver than Mesa's software one.
@@ -68,6 +69,31 @@ function report() {
 }
 
 #######################################
+# How: Check that at least the listed number of tests passed in each package, by
+#   the line that the test runner ends with.
+# Parameters: none
+# Globals:
+#   LOGS (read), where each package has a log of its name
+# Returns:
+#   0 - enough tests passed; 1 otherwise
+# Stdout: none
+# Stderr: an error if there were too few, or if no number is listed
+#######################################
+function check_counts() {
+  local package minimum passed
+  for package in "${PACKAGES[@]}"; do
+    minimum="$(sed --quiet "s/^MINIMUM: ${package}: //p" "${EXPECTED_SKIPS}")"
+    passed="$(sed --quiet 's/^test result: ok\. \([0-9]*\) passed;.*/\1/p' "${LOGS}/${package}")"
+    if [[ -z "${minimum}" ]] || ((${passed:-0} < minimum)); then
+      echo "::error::${passed:-0} device tests of ${package} passed, but ${EXPECTED_SKIPS##*/}" \
+        "asks for at least ${minimum:-(no number)}. Find out why the others did not run. Only if they" \
+        "were removed on purpose, change the MINIMUM there" >&2
+      return 1
+    fi
+  done
+}
+
+#######################################
 # How: Compare the tests that skipped themselves with those expected to.
 # Parameters:
 #   $1 - log of the tests
@@ -93,10 +119,10 @@ function check_skips() {
 }
 
 #######################################
-# How: Run the tests of each package, then check the skips of all.
+# How: Run the tests of each package, then check their number and the skips.
 # Parameters: none
 # Returns:
-#   0 - all tests passed, or skipped themselves as expected
+#   0 - enough tests ran, and all passed or skipped themselves as expected
 # Stdout: the test runner's output and the differences in skips
 # Stderr: the compiler's output and errors
 #######################################
@@ -107,8 +133,10 @@ function main() {
   local package
   for package in "${PACKAGES[@]}"; do
     # The other tests are part of ci.yml
-    cargo test -p "${package}" --lib -- --ignored --nocapture | tee -a "${LOGS}/tests"
+    cargo test -p "${package}" --lib -- --ignored --nocapture | tee "${LOGS}/${package}"
+    cat "${LOGS}/${package}" >> "${LOGS}/tests"
   done
+  check_counts
   check_skips "${LOGS}/tests"
 }
 

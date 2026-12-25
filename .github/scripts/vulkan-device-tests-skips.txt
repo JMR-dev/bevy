@@ -7,6 +7,12 @@
 #
 # Mesa 26.2.4, from Ubuntu 26.04
 
+# How many tests have to run in each crate, whether they skip themselves or not. Without this,
+# nobody would notice if the script found none. A little below the real numbers, 564 and 29, so
+# that a few tests can go. If more were removed on purpose, lower the number
+MINIMUM: bevy_vulkan_rhi: 550
+MINIMUM: bevy_vulkan: 27
+
 SKIP: a_compute_queue_records_no_lists_for_rendering: the role has no family of its own
 SKIP: a_compute_queue_refuses_only_graphics_commands: the role has no family of its own
 SKIP: a_copied_bottom_level_keeps_its_sources_micromap: no VK_EXT_opacity_micromap
