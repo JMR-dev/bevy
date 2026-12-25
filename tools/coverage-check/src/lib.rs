@@ -10,4 +10,5 @@ pub mod error;
 pub mod evidence;
 pub mod exceptions;
 pub mod lcov;
+pub mod record;
 pub mod source;

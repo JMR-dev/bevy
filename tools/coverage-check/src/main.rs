@@ -16,8 +16,14 @@ use coverage_check::{
     error::Error,
     exceptions,
     lcov::{self, Report},
+    record,
 };
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 /// Checks the test coverage of Bevy's crates. Fails on uncovered lines, on
 /// code that no run compiled, and on exceptions that no longer apply.
@@ -43,11 +49,15 @@ struct Args {
 }
 
 fn main() -> ExitCode {
-    let arguments: Vec<_> = env::args_os()
-        .skip(1)
-        .map(|argument| argument.to_string_lossy().into_owned())
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(path) = env::var_os(record::VARIABLE) {
+        return compile(Path::new(&path), &arguments);
+    }
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|name| name.to_string_lossy())
         .collect();
-    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let arguments: Vec<_> = arguments.iter().map(AsRef::as_ref).collect();
     // Not `argh::from_env`, which exits with 1, the code for findings.
     let args = match Args::from_args(&["coverage-check"], &arguments) {
         Ok(args) => args,
@@ -66,6 +76,20 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Runs rustc for Cargo, and exits like it does.
+fn compile(record: &Path, command: &[OsString]) -> ExitCode {
+    match record::run(record, command) {
+        Ok(status) => {
+            let code = status.code().and_then(|code| u8::try_from(code).ok());
+            ExitCode::from(code.unwrap_or(1))
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
         }
     }
 }
