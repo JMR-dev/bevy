@@ -437,7 +437,7 @@ fn an_arm_that_cannot_be_read_is_an_error_with_its_line() {
 }
 
 #[test]
-fn nesting_is_followed_up_to_a_limit() {
+fn code_nested_too_deep_is_refused() {
     let nested = |depth: usize| {
         let (open, close) = ("(".repeat(depth), ")".repeat(depth));
         Source::parse(
@@ -445,8 +445,8 @@ fn nesting_is_followed_up_to_a_limit() {
             &format!("fn a() -> u8 {{\n    {open}1{close}\n}}"),
         )
     };
-    // The function's own braces count too.
-    assert!(nested(MOST_NESTED - 1).is_ok());
+    // The function's own braces count too. Code just below the limit needs nearly all of the stack
+    // that a test has, so `nested_code_fits_on_the_stack_of_every_system` runs the tool on it.
     let error = nested(MOST_NESTED).unwrap_err().to_string();
     assert!(error.starts_with("crates/a/src/lib.rs:2: "), "{error}");
     assert!(nested(100_000).is_err());

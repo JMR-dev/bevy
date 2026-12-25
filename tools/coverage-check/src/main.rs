@@ -104,7 +104,10 @@ fn compile(record: &Path, command: &[OsString]) -> ExitCode {
 /// Runs the check in a thread of its own. The main one only has 1 MiB of stack
 /// on Windows, which is too little to read deeply nested code.
 fn run_with_enough_stack(args: &Args) -> Result<bool, Error> {
-    let thread = thread::Builder::new().stack_size(STACK_BYTES);
+    // Messages of panics name the thread.
+    let thread = thread::Builder::new()
+        .name("check".to_owned())
+        .stack_size(STACK_BYTES);
     thread::scope(|scope| {
         let check = thread.spawn_scoped(scope, || run(args));
         let check =
