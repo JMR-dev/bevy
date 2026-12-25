@@ -15,9 +15,12 @@
 #   reason = "The remainder of a division by 4 is below 4."
 #
 # - function: as the tool names it, for example "<Srgba as From<Hsla>>::from".
-# - code: one or several whole lines. Indentation doesn't matter.
+# - code: one or several whole lines, in ''' for several. Indentation doesn't
+#   matter. Code that isn't compiled is quoted whole, as the finding says.
 # - count: how often this code is uncovered, or not compiled, in the function.
 # - kind: "unreachable" if it is compiled but no test can reach it,
-#   "not-compiled" if no run compiles it, such as code for the web.
+#   "not-compiled" if no run compiles it, such as code for the web, and
+#   "unclear" if the tool says "maybe not compiled". The reason then says how to
+#   know that it's covered or needs no test.
 #
 # There are no line numbers, since they move, and no entries for whole files.
