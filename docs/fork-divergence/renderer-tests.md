@@ -43,7 +43,8 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   A direct draw without vertices or instances, and a dispatch of no work group, don't count as draws.
   An indirect draw counts as one, whatever it draws: its counts are in a buffer on the GPU.
 - The crate reads passes and draws from the lines that wgpu logs when it encodes a command buffer, in `src/frame_log.rs`.
-  If a new wgpu words them differently, every scene fails and says that no pass was logged.
+  If a new wgpu words them differently, every scene fails. The failure says so first if no pass was logged, or if passes were logged and no draw in any of them.
+  It can't say so if only one kind of draw is worded differently: then the scenes with that kind fail with fewer draws.
 - `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".
   A plugin that is new in that list no longer has its passes tested. If the atmosphere plugin leaves the list, the limit above is gone: add a scene for it.
 - The lists have to be the same on every platform. Bevy binds materials bindlessly if the device allows enough samplers for a slab of them, and a slab is smaller on macOS than elsewhere.

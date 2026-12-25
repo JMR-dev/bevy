@@ -44,17 +44,33 @@ fn describe((count, draws, instances): Work) -> String {
     format!("{count} with {draws} draws of {instances} instances")
 }
 
-/// One line for each label whose work differs from the expected one.
+/// What to look at first when a frame has none of the passes, or none of the
+/// draws, that are expected: `wgpu` may word its log lines in a new way.
+fn hint_at_the_wording(passes: &[EncodedPass], expected: &[PassWork<'_>]) -> Option<&'static str> {
+    let draws_are_expected = expected.iter().any(|&(_, _, draws, _)| draws > 0);
+    let draws_nothing = passes.iter().all(|pass| pass.draws == 0);
+    if passes.is_empty() && !expected.is_empty() {
+        Some(
+            "wgpu logged no pass at all. If Bevy still renders, wgpu has changed the log \
+            lines that `frame_log.rs` reads",
+        )
+    } else if draws_are_expected && draws_nothing {
+        Some(
+            "wgpu logged passes, but no draw in any of them. If Bevy still draws, wgpu has \
+            changed the log lines for draws that `frame_log.rs` reads",
+        )
+    } else {
+        None
+    }
+}
+
+/// One line for each label whose work differs from the expected one. The
+/// first line is a hint if the frame as a whole looks as if `wgpu`'s log
+/// lines had changed.
 pub(crate) fn complaints(passes: &[EncodedPass], expected: &[PassWork<'_>]) -> Vec<String> {
     let found = work_by_label(passes);
-    let mut complaints = Vec::new();
-    if passes.is_empty() && !expected.is_empty() {
-        complaints.push(
-            "wgpu logged no pass at all. If Bevy still renders, wgpu has changed the log \
-            lines that `frame_log.rs` reads"
-                .to_string(),
-        );
-    }
+    let hint = hint_at_the_wording(passes, expected);
+    let mut complaints: Vec<String> = hint.into_iter().map(str::to_string).collect();
     for &(label, count, draws, instances) in expected {
         let expected_work = (count, draws, instances);
         match found.get(label) {
@@ -87,4 +103,42 @@ pub(crate) fn table(passes: &[EncodedPass]) -> String {
             format!("    ({label:?}, {count}, {draws}, {instances}),\n")
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{complaints, EncodedPass};
+
+    fn pass(label: &str, draws: usize) -> EncodedPass {
+        EncodedPass {
+            label: label.to_string(),
+            draws,
+            instances: draws,
+        }
+    }
+
+    #[test]
+    fn passes_without_any_draw_point_at_the_wording_of_wgpu() {
+        let passes = [pass("main pass", 0), pass("tonemapping", 0)];
+
+        let complaints = complaints(&passes, &[("main pass", 1, 2, 2), ("tonemapping", 1, 1, 1)]);
+
+        assert_eq!(complaints.len(), 3, "{complaints:#?}");
+        assert!(
+            complaints[0].contains("no draw in any of them"),
+            "{complaints:#?}"
+        );
+    }
+
+    #[test]
+    fn one_pass_that_draws_is_enough_for_no_such_hint() {
+        let passes = [pass("main pass", 0), pass("tonemapping", 1)];
+
+        let complaints = complaints(&passes, &[("main pass", 1, 2, 2), ("tonemapping", 1, 1, 1)]);
+
+        assert_eq!(
+            complaints,
+            ["`main pass`: 1 with 0 draws of 0 instances, where 1 with 2 draws of 2 instances are expected"]
+        );
+    }
 }
