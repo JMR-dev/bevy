@@ -2,7 +2,7 @@
 
 **Files:** `.github/workflows/ci.yml`, `.github/workflows/update-caches.yml`, `docs/linters.md`.
 
-New files that belong to this: `.github/scripts/miri-tests.sh`.
+New files that belong to this: `.github/scripts/miri-tests.sh`, `crates/bevy_ptr/tests/pointer_contracts.rs`.
 
 ## What differs
 
@@ -12,6 +12,7 @@ In `ci.yml`:
 - `rumdl` checks the markdown instead of super-linter, and skips generated pages.
 - It can be started by hand, to test the main branch. The markdown job checks nothing then, since it only looks at changes.
 - Miri runs in several jobs on Linux instead of one on macOS. The job `miri` only checks that all of them passed.
+  They also run the tests of `bevy_ptr`, which upstream tests under Miri only as far as `bevy_ecs` uses it.
 
 In `update-caches.yml`:
 

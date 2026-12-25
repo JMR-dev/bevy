@@ -131,7 +131,7 @@ jobs:
           PARTS: ${{ strategy.job-total }}
         run: .github/scripts/miri-tests.sh unit "$PART" "$PARTS"
 
-  miri-doc-tests:
+  miri-other-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -142,14 +142,14 @@ jobs:
         with:
           channel: nightly
           components: miri,rust-src
-      - name: Run the documentation tests under Miri
-        run: .github/scripts/miri-tests.sh doc
+      - name: Run the other tests under Miri
+        run: .github/scripts/miri-tests.sh rest
 
   # The ruleset of the main branch requires a check with this name
   miri:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [miri-unit-tests, miri-doc-tests]
+    needs: [miri-unit-tests, miri-other-tests]
     # Otherwise GitHub would skip this job after a failure, and a skipped check counts as passed
     if: always()
     steps:

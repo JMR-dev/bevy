@@ -6,10 +6,11 @@
 #              unit  one part of bevy_ecs's unit tests. Miri interprets a
 #                    program on one processor, so this starts one process for
 #                    each, and shares the part's tests out among them
-#              doc   bevy_ecs's documentation tests. Each is a program of its
-#                    own, so cargo already runs several at a time
+#              rest  bevy_ecs's documentation tests, any other tests of it, and
+#                    everything of bevy_ptr. Each documentation test is a
+#                    program of its own, so cargo already runs several at a time
 # Usage: miri-tests.sh unit <part> <parts>
-#        miri-tests.sh doc
+#        miri-tests.sh rest
 #   Parts count from 0. Run it from the root of the repository, with a nightly
 #   toolchain that has Miri. To run a single test for troubleshooting, use
 #     MIRIFLAGS=-Zmiri-disable-isolation cargo miri test -p bevy_ecs --lib -- --exact <name>
@@ -117,6 +118,22 @@ function run_unit_tests() {
 }
 
 #######################################
+# How: Run what isn't a unit test of bevy_ecs. Cargo refuses `--test '*'` for a
+#   crate without such tests, as bevy_ecs is today, but not for both crates.
+# Parameters: none
+# Returns:
+#   0 - all tests passed
+# Stdout: the tests' output
+# Stderr: errors
+#######################################
+function run_other_tests() {
+  local both=("${ECS_TESTS[@]}" -p bevy_ptr)
+  cargo miri test -p bevy_ptr --lib
+  "${both[@]}" --test '*'
+  "${both[@]}" --doc
+}
+
+#######################################
 # How: Run what the first argument names.
 # Parameters: the script's arguments
 # Returns:
@@ -127,9 +144,9 @@ function run_unit_tests() {
 function main() {
   case "${1:-}" in
     unit) run_unit_tests "$2" "$3" ;;
-    doc) "${ECS_TESTS[@]}" --doc ;;
+    rest) run_other_tests ;;
     *)
-      echo "Usage: ${0##*/} unit <part> <parts> | doc" >&2
+      echo "Usage: ${0##*/} unit <part> <parts> | rest" >&2
       return 2
       ;;
   esac
