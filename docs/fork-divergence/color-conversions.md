@@ -13,7 +13,7 @@
 - Keep this side for the two fixes, unless upstream fixed the same bug. Then take upstream's.
 - If upstream adds a color space, add it to the lists in `tests/mod.rs` and `tests/conversions.rs`.
 - If upstream changes a palette, `tests/palettes.rs` fails. Its comments name the published source of each table.
-- To check the result, run `cargo test -p bevy_color --all-features`.
+- To check the result, run `cargo test -p bevy_color --all-features`. CI doesn't notice if the fix for `ColorCurve` is lost: it tests the whole workspace at once, where `bevy_animation` turns on `bevy_curve/bevy_reflect` too. Without the fix, this command fails to compile the tests.
 
 ## Goes away when
 
