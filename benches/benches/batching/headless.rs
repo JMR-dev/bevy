@@ -79,19 +79,23 @@ pub fn headless_app() -> App {
 pub fn update_until(app: &mut App, is_done: impl Fn(&World) -> bool) {
     let deadline = Instant::now() + SETUP_TIMEOUT;
     loop {
-        app.update();
-        assert_renders(app);
+        update_and_assert_renders(app);
         let world = app.sub_app(RenderApp).world();
         if pipelines_are_ready(world.resource::<PipelineCache>()) && is_done(world) {
-            return;
+            break;
         }
         assert!(Instant::now() < deadline, "the scene was never drawn");
         std::thread::yield_now();
     }
+    update_and_assert_renders(app);
 }
 
-/// Panics if `wgpu` has reported an error, after which Bevy no longer renders.
-pub fn assert_renders(app: &App) {
+/// Runs one frame, and panics if `wgpu` has reported an error in an earlier one.
+///
+/// Bevy looks for errors at the start of a frame. From then on it asks the app to exit in each
+/// frame, and no longer renders. So this has to follow the frames that it is about.
+pub fn update_and_assert_renders(app: &mut App) {
+    app.update();
     assert_eq!(app.should_exit(), None, "the renderer has stopped");
 }
 

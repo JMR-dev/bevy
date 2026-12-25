@@ -7,7 +7,7 @@
 
 use crate::{
     config,
-    headless::time_render_world,
+    headless::{time_render_world, update_and_assert_renders},
     scene::{self, Sharing},
 };
 use benches::bench;
@@ -34,7 +34,11 @@ fn unchanged_scene(c: &mut Criterion) {
     for (name, setup) in setups {
         let mut app = LazyCell::new(|| setup(entities, Sharing::Everything));
         group.bench_function(name, |b| {
-            b.iter_custom(|frames| (0..frames).map(|_| time_render_world(&mut app)).sum());
+            b.iter_custom(|frames| {
+                let total = (0..frames).map(|_| time_render_world(&mut app)).sum();
+                update_and_assert_renders(&mut app);
+                total
+            });
         });
     }
     group.finish();
