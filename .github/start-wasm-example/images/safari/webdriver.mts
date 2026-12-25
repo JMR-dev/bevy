@@ -1,9 +1,8 @@
-// The few commands of WebDriver that `safari.mts` needs, see https://www.w3.org/TR/webdriver2/.
+// The few commands of WebDriver that Safari needs, see https://www.w3.org/TR/webdriver2/.
+
+import { NoAnswer, type BrowserPage } from './example.mts';
 
 const second = 1000;
-
-/** The browser took too long to answer, or lost the page. */
-export class NoAnswer extends Error {}
 
 async function send(method: string, url: string, body?: object, seconds = 35): Promise<any> {
   const command = `${method} ${new URL(url).pathname}`;
@@ -27,17 +26,17 @@ export function isReady(driver: string): Promise<boolean> {
 }
 
 /** A window of Safari that the driver controls. */
-export class Session {
+export class Session implements BrowserPage {
   readonly #url: string;
 
   private constructor(url: string) {
     this.#url = url;
   }
 
-  /** Starts Safari. */
-  static async open(driver: string): Promise<Session> {
-    const capabilities = { alwaysMatch: { browserName: 'safari' } };
-    const { sessionId } = await send('POST', `${driver}/session`, { capabilities }, 60);
+  /** Starts Safari. `more` says where, if not on this Mac. */
+  static async open(driver: string, more = {}, seconds = 60): Promise<Session> {
+    const capabilities = { alwaysMatch: { browserName: 'safari', ...more } };
+    const { sessionId } = await send('POST', `${driver}/session`, { capabilities }, seconds);
     return new Session(`${driver}/session/${sessionId}`);
   }
 
@@ -45,7 +44,6 @@ export class Session {
     await send('POST', `${this.#url}/url`, { url });
   }
 
-  /** Runs the body of a function in the page, and returns what it returns. */
   run<T>(script: string, ...args: unknown[]): Promise<T> {
     return send('POST', `${this.#url}/execute/sync`, { script, args });
   }

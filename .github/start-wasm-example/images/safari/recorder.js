@@ -15,7 +15,10 @@ window.recording = recording;
 
 function noteError(text) {
   recording.lines.push(text);
-  recording.errors.push(text);
+  // Once an example has ended, the browser can still report errors about what it closed, such as audio
+  if (!recording.finished) {
+    recording.errors.push(text);
+  }
 }
 
 /** Leaves out each `%c` in the first value, and the style that belongs to it. */
@@ -76,5 +79,7 @@ HTMLAnchorElement.prototype.click = function () {
 
 // The ratio of the references, which WebDriver can't set. Without `devicePixelContentBoxSize`, `winit`
 // multiplies the size of the canvas by it
-Object.defineProperty(window, 'devicePixelRatio', { value: 0.5 });
-delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
+if (!new URLSearchParams(location.search).has('native')) {
+  Object.defineProperty(window, 'devicePixelRatio', { value: 0.5 });
+  delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;
+}
