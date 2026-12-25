@@ -213,6 +213,7 @@ mod stage_rules;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records commands whose stages are refused")]
 mod stage_rules_tests;
+mod structure_writes;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records and submits lists")]
 mod tests;

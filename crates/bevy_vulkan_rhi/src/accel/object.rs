@@ -1,27 +1,34 @@
-//! An acceleration structure in a buffer of its own. A top level keeps the
-//! bottom levels its builds named, and every structure remembers how it
-//! was last built, for updates and compaction.
+//! An acceleration structure in a buffer of its own. It keeps the bottom
+//! levels and micromaps the GPU may still read through it, and remembers how
+//! it was last built, for updates and compaction.
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
+use tracing::debug;
 
-use super::{AccelError, AccelLimits, BuiltState, Form, Level, SerializedHeader};
+use super::generation::LiveGenerations;
+use super::{AccelError, AccelLimits, BuiltState, Form, Generation, Level, Live, SerializedHeader};
 use crate::buffer::{Buffer, BufferDesc};
+use crate::commands::Completion;
 use crate::device::{extension_properties, DeviceShared};
 use crate::error::{VkResultExt, VulkanError};
-use crate::kept::Kept;
 use crate::memory::{Lifetime, MemoryAllocator, MemoryUsage};
-use crate::micromap::Micromap;
 
 /// A top- or bottom-level acceleration structure.
 ///
-/// It keeps every bottom level and micromap that any of its builds named,
-/// until it is destroyed. One that is rebuilt in place for changing contents
-/// so holds on to ever more memory. To let go of what it no longer needs,
-/// build into a new structure now and then, and drop the old one.
+/// It keeps the bottom levels and micromaps alive that its contents read,
+/// those of the build, copy or deserialization last recorded into it
+/// included. Once it is written again in place, it lets go of what only the
+/// old contents read as soon as that submission has finished and
+/// [`QueueTimeline::maintain`](crate::commands::QueueTimeline::maintain)
+/// sees it. Contents that another queue hadn't finished writing when it was
+/// submitted stay until a later one replaces them.
+///
+/// A list that is dropped, or refused when submitted, still counts as the
+/// last recorded: write the structure again before copying or updating it.
 #[derive(Debug)]
 pub struct AccelerationStructure {
     raw: vk::AccelerationStructureKHR,
@@ -42,18 +49,15 @@ pub(crate) struct BuildRecord {
     /// Bytes that hold it in compacted form, if a compacting copy made it
     /// or the source it was updated or cloned from.
     pub compacted_size: Option<u64>,
+    /// The bottom levels and micromaps its contents read.
+    pub generation: Arc<Generation>,
 }
 
 #[derive(Debug, Default)]
 struct State {
     built: Option<BuildRecord>,
-    /// Every bottom level a build of this top level named, kept until it
-    /// is destroyed, since a later build can't tell when the GPU stops
-    /// tracing through an earlier one.
-    bottom_levels: Kept<AccelerationStructure>,
-    /// Every micromap a build of this bottom level attached, kept for
-    /// the same reason.
-    micromaps: Kept<Micromap>,
+    /// What submissions wrote here, and the GPU may still read.
+    live: LiveGenerations,
 }
 
 impl AccelerationStructure {
@@ -155,46 +159,28 @@ impl AccelerationStructure {
         self.lock().built.clone()
     }
 
-    /// Notes a recorded build and the bottom levels it names.
-    pub(crate) fn note_build(
-        &self,
-        built: BuildRecord,
-        bottom_levels: &[&Arc<AccelerationStructure>],
-    ) {
-        let mut state = self.lock();
-        state.built = Some(built);
-        for bottom in bottom_levels {
-            state.bottom_levels.keep(bottom);
-        }
+    /// Notes what a recorded build, copy or deserialization leaves here.
+    pub(crate) fn note_build(&self, built: BuildRecord) {
+        let previous = self.lock().built.replace(built);
+        // Unlocked by now: this may free what an unsubmitted list named.
+        drop(previous);
     }
 
-    /// Keeps `micromaps`, which a recorded build attached.
-    pub(crate) fn keep_micromaps<'a>(&self, micromaps: impl Iterator<Item = &'a Arc<Micromap>>) {
-        let mut state = self.lock();
-        for micromap in micromaps {
-            state.micromaps.keep(micromap);
-        }
+    /// The contents that a submission about to be made on the timeline of
+    /// `completion`, which writes the structure, replaces.
+    pub(crate) fn replaced_on(&self, completion: &Arc<Completion>) -> Vec<Live> {
+        self.lock().live.replaced_on(completion, |other| {
+            other
+                .reached()
+                .inspect_err(|error| debug!("contents another queue wrote stay: {error}"))
+                .ok()
+        })
     }
 
-    /// Notes a recorded copy from `source`, `compacting` or whole: its
-    /// build, and the bottom levels and micromaps it keeps.
-    pub(crate) fn note_copy(&self, source: &AccelerationStructure, compacting: bool) {
-        // Copied out, so that only one structure is locked at a time.
-        let (built, bottom_levels, micromaps) = {
-            let state = source.lock();
-            let bottom_levels: Vec<_> = state.bottom_levels.iter().cloned().collect();
-            let micromaps: Vec<_> = state.micromaps.iter().cloned().collect();
-            (state.built.clone(), bottom_levels, micromaps)
-        };
-        let Some(mut built) = built else {
-            return;
-        };
-        let bottom_levels: Vec<&Arc<AccelerationStructure>> = bottom_levels.iter().collect();
-        if compacting {
-            built.compacted_size = Some(self.size);
-        }
-        self.note_build(built, &bottom_levels);
-        self.keep_micromaps(micromaps.iter());
+    /// Notes that the submission which replaces `replaced`, as
+    /// [`Self::replaced_on`] returned it, was made and writes `written`.
+    pub(crate) fn note_submitted(&self, replaced: &[Live], written: Live) {
+        self.lock().live.replace(replaced, written);
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

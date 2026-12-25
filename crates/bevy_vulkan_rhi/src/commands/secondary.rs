@@ -160,6 +160,11 @@ impl CommandRecorder<'_> {
     /// commands must be synchronized with this list's. The rendering must
     /// have no local read mappings but the defaults, which are all a
     /// secondary list inherits.
+    ///
+    /// Lists that write the same acceleration structure, this one included,
+    /// must run in the order those writes were recorded, if it is copied or
+    /// updated afterward: the checks, and what the result keeps alive, go by
+    /// what was last recorded.
     pub unsafe fn execute_commands(&mut self, lists: Vec<CommandList>) -> Result<(), VulkanError> {
         self.outside_video_coding()?;
         self.require_queue(TRANSFERS)?;
@@ -179,6 +184,8 @@ impl CommandRecorder<'_> {
         for list in lists {
             self.buffers.extend(list.buffers.iter().cloned());
             self.sets.extend(list.sets.iter().cloned());
+            self.structure_writes
+                .extend(list.structure_writes.iter().cloned());
             self.retain(Arc::new(list));
         }
         self.forget_state();

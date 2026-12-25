@@ -22,9 +22,19 @@ pub(crate) fn while_pending<R>(
     list: CommandList,
     probe: impl FnOnce() -> R,
 ) -> R {
+    while_all_pending(test, timeline, vec![list], probe)
+}
+
+/// The same for several lists of one submission.
+pub(crate) fn while_all_pending<R>(
+    test: &TestDevice,
+    timeline: &Arc<QueueTimeline>,
+    lists: Vec<CommandList>,
+    probe: impl FnOnce() -> R,
+) -> R {
     let gate = Gate::new(test);
     // SAFETY: the gate is a timeline semaphore the host signals below.
-    let submission = unsafe { timeline.submit(vec![list], &[gate.wait_info()], &[]) }.unwrap();
+    let submission = unsafe { timeline.submit(lists, &[gate.wait_info()], &[]) }.unwrap();
     let found = probe();
     gate.open();
     assert!(timeline.wait(submission, Duration::from_secs(10)).unwrap());

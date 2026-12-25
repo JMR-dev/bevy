@@ -15,6 +15,7 @@ use super::pool::PoolShared;
 use super::queue_rules::{GRAPHICS, TRANSFERS};
 use super::secondary::ListKind;
 use super::shader_object_commands::BoundShaders;
+use super::structure_writes::StructureWrite;
 use super::timeline::TimelineId;
 use super::transfer_rules::check_regions;
 use super::{CommandError, Completion, Submission};
@@ -51,6 +52,8 @@ pub struct CommandRecorder<'pool> {
     /// The descriptor sets bound, whose buffers may change until the list
     /// is submitted.
     pub(super) sets: Vec<Arc<DescriptorSet>>,
+    /// The writes of acceleration structures, in order.
+    pub(super) structure_writes: Vec<StructureWrite>,
     retained: Vec<Arc<dyn Any + Send + Sync>>,
     pub(super) labels: LabelDepth,
     pub(super) kind: ListKind,
@@ -98,6 +101,10 @@ pub struct CommandList {
     pub(super) buffers: Vec<Arc<Buffer>>,
     pub(super) sets: Vec<Arc<DescriptorSet>>,
     pub(super) kind: ListKind,
+    /// The writes of acceleration structures, in order, those of executed
+    /// lists included. They stay here, and so keep alive what the list
+    /// writes and replaces itself.
+    pub(super) structure_writes: Vec<StructureWrite>,
     _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
 
@@ -151,6 +158,7 @@ impl<'pool> CommandRecorder<'pool> {
             pool: pool.clone(),
             buffers: Vec::new(),
             sets: Vec::new(),
+            structure_writes: Vec::new(),
             retained: Vec::new(),
             labels: LabelDepth::default(),
             kind,
@@ -212,6 +220,7 @@ impl<'pool> CommandRecorder<'pool> {
             pool: self.pool,
             buffers: self.buffers,
             sets: self.sets,
+            structure_writes: self.structure_writes,
             _retained: self.retained,
             kind: self.kind,
         })

@@ -150,8 +150,8 @@ pub struct BuildDesc<'a> {
     pub geometries: &'a [Geometry<'a>],
     /// Scratch memory, made with `STORAGE_BUFFER` usage.
     pub scratch: BufferSlice<'a>,
-    /// For a top level, the bottom levels its instances name, which it
-    /// keeps alive until it is destroyed, even once it is built again
-    /// without them; empty for a bottom level.
+    /// For a top level, all the bottom levels its instances name, which it
+    /// keeps alive until a later build without them has finished; empty for
+    /// a bottom level. An update that names none keeps those of its source.
     pub bottom_levels: &'a [&'a Arc<AccelerationStructure>],
 }

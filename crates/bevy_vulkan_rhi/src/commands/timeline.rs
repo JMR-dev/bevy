@@ -17,7 +17,9 @@ use super::completion::Completion;
 use super::labels::LabelDepth;
 use super::recorder::CommandList;
 use super::secondary::ListKind;
+use super::structure_writes::SubmittedWrites;
 use super::CommandError;
+use crate::accel::Live;
 use crate::device::{DeviceShared, Queue};
 use crate::diagnostics::{is_device_lost, queue_checkpoints};
 use crate::error::{VkResultExt, VulkanError};
@@ -84,6 +86,8 @@ struct State {
 struct Pending {
     value: u64,
     _lists: Vec<CommandList>,
+    /// The acceleration structures' contents that it replaces.
+    _replaced: Vec<Live>,
     /// What a queue operation other than a submission keeps alive.
     _retained: Vec<Arc<dyn Any + Send + Sync>>,
 }
@@ -191,12 +195,16 @@ impl QueueTimeline {
             return Err(CommandError::WrongLevel.into());
         }
         self.check_signals(signals)?;
+        // Before the lock, so that after a failure it drops what it picked
+        // outside of it, as `maintain` does.
+        let mut writes = SubmittedWrites::of(&lists);
         let mut state = self.lock_state();
         let value = state.last_submitted + 1;
         let submission = Submission {
             timeline: self.id,
             value,
         };
+        writes.pick_replaced(&self.completion);
         self.claim_buffers(&mut lists, submission)?;
         let mut waits: Vec<_> = waits.iter().map(unchained).collect();
         if state.after_operation {
@@ -237,6 +245,7 @@ impl QueueTimeline {
         state.pending.push_back(Pending {
             value,
             _lists: lists,
+            _replaced: writes.note_submitted(&self.completion, value),
             _retained: Vec::new(),
         });
         Ok(submission)
@@ -308,6 +317,7 @@ impl QueueTimeline {
         state.pending.push_back(Pending {
             value: submission.value,
             _lists: Vec::new(),
+            _replaced: Vec::new(),
             _retained: retained,
         });
         Ok(submission)
