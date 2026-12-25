@@ -13,6 +13,8 @@ mod mikktspace;
 pub mod morph;
 pub mod primitives;
 pub mod skinning;
+#[cfg(test)]
+mod tests;
 mod vertex;
 use bevy_app::{App, Plugin, PostUpdate};
 use bevy_asset::{AssetApp, AssetEventSystems};

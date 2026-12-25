@@ -1,6 +1,6 @@
 # Curves and shapes
 
-**Files:** in `crates/bevy_curve/src/`, `lib.rs`, `adaptors.rs`, `sample_curves.rs` and `cubic_splines/mod.rs`. In `crates/bevy_shape/src/`, `lib.rs`, `dim3.rs`, `inset.rs`, and `extrusion.rs`, `mod.rs` and `primitive_impls.rs` below `bounding/bounded3d/`.
+**Files:** in `crates/bevy_curve/src/`, `lib.rs`, `adaptors.rs`, `sample_curves.rs` and `cubic_splines/mod.rs`. In `crates/bevy_shape/src/`, `lib.rs`, `dim3.rs`, `inset.rs`, and `extrusion.rs`, `mod.rs` and `primitive_impls.rs` below `bounding/bounded3d/`. In `crates/bevy_mesh/src/`, `lib.rs` and `primitives/dim2.rs`.
 
 ## What differs, and why
 
@@ -20,13 +20,17 @@ In `bevy_shape`:
 - **`InfinitePlane3d::project_point`** projects along the normal of the turned plane.
 - **`Triangle2d::inset`** also shrinks clockwise triangles. Upstream makes them larger.
 
-The tests in both `src/tests/` folders are new. They compare curves and shapes with formulas, numeric derivatives and points on their outlines.
+In `bevy_mesh`:
+
+- **`RingMeshBuilder`** turns its triangles around if the outer outline goes clockwise, so that they always face +Z. Upstream's face -Z for two clockwise outlines. With `to_ring`, that didn't show for triangles, because the inner outline was the larger one. So this belongs to the fix of `Triangle2d::inset`: with only one of the two, flat rings of clockwise triangles disappear in 3D.
+
+The tests in the `src/tests/` folders of the three crates are new. They compare curves and shapes with formulas, numeric derivatives and points on their outlines, and check which way the triangles of rings face.
 
 ## In a merge
 
 - Keep this side for the fixes, unless upstream fixed the same bug. Then take upstream's.
 - If upstream adds an easing function, a spline or a shape, the tests don't notice that it is missing from them. Add it to `tests/easing.rs`, `tests/splines.rs`, or `tests/reflection.rs` and `tests/bounds.rs`.
-- To check the result, run `cargo test -p bevy_curve -p bevy_shape --all-features`.
+- To check the result, run `cargo test -p bevy_curve -p bevy_shape -p bevy_mesh --all-features`.
 
 ## Goes away when
 
