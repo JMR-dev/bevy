@@ -17,6 +17,8 @@
 Upstream tests examples in browsers only in its merge queue, which this repository can't have.
 The lockfile and the matching version of `wasm-bindgen-cli` keep a new release of a tool from breaking pull requests that have nothing to do with it.
 
+pnpm 12 writes `pnpm-lock.yaml` as two YAML documents, the first for pnpm itself. On GitHub.com, the dependency graph [reads the packages from the second one](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#pnpm), and Dependabot supports this version of pnpm.
+
 ## In a merge
 
 - Delete `package-lock.json` if the merge brings it back. If upstream changed `package.json`, take over the new versions, run `pnpm install` in that folder, and commit `pnpm-lock.yaml`.
