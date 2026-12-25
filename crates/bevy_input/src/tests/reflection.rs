@@ -1,9 +1,7 @@
 //! Reflection rebuilds each type from a dynamic value, and refuses values of other types.
 
 use super::devices::french_a;
-use crate::{
-    gamepad::*, gestures::*, keyboard::*, mouse::*, prelude::*, touch::*, unified::*, ButtonState,
-};
+use crate::{gamepad::*, gestures::*, keyboard::*, mouse::*, prelude::*, touch::*, ButtonState};
 use alloc::{boxed::Box, format};
 use bevy_ecs::{entity::Entity, prelude::ReflectMessage, world::World};
 use bevy_math::Vec2;
@@ -171,18 +169,28 @@ fn rumble() {
     assert_eq!(rebuilt.gamepad(), gamepad);
 }
 
+fn timestamp() -> InputTimestamp {
+    InputTimestamp {
+        time_since_startup: Duration::from_millis(1500),
+        source: TimestampSource::Synthetic,
+    }
+}
+
+#[test]
+fn timestamps() {
+    check(TimestampSource::Synthetic);
+    check(timestamp());
+}
+
+#[cfg(feature = "unified")]
 #[test]
 fn unified_input() {
+    use crate::unified::*;
+
     let button = ButtonControl::Gamepad(GamepadButton::East);
     let throttle = ThrottleControl::Gamepad(GamepadButton::LeftTrigger2);
     let axis = AxisControl::Gamepad(GamepadAxis::LeftZ);
     let stick = DualAxisControl::Joystick(GamepadStick::Right);
-    let timestamp = InputTimestamp {
-        time_since_startup: Duration::from_millis(1500),
-        source: TimestampSource::Synthetic,
-    };
-    check(TimestampSource::Synthetic);
-    check(timestamp);
     check(button.clone());
     check(throttle);
     check(axis);
@@ -197,7 +205,7 @@ fn unified_input() {
         repeated: true,
         device: entity(),
         window: Some(entity()),
-        timestamp,
+        timestamp: timestamp(),
     });
 }
 

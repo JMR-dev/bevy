@@ -10,7 +10,6 @@ mod reflection;
 use crate::{
     gamepad::GamepadRumbleRequest,
     gestures::{DoubleTapGesture, PanGesture, PinchGesture, RotationGesture},
-    unified::InputMessage,
     InputPlugin,
 };
 use bevy_app::App;
@@ -51,5 +50,6 @@ fn plugin_registers_messages_that_it_does_not_read() {
     assert!(world.contains_resource::<Messages<DoubleTapGesture>>());
     assert!(world.contains_resource::<Messages<PanGesture>>());
     assert!(world.contains_resource::<Messages<GamepadRumbleRequest>>());
-    assert!(world.contains_resource::<Messages<InputMessage>>());
+    #[cfg(feature = "unified")]
+    assert!(world.contains_resource::<Messages<crate::unified::InputMessage>>());
 }
