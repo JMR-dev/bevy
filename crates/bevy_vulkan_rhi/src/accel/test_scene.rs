@@ -13,7 +13,7 @@ use super::{
 };
 use crate::barrier::{Access, Shader};
 use crate::buffer::{Buffer, BufferDesc};
-use crate::commands::{CommandPool, CommandRecorder, QueueTimeline};
+use crate::commands::{CommandList, CommandPool, CommandRecorder, QueueTimeline};
 use crate::descriptor::BufferBinding;
 use crate::descriptor::{
     BindingDesc, DescriptorAllocator, DescriptorSet, DescriptorWrite, PipelineLayout, SetBacking,
@@ -62,6 +62,26 @@ pub(crate) fn ray_request() -> DeviceRequest {
     request
 }
 
+/// Orders structure writes before later builds, updates and queries; a
+/// structure write covers their reads too.
+pub(crate) fn order_builds(recorder: &mut CommandRecorder<'_>) {
+    recorder
+        .memory_barrier(
+            &[Access::AccelerationStructureWrite],
+            &[Access::AccelerationStructureWrite],
+        )
+        .unwrap();
+}
+
+/// The one instance in `buffer`, as a top level's geometry.
+pub(crate) fn instance_in(buffer: &Arc<Buffer>) -> Geometry<'_> {
+    Geometry::Instances {
+        instances: BufferSlice::whole(buffer),
+        count: 1,
+        flags: vk::GeometryFlagsKHR::OPAQUE,
+    }
+}
+
 /// The scene's allocator, queue and buffers.
 pub(crate) struct Scene {
     pub allocator: Arc<MemoryAllocator>,
@@ -78,8 +98,13 @@ impl Scene {
     }
 
     pub(crate) fn on(device: &Arc<DeviceShared>) -> Self {
+        Self::for_role(device, QueueRole::Graphics)
+    }
+
+    /// A scene that submits to the queue serving `role`.
+    pub(crate) fn for_role(device: &Arc<DeviceShared>, role: QueueRole) -> Self {
         let allocator = MemoryAllocator::new(device, AllocatorConfig::default()).unwrap();
-        let timeline = QueueTimeline::new(device, QueueRole::Graphics).unwrap();
+        let timeline = QueueTimeline::new(device, role).unwrap();
         let buffer = |name, size, usage, memory| {
             let desc = BufferDesc {
                 name,
@@ -128,11 +153,7 @@ impl Scene {
 
     /// The single instance, as a top level's geometry.
     pub(crate) fn instance_geometry(&self) -> Geometry<'_> {
-        Geometry::Instances {
-            instances: BufferSlice::whole(&self.instances),
-            count: 1,
-            flags: vk::GeometryFlagsKHR::OPAQUE,
-        }
+        instance_in(&self.instances)
     }
 
     /// Writes the one instance of `bottom`, moved `x` along the x axis.
@@ -221,17 +242,19 @@ impl Scene {
         (bottom, top)
     }
 
-    /// Records with `record`, submits, and waits.
-    pub(crate) fn run(&self, record: impl FnOnce(&mut CommandRecorder<'_>)) {
+    /// A list with what `record` records.
+    pub(crate) fn list(&self, record: impl FnOnce(&mut CommandRecorder<'_>)) -> CommandList {
         let mut pool = CommandPool::new(&self.timeline, "accel").unwrap();
         let mut recorder = pool.begin().unwrap();
         record(&mut recorder);
+        recorder.finish().unwrap()
+    }
+
+    /// Records with `record`, submits, and waits.
+    pub(crate) fn run(&self, record: impl FnOnce(&mut CommandRecorder<'_>)) {
+        let list = self.list(record);
         // SAFETY: no semaphores; the list orders its own work.
-        let submission = unsafe {
-            self.timeline
-                .submit(vec![recorder.finish().unwrap()], &[], &[])
-        }
-        .unwrap();
+        let submission = unsafe { self.timeline.submit(vec![list], &[], &[]) }.unwrap();
         assert!(self
             .timeline
             .wait(submission, Duration::from_secs(10))

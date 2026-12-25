@@ -20,6 +20,9 @@ mod object;
 #[cfg(test)]
 #[expect(unsafe_code, reason = "records commands that are refused")]
 mod refusal_device_tests;
+#[cfg(test)]
+#[expect(unsafe_code, reason = "rebuilds structures in place")]
+mod release_device_tests;
 mod rules;
 #[cfg(test)]
 mod rules_tests;
