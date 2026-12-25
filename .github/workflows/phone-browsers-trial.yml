@@ -1,0 +1,161 @@
+# A trial that answers whether the web examples run in the browsers of an iPhone simulator and an Android
+# emulator on GitHub's runners. It only runs on its own branch, and isn't meant to be merged.
+name: Phone browsers trial
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - ci/phone-browsers-trial
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+# Environment variables must be kept in sync with all workflows that defines them.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # Keep in sync between all workflows
+  RUSTFLAGS: "-C debuginfo=0 -D warnings"
+
+jobs:
+  build:
+    name: build (${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [webgl2, webgpu]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/install-rust
+        with:
+          target: wasm32-unknown-unknown
+
+      - uses: $/.github/actions/install-wasm-bindgen
+        with:
+          lockfile: .github/start-wasm-example/images/Cargo.lock
+
+      - name: Build examples
+        env:
+          API: ${{ matrix.api }}
+        run: .github/start-wasm-example/images/build.sh "$API"
+
+      - name: Save the builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.api }}
+          path: target/web-images
+          if-no-files-found: error
+          retention-days: 1
+
+  iphone:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/start-wasm-example/images
+            assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: target/web-images
+          merge-multiple: true
+
+      - name: Allow control of Safari
+        run: sudo --non-interactive safaridriver --enable
+
+      - name: Run the examples in the simulator
+        # Leaves time to save the report
+        timeout-minutes: 15
+        run: node .github/start-wasm-example/images/phone/phone.mts iphone
+
+      - name: Show the report
+        if: always()
+        run: cat target/phone/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the report and the images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iphone
+          path: target/phone
+          if-no-files-found: error
+
+  android:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMAGE: system-images;android-37.2;google_apis;x86_64
+      # `avdmanager` and the emulator can look in different folders otherwise
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/start-wasm-example/images
+            assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: target/web-images
+          merge-multiple: true
+
+      # Both packages come from Google's SDK, under the license that GitHub's image has accepted already.
+      # Without input, `sdkmanager` can't accept another one. It leaves the package out then
+      - name: Install the emulator
+        shell: bash
+        run: |
+          df --human-readable /
+          if [[ ! -s "$ANDROID_HOME/licenses/android-sdk-license" ]]; then
+            echo "::error::GitHub's image hasn't accepted the license of Google's SDK"
+            exit 1
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "$IMAGE" < /dev/null > sdkmanager.log 2>&1 || true
+          if [[ ! -x "$ANDROID_HOME/emulator/emulator" || ! -d "$ANDROID_HOME/${IMAGE//;//}" ]]; then
+            echo "::error::sdkmanager didn't install the emulator and its system image"
+            tr '\r' '\n' < sdkmanager.log | tail -n 40
+            exit 1
+          fi
+
+      - name: Create a phone
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name phone --package "$IMAGE" --device pixel_6
+
+      - name: Run the examples in the emulator
+        # Leaves time to save the report
+        timeout-minutes: 14
+        run: node .github/start-wasm-example/images/phone/phone.mts android
+
+      - name: Show the report
+        if: always()
+        run: cat target/phone/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the report and the images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: target/phone
+          if-no-files-found: error
