@@ -272,6 +272,27 @@ fn functions_that_a_macro_only_quotes_are_passed_over() {
 }
 
 #[test]
+fn attributes_in_macros_decide_what_is_a_test() {
+    let source = parse(
+        "macro_rules! make {
+             () => {
+                 fn a() {}
+                 #[test]
+                 #[should_panic(expected = \"b\")]
+                 pub(crate) async fn b() {}
+                 #[cfg(all(test, unix))]
+                 unsafe extern \"C\" fn c() {}
+                 #[inline]
+                 fn d() {}
+             };
+         }",
+    );
+    let are_tests: Vec<_> = [3, 6, 8, 10].map(|line| source.is_test(line)).into();
+    assert_eq!(are_tests, [false, true, true, false]);
+    assert_eq!(piece_lines(&source), [(3, 3), (10, 10)]);
+}
+
+#[test]
 fn nesting_is_followed_up_to_a_limit() {
     let nested = |depth: usize| {
         let (open, close) = ("(".repeat(depth), ")".repeat(depth));

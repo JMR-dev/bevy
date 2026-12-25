@@ -6,10 +6,18 @@ use syn::{parse::Parser, punctuated::Punctuated, Attribute, Meta, Stmt, Token};
 
 /// Whether code with these attributes is only compiled for tests.
 pub(super) fn is_test_only(attributes: &[Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        attribute.path().is_ident("test")
-            || (attribute.path().is_ident("cfg") && attribute.parse_args().is_ok_and(requires_test))
-    })
+    attributes
+        .iter()
+        .any(|attribute| means_test(&attribute.meta))
+}
+
+/// Whether an attribute with this content marks test code.
+pub(super) fn means_test(content: &Meta) -> bool {
+    match content {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("cfg") => list.parse_args().is_ok_and(requires_test),
+        _ => false,
+    }
 }
 
 /// Whether some targets or features leave code with these attributes out.

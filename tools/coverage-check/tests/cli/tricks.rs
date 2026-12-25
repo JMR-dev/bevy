@@ -41,6 +41,12 @@ fn functions_in_the_arguments_of_any_macro_are_found() {
 }
 
 #[test]
+fn tests_that_a_macro_writes_are_test_code() {
+    let outcome = check_tricks(&[DEFAULT, FEATURES]);
+    assert_eq!(findings_in(&outcome, "test_macro.rs"), [""; 0]);
+}
+
+#[test]
 fn a_normal_declaration_of_a_file_wins_over_one_for_tests() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     assert_eq!(findings_in(&outcome, "cases.rs"), [""; 0]);

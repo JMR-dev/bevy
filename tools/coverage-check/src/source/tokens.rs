@@ -1,6 +1,6 @@
 //! Finds code in the tokens of a macro, which `syn` doesn't parse.
 
-use super::Span;
+use super::{attributes, Span};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::{parse::Parser, Block, Macro, Path, Stmt};
 
@@ -19,16 +19,23 @@ pub(super) fn is_quoting(path: &Path) -> bool {
     name.is_some_and(|name| QUOTING.contains(&name.as_str()))
 }
 
-/// The functions with a body in these tokens, with their names. A name that
-/// the macro is given has a `$`.
-pub(super) fn functions(tokens: TokenStream) -> Vec<(Span, String)> {
+/// A function in the tokens of a macro.
+pub(super) struct Function {
+    pub(super) span: Span,
+    /// The function's name, with a `$` if the macro is given it.
+    pub(super) name: String,
+    pub(super) is_test: bool,
+}
+
+/// The functions with a body in these tokens.
+pub(super) fn functions(tokens: TokenStream) -> Vec<Function> {
     let mut found = Vec::new();
     let mut streams = vec![tokens];
     while let Some(stream) = streams.pop() {
         let trees: Vec<_> = stream.into_iter().collect();
         for start in 0..trees.len() {
             if is_word(&trees[start], "fn") {
-                found.extend(function(&trees[start..]));
+                found.extend(function(&trees, start));
             }
         }
         for (index, tree) in trees.iter().enumerate() {
@@ -39,7 +46,7 @@ pub(super) fn functions(tokens: TokenStream) -> Vec<(Span, String)> {
             }
         }
     }
-    found.sort_by_key(|(span, _)| span.first);
+    found.sort_by_key(|function: &Function| function.span.first);
     found
 }
 
@@ -53,9 +60,10 @@ fn are_quoting(before: &[TokenTree]) -> bool {
     }
 }
 
-/// The function that starts with the first of these tokens, `fn`. `None` for
-/// types such as `fn(u32)`, and for functions without a body of their own.
-fn function(trees: &[TokenTree]) -> Option<(Span, String)> {
+/// The function whose `fn` is the token at `start`. `None` for types such as
+/// `fn(u32)`, and for functions without a body of their own.
+fn function(trees: &[TokenTree], start: usize) -> Option<Function> {
+    let (before, trees) = trees.split_at(start);
     let name = name(trees)?;
     let mut body = None;
     for (index, tree) in trees.iter().enumerate().skip(1) {
@@ -75,7 +83,32 @@ fn function(trees: &[TokenTree]) -> Option<(Span, String)> {
         first: trees[0].span().start().line,
         last: body.span_close().end().line,
     };
-    Some((span, name))
+    Some(Function {
+        span,
+        name,
+        is_test: end_with_test(before),
+    })
+}
+
+/// Whether the attributes at the end of these tokens mark test code. Between
+/// them and `fn` there can be words like `pub(crate) unsafe extern "C"`.
+fn end_with_test(mut before: &[TokenTree]) -> bool {
+    loop {
+        before = match before {
+            [rest @ .., hash, TokenTree::Group(group)] if is_punct(hash, '#') => {
+                let content = syn::parse2(group.stream());
+                if content.is_ok_and(|content| attributes::means_test(&content)) {
+                    return true;
+                }
+                rest
+            }
+            [rest @ .., TokenTree::Ident(_) | TokenTree::Literal(_)] => rest,
+            [rest @ .., TokenTree::Group(group)] if group.delimiter() == Delimiter::Parenthesis => {
+                rest
+            }
+            _ => return false,
+        };
+    }
 }
 
 /// The name after `fn`, the first of these tokens.

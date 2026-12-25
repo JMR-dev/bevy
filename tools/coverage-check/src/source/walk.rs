@@ -83,10 +83,14 @@ impl Walk {
         if tokens::is_quoting(&mac.path) {
             return;
         }
-        for (span, name) in tokens::functions(mac.tokens.clone()) {
-            let name = format!("{}::{name}", self.path.join("::"));
-            self.source.places.push((span, name));
-            self.source.pieces.push(span);
+        for function in tokens::functions(mac.tokens.clone()) {
+            if function.is_test {
+                self.source.tests.push(function.span);
+                continue;
+            }
+            let name = format!("{}::{}", self.path.join("::"), function.name);
+            self.source.places.push((function.span, name));
+            self.source.pieces.push(function.span);
         }
     }
 
