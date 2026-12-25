@@ -4,10 +4,12 @@
 //! Without these, a renderer test that passes could mean that nothing was checked.
 //!
 //! This file has the faults of shaders, pipelines and the device. Those of
-//! cameras and draws are in `draws.rs`, those of built-in files in `assets.rs`.
+//! cameras and draws are in `draws.rs`, those of built-in files in
+//! `assets.rs`, and those of the time before the first frame in `startup.rs`.
 
 mod assets;
 mod draws;
+mod startup;
 
 use core::{mem, time::Duration};
 
@@ -197,11 +199,9 @@ fn a_pipeline_that_never_gets_its_shader_is_reported_and_not_waited_for_forever(
 #[derive(Resource, Default)]
 struct Planted(bool);
 
-fn create_texture_without_size(mut planted: ResMut<Planted>, device: Res<RenderDevice>) {
-    if !mem::take(&mut planted.0) {
-        return;
-    }
-    device.create_texture(&TextureDescriptor {
+/// A texture that `wgpu` refuses, since it is no pixel wide.
+fn texture_without_size() -> TextureDescriptor<'static> {
+    TextureDescriptor {
         label: Some("planted texture"),
         size: Extent3d {
             width: 0,
@@ -215,7 +215,14 @@ fn create_texture_without_size(mut planted: ResMut<Planted>, device: Res<RenderD
         usage: TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
         texture_binding_view_dimension: None,
-    });
+    }
+}
+
+fn create_texture_without_size(mut planted: ResMut<Planted>, device: Res<RenderDevice>) {
+    if !mem::take(&mut planted.0) {
+        return;
+    }
+    device.create_texture(&texture_without_size());
 }
 
 fn copy_past_the_end_of_a_buffer(mut planted: ResMut<Planted>, mut context: RenderContext) {

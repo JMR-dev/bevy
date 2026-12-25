@@ -12,7 +12,6 @@ use bevy_ecs::{
 use bevy_image::Image;
 use bevy_render::{
     render_resource::{PipelineCache, TextureFormat},
-    renderer::RenderDevice,
     sync_world::RenderEntity,
     Render, RenderApp, RenderSystems,
 };
@@ -84,9 +83,25 @@ impl RenderTestApp {
     }
 
     /// Like [`RenderTestApp::with_setup`], on a device that supports what `profile` says.
+    ///
+    /// # Panics
+    ///
+    /// If [`RenderTestApp::try_on_device`] reports a failure.
     pub fn on_device(profile: &DeviceProfile, setup: impl FnOnce(&mut App)) -> Self {
+        Self::try_on_device(profile, setup).unwrap_or_else(|failure| panic!("{failure}"))
+    }
+
+    /// Like [`RenderTestApp::on_device`], but returns what went wrong while
+    /// the plugins were finished: every error that `wgpu` reported or that
+    /// was logged. So a fault of a plugin's `finish` is named as that, before
+    /// a frame can stumble over what the plugin left behind.
+    pub fn try_on_device(
+        profile: &DeviceProfile,
+        setup: impl FnOnce(&mut App),
+    ) -> Result<Self, RenderFailure> {
+        let wgpu_errors = WgpuErrors::default();
         let mut app = App::new();
-        add_render_plugins(&mut app, profile);
+        add_render_plugins(&mut app, profile, &wgpu_errors);
         app.sub_app_mut(RenderApp)
             .init_resource::<RenderRuns>()
             .add_systems(Render, count_render_run.in_set(RenderSystems::Cleanup));
@@ -95,15 +110,18 @@ impl RenderTestApp {
         let mut plugins_not_loaded = heard.warnings;
         plugins_not_loaded.retain(|warning| warning.contains(NOT_LOADED));
 
-        let wgpu_errors = WgpuErrors::watch(app.world().resource::<RenderDevice>());
+        let mut problems: Vec<Problem> = Vec::new();
+        problems.extend(wgpu_errors.take().into_iter().map(Problem::Wgpu));
+        problems.extend(heard.errors.into_iter().map(Problem::ErrorLogged));
+        RenderFailure::check(problems)?;
         let assets = AssetWatch::new(app.world());
-        Self {
+        Ok(Self {
             app,
             wgpu_errors,
             assets,
             plugins_not_loaded,
             last_passes: Vec::new(),
-        }
+        })
     }
 
     /// The warnings of the plugins that gave up when they were finished,

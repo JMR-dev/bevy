@@ -133,13 +133,11 @@ pub(crate) struct WgpuErrors(Arc<Mutex<Vec<String>>>);
 impl WgpuErrors {
     /// Sends the device's errors here. This replaces the handler Bevy installed,
     /// since a device has only one.
-    pub(crate) fn watch(device: &RenderDevice) -> Self {
-        let errors = Self::default();
-        let sink = errors.clone();
+    pub(crate) fn watch(&self, device: &RenderDevice) {
+        let sink = self.clone();
         device
             .wgpu_device()
             .on_uncaptured_error(Arc::new(move |error| sink.lock().push(error.to_string())));
-        errors
     }
 
     /// Returns the errors since the last call.

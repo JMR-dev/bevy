@@ -1,17 +1,34 @@
 //! The plugins of a rendering app, without a window and without a GPU.
 
-use bevy_app::{App, PluginsState};
+use bevy_app::{App, Plugin, PluginsState};
 use bevy_asset::AssetPlugin;
 use bevy_diagnostic::{DiagnosticsPlugin, FrameCountPlugin};
 use bevy_input::InputPlugin;
 use bevy_pbr::PbrPlugin;
-use bevy_render::RenderPlugin;
+use bevy_render::{renderer::RenderDevice, RenderPlugin};
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool, TaskPoolBuilder};
 use bevy_time::TimePlugin;
 use bevy_transform::TransformPlugin;
 use bevy_window::{ExitCondition, WindowPlugin};
 
-use crate::device::{noop_render_creation, DeviceProfile};
+use crate::device::{noop_render_creation, DeviceProfile, WgpuErrors};
+
+/// Makes the harness take the device's errors from the moment on at which
+/// other plugins can use the device.
+///
+/// The render plugin hands the device to the app, and installs Bevy's error
+/// handler, when it is finished. Plugins are finished in the order in which
+/// they were added, so this one, added right after the render plugin, comes
+/// before every plugin that creates something on the device.
+struct WatchWgpuErrors(WgpuErrors);
+
+impl Plugin for WatchWgpuErrors {
+    fn build(&self, _: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        self.0.watch(app.world().resource::<RenderDevice>());
+    }
+}
 
 /// Adds every built-in plugin that renders, in the order of Bevy's
 /// `DefaultPlugins`, and then the ones with passes of their own that an app
@@ -26,7 +43,9 @@ use crate::device::{noop_render_creation, DeviceProfile};
 /// - those of meshlets, behind the `meshlet` feature of `bevy_pbr`,
 /// - those of Solari, the ray tracing renderer in `bevy_solari`,
 /// - those of DLSS, which need a library that isn't part of Bevy.
-pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile) {
+///
+/// What `wgpu` reports from the first plugin's `finish` on goes to `wgpu_errors`.
+pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile, wgpu_errors: &WgpuErrors) {
     init_task_pools();
     app.add_plugins((
         FrameCountPlugin,
@@ -45,6 +64,7 @@ pub(crate) fn add_render_plugins(app: &mut App, profile: &DeviceProfile) {
             synchronous_pipeline_compilation: true,
             ..Default::default()
         },
+        WatchWgpuErrors(wgpu_errors.clone()),
         bevy_image::ImagePlugin::default(),
         bevy_mesh::MeshPlugin,
         bevy_camera::CameraPlugin,

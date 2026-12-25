@@ -33,9 +33,9 @@
 //! app.assert_passes(&[]);
 //! ```
 //!
-//! [`RenderTestApp::frame`] and [`RenderTestApp::settle`] panic with the reason
-//! if anything went wrong. Their `try_` variants return it, for a test that
-//! plants a fault.
+//! Creating the app, [`RenderTestApp::frame`] and [`RenderTestApp::settle`]
+//! panic with the reason if anything went wrong. Their `try_` variants return
+//! it, for a test that plants a fault.
 //!
 //! A test of another crate's rendering belongs in this crate's `tests` folder,
 //! since this crate depends on all crates that render. A crate that none of them
