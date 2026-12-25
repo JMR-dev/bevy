@@ -479,12 +479,10 @@ fn tailwind_colors_match_version_4() {
     ];
     for (color, [lightness, chroma, hue]) in published {
         let expected = Srgba::from(Oklcha::lch(lightness, chroma, hue)).to_u8_array();
-        let actual = color.to_u8_array();
-        for (actual, expected) in actual.into_iter().zip(expected) {
-            assert!(
-                actual.abs_diff(expected) <= 1,
-                "{color:?} is not oklch({lightness} {chroma} {hue})"
-            );
-        }
+        assert_eq!(
+            color.to_u8_array(),
+            expected,
+            "oklch({lightness} {chroma} {hue})"
+        );
     }
 }
