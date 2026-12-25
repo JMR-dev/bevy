@@ -1,8 +1,8 @@
 //! Reflection refuses values of another type, and reaches the fields under their names.
 
-use crate::{DelayedCommandQueue, Fixed, Real, Stopwatch, Time, Timer, TimerMode, Virtual};
+use crate::{DelayedCommandQueue, Fixed, Moment, Real, Stopwatch, Time, Timer, TimerMode, Virtual};
 use alloc::{boxed::Box, format};
-use bevy_reflect::{ApplyError, GetPath, Reflect, ReflectKind};
+use bevy_reflect::{ApplyError, FromReflect, GetPath, PartialReflect, Reflect, ReflectKind};
 use core::time::Duration;
 
 /// Checks that a value of another type is handed back, and changes nothing.
@@ -29,12 +29,24 @@ fn other_types_are_refused() {
     };
     refuses_other_types(queue);
     refuses_other_types(Fixed::default());
+    refuses_other_types(Time::<Virtual>::default().capture());
     refuses_other_types(Real::default());
     refuses_other_types(Stopwatch::new());
     refuses_other_types(Time::<()>::default());
     refuses_other_types(Timer::default());
     refuses_other_types(TimerMode::Repeating);
     refuses_other_types(Virtual::default());
+}
+
+#[test]
+fn moments_are_cloned_and_rebuilt() {
+    let mut time = Time::<Virtual>::default();
+    time.advance_by(Duration::from_millis(1_500));
+    let moment = time.capture();
+    let clone = moment.reflect_clone().unwrap();
+    assert_eq!(clone.downcast_ref::<Moment<Virtual>>(), Some(&moment));
+    let dynamic = moment.to_dynamic().unwrap();
+    assert_eq!(Moment::from_reflect(&*dynamic), Some(moment));
 }
 
 #[test]
