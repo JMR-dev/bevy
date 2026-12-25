@@ -269,22 +269,52 @@ fn mixing_stays_in_the_first_colors_space() {
     }
 }
 
-/// RGB and Oklab measure the distance in their own channels, and the other spaces in Oklch. The
-/// second color differs in one channel, whose difference is the distance.
+#[track_caller]
+fn check_distance(color: Color, other: Color, expected: f32, tolerance: f32) {
+    let context = alloc::format!("{color:?} to {other:?}");
+    // Alpha doesn't count.
+    let distance = color.distance(&other.with_alpha(0.5));
+    assert_close(distance, expected, tolerance, &context);
+    let ratio = color.distance_squared(&other) / (distance * distance);
+    assert_close(ratio, 1.0, 1e-4, &context);
+}
+
+/// A step in one channel of RGB is as long as the difference, but only in the color's own space.
 #[test]
-fn distance_is_the_difference_in_the_only_other_channel() {
-    let lighter = |color: Oklcha| Color::from(color.with_lightness(color.lightness + 0.1));
-    for color in in_every_space(&BRICK) {
-        let other = match color {
-            Color::Srgba(color) => color.with_red(color.red + 0.1).into(),
-            Color::LinearRgba(color) => color.with_red(color.red + 0.1).into(),
-            _ => lighter(BRICK.oklch),
-        };
-        // The hue is in degrees, so its error counts more than the others'.
-        let context = alloc::format!("{color:?}");
-        let faded = other.with_alpha(0.5);
-        assert_close(color.distance(&faded), 0.1, 0.005, &context);
-        assert_close(color.distance_squared(&faded), 0.01, 0.001, &context);
+fn rgb_colors_measure_distance_in_their_own_channels() {
+    let srgb = BRICK.rgb.with_red(BRICK.rgb.red + 0.1);
+    check_distance(BRICK.rgb.into(), srgb.into(), 0.1, TOLERANCE);
+    let linear = BRICK.linear_rgb.with_red(BRICK.linear_rgb.red + 0.1);
+    check_distance(BRICK.linear_rgb.into(), linear.into(), 0.1, TOLERANCE);
+}
+
+/// Oklab measures the distance in its own channels, and the other spaces in Oklch, where the hue
+/// counts in degrees. The two only differ if the hue does.
+#[test]
+fn other_colors_measure_distance_in_oklab_or_oklch() {
+    let brick = BRICK.oklch;
+    for (lightness, chroma, hue) in [(0.1, 0.0, 0.0), (0.0, 0.05, 0.0), (0.0, 0.05, 10.0)] {
+        let other = Oklcha::lch(
+            brick.lightness + lightness,
+            brick.chroma + chroma,
+            brick.hue + hue,
+        );
+        let in_oklch = bevy_math::Vec3::new(lightness, chroma, hue).length();
+        // The law of cosines gives the distance in the plane of a and b.
+        let angle = bevy_math::ops::cos(hue.to_radians());
+        let in_plane_squared = brick.chroma * brick.chroma + other.chroma * other.chroma
+            - 2.0 * brick.chroma * other.chroma * angle;
+        let in_oklab = bevy_math::ops::sqrt(lightness * lightness + in_plane_squared);
+        // The conversions' error in the hue adds to a distance in Oklch, but not in Oklab.
+        let hue_error = if hue == 0.0 { 0.005 } else { HUE_TOLERANCE };
+
+        for color in in_every_space(&BRICK) {
+            match color {
+                Color::Srgba(_) | Color::LinearRgba(_) => {}
+                Color::Oklaba(_) => check_distance(color, other.into(), in_oklab, TOLERANCE),
+                _ => check_distance(color, other.into(), in_oklch, hue_error),
+            }
+        }
     }
 }
 
