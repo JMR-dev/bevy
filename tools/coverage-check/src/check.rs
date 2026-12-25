@@ -4,7 +4,7 @@ use crate::{
     crates::Crates,
     error::Error,
     lcov::{Lines, Report},
-    source::{Module, Source},
+    source::{Module, Source, Span},
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
@@ -24,8 +24,8 @@ pub enum Kind {
 /// Code that needs a test or an exception.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finding {
-    /// The line, or the first one of code that wasn't compiled.
-    pub line: usize,
+    /// The line, or the lines of code that wasn't compiled.
+    pub span: Span,
     /// What is wrong with it.
     pub kind: Kind,
 }
@@ -111,10 +111,13 @@ impl CheckedFile {
         let mut findings = not_compiled(&source, &lines);
         let uncovered = lines.iter().filter(|(_, executed)| !**executed);
         findings.extend(uncovered.map(|(line, _)| Finding {
-            line: *line,
+            span: Span {
+                first: *line,
+                last: *line,
+            },
             kind: Kind::Unreachable,
         }));
-        findings.sort_by_key(|finding| finding.line);
+        findings.sort_by_key(|finding| finding.span.first);
         Ok(Self {
             path: path.to_owned(),
             source,
@@ -130,15 +133,17 @@ impl CheckedFile {
             Kind::Unreachable => "uncovered",
             Kind::NotCompiled => "not compiled",
         };
-        let place = match self.source.place(finding.line) {
+        let Span { first, last } = finding.span;
+        let lines = match last - first {
+            0 => first.to_string(),
+            _ => format!("{first}-{last}"),
+        };
+        let place = match self.source.place(first) {
             "" => "no item",
             place => place,
         };
-        let code = self.source.lines[finding.line - 1].trim();
-        format!(
-            "{}:{}: {problem} in {place}: {code}",
-            self.path, finding.line
-        )
+        let code = self.source.lines[first - 1].trim();
+        format!("{}:{lines}: {problem} in {place}: {code}", self.path)
     }
 }
 
@@ -153,7 +158,7 @@ fn not_compiled(source: &Source, lines: &Lines) -> Vec<Finding> {
         }
         last_line = piece.last;
         findings.push(Finding {
-            line: piece.first,
+            span: *piece,
             kind: Kind::NotCompiled,
         });
     }

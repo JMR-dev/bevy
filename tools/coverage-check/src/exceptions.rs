@@ -4,6 +4,7 @@ use crate::{
     check::{CheckedFile, CheckedFiles, Finding, Kind},
     crates::Crates,
     error::Error,
+    source::Span,
 };
 use serde::Deserialize;
 use std::{fs, ops::Range, path::Path};
@@ -17,7 +18,8 @@ pub struct Exception {
     pub file: String,
     /// The function or item, as the tool names it.
     pub function: String,
-    /// The code, one or several whole lines. Indentation doesn't matter.
+    /// The code, one or several whole lines. Indentation doesn't matter. For
+    /// code that isn't compiled, all of it.
     pub code: String,
     /// How often this code occurs there with nothing executing it.
     pub count: usize,
@@ -110,7 +112,7 @@ impl Exception {
     fn apply(&self, file: &mut CheckedFile) -> Result<(), String> {
         let occurrences = self.occurrences(file);
         if occurrences.is_empty() {
-            return Err("no longer applies".to_owned());
+            return Err(self.why_not(file));
         }
         let before = file.findings.len();
         file.findings.retain(|finding| {
@@ -131,13 +133,39 @@ impl Exception {
         ))
     }
 
-    fn excuses(&self, lines: &Range<usize>, finding: Finding) -> bool {
-        finding.kind == self.kind && lines.contains(&finding.line)
+    /// Says why there is nothing to excuse.
+    fn why_not(&self, file: &CheckedFile) -> String {
+        let quoted = self.quoted(file);
+        let mut findings = file.findings.iter();
+        let part = findings.find(|finding| {
+            let Span { first, last } = finding.span;
+            let has_part = |lines: &Range<usize>| lines.start <= last && first < lines.end;
+            finding.kind == self.kind && quoted.iter().any(has_part)
+        });
+        match part {
+            Some(Finding { span, .. }) => {
+                let Span { first, last } = span;
+                format!("has to quote all of lines {first} to {last}")
+            }
+            None => "no longer applies".to_owned(),
+        }
     }
 
-    /// Where the quoted code is in the function with something to excuse and
-    /// nothing that was executed.
+    fn excuses(&self, lines: &Range<usize>, finding: Finding) -> bool {
+        let Span { first, last } = finding.span;
+        finding.kind == self.kind && lines.contains(&first) && lines.contains(&last)
+    }
+
+    /// Where the quoted code is with something to excuse and nothing that was
+    /// executed.
     fn occurrences(&self, file: &CheckedFile) -> Vec<Range<usize>> {
+        let mut quoted = self.quoted(file);
+        quoted.retain(|lines| self.applies(file, lines));
+        quoted
+    }
+
+    /// Where the quoted code is in the function.
+    fn quoted(&self, file: &CheckedFile) -> Vec<Range<usize>> {
         let quoted: Vec<_> = self.code.trim().lines().map(str::trim).collect();
         let source: Vec<_> = file.source.lines.iter().map(|line| line.trim()).collect();
         let starts = source
@@ -147,7 +175,7 @@ impl Exception {
             .map(|(index, _)| index + 1);
         starts
             .map(|start| start..start + quoted.len())
-            .filter(|lines| self.applies(file, lines))
+            .filter(|lines| file.source.place(lines.start) == self.function)
             .collect()
     }
 
@@ -157,9 +185,7 @@ impl Exception {
             .range(lines.clone())
             .any(|(_, executed)| *executed);
         let mut findings = file.findings.iter();
-        !was_executed
-            && file.source.place(lines.start) == self.function
-            && findings.any(|finding| self.excuses(lines, *finding))
+        !was_executed && findings.any(|finding| self.excuses(lines, *finding))
     }
 }
 

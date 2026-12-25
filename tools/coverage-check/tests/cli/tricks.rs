@@ -24,7 +24,7 @@ fn only_functions_that_need_an_impossible_value_are_not_expected() {
         "18: uncovered in <! as Count>::first: fn first(self) -> Option<u32> {",
         "19: uncovered in <! as Count>::first: None",
         "20: uncovered in <! as Count>::first: }",
-        "29: not compiled in <! as Default>::default: fn default() -> Self {",
+        "29-31: not compiled in <! as Default>::default: fn default() -> Self {",
     ];
     assert_eq!(findings_in(&outcome, "never.rs"), expected);
 }
@@ -33,9 +33,9 @@ fn only_functions_that_need_an_impossible_value_are_not_expected() {
 fn functions_in_the_arguments_of_any_macro_are_found() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     let expected = [
-        "20: not compiled in outer::pass!::never: fn never() -> u32 {",
-        "36: not compiled in Greets::pass!::wave: fn wave(&self) -> u32 {",
-        "50: not compiled in pass!::callback: pub fn callback() -> fn(u32) -> u32 {",
+        "20-22: not compiled in outer::pass!::never: fn never() -> u32 {",
+        "36-38: not compiled in Greets::pass!::wave: fn wave(&self) -> u32 {",
+        "50-52: not compiled in pass!::callback: pub fn callback() -> fn(u32) -> u32 {",
     ];
     assert_eq!(findings_in(&outcome, "macros.rs"), expected);
 }
@@ -45,7 +45,7 @@ fn macros_with_code_instead_of_arms_are_conditional() {
     let outcome = check_tricks(&[DEFAULT, FEATURES]);
     let mut findings = findings_in(&outcome, "arms.rs");
     findings.retain(|finding| finding.contains("counted"));
-    let expected = ["26: not compiled in counted: crate::cfg::web! {"];
+    let expected = ["26-28: not compiled in counted: crate::cfg::web! {"];
     assert_eq!(findings, expected);
 }
 
@@ -55,9 +55,9 @@ fn arms_outside_of_functions_are_walked_like_other_items() {
     let mut findings = findings_in(&outcome, "arms.rs");
     findings.retain(|finding| !finding.contains("counted"));
     let expected = [
-        "5: not compiled in cfg_select!::NAME: pub static NAME: \
+        "5-7: not compiled in cfg_select!::NAME: pub static NAME: \
          std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {",
-        "15: not compiled in cfg_select!::name: #[cfg(target_os = \"android\")]",
+        "15-16: not compiled in cfg_select!::name: #[cfg(target_os = \"android\")]",
     ];
     assert_eq!(findings, expected);
 }
