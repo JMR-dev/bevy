@@ -18,5 +18,5 @@ They render through `ash` instead of wgpu. No other crate depends on them.
 
 - Keep both sides of the lists, in alphabetical order.
   The test `the_engine_crate_list_is_sorted_and_matches_the_workspace` in `bevy_inspector` finds a missing name.
-- `bevy_vulkan` uses `bevy_shader`, `bevy_material` and `bevy_image`, so changes to their public API can break it.
+- `bevy_vulkan` uses `bevy_shader`, `bevy_material`, `bevy_mesh`, `bevy_extract` and `bevy_window`, so changes to their public API can break it.
 - CI skips the tests that need a Vulkan device. Run them with `cargo test -p bevy_vulkan_rhi -p bevy_vulkan -- --include-ignored`.
