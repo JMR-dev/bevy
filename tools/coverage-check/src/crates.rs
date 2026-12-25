@@ -31,6 +31,11 @@ impl Crates {
                 crates.insert(folder, BTreeSet::new());
             }
         }
+        if crates.is_empty() {
+            let folder = root.join(CRATES);
+            let problem = format!("there are no crates in {}", folder.display());
+            return Err(Error::Mismatch(problem));
+        }
         let mut crates = Self(crates);
         for file in files {
             if let Some(owner) = crates.owner(&file) {

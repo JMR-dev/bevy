@@ -8,6 +8,24 @@ fn run(arguments: &[&str]) -> Outcome {
 }
 
 #[test]
+fn a_checkout_without_crates_is_refused() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("empty");
+    fs::create_dir_all(root.join("crates")).unwrap();
+    let report = fixtures().join(DEFAULT);
+    let exceptions = temporary("empty.toml", "");
+    let outcome = run(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--lcov",
+        report.to_str().unwrap(),
+        "--exceptions",
+        exceptions.to_str().unwrap(),
+    ]);
+    assert_eq!(outcome.code, Some(2), "{}", outcome.output);
+    assert!(outcome.errors.contains("no crates"), "{}", outcome.errors);
+}
+
+#[test]
 fn wrong_arguments_differ_from_findings() {
     for arguments in [&["--lcvo", "a.lcov"][..], &["--lcov"]] {
         let outcome = run(arguments);
