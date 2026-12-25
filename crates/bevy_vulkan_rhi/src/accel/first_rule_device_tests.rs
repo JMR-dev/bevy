@@ -7,10 +7,10 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::test_checks::Mismatches;
-use super::test_scene::{ray_device, Scene, BUILD};
+use super::test_scene::{ray_device, Scene, BUILD, UNDEFINED_FLAGS, UPDATABLE};
 use super::{
-    accel_limits, build_sizes, AccelError, AccelerationStructure, BufferSlice, BuildDesc,
-    BuildMode, Geometry, Indices, Level, Triangles, SERIAL_ALIGNMENT,
+    accel_limits, build_sizes, AccelError, BufferSlice, BuildDesc, BuildMode, Geometry, Indices,
+    Level, Triangles, SERIAL_ALIGNMENT,
 };
 use crate::buffer::Buffer;
 use crate::commands::{CommandRecorder, CopyMode};
@@ -18,8 +18,6 @@ use crate::query::{QueryKind, QueryPool};
 
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
 
-const UPDATABLE: Flags = Flags::from_raw(BUILD.as_raw() | Flags::ALLOW_UPDATE.as_raw());
-const UNDEFINED_FLAGS: vk::GeometryFlagsKHR = vk::GeometryFlagsKHR::from_raw(1 << 8);
 const INPUT_USAGE: AccelError =
     AccelError::Invalid("build inputs need ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY usage");
 const ODD_STRIDE: AccelError = AccelError::Unaligned {
@@ -41,18 +39,11 @@ fn misaligned(buffer: &Arc<Buffer>, alignment: u64) -> BufferSlice<'_> {
     }
 }
 
-fn scene_triangles(scene: &Scene) -> Triangles<'_> {
-    let Geometry::Triangles(triangles) = scene.triangle() else {
-        unreachable!("the scene's geometry is a triangle");
-    };
-    triangles
-}
-
 /// The scene's triangles with a stride that suits no format.
 fn odd_stride(scene: &Scene) -> Triangles<'_> {
     Triangles {
         stride: 13,
-        ..scene_triangles(scene)
+        ..scene.triangles()
     }
 }
 
@@ -67,7 +58,7 @@ type TwiceBroken<'a> = (&'static str, (Level, Flags), Vec<Geometry<'a>>, AccelEr
 
 /// Queries whose first broken rule is checked before any input is read.
 fn broken_before_inputs(scene: &Scene) -> Vec<TwiceBroken<'_>> {
-    let triangles = scene_triangles(scene);
+    let triangles = scene.triangles();
     let one = |triangles| geometries(&[triangles]);
     let top = |flags| (Level::Top, flags);
     vec![
@@ -103,7 +94,7 @@ fn broken_before_inputs(scene: &Scene) -> Vec<TwiceBroken<'_>> {
 
 /// Queries whose second broken rule, or both, are about the inputs.
 fn broken_inputs(scene: &Scene) -> Vec<TwiceBroken<'_>> {
-    let triangles = scene_triangles(scene);
+    let triangles = scene.triangles();
     // The scratch buffer has an address, but isn't a build input.
     let no_input = BufferSlice::whole(&scene.scratch);
     let undefined = Triangles {
@@ -178,7 +169,7 @@ fn sizes_name_the_first_rule_a_build_breaks() {
     let geometry = Geometry::Triangles(Triangles {
         indices: Some(indices),
         transform: Some(BufferSlice::whole(&scene.scratch)),
-        ..scene_triangles(&scene)
+        ..scene.triangles()
     });
     let sizes = build_sizes(&test.device, Level::Bottom, BUILD, &[geometry]);
     differences.refused(
@@ -189,11 +180,6 @@ fn sizes_name_the_first_rule_a_build_breaks() {
     differences.assert_none();
     drop(scene);
     test.finish();
-}
-
-/// A bottom level of `size` bytes.
-fn bottom_level(scene: &Scene, size: u64) -> Arc<AccelerationStructure> {
-    AccelerationStructure::new(&scene.allocator, "bottom", Level::Bottom, size).unwrap()
 }
 
 /// Checks each of `cases`, a build with the rule it names, in `recorder`.
@@ -220,7 +206,8 @@ fn builds_name_the_first_rule_they_break() {
     let size = build_sizes(&test.device, Level::Bottom, UPDATABLE, &triangle)
         .unwrap()
         .structure;
-    let [built, unbuilt, small] = [size, size, size - 1].map(|size| bottom_level(&scene, size));
+    let [built, unbuilt, small] = [("built", size), ("unbuilt", size), ("small", size - 1)]
+        .map(|(name, size)| scene.bottom_level(name, size));
     let reshaped = [Geometry::Triangles(Triangles {
         format: vk::Format::R32G32_SFLOAT,
         ..odd_stride(&scene)

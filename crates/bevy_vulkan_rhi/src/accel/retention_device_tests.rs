@@ -8,7 +8,7 @@ use ash::vk;
 
 use super::serial_device_tests::serial_buffer;
 use super::test_checks::{from_aligned_address, Watched};
-use super::test_scene::{order_builds, ray_device, Scene, BUILD, INPUT};
+use super::test_scene::{order_builds, ray_device, Scene, INPUT, UPDATABLE};
 use super::{
     AccelerationStructure, BufferSlice, BuildDesc, BuildMode, Geometry, Indices, Level, Triangles,
 };
@@ -18,10 +18,7 @@ use crate::commands::{CommandList, CopyMode};
 use crate::memory::{Lifetime, MemoryUsage};
 use crate::query::{QueryKind, QueryPool};
 
-type Flags = vk::BuildAccelerationStructureFlagsKHR;
 type Structure = Arc<AccelerationStructure>;
-
-const UPDATABLE: Flags = Flags::from_raw(BUILD.as_raw() | Flags::ALLOW_UPDATE.as_raw());
 
 fn buffer(
     scene: &Scene,
@@ -61,9 +58,6 @@ impl Inputs {
     }
 
     fn geometry<'a>(&'a self, scene: &'a Scene) -> [Geometry<'a>; 1] {
-        let Geometry::Triangles(triangles) = scene.triangle() else {
-            unreachable!("the scene's geometry is a triangle");
-        };
         let indices = Indices {
             slice: from_aligned_address(&self.indices),
             index_type: vk::IndexType::UINT32,
@@ -72,7 +66,7 @@ impl Inputs {
             vertices: BufferSlice::whole(&self.vertices),
             indices: Some(indices),
             transform: Some(from_aligned_address(&self.transform)),
-            ..triangles
+            ..scene.triangles()
         })]
     }
 }

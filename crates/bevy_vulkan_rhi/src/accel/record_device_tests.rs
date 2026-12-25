@@ -9,7 +9,7 @@ use ash::vk;
 
 use super::serial_device_tests::serial_buffer;
 use super::test_checks::Mismatches;
-use super::test_scene::{order_builds, ray_device, Scene, BUILD};
+use super::test_scene::{order_builds, ray_device, Scene, BUILD, UPDATABLE};
 use super::{
     accel_limits, build_sizes, AccelError, AccelerationStructure, BufferSlice, BuildDesc,
     BuildMode, Geometry, Level, Triangles, SERIAL_ALIGNMENT,
@@ -20,7 +20,6 @@ use crate::query::{QueryKind, QueryPool};
 type Flags = vk::BuildAccelerationStructureFlagsKHR;
 type Structure = Arc<AccelerationStructure>;
 
-const UPDATABLE: Flags = Flags::from_raw(BUILD.as_raw() | Flags::ALLOW_UPDATE.as_raw());
 const COMPACTABLE: Flags = Flags::from_raw(UPDATABLE.as_raw() | Flags::ALLOW_COMPACTION.as_raw());
 const NOT_UPDATABLE: AccelError = AccelError::Invalid("the source wasn't built with ALLOW_UPDATE");
 const NOT_COMPACTABLE: AccelError =
@@ -115,10 +114,6 @@ fn update_of<'a>(source: &'a Structure, build: BuildDesc<'a>) -> BuildDesc<'a> {
     BuildDesc { mode, ..build }
 }
 
-fn bottom_level(scene: &Scene, size: u64) -> Structure {
-    AccelerationStructure::new(&scene.allocator, "bottom", Level::Bottom, size).unwrap()
-}
-
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn updates_go_by_how_their_source_was_built() {
@@ -127,12 +122,9 @@ fn updates_go_by_how_their_source_was_built() {
     };
     let scene = Scene::new(&test);
     let triangle = [scene.triangle()];
-    let Geometry::Triangles(triangles) = triangle[0] else {
-        unreachable!("the scene's geometry is a triangle");
-    };
     let none = [Geometry::Triangles(Triangles {
         count: 0,
-        ..triangles
+        ..scene.triangles()
     })];
     let two = [triangle[0]; 2];
     let [built, fixed, unbuilt] = [UPDATABLE, BUILD, UPDATABLE]
@@ -239,9 +231,10 @@ fn copies_carry_how_their_source_was_built() {
     let triangle = [scene.triangle()];
     let full = scene.structure(Level::Bottom, COMPACTABLE, triangle[0]);
     let (size, compacted_size) = (full.size(), full.size() - 8);
-    let [clone, exact] = [(); 2].map(|()| bottom_level(&scene, size));
-    let roomy = bottom_level(&scene, size + 8);
-    let [compact, compact_clone, target] = [(); 3].map(|()| bottom_level(&scene, compacted_size));
+    let [clone, exact] = ["clone", "exact"].map(|name| scene.bottom_level(name, size));
+    let roomy = scene.bottom_level("roomy", size + 8);
+    let [compact, compact_clone, target] =
+        ["compact", "compact clone", "target"].map(|name| scene.bottom_level(name, compacted_size));
     let kind = QueryKind::AccelerationStructureCompactedSize;
     let pool = QueryPool::new(&test.device, "compacted", kind, 1).unwrap();
     let too_small = AccelError::TooSmall {
@@ -356,20 +349,6 @@ fn a_deserialized_structure_copies_and_serializes_but_is_never_updated_or_compac
     test.finish();
 }
 
-/// The end of the scene's scratch buffer, on the device's alignment but
-/// short of `needed` bytes.
-fn short_scratch(scene: &Scene, needed: u64) -> BufferSlice<'_> {
-    let alignment = accel_limits(scene.allocator.device())
-        .unwrap()
-        .scratch_alignment
-        .max(1);
-    let short = (needed - 1) / alignment * alignment;
-    BufferSlice {
-        buffer: &scene.scratch,
-        offset: scene.scratch.size() - short,
-    }
-}
-
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn a_refused_write_leaves_its_destination_as_it_was() {
@@ -384,9 +363,10 @@ fn a_refused_write_leaves_its_destination_as_it_was() {
         let sizes = build_sizes(&test.device, Level::Bottom, flags, &triangle).unwrap();
         sizes.build_scratch
     };
+    let alignment = accel_limits(&test.device).unwrap().scratch_alignment;
     // Refused by the last rule a build is checked against.
     let short_of_scratch = |destination, flags| {
-        let scratch = short_scratch(&scene, needed(flags));
+        let scratch = scene.short_scratch(needed(flags), alignment);
         let expected = AccelError::TooSmall {
             what: "scratch",
             size: scratch.len(),

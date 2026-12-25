@@ -131,12 +131,9 @@ pub(super) fn attached_triangle<'a>(
     scene: &'a Scene,
     attached: AttachedMicromap<'a>,
 ) -> Geometry<'a> {
-    let Geometry::Triangles(triangles) = scene.triangle() else {
-        panic!("the scene's triangle is triangles");
-    };
     Geometry::Triangles(Triangles {
         micromap: Some(attached),
-        ..triangles
+        ..scene.triangles()
     })
 }
 

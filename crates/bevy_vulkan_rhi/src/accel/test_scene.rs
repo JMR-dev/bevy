@@ -39,6 +39,13 @@ pub(crate) const INPUT: vk::BufferUsageFlags = vk::BufferUsageFlags::from_raw(
 );
 pub(crate) const BUILD: vk::BuildAccelerationStructureFlagsKHR =
     vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE;
+/// [`BUILD`], for a structure that updates start from.
+pub(crate) const UPDATABLE: vk::BuildAccelerationStructureFlagsKHR =
+    vk::BuildAccelerationStructureFlagsKHR::from_raw(
+        BUILD.as_raw() | vk::BuildAccelerationStructureFlagsKHR::ALLOW_UPDATE.as_raw(),
+    );
+/// A geometry flag that Vulkan doesn't define.
+pub(crate) const UNDEFINED_FLAGS: vk::GeometryFlagsKHR = vk::GeometryFlagsKHR::from_raw(1 << 8);
 
 /// A device with acceleration structures, ray queries and buffer addresses.
 pub(crate) fn ray_device(name: &'static str) -> Option<TestDevice> {
@@ -136,9 +143,9 @@ impl Scene {
         }
     }
 
-    /// The triangle, as a bottom level's geometry.
-    pub(crate) fn triangle(&self) -> Geometry<'_> {
-        Geometry::Triangles(Triangles {
+    /// The triangle, for a test to change before it is a geometry.
+    pub(crate) fn triangles(&self) -> Triangles<'_> {
+        Triangles {
             vertices: BufferSlice::whole(&self.vertices),
             format: vk::Format::R32G32B32_SFLOAT,
             stride: 12,
@@ -148,7 +155,12 @@ impl Scene {
             count: 1,
             flags: vk::GeometryFlagsKHR::OPAQUE,
             micromap: None,
-        })
+        }
+    }
+
+    /// The triangle, as a bottom level's geometry.
+    pub(crate) fn triangle(&self) -> Geometry<'_> {
+        Geometry::Triangles(self.triangles())
     }
 
     /// The single instance, as a top level's geometry.
@@ -167,6 +179,21 @@ impl Scene {
         let packed = instance(transform, (0, 0xff), (0, flags), bottom.address()).unwrap();
         let bytes = instance_bytes(&packed);
         self.instances.map().unwrap().write(0, &bytes).unwrap();
+    }
+
+    /// A bottom level of `size` bytes, which nothing is built into yet.
+    pub(crate) fn bottom_level(&self, name: &str, size: u64) -> Arc<AccelerationStructure> {
+        AccelerationStructure::new(&self.allocator, name, Level::Bottom, size).unwrap()
+    }
+
+    /// The end of the scratch buffer, on `alignment` but short of `needed`
+    /// bytes.
+    pub(crate) fn short_scratch(&self, needed: u64, alignment: u64) -> BufferSlice<'_> {
+        let short = (needed - 1) / alignment * alignment;
+        BufferSlice {
+            buffer: &self.scratch,
+            offset: self.scratch.size() - short,
+        }
     }
 
     /// A structure of `level` sized for `geometry` built with `flags`.

@@ -8,7 +8,7 @@ use alloc::sync::Arc;
 use ash::vk;
 
 use super::test_checks::Mismatches;
-use super::test_scene::{ray_device, Scene, Tracer, BUILD, HITS, INPUT};
+use super::test_scene::{ray_device, Scene, Tracer, BUILD, HITS, INPUT, UNDEFINED_FLAGS};
 use super::{build_sizes, AccelError, BufferSlice, Geometry, Indices, Level, Triangles};
 use crate::buffer::{Buffer, BufferDesc};
 use crate::memory::{Lifetime, MemoryError, MemoryUsage};
@@ -16,7 +16,6 @@ use crate::test_support::TestDevice;
 
 const MISSES: [u32; 4] = [0; 4];
 const OPAQUE: vk::GeometryFlagsKHR = vk::GeometryFlagsKHR::OPAQUE;
-const UNDEFINED_FLAGS: vk::GeometryFlagsKHR = vk::GeometryFlagsKHR::from_raw(1 << 8);
 /// Where each of the extra inputs starts past the first 256-byte aligned
 /// address of their buffer, on the alignment a build needs of it.
 const IDENTITY: u64 = 0;
@@ -102,13 +101,6 @@ fn input_buffer(scene: &Scene, size: u64, usage: vk::BufferUsageFlags) -> Arc<Bu
     Buffer::new(&scene.allocator, &desc).unwrap()
 }
 
-fn scene_triangles(scene: &Scene) -> Triangles<'_> {
-    let Geometry::Triangles(triangles) = scene.triangle() else {
-        unreachable!("the scene's geometry is a triangle");
-    };
-    triangles
-}
-
 /// What the four rays hit in a bottom level built from `geometry`.
 fn trace(test: &TestDevice, scene: &Scene, geometry: Geometry<'_>) -> [u32; 4] {
     let (bottom, top) = scene.build_geometry(BUILD, geometry);
@@ -131,7 +123,7 @@ fn indices_and_transforms_decide_what_rays_hit() {
     };
     let scene = Scene::new(&test);
     let extras = Extras::new(&scene);
-    let triangles = scene_triangles(&scene);
+    let triangles = scene.triangles();
     let (short, long) = (vk::IndexType::UINT16, vk::IndexType::UINT32);
     let cases = [
         (extras.indices(INDICES_16, short), None, HITS),
@@ -230,7 +222,7 @@ fn sizes_need_inputs_made_for_builds_and_addresses() {
         return;
     };
     let scene = Scene::new(&test);
-    let triangles = scene_triangles(&scene);
+    let triangles = scene.triangles();
     let mut differences = Mismatches::default();
     // The scratch buffer has an address, but isn't a build input.
     let no_input = BufferSlice::whole(&scene.scratch);
@@ -260,7 +252,7 @@ fn sizes_need_addresses_aligned_to_what_they_hold() {
     };
     let scene = Scene::new(&test);
     let extras = Extras::new(&scene);
-    let triangles = scene_triangles(&scene);
+    let triangles = scene.triangles();
     let (short, long) = (vk::IndexType::UINT16, vk::IndexType::UINT32);
     let indexed = |offset, index_type| {
         Geometry::Triangles(Triangles {

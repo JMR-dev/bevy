@@ -30,10 +30,6 @@ fn triangle_sizes(test: &TestDevice, scene: &Scene, flags: Flags) -> BuildSizes 
     build_sizes(&test.device, Level::Bottom, flags, &[scene.triangle()]).unwrap()
 }
 
-fn bottom_level(scene: &Scene, name: &str, size: u64) -> Arc<AccelerationStructure> {
-    AccelerationStructure::new(&scene.allocator, name, Level::Bottom, size).unwrap()
-}
-
 /// A build of `geometries` into `destination`, with the scene's scratch.
 fn build<'a>(
     scene: &'a Scene,
@@ -65,16 +61,6 @@ fn build_triangle(
         .unwrap();
 }
 
-/// The end of the scene's scratch buffer, on the device's alignment but
-/// short of `needed` bytes.
-fn short_scratch(scene: &Scene, needed: u64, alignment: u64) -> BufferSlice<'_> {
-    let short = (needed - 1) / alignment * alignment;
-    BufferSlice {
-        buffer: &scene.scratch,
-        offset: scene.scratch.size() - short,
-    }
-}
-
 #[test]
 #[ignore = "needs a Vulkan device"]
 fn refuses_builds_without_the_memory_they_need() {
@@ -84,16 +70,16 @@ fn refuses_builds_without_the_memory_they_need() {
     let scene = Scene::new(&test);
     let flags = BUILD | Flags::ALLOW_UPDATE;
     let sizes = triangle_sizes(&test, &scene, flags);
-    let fits = bottom_level(&scene, "fits", sizes.structure);
-    let small = bottom_level(&scene, "small", sizes.structure - 1);
+    let fits = scene.bottom_level("fits", sizes.structure);
+    let small = scene.bottom_level("small", sizes.structure - 1);
     let triangle = [scene.triangle()];
     let alignment = accel_limits(&test.device).unwrap().scratch_alignment;
     let misaligned = BufferSlice {
         buffer: &scene.scratch,
         offset: 1,
     };
-    let short = short_scratch(&scene, sizes.build_scratch, alignment);
-    let short_update = short_scratch(&scene, sizes.update_scratch, alignment);
+    let short = scene.short_scratch(sizes.build_scratch, alignment);
+    let short_update = scene.short_scratch(sizes.update_scratch, alignment);
     let into = build(&scene, &fits, flags, &triangle);
     let too_small = |what, size, needed| AccelError::TooSmall { what, size, needed };
     let cases = [
@@ -193,9 +179,9 @@ fn refuses_copies_their_structures_rule_out() {
     };
     let scene = Scene::new(&test);
     let size = triangle_sizes(&test, &scene, BUILD).structure;
-    let built = bottom_level(&scene, "built", size);
-    let unbuilt = bottom_level(&scene, "unbuilt", size);
-    let small = bottom_level(&scene, "small", size - 1);
+    let built = scene.bottom_level("built", size);
+    let unbuilt = scene.bottom_level("unbuilt", size);
+    let small = scene.bottom_level("small", size - 1);
     let top = scene.structure(Level::Top, BUILD, scene.instance_geometry());
     let invalid = AccelError::Invalid;
     let small_copy = AccelError::TooSmall {
@@ -251,8 +237,8 @@ fn refuses_property_queries_their_pool_or_structures_rule_out() {
     };
     let scene = Scene::new(&test);
     let size = triangle_sizes(&test, &scene, BUILD).structure;
-    let built = bottom_level(&scene, "built", size);
-    let unbuilt = bottom_level(&scene, "unbuilt", size);
+    let built = scene.bottom_level("built", size);
+    let unbuilt = scene.bottom_level("unbuilt", size);
     let pool = |kind| QueryPool::new(&test.device, "properties", kind, 2).unwrap();
     let occlusion = pool(QueryKind::Occlusion);
     let compacted = pool(QueryKind::AccelerationStructureCompactedSize);
@@ -316,8 +302,8 @@ fn refuses_serialization_its_structures_or_memory_rule_out() {
     };
     let scene = Scene::new(&test);
     let size = triangle_sizes(&test, &scene, BUILD).structure;
-    let built = bottom_level(&scene, "built", size);
-    let unbuilt = bottom_level(&scene, "unbuilt", size);
+    let built = scene.bottom_level("built", size);
+    let unbuilt = scene.bottom_level("unbuilt", size);
     let memory = BufferSlice::whole(&scene.scratch);
     let misaligned = BufferSlice {
         buffer: &scene.scratch,
