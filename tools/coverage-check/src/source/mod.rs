@@ -1,12 +1,15 @@
 //! Reads from a source file which code a report has to mention.
 
 mod attributes;
+mod modules;
 mod names;
 mod tokens;
 mod walk;
 
 #[cfg(test)]
 mod tests;
+
+pub use modules::Module;
 
 use crate::error::Error;
 use proc_macro2::{TokenStream, TokenTree};
@@ -62,8 +65,8 @@ pub struct Source {
     pub pieces: Vec<Span>,
     /// Code that is only compiled for tests.
     pub tests: Vec<Span>,
-    /// Test modules, by the path that their file would have without `.rs`.
-    pub test_modules: Vec<String>,
+    /// The modules in files of their own that this one declares.
+    pub modules: Vec<Module>,
     /// Functions and other items with their names.
     places: Vec<(Span, String)>,
 }
@@ -76,7 +79,8 @@ impl Source {
             let line = error.span().start().line;
             Error::malformed(path, line, error.to_string())
         })?;
-        let mut source = walk::walk(&file, path);
+        let mut source = walk::walk(&file);
+        source.modules = modules::declared(&file, path);
         source.lines = text.lines().map(str::to_owned).collect();
         Ok(source)
     }

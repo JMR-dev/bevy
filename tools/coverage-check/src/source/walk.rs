@@ -11,9 +11,8 @@ use syn::{
 };
 
 /// Everything about a file but its lines.
-pub(super) fn walk(file: &File, path: &str) -> Source {
+pub(super) fn walk(file: &File) -> Source {
     let mut walk = Walk {
-        folder: module_folder(path).to_owned(),
         path: Vec::new(),
         in_function: false,
         source: Source::default(),
@@ -29,19 +28,7 @@ pub(super) fn walk(file: &File, path: &str) -> Source {
     walk.source
 }
 
-/// Where the modules that a file declares are: next to `lib.rs`, `main.rs`
-/// and `mod.rs`, or else in a folder with the file's name.
-fn module_folder(path: &str) -> &str {
-    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    match name {
-        "lib.rs" | "main.rs" | "mod.rs" => folder,
-        _ => path.trim_end_matches(".rs"),
-    }
-}
-
 struct Walk {
-    /// Where modules declared here are.
-    folder: String,
     /// The names of the items around the current one.
     path: Vec<String>,
     /// Whether the code around is in a function or closure. Otherwise only
@@ -111,19 +98,11 @@ fn is_executable(statement: &Stmt) -> bool {
 
 impl<'ast> Visit<'ast> for Walk {
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        let name = item.ident.to_string();
-        let folder = format!("{}/{name}", self.folder);
-        if attributes::is_test_only(&item.attrs) {
-            self.source.test_modules.push(folder.clone());
+        if item.content.is_some() {
+            self.item(&item.attrs, item, item.ident.to_string(), |walk| {
+                visit::visit_item_mod(walk, item);
+            });
         }
-        if item.content.is_none() {
-            return;
-        }
-        let outer = core::mem::replace(&mut self.folder, folder);
-        self.item(&item.attrs, item, name, |walk| {
-            visit::visit_item_mod(walk, item);
-        });
-        self.folder = outer;
     }
 
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {

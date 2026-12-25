@@ -159,10 +159,6 @@ fn test_code_is_set_apart() {
     let source = sample!("src/area.rs");
     assert!(!source.is_test(71));
     assert!(source.is_test(79));
-    assert_eq!(
-        sample!("src/lib.rs").test_modules,
-        ["crates/shapes/src/checks"]
-    );
 }
 
 #[test]
@@ -185,25 +181,40 @@ fn only_conditions_that_need_a_test_mean_test_code() {
 }
 
 #[test]
-fn finds_test_modules_where_rust_looks_for_them() {
-    let text = "#[cfg(test)] mod checks { mod helpers; } mod inner { #[cfg(all(test, unix))] mod deep; } mod code;";
+fn finds_modules_where_rust_looks_for_them() {
+    // By the reference: https://doc.rust-lang.org/reference/items/modules.html
+    let text = "mod c; #[path = \"d.rs\"] mod e; mod inner { mod f; #[path = \"g.rs\"] mod h; }";
     let cases = [
         (
-            "crates/a/src/lib.rs",
-            ["crates/a/src/checks", "crates/a/src/inner/deep"],
+            "a/lib.rs",
+            ["a/c.rs", "a/d.rs", "a/inner/f.rs", "a/inner/g.rs"],
         ),
         (
-            "crates/a/src/b/mod.rs",
-            ["crates/a/src/b/checks", "crates/a/src/b/inner/deep"],
+            "a/b/mod.rs",
+            ["a/b/c.rs", "a/b/d.rs", "a/b/inner/f.rs", "a/b/inner/g.rs"],
         ),
         (
-            "crates/a/src/b.rs",
-            ["crates/a/src/b/checks", "crates/a/src/b/inner/deep"],
+            "a/b.rs",
+            ["a/b/c.rs", "a/d.rs", "a/b/inner/f.rs", "a/b/inner/g.rs"],
         ),
     ];
     for (path, expected) in cases {
-        assert_eq!(Source::parse(path, text).unwrap().test_modules, expected);
+        let source = Source::parse(path, text).unwrap();
+        let first_choices: Vec<_> = source
+            .modules
+            .iter()
+            .map(|module| &module.files[0])
+            .collect();
+        assert_eq!(first_choices, expected);
+        assert!(source.modules[0].files[1].ends_with("/c/mod.rs"));
     }
+}
+
+#[test]
+fn modules_inside_test_modules_are_for_tests() {
+    let source = parse("mod a; #[cfg(all(test, unix))] mod b; #[cfg(test)] mod c { mod d; }");
+    let is_test: Vec<_> = source.modules.iter().map(|module| module.is_test).collect();
+    assert_eq!(is_test, [false, true, true]);
 }
 
 #[test]

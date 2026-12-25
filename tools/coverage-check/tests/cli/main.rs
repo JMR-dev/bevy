@@ -1,5 +1,6 @@
 //! Runs the tool on a small workspace that was really measured.
 
+mod tricks;
 mod usage;
 
 use std::{

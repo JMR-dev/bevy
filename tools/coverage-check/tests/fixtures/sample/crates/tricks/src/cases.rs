@@ -24,9 +24,14 @@ fn runs_what_is_compiled() {
 
 use macros::Greets;
 
-#[test]
-fn has_a_line_that_never_runs() {
-    if wrapped::endings().is_empty() {
-        panic!("so this file must not count as normal code");
+/// Not a test itself, so only its file says that it is test code.
+fn expect_endings(endings: &[&str]) {
+    if endings.is_empty() {
+        panic!("this line of a test is never run");
     }
+}
+
+#[test]
+fn has_endings() {
+    expect_endings(&wrapped::endings());
 }
