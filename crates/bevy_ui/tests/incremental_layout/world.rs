@@ -395,11 +395,13 @@ fn remove_text_and_image(entity: &mut EntityWorldMut) {
     }
 }
 
-/// Takes the old content away, and gives the new one.
+/// Takes the old content away, and gives the new one. Where one content follows another,
+/// it is for layout to replace the measure.
 fn change_content(entity: &mut EntityWorldMut, content: &Content, images: &[Handle<Image>]) {
-    remove_text_and_image(entity);
+    entity.remove::<(Text, ImageNode)>();
     if *content == Content::None {
-        // A measure that the node was given directly can only be taken away like this.
+        // Nothing else takes a measure away: not that of a text or an image that is gone,
+        // see `remove_text_and_image`, and not one that the node was given directly.
         entity.insert(ContentSize::default());
     }
     insert_content(entity, content, images);
