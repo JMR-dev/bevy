@@ -152,7 +152,7 @@ mod tests {
         let names = &report["/build/bevy/crates/shapes/names/src/lib.rs"];
         let expected = [(4, 2), (5, 2), (6, 1), (7, 0), (8, 1), (10, 2)];
         assert_eq!(*names, Lines::from(expected));
-        assert_eq!(report.len(), 13);
+        assert_eq!(report.len(), 19);
     }
 
     #[test]

@@ -180,7 +180,14 @@ mod tests {
         let crates = sample();
         assert_eq!(
             names(&crates),
-            ["crates/shapes", "crates/shapes/names", "crates/tricks"]
+            [
+                "crates/plain",
+                "crates/scripted",
+                "crates/shapes",
+                "crates/shapes/names",
+                "crates/traps",
+                "crates/tricks"
+            ]
         );
         let inner = &crates.0["crates/shapes/names"];
         assert_eq!(
