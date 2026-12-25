@@ -180,10 +180,7 @@ impl Exception {
     }
 
     fn applies(&self, file: &CheckedFile, lines: &Range<usize>) -> bool {
-        let was_executed = file
-            .lines
-            .range(lines.clone())
-            .any(|(_, executed)| *executed);
+        let was_executed = file.lines.range(lines.clone()).any(|(_, count)| *count > 0);
         let mut findings = file.findings.iter();
         !was_executed && findings.any(|finding| self.excuses(lines, *finding))
     }

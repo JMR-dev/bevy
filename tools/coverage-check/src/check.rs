@@ -5,7 +5,7 @@ use crate::{
     crates::Crates,
     error::Error,
     evidence::{self, Verdict},
-    lcov::{Lines, Report},
+    lcov::{self, Lines, Report},
     source::{Module, Source, Span},
 };
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -63,9 +63,7 @@ struct Joined {
 
 impl Joined {
     fn add(&mut self, lines: Lines, verdicts: Vec<Verdict>) {
-        for (line, executed) in lines {
-            *self.lines.entry(line).or_default() |= executed;
-        }
+        lcov::add(&mut self.lines, lines);
         self.verdicts.resize(verdicts.len(), Verdict::NotCompiled);
         for (best, verdict) in self.verdicts.iter_mut().zip(verdicts) {
             *best = verdict.max(*best);
@@ -189,7 +187,7 @@ impl CheckedFile {
     fn new(path: String, source: Source, joined: Joined) -> Self {
         let Joined { lines, verdicts } = joined;
         let mut findings = not_compiled(&source, &verdicts);
-        let uncovered = lines.iter().filter(|(_, executed)| !**executed);
+        let uncovered = lines.iter().filter(|(_, count)| **count == 0);
         findings.extend(uncovered.map(|(line, _)| Finding {
             span: Span {
                 first: *line,

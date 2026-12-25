@@ -117,7 +117,7 @@ fn summarize(name: &str, paths: &BTreeSet<String>, files: &CheckedFiles) -> Stri
     let lines: usize = checked.iter().map(|file| file.lines.len()).sum();
     let covered: usize = checked
         .iter()
-        .map(|file| file.lines.values().filter(|executed| **executed).count())
+        .map(|file| file.lines.values().filter(|count| **count > 0).count())
         .sum();
     let excused: usize = checked.iter().map(|file| file.excused).sum();
     let count = |kind: Kind| -> usize {

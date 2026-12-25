@@ -9,8 +9,8 @@ use std::{
     path::Path,
 };
 
-/// Whether any run executed each line that a report mentions, by line number.
-pub type Lines = BTreeMap<usize, bool>;
+/// How often each line that a report mentions was executed, by line number.
+pub type Lines = BTreeMap<usize, u64>;
 
 /// The lines of each file, by its path in the repository.
 pub type Report = HashMap<String, Lines>;
@@ -19,6 +19,14 @@ pub type Report = HashMap<String, Lines>;
 const IGNORED: &[&str] = &[
     "TN", "VER", "FN", "FNDA", "FNF", "FNH", "FNL", "FNA", "BRDA", "BRF", "BRH", "LF", "LH",
 ];
+
+/// Adds counts to those of the same lines.
+pub fn add(sum: &mut Lines, lines: Lines) {
+    for (line, count) in lines {
+        let sum = sum.entry(line).or_default();
+        *sum = sum.saturating_add(count);
+    }
+}
 
 /// Adds the report at `path` to `report`.
 ///
@@ -93,16 +101,12 @@ fn read_record(
         ("end_of_record", Section::None) => Err("a file ends that never started".to_owned()),
         ("end_of_record", Section::Skipped) => Ok(Section::None),
         ("end_of_record", Section::Checked(path, lines)) => {
-            let joined = report.entry(path).or_default();
-            for (line, executed) in lines {
-                *joined.entry(line).or_default() |= executed;
-            }
+            add(report.entry(path).or_default(), lines);
             Ok(Section::None)
         }
         ("DA", Section::None) => Err("a line without a file".to_owned()),
         ("DA", Section::Checked(path, mut lines)) => {
-            let (line, executed) = read_line(value)?;
-            *lines.entry(line).or_default() |= executed;
+            add(&mut lines, Lines::from([read_line(value)?]));
             Ok(Section::Checked(path, lines))
         }
         ("DA", Section::Skipped) => Ok(Section::Skipped),
@@ -112,12 +116,12 @@ fn read_record(
 }
 
 /// Reads `<line>,<count>`, which may be followed by a checksum.
-fn read_line(value: &str) -> Result<(usize, bool), String> {
+fn read_line(value: &str) -> Result<(usize, u64), String> {
     let mut fields = value.split(',');
     let line = fields.next().and_then(|field| field.parse().ok());
-    let count = fields.next().and_then(|field| field.parse::<u64>().ok());
+    let count = fields.next().and_then(|field| field.parse().ok());
     match (line, count) {
-        (Some(line), Some(count)) if line > 0 => Ok((line, count > 0)),
+        (Some(line), Some(count)) if line > 0 => Ok((line, count)),
         _ => Err(format!("`{value}` isn't a line number and a count")),
     }
 }
@@ -146,36 +150,29 @@ mod tests {
     fn reads_what_cargo_llvm_cov_writes() {
         let report = parse(DEFAULT).unwrap();
         let names = &report["/build/bevy/crates/shapes/names/src/lib.rs"];
-        let expected = [
-            (4, true),
-            (5, true),
-            (6, true),
-            (7, false),
-            (8, true),
-            (10, true),
-        ];
+        let expected = [(4, 2), (5, 2), (6, 1), (7, 0), (8, 1), (10, 2)];
         assert_eq!(*names, Lines::from(expected));
         assert_eq!(report.len(), 13);
     }
 
     #[test]
-    fn a_line_listed_twice_counts_if_either_count_does() {
+    fn a_line_listed_twice_has_both_counts() {
         let twice = "SF:a.rs\nDA:3,0\nDA:3,7\nDA:4,7\nDA:4,0\nDA:5,0\nDA:5,0\nend_of_record\n";
-        let expected = [(3, true), (4, true), (5, false)];
+        let expected = [(3, 7), (4, 7), (5, 0)];
         assert_eq!(parse(twice).unwrap()["a.rs"], Lines::from(expected));
     }
 
     #[test]
     fn a_file_listed_twice_is_joined() {
         let twice = "SF:a.rs\nDA:3,0\nend_of_record\nSF:a.rs\nDA:3,1\nDA:4,0\nend_of_record\n";
-        let expected = [(3, true), (4, false)];
+        let expected = [(3, 1), (4, 0)];
         assert_eq!(parse(twice).unwrap()["a.rs"], Lines::from(expected));
     }
 
     #[test]
     fn a_checksum_after_the_count_is_allowed() {
         let report = parse("SF:a.rs\nDA:3,18446744073709551615,abc=\nend_of_record\n").unwrap();
-        assert_eq!(report["a.rs"], Lines::from([(3, true)]));
+        assert_eq!(report["a.rs"], Lines::from([(3, u64::MAX)]));
     }
 
     #[test]

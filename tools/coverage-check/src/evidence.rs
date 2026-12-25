@@ -97,7 +97,7 @@ mod tests {
         if let Some(holds) = unix {
             facts.learn(&Condition::read("unix".parse().unwrap()), holds);
         }
-        let mut lines: Lines = lines.iter().map(|line| (*line, true)).collect();
+        let mut lines: Lines = lines.iter().map(|line| (*line, 1)).collect();
         let verdicts = judge(&facts, &source, &mut lines);
         (verdicts[1], lines.len())
     }
@@ -114,6 +114,19 @@ mod tests {
         for unix in [None, Some(true), Some(false)] {
             assert_eq!(verdict_for(&[1, 6], unix), (Verdict::NotCompiled, 2));
         }
+    }
+
+    #[test]
+    fn a_different_count_shows_that_code_has_lines_of_its_own() {
+        let source = Source::parse("crates/a/src/lib.rs", CODE).unwrap();
+        // As in Bevy, where a field's value holds a closure that runs often.
+        let mut lines = Lines::from([(1, 54), (2, 54), (3, 54), (4, 89825), (5, 54), (6, 54)]);
+        let mut facts = Facts::default();
+        learn(&mut facts, &source, &lines);
+        let unix = Condition::read("unix".parse().unwrap());
+        assert_eq!(facts.holds(&unix), Some(true));
+        let verdicts = judge(&Facts::default(), &source, &mut lines);
+        assert_eq!(verdicts[1], Verdict::Compiled);
     }
 
     #[test]
