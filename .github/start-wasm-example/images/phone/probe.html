@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Finds out what a phone's browser offers, and leaves it in `window.probe` -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Probe</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body></body>
+  <script type="module">
+    function probeWebGl() {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) {
+        return 'no WebGL2 context';
+      }
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      const limits = {};
+      for (const name of [
+        'MAX_TEXTURE_SIZE',
+        'MAX_RENDERBUFFER_SIZE',
+        'MAX_SAMPLES',
+        'MAX_COLOR_ATTACHMENTS',
+        'MAX_TEXTURE_IMAGE_UNITS',
+        'MAX_UNIFORM_BLOCK_SIZE',
+        'MAX_VERTEX_UNIFORM_VECTORS',
+        'MAX_VARYING_VECTORS',
+      ]) {
+        limits[name] = gl.getParameter(gl[name]);
+      }
+      return {
+        renderer: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+        vendor: gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR),
+        extensions: gl.getSupportedExtensions().join(' '),
+        limits,
+      };
+    }
+
+    async function probeWebGpu() {
+      if (!navigator.gpu) {
+        return 'no navigator.gpu';
+      }
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) {
+        return 'navigator.gpu, but no adapter';
+      }
+      await adapter.requestDevice();
+      const { vendor, architecture, description } = adapter.info ?? {};
+      const limits = {};
+      for (const name in adapter.limits) {
+        limits[name] = adapter.limits[name];
+      }
+      return { vendor, architecture, description, features: [...adapter.features].join(' '), limits };
+    }
+
+    window.probe = {
+      userAgent: navigator.userAgent,
+      isSecureContext,
+      devicePixelRatio,
+      viewport: `${innerWidth}x${innerHeight}`,
+      maxTouchPoints: navigator.maxTouchPoints,
+      hasFinePointer: matchMedia('(pointer: fine)').matches,
+      deviceMemory: navigator.deviceMemory ?? 'not told',
+      processors: navigator.hardwareConcurrency,
+      webgl2: probeWebGl(),
+      webgpu: await probeWebGpu().catch(error => `failed: ${error}`),
+    };
+  </script>
+</html>
