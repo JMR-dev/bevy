@@ -48,6 +48,8 @@ pub use sampling::ShapeSample;
 mod polygon;
 #[cfg(feature = "alloc")]
 pub use polygon::*;
+#[cfg(all(test, feature = "alloc"))]
+mod tests;
 
 /// A marker trait for 2D primitives
 pub trait Primitive2d {}

@@ -349,13 +349,13 @@ impl Bounded3d for Triangle3d {
             let (p1, p2) = (Vec3A::from(p1), Vec3A::from(p2));
             let mid_point = (p1 + p2) / 2.0;
             let radius = mid_point.distance(p1);
-            BoundingSphere::new(mid_point + isometry.translation, radius)
+            BoundingSphere::new(isometry * mid_point, radius)
         } else {
             let [a, _, _] = self.vertices;
 
             let circumcenter = self.circumcenter();
             let radius = circumcenter.distance(a);
-            BoundingSphere::new(Vec3A::from(circumcenter) + isometry.translation, radius)
+            BoundingSphere::new(isometry * Vec3A::from(circumcenter), radius)
         }
     }
 }
