@@ -81,9 +81,10 @@ fn axis_with_length(length: f32) -> Dir3 {
     axis
 }
 
+/// An error of 0.001 is only worth a warning here. The feature `glam_assert` of `bevy_math` is
+/// stricter: with it, this test fails, as does the one for scales of 0 in `global_transform.rs`.
 #[test]
 fn an_axis_may_be_off_by_rounding_errors() {
-    // An error of 0.001 is only worth a warning.
     let mut transform = Transform::IDENTITY;
     transform.rotate_axis(Dir3::new_unchecked(Vec3::Y * 1.001), FRAC_PI_2);
     assert!(transform.right().abs_diff_eq(Vec3::NEG_Z, 0.002));
