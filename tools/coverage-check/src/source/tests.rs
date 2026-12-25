@@ -85,6 +85,20 @@ fn an_arm_starts_with_its_condition() {
     assert_eq!(piece_lines(&source), [(1, 9), (4, 6), (7, 7)]);
 }
 
+#[test]
+fn long_code_has_a_hash_of_its_trimmed_lines() {
+    let span = |first, last| Span { first, last };
+    // The value for "abc" is a well-known one.
+    assert_eq!(
+        hash(&["  abc\t"]),
+        "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    );
+    assert_eq!(hash(&["a", " b "]), blake3::hash(b"a\nb").to_string());
+    let long = parse(&"fn a() {}\n".repeat(31));
+    assert_eq!(long.hash(span(1, 30)), None);
+    assert_eq!(long.hash(span(1, 31)), Some(hash(&["fn a() {}"; 31])));
+}
+
 /// The conditions of all pieces in a function with this code.
 fn conditions(code: &str) -> Vec<String> {
     let source = parse(&format!("fn a() {{ {code} }}"));

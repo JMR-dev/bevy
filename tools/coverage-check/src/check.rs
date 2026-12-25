@@ -176,8 +176,12 @@ impl CheckedFile {
             condition => format!(" if {condition}"),
         };
         let code = self.source.lines[first - 1].trim();
+        let hash = match self.source.hash(finding.span) {
+            Some(hash) => format!(" (blake3 {hash})"),
+            None => String::new(),
+        };
         format!(
-            "{}:{lines}: {problem} in {place}{condition}: {code}",
+            "{}:{lines}: {problem} in {place}{condition}: {code}{hash}",
             self.path
         )
     }

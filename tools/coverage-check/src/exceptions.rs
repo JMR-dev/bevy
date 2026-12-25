@@ -29,6 +29,9 @@ pub struct Exception {
     /// The code, one or several whole lines. Indentation doesn't matter. For
     /// code that isn't compiled, all of it.
     pub code: String,
+    /// The hash that the tool prints for code of more than 30 lines that isn't
+    /// compiled. `code` then is its first line.
+    pub blake3: Option<String>,
     /// How often this code occurs there, all without anything executing it.
     pub count: usize,
     /// Why nothing executes it.
@@ -109,6 +112,14 @@ impl Exception {
             (self.code.trim().is_empty(), "`code` is empty"),
             (self.reason.trim().is_empty(), "`reason` is empty"),
             (self.count == 0, "`count` is 0"),
+            (
+                self.blake3.is_some() && self.kind == Kind::Unreachable,
+                "`blake3` is only for code that isn't compiled",
+            ),
+            (
+                self.blake3.is_some() && self.code.trim().lines().count() > 1,
+                "`code` is only the first line if there is `blake3`",
+            ),
         ];
         problems
             .into_iter()
@@ -205,7 +216,20 @@ impl Exception {
             });
         spans
             .filter(|span| file.source.place(span.first) == self.function)
+            .filter_map(|span| self.whole(file, span))
             .collect()
+    }
+
+    /// All that is quoted by this code: itself, or what has the hash and starts
+    /// there.
+    fn whole(&self, file: &CheckedFile, code: Span) -> Option<Span> {
+        let Some(expected) = &self.blake3 else {
+            return Some(code);
+        };
+        let mut spans = file.source.pieces.iter().map(|piece| piece.span);
+        spans.find(|span| {
+            span.first == code.first && file.source.hash(*span).as_ref() == Some(expected)
+        })
     }
 }
 
@@ -251,6 +275,16 @@ mod tests {
                 "list.toml:14: unknown field `reasons`",
             ),
             (ENTRY.replace("'a.rs'", "'a.rs"), "list.toml:2: "),
+            (
+                format!("{ENTRY}blake3 = 'd'"),
+                "list.toml:1: `blake3` is only for code that isn't compiled",
+            ),
+            (
+                format!("{ENTRY}blake3 = 'd'")
+                    .replace("unreachable", "unclear")
+                    .replace("'b()'", "\"b()\\nc()\""),
+                "list.toml:1: `code` is only the first line if there is `blake3`",
+            ),
         ];
         for (text, expected) in cases {
             let problem = problem(&text);

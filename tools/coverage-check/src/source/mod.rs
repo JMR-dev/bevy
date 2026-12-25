@@ -22,6 +22,9 @@ use syn::spanned::Spanned;
 /// the code is nested, and this keeps them far from the end of the stack.
 const MOST_NESTED: usize = 128;
 
+/// How many lines an exception has to quote before a hash of them will do.
+const LONGEST_QUOTE: usize = 30;
+
 /// Lines of a file, counted from 1, both included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
@@ -45,6 +48,12 @@ fn lines(tokens: &impl ToTokens) -> Span {
         first: span.start().line,
         last: span.end().line,
     }
+}
+
+/// Hashes lines without their indentation.
+fn hash(lines: &[impl AsRef<str>]) -> String {
+    let lines: Vec<_> = lines.iter().map(|line| line.as_ref().trim()).collect();
+    blake3::hash(lines.join("\n").as_bytes()).to_string()
 }
 
 /// Refuses code whose brackets are nested too deep. Code that can't even be
@@ -122,6 +131,12 @@ impl Source {
             always if *always == Condition::ALWAYS => String::new(),
             condition => condition.to_string(),
         }
+    }
+
+    /// A hash for code that is too long to be quoted.
+    pub fn hash(&self, span: Span) -> Option<String> {
+        let lines = &self.lines[span.first - 1..span.last];
+        (lines.len() > LONGEST_QUOTE).then(|| hash(lines))
     }
 
     /// Notes what the modules around the file need to be compiled.

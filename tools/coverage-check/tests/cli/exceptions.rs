@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Of the sample's only function with more than 30 lines.
+const HASH_OF_LONG: &str = "bab875ad1161fee44e4eb8891bfa04e05d93f49f4239044a8ab23dce815018a0";
+
 /// Checks a crate with one entry, given as its fields in TOML.
 fn check_entry_of(crate_name: &str, name: &str, fields: &str) -> Outcome {
     let entry = format!("[[exception]]\nreason = \"A test.\"\n{fields}");
@@ -49,6 +52,30 @@ fn code_that_occurs_more_often_needs_the_lines_before_it() {
     );
     let two_lines = "count = 1\nafter = '''\nif value > 0 {\nsum += 1;\n'''";
     assert_accepted(&brace(two_lines), "1 excepted");
+}
+
+#[test]
+fn an_entry_can_hold_a_hash_of_long_code() {
+    let long = |first_line: &str, more: &str| {
+        let fields = format!(
+            "file = 'crates/traps/src/long.rs'\nfunction = 'long'\ncondition = 'windows'\n\
+             code = \"{first_line}\"\ncount = 1\n{more}"
+        );
+        check_entry_of("traps", "long", &fields)
+    };
+    let first_line = "pub fn long(number: usize) -> &'static str {";
+    let without = long(first_line, "kind = 'not-compiled'");
+    assert_refused(&without, "has to quote all of lines 5 to 36");
+    let printed = without.output.split_once("(blake3 ").unwrap().1;
+    let (hash, _) = printed.split_once(')').unwrap();
+    assert_eq!(hash, HASH_OF_LONG);
+
+    let kind = "kind = 'not-compiled'\nblake3 = ";
+    let accepted = long(first_line, &format!("{kind}'{HASH_OF_LONG}'"));
+    assert_accepted(&accepted, "1 excepted");
+    let other = HASH_OF_LONG.replace('0', "1");
+    let refused = long(first_line, &format!("{kind}'{other}'"));
+    assert_refused(&refused, "no longer applies");
 }
 
 #[test]
