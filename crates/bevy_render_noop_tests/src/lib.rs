@@ -4,11 +4,16 @@
 //! test on it checks what the renderer asks of a GPU, not what a GPU answers:
 //! that schedules build, that shaders compile, that pipelines and bind groups
 //! fit their shaders, that draw calls are valid, and which passes a frame
-//! has, each with how many draws.
+//! has, each with how many draws and, for the draws that carry their own
+//! counts, with how many instances.
 //!
 //! It can't check a pixel, nor what a driver makes of a shader. And it checks
 //! only what a test's scene asks for: a shader is compiled with the defs of
 //! the pipelines that the scene uses, and code that those leave out isn't seen.
+//!
+//! Nor can it check what a draw draws. An indirect draw, which is how Bevy
+//! draws most meshes on a desktop GPU, takes its counts from a buffer on the
+//! GPU, and the contents of buffers aren't looked at.
 //!
 //! It also can't check what needs a texture format to be usable as a storage
 //! texture, since the noop adapter names no use for any format. The

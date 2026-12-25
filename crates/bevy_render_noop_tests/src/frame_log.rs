@@ -35,12 +35,20 @@ const PASS_STARTS: [&str; 2] = [
 /// What follows the label in that line.
 const AFTER_LABEL: &str = "' label";
 
-/// How `wgpu` starts the line of each command that draws or, in a compute
-/// pass, dispatches work.
-const DRAW_STARTS: [&str; 3] = [
-    "RenderPass::draw",
-    "RenderPass::multi_draw",
-    "ComputePass::dispatch",
+/// The first word of the line of a draw whose counts follow in the line:
+/// first the vertices or indices, then the instances.
+const DIRECT_DRAWS: [&str; 2] = ["RenderPass::draw", "RenderPass::draw_indexed"];
+
+/// The first word of the line of a command that is followed by its three
+/// numbers of work groups.
+const DISPATCHES: [&str; 2] = ["ComputePass::dispatch", "RenderPass::draw_mesh_tasks"];
+
+/// The first word of the line of a command that takes its counts from a
+/// buffer on the GPU, so that the line doesn't have them.
+const INDIRECT_DRAWS: [&str; 3] = [
+    "RenderPass::draw_indirect",
+    "RenderPass::multi_draw_indirect_count",
+    "ComputePass::dispatch_indirect",
 ];
 
 /// Held by the one app that works.
@@ -72,10 +80,13 @@ impl Heard {
             self.passes.push(EncodedPass {
                 label: label.to_string(),
                 draws: 0,
+                instances: 0,
             });
-        } else if DRAW_STARTS.iter().any(|start| line.starts_with(start)) {
+        } else if let Some(instances) = instances_drawn(line) {
             let pass = self.passes.last_mut();
-            pass.expect("wgpu logs a pass before the draws of it").draws += 1;
+            let pass = pass.expect("wgpu logs a pass before the draws of it");
+            pass.draws += 1;
+            pass.instances += instances;
         }
     }
 }
@@ -84,6 +95,43 @@ fn pass_label(line: &str) -> Option<&str> {
     PASS_STARTS
         .iter()
         .find_map(|start| line.strip_prefix(start)?.strip_suffix(AFTER_LABEL))
+}
+
+/// How many instances the command of a log line draws that can be counted,
+/// if the command draws at all.
+///
+/// `None` for a line that is no draw, for a direct draw without vertices or
+/// without instances, and for a dispatch of no work group. An indirect draw
+/// has its counts in a buffer on the GPU. It is taken as a draw of something,
+/// with no instance that could be counted.
+///
+/// # Panics
+///
+/// If the line of a direct draw doesn't have its two counts, which means that
+/// `wgpu` words these lines in a new way.
+fn instances_drawn(line: &str) -> Option<usize> {
+    let (command, counts) = line.split_once(' ').unwrap_or((line, ""));
+    let counts = numbers_in(counts);
+    if DIRECT_DRAWS.contains(&command) {
+        let [vertices, instances, ..] = counts[..] else {
+            panic!("wgpu logs the counts of a direct draw, but not in `{line}`");
+        };
+        (vertices > 0 && instances > 0).then_some(instances)
+    } else if DISPATCHES.contains(&command) {
+        let has_work = !counts.is_empty() && counts.iter().all(|&count| count > 0);
+        has_work.then_some(0)
+    } else if INDIRECT_DRAWS.contains(&command) {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+/// The numbers of a text, whatever stands between them.
+fn numbers_in(text: &str) -> Vec<usize> {
+    text.split(|character: char| !character.is_ascii_digit())
+        .filter_map(|digits| digits.parse().ok())
+        .collect()
 }
 
 /// Runs `work` while no other app of this process works, and returns what
@@ -189,5 +237,43 @@ impl Visit for Message {
         if field.name() == "message" {
             self.0 = format!("{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::instances_drawn;
+
+    #[test]
+    fn a_direct_draw_counts_with_its_instances() {
+        assert_eq!(instances_drawn("RenderPass::draw 3 1 0 0"), Some(1));
+        assert_eq!(
+            instances_drawn("RenderPass::draw_indexed 36 2 0 0 7"),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_direct_draw_of_nothing_is_no_draw() {
+        assert_eq!(instances_drawn("RenderPass::draw 3 0 0 0"), None);
+        assert_eq!(instances_drawn("RenderPass::draw_indexed 0 2 0 0 0"), None);
+    }
+
+    #[test]
+    fn a_dispatch_counts_unless_a_number_of_work_groups_is_zero() {
+        assert_eq!(instances_drawn("ComputePass::dispatch [8, 8, 1]"), Some(0));
+        assert_eq!(instances_drawn("ComputePass::dispatch [0, 1, 1]"), None);
+    }
+
+    #[test]
+    fn an_indirect_draw_counts_without_instances() {
+        let line = "RenderPass::draw_indirect (family:DrawIndexed) Buffer with 'batches' label 0 4";
+        assert_eq!(instances_drawn(line), Some(0));
+        assert_eq!(instances_drawn("ComputePass::dispatch_indirect"), Some(0));
+    }
+
+    #[test]
+    fn other_commands_are_no_draws() {
+        assert_eq!(instances_drawn("RenderPass::set_stencil_reference 1"), None);
     }
 }

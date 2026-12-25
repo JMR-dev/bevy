@@ -33,8 +33,10 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
 - A failure of `renderer` or `faults` is a fault in the merged renderer, or a change to the API that the crate's `src/` uses: `RenderCreation::manual` and `PipelineCache::pipelines`.
 - A frame also fails when the asset server announces a load that failed.
   For a built-in file, that usually means that a plugin asks for it and no longer embeds it.
-- `renderer` compares the passes of each scene, and the number of draws in each, with the lists in `tests/renderer/expected.rs`.
+- `renderer` compares the passes of each scene, the number of draws in each, and the instances of its direct draws, with the lists in `tests/renderer/expected.rs`.
   The failing test prints the new list. A pass that is gone, or that draws less, needs a reason before the list is replaced.
+  A direct draw without vertices or instances, and a dispatch of no work group, don't count as draws.
+  An indirect draw counts as one, whatever it draws: its counts are in a buffer on the GPU.
 - The crate reads passes and draws from the lines that wgpu logs when it encodes a command buffer, in `src/frame_log.rs`.
   If a new wgpu words them differently, every scene fails and says that no pass was logged.
 - `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".

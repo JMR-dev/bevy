@@ -27,11 +27,11 @@ use bevy_sprite::Sprite;
 
 /// What a 2D camera and one sprite cause in a frame.
 const ONE_SPRITE: &[PassWork<'static>] = &[
-    ("main_opaque_pass_2d", 1, 0),
-    ("main_transparent_pass_2d", 1, 1),
-    ("tonemapping", 1, 1),
-    ("ui", 1, 0),
-    ("upscaling", 1, 1),
+    ("main_opaque_pass_2d", 1, 0, 0),
+    ("main_transparent_pass_2d", 1, 1, 1),
+    ("tonemapping", 1, 1, 1),
+    ("ui", 1, 0, 0),
+    ("upscaling", 1, 1, 1),
 ];
 
 /// Spawns a 2D camera and a sprite with the image, and returns the camera.
@@ -135,7 +135,7 @@ fn a_draw_that_is_skipped_is_noticed_by_its_missing_draw() {
     // The list is that of a camera whose one item is drawn.
     assert_eq!(
         app.pass_complaints(ONE_SPRITE),
-        ["`main_transparent_pass_2d`: 1 with 0 draws, where 1 with 1 draws are expected"]
+        ["`main_transparent_pass_2d`: 1 with 0 draws of 0 instances, where 1 with 1 draws of 1 instances are expected"]
     );
 }
 

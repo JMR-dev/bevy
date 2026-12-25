@@ -4,7 +4,8 @@
 //! work. Clean means that `wgpu` accepts every call, that no error is logged,
 //! and that every pipeline that the scene asks for is created, so its shaders
 //! compile and fit their bind groups. The work is the list of passes that
-//! `wgpu` encoded, each with its number of draws: see `expected.rs`.
+//! `wgpu` encoded, each with its numbers of draws and of instances: see
+//! `expected.rs`.
 //!
 //! The lists are what tells a scene that draws from one that only prepares to.
 //! Bevy skips a pass without a word when a view lacks something the pass asks
@@ -97,7 +98,8 @@ fn add_image(app: &mut RenderTestApp) -> Handle<Image> {
 
 /// A floor, a box that is blended and a ball that is cut out, so that each
 /// way to draw a mesh has one. The floor's edges are drawn as lines too,
-/// where the device can do that.
+/// where the device can do that. And two crates of one mesh and one material,
+/// which Bevy puts into one batch.
 fn spawn_meshes_3d(app: &mut RenderTestApp, method: OpaqueRendererMethod) {
     let material = |alpha_mode| StandardMaterial {
         base_color: Color::srgba(0.8, 0.7, 0.6, 0.5),
@@ -120,10 +122,20 @@ fn spawn_meshes_3d(app: &mut RenderTestApp, method: OpaqueRendererMethod) {
         MeshMaterial3d(add_material(app, material(AlphaMode::Mask(0.5)))),
         Transform::from_xyz(1.0, 0.5, 0.0),
     );
+    let crate_mesh = add_mesh(app, Cuboid::default());
+    let crate_material = add_material(app, material(AlphaMode::Opaque));
+    let crates = [-3.0, 3.0].map(|x| {
+        (
+            Mesh3d(crate_mesh.clone()),
+            MeshMaterial3d(crate_material.clone()),
+            Transform::from_xyz(x, 0.5, -1.0),
+        )
+    });
     let world = app.main_world_mut();
     world.spawn(floor);
     world.spawn(glass);
     world.spawn(cutout);
+    world.spawn_batch(crates);
 }
 
 /// One light of each kind, each with a shadow map.
