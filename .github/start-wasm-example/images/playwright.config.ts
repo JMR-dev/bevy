@@ -50,7 +50,9 @@ export default defineConfig({
   updateSnapshots: 'none',
   snapshotPathTemplate: '{testDir}/references/{arg}{ext}',
   expect: {
-    toMatchSnapshot: { threshold: 0.01, maxDiffPixels: 20 },
+    // Repeated runs differ by one of 256 levels, in up to 18 pixels. The threshold lets one level of
+    // gray pass, or three of blue, which counts less
+    toMatchSnapshot: { threshold: 0.004, maxDiffPixels: 20 },
   },
   use: {
     baseURL: `http://127.0.0.1:${port}`,
