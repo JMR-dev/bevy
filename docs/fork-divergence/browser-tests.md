@@ -1,6 +1,6 @@
 # Browser tests
 
-**Files:** `.github/start-wasm-example/`, `tools/build-wasm-example/src/main.rs`, `.github/dependabot.yml`, the job `run-examples-on-wasm` in `.github/workflows/validation-jobs.yml`, `crates/bevy_dev_tools/src/ci_testing/`, `examples/testbed/helpers.rs`, `crates/bevy_render/src/settings.rs`, `crates/bevy_core_pipeline/src/mip_generation/mod.rs`, and `loading_ids` in `crates/bevy_asset/src/server/mod.rs`.
+**Files:** `.github/start-wasm-example/`, `tools/build-wasm-example/src/main.rs`, `.github/dependabot.yml`, the job `run-examples-on-wasm` in `.github/workflows/validation-jobs.yml`, `crates/bevy_dev_tools/src/ci_testing/`, `examples/testbed/helpers.rs`, `examples/testbed/ui.rs`, `crates/bevy_render/src/settings.rs`, `crates/bevy_core_pipeline/src/mip_generation/mod.rs`, and `loading_ids` in `crates/bevy_asset/src/server/mod.rs`.
 
 ## What differs
 
@@ -14,6 +14,7 @@
 - `.github/workflows/web-graphics.yml` is new. On pull requests, it compares what twelve examples render in browsers with reference images, unless only files changed that can't affect them. The [README of the tests](../../.github/start-wasm-example/images/README.md) says how to run them, and how to change the references.
 - CI testing has a new option, `ready_timeout`. With it, events, time and `FrameCount` wait until assets have loaded and pipelines are compiled. The testbeds then take their images after 20 frames, not 100.
 - `AssetServer::loading_ids` is new, and tells CI testing what is still loading.
+- The scene `ViewportNode` in `examples/testbed/ui.rs` renders to an RGBA texture. Browsers report an error for upstream's BGRA, which WebGL can't upload.
 - With WebGPU, `WgpuSettings::default()` doesn't ask for `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, and generating mipmaps doesn't use subgroups. Without these two changes, no example starts with WebGPU in a browser with a GPU.
 
 ## Why

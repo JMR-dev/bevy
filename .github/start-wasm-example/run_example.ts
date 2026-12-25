@@ -2,9 +2,9 @@ import type { ConsoleMessage, Page } from '@playwright/test';
 
 /**
  * Opens a page with an example, waits until the example has finished or fails, and returns the errors.
- * The only limit is the one for the whole test. Errors that match `known` don't count.
+ * The only limit is the one for the whole test. Errors that match one of `known` don't count.
  */
-export async function runExample(page: Page, url: string, known?: RegExp): Promise<string[]> {
+export async function runExample(page: Page, url: string, known: RegExp[] = []): Promise<string[]> {
   // Listen before the page loads, to miss nothing. The first error or success decides: once the
   // example has exited, the browser can still report errors about what it closed, such as audio
   const finished = new Promise<string[]>(resolve => {
@@ -12,7 +12,7 @@ export async function runExample(page: Page, url: string, known?: RegExp): Promi
     page.on('console', message => {
       const text = message.text();
       console.log(text);
-      if (isError(message) && !known?.test(text)) {
+      if (isError(message) && !known.some(error => error.test(text))) {
         resolve([text]);
       } else if (text.includes('Test successful')) {
         resolve([]);
@@ -42,8 +42,9 @@ function isError(message: ConsoleMessage) {
   if (/^(%c)?ERROR\b/.test(message.text())) {
     return true;
   }
-  // Chromium only warns about misuse of WebGL
-  if (/\bINVALID_[A-Z]+/.test(message.text())) {
+  // Chromium and Firefox only warn about misuse of WebGL. Chromium quotes the layer below as
+  // `GL_INVALID_OPERATION`, and its own checks without `GL_`. Firefox names no error
+  if (/\b(GL_)?INVALID_[A-Z]+|WebGL warning:/.test(message.text())) {
     return true;
   }
   return message.type() === 'error' && !isOptionalFile(message);

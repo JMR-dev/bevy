@@ -11,12 +11,23 @@ import { currentRenderer, renderers } from './renderers';
 const references = join(__dirname, 'references');
 const renderer = currentRenderer();
 
-// Mistakes in the use of WebGL that don't change the images
-const knownErrors: Record<string, RegExp> = {
-  // `wgpu` copies the depth prepass in a way that WebGL doesn't allow
-  'webgl2/deferred_rendering': /Depth stencil texture in color attachment/,
-  // The scene `ViewportNode` fills a texture in the format BGRA, which WebGL doesn't have
-  'webgl2/testbed_ui': /texSubImage2D: invalid (texture )?format/,
+// Firefox says this once if a shader filters a shadow map. WebGL allows it, but not every GPU has to
+// filter. The images show if one doesn't
+const shadowFiltering = /Depth texture comparison requests \(e\.g\. `LINEAR`\) Filtering/;
+
+// What browsers may report about an example
+const knownErrors: Record<string, RegExp[]> = {
+  'webgl2/deferred_rendering': [
+    shadowFiltering,
+    // `wgpu` can't copy the depth texture of the prepass with WebGL. Upstream knows, see
+    // https://github.com/bevyengine/bevy/issues/9710. Chromium and WebKit, then Firefox
+    /glCopyTexSubImage2D: Framebuffer is incomplete: Depth stencil texture in color attachment/,
+    /copyTexSubImage: Framebuffer (not|must be) complete/,
+  ],
+  'webgl2/extended_material': [shadowFiltering],
+  'webgl2/testbed_3d': [shadowFiltering],
+  'webgl2/testbed_ui': [shadowFiltering],
+  'webgl2/tonemapping': [shadowFiltering],
 };
 
 for (const testCase of casesFor(renderer)) {

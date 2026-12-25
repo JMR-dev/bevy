@@ -21,7 +21,13 @@ function project({ api, browser }: Case): Project {
         `--force-device-scale-factor=${pixelRatio}`,
       ],
     },
-    firefox: { firefoxUserPrefs: { 'layout.css.devPixelsPerPx': String(pixelRatio) } },
+    firefox: {
+      firefoxUserPrefs: {
+        'layout.css.devPixelsPerPx': String(pixelRatio),
+        // Without a limit, so that a known warning can't hide others
+        'webgl.max-warnings-per-context': -1,
+      },
+    },
     webkit: {},
   }[browser];
   const name = projectOf({ api, browser });
