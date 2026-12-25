@@ -1,0 +1,210 @@
+# The tests that skip themselves in vulkan-device-tests.yml, with the reason, as the tests print
+# them. vulkan-device-tests.sh fails on any other skip.
+#
+# If a test, the driver or the layer changed, the page of the run shows which lines to add here,
+# and which didn't occur. Before adding one, make sure that the driver really doesn't offer what
+# the test needs: a mistake in the tests' own search for features looks the same.
+#
+# Mesa 26.2.4, from Ubuntu 26.04
+
+# How many tests have to run in each crate, whether they skip themselves or not. Without this,
+# nobody would notice if the script found none. A little below the real numbers, 564 and 29, so
+# that a few tests can go. If more were removed on purpose, lower the number
+MINIMUM: bevy_vulkan_rhi: 550
+MINIMUM: bevy_vulkan: 27
+
+SKIP: a_compute_queue_records_no_lists_for_rendering: the role has no family of its own
+SKIP: a_compute_queue_refuses_only_graphics_commands: the role has no family of its own
+SKIP: a_copied_bottom_level_keeps_its_sources_micromap: no VK_EXT_opacity_micromap
+SKIP: a_decodes_source_stays_unmapped_until_it_is_read: no VK_KHR_video_queue
+SKIP: a_dpb_picture_is_its_own_output_through_another_view: no VK_KHR_video_queue
+SKIP: a_dynamic_sample_order_ignores_the_pipelines: no VK_NV_shading_rate_image
+SKIP: a_loss_during_a_queue_operation_returns: no VK_NV_device_diagnostic_checkpoints
+SKIP: a_query_covers_one_decode: no VK_KHR_video_queue
+SKIP: a_query_measures_one_encode: no VK_KHR_video_queue
+SKIP: a_queue_refuses_lists_and_submissions_of_another_family: the role has no family of its own
+SKIP: a_shading_rate_image_picks_palette_entries: no VK_NV_shading_rate_image
+SKIP: a_transfer_queue_refuses_depth_copies_and_odd_offsets: the role has no family of its own
+SKIP: a_transfer_queue_refuses_graphics_and_compute_commands: the role has no family of its own
+SKIP: action_tokens_refuse_the_other_kind_of_pipeline: no VK_NV_device_generated_commands
+SKIP: an_attachment_sets_the_rate_it_covers: no VK_KHR_fragment_shading_rate
+SKIP: an_encodes_output_stays_unmapped_until_it_is_written: no VK_KHR_video_queue
+SKIP: another_queues_build_is_replaced_only_once_it_has_finished: both roles share a queue
+SKIP: begins_resets_and_ends_a_decode_scope: no VK_KHR_video_queue
+SKIP: binding_a_rate_image_needs_its_feature: no VK_NV_shading_rate_image
+SKIP: binds_a_shader_group_while_recording: no VK_NV_device_generated_commands
+SKIP: buffer_markers_refuse_another_devices_buffer: no VK_AMD_buffer_marker
+SKIP: caches_share_the_devices_sampler_limit: the device allows 32768 samplers
+SKIP: canary_nvidia_encode_feedback_64bit: no VK_KHR_video_queue
+SKIP: closes_the_descriptor_of_a_refused_payload_once: vkImportFenceFdKHR: no opaque fds
+SKIP: closes_the_descriptor_of_a_refused_payload_once: vkImportSemaphoreFdKHR: no opaque fds
+SKIP: coarse_sample_orders_are_set_custom_or_by_type: no VK_NV_shading_rate_image
+SKIP: coding_commands_need_a_scope: no VK_KHR_video_queue
+SKIP: coding_scopes_begin_in_primary_lists: no VK_KHR_video_queue
+SKIP: coding_scopes_refuse_binds: no VK_KHR_video_queue
+SKIP: coding_scopes_refuse_transfers: no VK_KHR_video_queue
+SKIP: compacts_copies_and_sizes_micromaps: no VK_EXT_opacity_micromap
+SKIP: compute_queues_copy_into_no_depth_images: no VK_NV_copy_memory_indirect
+SKIP: copies_memory_into_a_slice_of_a_3d_image: no VK_NV_copy_memory_indirect
+SKIP: copies_memory_into_an_image: no VK_NV_copy_memory_indirect
+SKIP: copies_memory_through_commands_in_a_buffer: no VK_NV_copy_memory_indirect
+SKIP: copy_commands_stay_unmapped_until_the_gpu_reads_them: no VK_NV_copy_memory_indirect
+SKIP: decode_parameters_refuse_too_many_sets_and_encode_uses: no VK_KHR_video_queue
+SKIP: decodes_a_frame_encoded_at_the_top_quality_level: no VK_KHR_video_queue
+SKIP: decodes_and_encodes_need_sessions_of_their_own: no VK_KHR_video_queue
+SKIP: decodes_and_encodes_need_their_queues_extension: no VK_KHR_video_queue
+SKIP: decodes_refuse_setups_their_session_cant_take: no VK_KHR_video_queue
+SKIP: decodes_refuse_unfit_bitstreams_and_outputs: no VK_KHR_video_queue
+SKIP: decodes_what_the_encoder_wrote: no VK_KHR_video_queue
+SKIP: decoding_refuses_another_devices_session_picture_and_bitstream: no VK_KHR_video_queue
+SKIP: decompresses_a_gdeflate_stream: no VK_NV_memory_decompression
+SKIP: decompresses_regions_the_gpu_lists: no VK_NV_memory_decompression
+SKIP: decompression_needs_the_feature: no VK_NV_memory_decompression
+SKIP: devices_get_the_present_timing_they_offer: no present timing
+SKIP: disabled_images_refuse_palettes_past_the_viewports: no VK_NV_shading_rate_image
+SKIP: discards_what_dynamic_rectangles_cover: no VK_EXT_discard_rectangles
+SKIP: dispatches_pipelines_the_gpu_picks: no VK_NV_device_generated_commands
+SKIP: dispatches_push_constants_the_gpu_reads: no VK_NV_device_generated_commands
+SKIP: draws_with_a_dynamic_rasterization_stream: no extendedDynamicState3RasterizationStream
+SKIP: draws_with_eds3_coverage_state: no VK_EXT_conservative_rasterization
+SKIP: draws_with_feedback_loops_sample_locations_and_local_read: no sample locations at one sample; that part is left out
+SKIP: draws_with_the_shader_group_the_gpu_picks: no VK_NV_device_generated_commands
+SKIP: each_codec_needs_its_own_extension: no VK_KHR_video_queue
+SKIP: each_half_of_a_transfer_records_on_its_own_family: the role has no family of its own
+SKIP: encode_scopes_refuse_rates_and_levels_the_encoder_lacks: no VK_KHR_video_queue
+SKIP: encodes_a_frame_as_an_h264_idr_picture: no VK_KHR_video_queue
+SKIP: encodes_only_at_the_quality_level_of_the_parameters: no VK_KHR_video_queue
+SKIP: encodes_refuse_unfit_outputs_and_setups: no VK_KHR_video_queue
+SKIP: encodes_refuse_unfit_sources: no VK_KHR_video_queue
+SKIP: enum_rates_set_sizes_and_skip_fragments: no VK_KHR_fragment_shading_rate
+SKIP: estimates_how_far_a_frame_moved: no VK_NV_optical_flow
+SKIP: executes_a_draw_the_gpu_reads: no VK_NV_device_generated_commands
+SKIP: executes_a_mesh_draw_the_gpu_reads: no VK_NV_device_generated_commands
+SKIP: executes_an_nv_mesh_draw_the_gpu_reads: no VK_NV_device_generated_commands
+SKIP: executes_draws_preprocessed_outside_rendering: no VK_NV_device_generated_commands
+SKIP: finds_the_display_on_a_drm_connector: no VK_KHR_display
+SKIP: h264_sets_dont_make_h265_parameters: no VK_KHR_video_queue
+SKIP: image_profiles_need_their_codecs_extension: no VK_KHR_video_queue
+SKIP: inline_query_sessions_refuse_begun_queries: no VK_KHR_video_queue
+SKIP: kernels_need_terminated_ptx: no VK_NV_cuda_kernel_launch
+SKIP: launches_a_cuda_kernel_from_ptx: no VK_NV_cuda_kernel_launch
+SKIP: launches_an_nvx_binary_import_kernel: no VK_NVX_binary_import
+SKIP: linking_stages_named_by_identifier_fails_rather_than_compiles: no VK_EXT_shader_module_identifier
+SKIP: linking_traced_stages_named_by_identifier_fails_rather_than_compiles: no VK_EXT_shader_module_identifier
+SKIP: listed_regions_and_counts_need_indirect_buffers: no VK_NV_memory_decompression
+SKIP: listed_regions_stay_unmapped_until_the_gpu_reads_them: no VK_NV_memory_decompression
+SKIP: lists_displays_modes_and_planes: no VK_KHR_display
+SKIP: lists_the_nv_cooperative_matrix_shapes: no VK_NV_cooperative_matrix
+SKIP: lists_the_rates_the_device_offers: no VK_KHR_fragment_shading_rate
+SKIP: lists_the_sample_count_mixes_the_device_supports: no VK_NV_coverage_reduction_mode
+SKIP: looks_up_displays_by_randr_output: no VK_KHR_display
+SKIP: loss_reports_wait_for_a_loss_the_driver_reports: no VK_EXT_device_fault
+SKIP: makes_a_surface_on_a_display_plane: no VK_KHR_display
+SKIP: makes_an_inline_query_session_with_the_feature: no VK_KHR_video_queue
+SKIP: makes_cubic_samplers_with_their_extension: no VK_EXT_filter_cubic
+SKIP: makes_payloads_exportable_only_as_types_that_go_together: the driver doesn't share it through this handle type
+SKIP: markers_record_how_far_the_gpu_got: no VK_AMD_buffer_marker
+SKIP: memory_requirements_need_a_pipeline_and_a_count_within_the_limit: no VK_NV_device_generated_commands
+SKIP: memory_requirements_need_a_pipeline_the_layout_can_run: no VK_NV_device_generated_commands
+SKIP: micromap_commands_refuse_another_devices_objects: no VK_EXT_opacity_micromap
+SKIP: micromap_states_decide_what_rays_hit: no VK_EXT_opacity_micromap
+SKIP: mixed_samples_need_no_more_colors_than_depths: no VK_NV_framebuffer_mixed_samples
+SKIP: mode_queries_wait_for_calls_that_need_a_display_alone: no VK_KHR_display
+SKIP: moves_a_buffer_and_an_image_to_another_queue: both roles share a queue
+SKIP: names_shader_modules_by_identifier: no VK_EXT_shader_module_identifier
+SKIP: nvidias_copies_rates_and_metadata_refuse_another_devices_objects: no VK_NV_copy_memory_indirect
+SKIP: nvidias_own_commands_refuse_another_devices_objects: no VK_NV_device_generated_commands
+SKIP: optical_flow_needs_the_feature: no VK_NV_optical_flow
+SKIP: palettes_past_the_first_viewport_need_multi_viewport: no VK_NV_shading_rate_image
+SKIP: parameters_refuse_sets_with_repeated_ids: no VK_KHR_video_queue
+SKIP: pipeline_libraries_have_no_shader_groups: no VK_NV_device_generated_commands
+SKIP: pipeline_tokens_need_their_own_feature: no VK_NV_device_generated_commands
+SKIP: pipelines_and_recorders_set_the_fragment_size: no VK_KHR_fragment_shading_rate
+SKIP: pipelines_fill_rectangles_without_non_solid_fills: no VK_NV_fill_rectangle
+SKIP: pipelines_mix_only_sample_counts_the_device_lists: no VK_NV_framebuffer_mixed_samples
+SKIP: profile_lists_name_one_decode_profile: no VK_KHR_video_queue
+SKIP: push_tokens_need_a_pipeline_made_with_their_layout: no VK_NV_device_generated_commands
+SKIP: push_tokens_stay_in_their_layouts_ranges: no VK_NV_device_generated_commands
+SKIP: queries_about_profiles_need_well_formed_ones: no VK_KHR_video_queue
+SKIP: query_pools_check_their_video_profile: no VK_KHR_video_queue
+SKIP: ray_tracing_groups_arent_shader_groups: no VK_NV_device_generated_commands
+SKIP: reads_a_pps_of_a_nonzero_sps_alone: no VK_KHR_video_queue
+SKIP: rebuilt_and_updated_bottom_levels_let_go_of_old_micromaps: no VK_EXT_opacity_micromap
+SKIP: refuses_a_surface_the_device_cannot_present_to: the device presents to headless surfaces
+SKIP: refuses_attachments_past_the_devices_levels: no VK_EXT_opacity_micromap
+SKIP: refuses_attachments_past_the_micromaps_triangles: no VK_EXT_opacity_micromap
+SKIP: refuses_builds_short_of_scratch: no VK_EXT_opacity_micromap
+SKIP: refuses_builds_whose_inputs_dont_fit: no VK_EXT_opacity_micromap
+SKIP: refuses_copies_the_rules_forbid: no VK_NV_copy_memory_indirect
+SKIP: refuses_copies_their_micromaps_rule_out: no VK_EXT_opacity_micromap
+SKIP: refuses_decodes_and_queries_the_rules_forbid: no VK_KHR_video_queue
+SKIP: refuses_display_control_without_the_extension: no VK_KHR_display
+SKIP: refuses_displays_and_modes_the_gpu_does_not_list: no VK_KHR_display
+SKIP: refuses_encodes_the_rules_forbid: no VK_KHR_video_queue
+SKIP: refuses_executions_the_rules_forbid: no VK_NV_device_generated_commands
+SKIP: refuses_group_tokens_for_pipelines_without_groups: no VK_NV_device_generated_commands
+SKIP: refuses_indirect_copies_inside_rendering: no VK_NV_copy_memory_indirect
+SKIP: refuses_layouts_the_rules_forbid: no VK_NV_device_generated_commands
+SKIP: refuses_micromaps_that_break_the_rules: no VK_EXT_opacity_micromap
+SKIP: refuses_pictures_that_need_a_reference: no VK_KHR_video_queue
+SKIP: refuses_pipeline_metadata_out_of_place: no VK_NV_device_generated_commands
+SKIP: refuses_pipelines_their_layout_cant_run: no VK_NV_device_generated_commands
+SKIP: refuses_pipelines_without_metadata: no VK_NV_device_generated_commands
+SKIP: refuses_preprocess_memory_out_of_place: no VK_NV_device_generated_commands
+SKIP: refuses_property_queries_their_pool_or_micromaps_rule_out: no VK_EXT_opacity_micromap
+SKIP: refuses_rates_and_attachments_the_device_cannot_use: no VK_KHR_fragment_shading_rate
+SKIP: refuses_regions_the_rules_forbid: no VK_NV_memory_decompression
+SKIP: refuses_sequence_indices_out_of_place: no VK_NV_device_generated_commands
+SKIP: refuses_serialization_its_micromap_or_memory_rule_out: no VK_EXT_opacity_micromap
+SKIP: refuses_sessions_and_executions_the_rules_forbid: no VK_NV_optical_flow
+SKIP: refuses_sessions_and_scopes_the_rules_forbid: no VK_KHR_video_queue
+SKIP: refuses_shader_groups_past_the_limit_or_unlike_the_pipeline: no VK_NV_device_generated_commands
+SKIP: refuses_slices_the_h264_encoder_cannot_take: no VK_KHR_video_queue
+SKIP: refuses_state_flags_tokens_that_set_nothing: no VK_NV_device_generated_commands
+SKIP: refuses_streams_and_counts_out_of_place: no VK_NV_device_generated_commands
+SKIP: refuses_to_control_a_display_the_gpu_does_not_list: no VK_EXT_display_control
+SKIP: refuses_to_copy_statuses_to_a_buffer: no VK_KHR_video_queue
+SKIP: refuses_to_link_different_shading_rates: no VK_KHR_fragment_shading_rate
+SKIP: refuses_to_link_libraries_that_capture_differently: no VK_KHR_pipeline_executable_properties
+SKIP: refuses_to_take_over_a_display_the_gpu_does_not_list: no VK_KHR_display
+SKIP: refuses_tokens_whose_contents_break_a_rule: no VK_NV_device_generated_commands
+SKIP: refuses_undefined_build_flags: no VK_EXT_opacity_micromap
+SKIP: refuses_values_and_tokens_the_device_doesnt_know: no VK_NV_device_generated_commands
+SKIP: registers_a_hotplug_fence: no VK_EXT_display_control
+SKIP: rendering_refuses_coding_scopes: no VK_KHR_video_queue
+SKIP: rendering_refuses_micromap_commands: no VK_EXT_opacity_micromap
+SKIP: rendering_refuses_nvidias_own_commands: no VK_NV_device_generated_commands
+SKIP: replays_captured_group_handles: no rayTracingPipelineShaderGroupHandleCaptureReplay
+SKIP: reports_h264_capabilities_and_formats: no VK_KHR_video_queue
+SKIP: reports_what_a_pipeline_compiled_into: no VK_KHR_pipeline_executable_properties
+SKIP: resolves_refuse_a_modifier_that_cannot_be_rendered_to: every modifier can be rendered to
+SKIP: samples_through_a_ycbcr_conversion: G8_B8R8_2PLANE_420_UNORM can't be sampled with midpoint chroma
+SKIP: scopes_and_setups_refuse_unfit_reference_pictures: no VK_KHR_video_queue
+SKIP: scopes_refuse_queries_that_dont_cover_their_coding: no VK_KHR_video_queue
+SKIP: scopes_refuse_what_their_session_wasnt_made_for: no VK_KHR_video_queue
+SKIP: sequences_bind_their_own_buffers_and_front_face: no VK_NV_device_generated_commands
+SKIP: serializes_and_deserializes_a_micromap: no VK_EXT_opacity_micromap
+SKIP: session_flags_need_their_features: no VK_KHR_video_queue
+SKIP: sessions_refuse_what_their_profile_or_queue_cant_code: no VK_KHR_video_queue
+SKIP: setting_a_rate_needs_a_shading_rate_feature: no VK_KHR_fragment_shading_rate
+SKIP: shares_a_timeline_semaphore_through_an_opaque_fd: the driver doesn't share it through this handle type
+SKIP: shares_fences_through_opaque_and_sync_fds: the driver doesn't share it through this handle type
+SKIP: status_queries_need_a_family_that_reports_them: no VK_KHR_video_queue
+SKIP: structure_builds_refuse_another_devices_micromap: no VK_EXT_opacity_micromap
+SKIP: video_usages_need_a_profile: no VK_KHR_video_queue
+SKIP: views_have_handles_and_addresses: no VK_NVX_image_view_handle
+SKIP: views_of_rate_images_are_flat: no VK_KHR_fragment_shading_rate
+
+# Only where the driver can't open /dev/udmabuf. The workflow tries to allow it. If a run shows
+# that it does, remove these
+SKIP: an_import_takes_the_descriptor_once_memory_is_allocated: no VK_EXT_image_drm_format_modifier
+SKIP: blits_take_a_modifier_that_has_their_features: no VK_EXT_image_drm_format_modifier
+SKIP: closes_the_descriptor_of_a_failed_import_once: no VK_EXT_image_drm_format_modifier
+SKIP: host_copies_refuse_images_tiled_differently: no VK_EXT_image_drm_format_modifier
+SKIP: makes_images_with_drm_format_modifiers: no VK_EXT_image_drm_format_modifier
+SKIP: mutable_modifier_images_list_their_view_formats: no VK_EXT_image_drm_format_modifier
+SKIP: refuses_a_dma_buf_smaller_than_the_image: no VK_EXT_image_drm_format_modifier
+SKIP: refuses_imports_whose_layout_does_not_fit: no VK_EXT_image_drm_format_modifier
+SKIP: resolves_refuse_a_modifier_that_cannot_be_rendered_to: no VK_EXT_image_drm_format_modifier
+SKIP: shares_an_image_through_a_dma_buf: no VK_EXT_image_drm_format_modifier
+SKIP: shares_buffer_memory_through_opaque_fds_and_dma_bufs: DMA_BUF_EXT: export
