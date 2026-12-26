@@ -8,7 +8,8 @@ on:
   pull_request:
   # To test the main branch, which no pull request does
   workflow_dispatch:
-  # GitHub updates Safari with its runners, which can break the examples without any change here
+  # GitHub updates Safari with its runners, which can break the examples without any change here.
+  # Chrome on Android only runs then, or by hand
   schedule:
     - cron: "0 4 * * 1"
 
@@ -81,7 +82,7 @@ jobs:
           API: ${{ matrix.api }}
         run: .github/start-wasm-example/images/build.sh "$API"
 
-      - name: Save the builds for Safari
+      - name: Save the builds for the other jobs
         if: steps.changes.outputs.found
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -142,3 +143,58 @@ jobs:
         with:
           name: images-safari
           path: target/safari
+
+  # Don't make this a required check either. It takes the Chrome that Google's system image has
+  android:
+    needs: compare-images
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.compare-images.outputs.found }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # `android.mts` has the emulator's options that work with this version of Android
+      IMAGE: system-images;android-36;google_apis;x86_64
+      # `avdmanager` and the emulator can look in different folders otherwise
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/start-wasm-example/images
+            assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-webgl2
+          path: target/web-images
+
+      # GitHub's image has accepted the license of both packages already. Without input, `sdkmanager`
+      # can't accept another one. It leaves the package out then, and may not say so with its exit code
+      - name: Install the emulator
+        shell: bash
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "$IMAGE" < /dev/null > sdkmanager.log 2>&1 || true
+          for package in emulator "$IMAGE"; do
+            if [[ ! -f "$ANDROID_HOME/${package//;//}/source.properties" ]]; then
+              echo "::error::sdkmanager didn't install $package"
+              tr '\r' '\n' < sdkmanager.log | tail -n 40
+              exit 1
+            fi
+          done
+
+      - name: Create a phone
+        shell: bash
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name phone --package "$IMAGE" --device pixel_6
+
+      - name: Compare images
+        run: node .github/start-wasm-example/images/android/android.mts
+
+      - name: Save the images and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-android
+          path: target/android

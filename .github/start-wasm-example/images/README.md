@@ -31,6 +31,17 @@ Playwright's WebKit isn't Safari: it has no WebGPU, and renders through Mesa. So
 - If a page freezes, Safari starts again and the example gets a second try. The atmosphere froze once for an unknown reason, so there it is only a warning if that happens twice.
 - A failure doesn't block a pull request. If the summary names a new version of Safari, look there first. If the examples pass with it, change `knownSafari` in `safari.mts`.
 
+## Chrome on Android
+
+Once a week, and when someone starts the workflow by hand, CI also runs two of the WebGL2 examples in Chrome on an emulated Android phone. Pull requests don't. `android/android.mts` starts the emulator, and controls Chrome through its DevTools.
+
+- This finds what breaks in Chrome's code for Android, with a phone's small page and pixel ratio.
+- It can't tell how Bevy runs on a real phone. The emulator draws on the processor, so it knows nothing about a phone's graphics chip, its drivers or its memory. Its Chrome has no WebGPU, and no example gets touch input.
+- The images may differ more from the references than Safari's, since the emulator draws edges with fewer steps.
+- If it fails, the artifact `images-android` has the images, the logs of the emulator and of Android, and what was on the screen. The summary names the version of Chrome, which comes with Google's system image.
+
+There is no such job for the iPhone. In Xcode's simulator, Safari has no WebGPU, and on GitHub's Macs it couldn't even draw a single point with a uniform block of 200 vectors, without Bevy. Safari on the Mac covers most of the same engine. Try again only for a new reason, such as an iOS whose simulator has WebGPU, or faster Macs.
+
 ## Changing the references
 
 The references are in `references/<renderer>/<browser>/<API>/<example>/`. Only this writes them:

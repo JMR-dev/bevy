@@ -1,6 +1,6 @@
 # Browser tests
 
-**Files:** `.github/start-wasm-example/`, `tools/build-wasm-example/src/main.rs`, `.github/dependabot.yml`, the job `run-examples-on-wasm` in `.github/workflows/validation-jobs.yml`, `crates/bevy_dev_tools/src/ci_testing/`, `examples/testbed/helpers.rs`, `examples/testbed/ui.rs`, `crates/bevy_render/src/settings.rs`, `crates/bevy_core_pipeline/src/mip_generation/mod.rs`, and `loading_ids` in `crates/bevy_asset/src/server/mod.rs`.
+**Files:** `.github/start-wasm-example/`, `tools/build-wasm-example/src/main.rs`, `.github/dependabot.yml`, the job `run-examples-on-wasm` in `.github/workflows/validation-jobs.yml`, `crates/bevy_dev_tools/src/ci_testing/`, `examples/testbed/helpers.rs`, `examples/testbed/ui.rs`, `crates/bevy_render/src/settings.rs`, `crates/bevy_core_pipeline/src/mip_generation/mod.rs`, the word `fre` in `typos.toml`, and `loading_ids` in `crates/bevy_asset/src/server/mod.rs`.
 
 ## What differs
 
@@ -12,7 +12,7 @@
 - The steps for both are actions, `install-playwright` and `install-wasm-bindgen` in `.github/actions/`. They install Chromium and Firefox, but not WebKit. Only the comparison of images uses that, and its container image has all three.
 - `build-wasm-example` has three more options, `--ci-testing-config`, `--out-dir` and `--folder-per-example`. It builds all examples in one Cargo call.
 - Dependabot also updates `.github/start-wasm-example` and the actions in `.github/actions/`.
-- `.github/workflows/web-graphics.yml` is new. On pull requests, it compares what thirteen examples render in browsers with reference images, unless only files changed that can't affect them. It also runs them in Safari on a Mac, once a week too. The [README of the tests](../../.github/start-wasm-example/images/README.md) says how to run them, and how to change the references.
+- `.github/workflows/web-graphics.yml` is new. On pull requests, it compares what thirteen examples render in browsers with reference images, unless only files changed that can't affect them. It also runs them in Safari on a Mac, once a week too. Two of them run in Chrome on an emulated Android phone, but only once a week or by hand. The README says what that can't tell, and why there is no job for the iPhone. The [README of the tests](../../.github/start-wasm-example/images/README.md) says how to run them, and how to change the references.
 - CI testing has a new option, `ready_timeout`. With it, events, time and `FrameCount` wait until assets have loaded and pipelines are compiled. The testbeds then take their images after 20 frames, not 100.
 - `AssetServer::loading_ids` is new, and tells CI testing what is still loading.
 - The scene `ViewportNode` in `examples/testbed/ui.rs` renders to an RGBA texture. Browsers report an error for upstream's BGRA, which WebGL can't upload.
