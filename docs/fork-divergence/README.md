@@ -2,6 +2,7 @@
 
 This fork merges changes from [upstream Bevy](https://github.com/bevyengine/bevy), but doesn't send any back.
 Each file here describes one significant difference, for whoever resolves the next merge.
+What new code in the fork has to avoid is in the [rules for this fork's code](../fork-code-rules.md).
 
 ## When to add or change an entry
 
