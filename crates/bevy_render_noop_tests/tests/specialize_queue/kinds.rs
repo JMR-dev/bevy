@@ -59,6 +59,9 @@ pub struct Kind {
     /// Spawns a camera that the kind draws for, with what else the kind
     /// needs, and returns the camera.
     pub views: fn(&mut RenderTestApp) -> Entity,
+    /// How many such cameras there are. Each draws to a target of its own,
+    /// and every change of a camera is made to all of them.
+    pub cameras: usize,
     /// Adds the assets that an entity can be given: its meshes, then its materials.
     pub parts: fn(&mut World) -> [Part; 2],
     /// The phases that the kind's queue system fills.
@@ -81,6 +84,7 @@ where
 pub const MAIN_PASS: Kind = Kind {
     name: "main pass",
     views: |app| camera_3d(app, ()),
+    cameras: 1,
     parts: |world| {
         [
             meshes_3d(world),
@@ -115,6 +119,15 @@ pub const PREPASS: Kind = Kind {
     ],
     replaced_by: &[NormalPrepass, Multisampling],
     pending: pending::<PendingPrepassMeshMaterialQueues>,
+    ..MAIN_PASS
+};
+
+/// The systems go through all views of a frame, so a second camera has to
+/// get all that the first one gets.
+pub const MAIN_PASS_OF_TWO_CAMERAS: Kind = Kind {
+    name: "main pass of two cameras",
+    cameras: 2,
+    ..MAIN_PASS
 };
 
 /// The view is the light's, and no change of the camera reaches its pipelines.
@@ -152,6 +165,7 @@ pub const WIREFRAMES_3D: Kind = Kind {
 pub const WIREFRAMES_2D: Kind = Kind {
     name: "wireframes of 2D meshes",
     views: camera_2d,
+    cameras: 1,
     parts: |world| {
         let lines = |color| Wireframe2dMaterial { color };
         let materials = add(world, [lines(Color::WHITE), lines(Color::BLACK)]);
@@ -177,6 +191,12 @@ pub const MESHES_2D: Kind = Kind {
     ],
     pending: pending::<PendingMeshMaterial2dQueues>,
     ..WIREFRAMES_2D
+};
+
+pub const MESHES_2D_OF_TWO_CAMERAS: Kind = Kind {
+    name: "2D meshes of two cameras",
+    cameras: 2,
+    ..MESHES_2D
 };
 
 /// Only a camera that draws directly keeps its meshes in bins that can be

@@ -130,7 +130,7 @@ struct Run {
     app: RenderTestApp,
     kind: &'static Kind,
     parts: [Part; 2],
-    camera: Entity,
+    cameras: Vec<Entity>,
     /// The entity that the scenario is about.
     entity: Entity,
     /// The numbers of the mesh and of the material that the entity got last.
@@ -142,17 +142,17 @@ struct Run {
 impl Run {
     fn new(kind: &'static Kind) -> Self {
         let mut app = RenderTestApp::new();
-        let camera = (kind.views)(&mut app);
+        let cameras = (0..kind.cameras).map(|_| (kind.views)(&mut app)).collect();
         let parts = (kind.parts)(app.main_world_mut());
         let entity = app.main_world_mut().spawn_empty().id();
-        // The camera's target and the meshes reach the GPU before the
+        // The cameras' targets and the meshes reach the GPU before the
         // scenario holds uploads back.
         app.settle();
         Self {
             app,
             kind,
             parts,
-            camera,
+            cameras,
             entity,
             has: [0; 2],
             complaints: Vec::new(),
@@ -168,7 +168,7 @@ impl Run {
     }
 
     fn apply(&mut self, edit: Edit) {
-        let (entity, camera) = (self.entity, self.camera);
+        let entity = self.entity;
         let world = self.app.main_world_mut();
         let max_bytes = |allowed| if allowed { None } else { Some(0) };
         match edit {
@@ -181,10 +181,15 @@ impl Run {
             Remove(part) => (self.parts[part].remove)(&mut world.entity_mut(entity)),
             Show(visibility) => _ = world.entity_mut(entity).insert(visibility),
             Despawn => _ = world.despawn(entity),
-            View(change) => change_view(&mut world.entity_mut(camera), change),
+            View(change) => {
+                let cameras = self.cameras.iter();
+                cameras.for_each(|&camera| change_view(&mut world.entity_mut(camera), change));
+            }
             CameraOn(is_active) => {
-                let camera = world.get_mut::<Camera>(camera);
-                camera.expect("the camera stays").is_active = is_active;
+                for &camera in &self.cameras {
+                    let camera = world.get_mut::<Camera>(camera);
+                    camera.expect("the camera stays").is_active = is_active;
+                }
             }
             Uploads(allowed) => world.insert_resource(RenderAssetBytesPerFrame {
                 max_bytes: max_bytes(allowed),
@@ -239,10 +244,10 @@ impl Run {
         let expected = self.places(fresh);
         self.app.main_world_mut().despawn(fresh);
 
-        if expected.len() != 1 {
-            return Some(format!(
-                "an entity like it has {expected:?} when spawned, not one place"
-            ));
+        if expected.len() != self.cameras.len() {
+            let cameras = self.cameras.len();
+            let fresh = format!("an entity like it has {expected:?} when spawned");
+            return Some(fresh + &format!(", not a place for each of {cameras} cameras"));
         }
         (found != expected).then(|| {
             format!("it is in {found:?}, and an entity that is spawned like it in {expected:?}")
@@ -339,6 +344,16 @@ fn wireframes_of_2d_meshes_follow_their_entities() {
 #[test]
 fn the_2d_pass_follows_its_entities() {
     assert_follows_its_entities(&kinds::MESHES_2D);
+}
+
+#[test]
+fn the_main_pass_follows_its_entities_for_two_cameras() {
+    assert_follows_its_entities(&kinds::MAIN_PASS_OF_TWO_CAMERAS);
+}
+
+#[test]
+fn the_2d_pass_follows_its_entities_for_two_cameras() {
+    assert_follows_its_entities(&kinds::MESHES_2D_OF_TWO_CAMERAS);
 }
 
 /// How many meshes the opaque 2D pass drew in the last frame.
