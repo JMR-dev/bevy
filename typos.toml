@@ -32,6 +32,7 @@ toi = "toi"       # Time of impact
 vOt = "vOt"
 vOt2 = "vOt2"
 FOV = "FOV"       # Field Of View
+fre = "fre"       # First run experience, in an option of Chrome
 
 [default]
 locale = "en-us"
