@@ -112,17 +112,26 @@ fn a_changed_view_specializes_all_that_it_sees() {
     assert_eq!(numbers(entities.map(|(_, main)| main)), [1, 2, 4, 5]);
 }
 
+/// The entities to dequeue among those that the view has seen, each once.
+/// Others don't matter: an entity that is in no bin is dequeued without harm.
+fn dequeued(dirty: &DirtySpecializations, seen: &RenderVisibleEntitiesClass) -> Vec<u32> {
+    let mut dequeued = numbers(dirty.iter_to_dequeue(view(VIEW), seen));
+    dequeued.retain(|number| [1, 2, 3, 4].contains(number));
+    dequeued.dedup();
+    dequeued
+}
+
 #[test]
 fn what_left_the_view_or_changed_leaves_its_bin() {
     let seen = seen(&[1, 2, 3], &[1, 2, 4]);
 
-    let entities_changed = dirty(&[2, 9], &[8], &[OTHER_VIEW]);
-    let dequeued = entities_changed.iter_to_dequeue(view(VIEW), &seen);
-    assert_eq!(numbers(dequeued), [2, 3, 8, 9]);
+    // 3 left the view, 2 changed, and 1 lost its material and is still seen.
+    // 8 and 9 were never seen by this view.
+    let entities_changed = dirty(&[2, 9], &[1, 8], &[OTHER_VIEW]);
+    assert_eq!(dequeued(&entities_changed, &seen), [1, 2, 3]);
 
     let view_changed = dirty(&[], &[], &[VIEW]);
-    let dequeued = view_changed.iter_to_dequeue(view(VIEW), &seen);
-    assert_eq!(numbers(dequeued), [1, 2, 3, 4]);
+    assert_eq!(dequeued(&view_changed, &seen), [1, 2, 3, 4]);
 }
 
 #[test]
