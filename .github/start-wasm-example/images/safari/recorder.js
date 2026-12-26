@@ -1,5 +1,5 @@
 // Records in the page what an example does, since Safari's WebDriver shows neither the console nor
-// downloads. `page.html` loads this before the example if its address has `record`.
+// downloads. For Chrome on Android, too. `page.html` loads this first if its address has `record`.
 
 const recording = {
   lines: [],
@@ -15,7 +15,10 @@ window.recording = recording;
 
 function noteError(text) {
   recording.lines.push(text);
-  recording.errors.push(text);
+  // Once an example has ended, the browser can still report errors about what it closed, such as audio
+  if (!recording.finished) {
+    recording.errors.push(text);
+  }
 }
 
 /** Leaves out each `%c` in the first value, and the style that belongs to it. */

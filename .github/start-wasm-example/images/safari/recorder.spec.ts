@@ -17,10 +17,12 @@ test('the recorder keeps the log, and sees the end', async ({ page }) => {
   const recording = await record(
     page,
     `console.log('%cINFO%c ratio%c', 'color: green', 'color: gray', '', devicePixelRatio);
-     console.log('Test successful');`,
-    'window.recording.finished',
+     console.log('Test successful');
+     console.error('the audio is closed');`,
+    'window.recording.lines.length === 3',
   );
-  expect(recording.lines).toEqual(['INFO ratio 0.5', 'Test successful']);
+  expect(recording.finished).toBe(true);
+  expect(recording.lines).toEqual(['INFO ratio 0.5', 'Test successful', 'the audio is closed']);
   expect(recording.errors).toEqual([]);
 });
 
