@@ -866,13 +866,6 @@ pub fn specialize_material2d_meshes(
                 }
             }
 
-            // With no entity using a material there is nothing to specialize,
-            // but the cleanup above still has to run: an entity that changes
-            // while none is drawn would keep its old pipeline otherwise.
-            if render_material_instances.is_empty() {
-                continue;
-            }
-
             let Some(view_pending_mesh_material2d_queues) =
                 pending_mesh_material2d_queues.get_mut(&view.retained_view_entity)
             else {

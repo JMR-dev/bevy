@@ -9,7 +9,7 @@
   So a mesh that is hidden, gets another mesh or material, and is shown again keeps its old pipeline, if no other 2D mesh was visible meanwhile.
   It is then drawn with the blending of its old material, or with a vertex layout that its new mesh doesn't have.
   A view that changes meanwhile keeps its pipelines in the same way, for example those of another sample count.
-  Here the system forgets those pipelines first, and then leaves out only the specializing.
+  Here the system has no such early return, as the one for 3D meshes has none.
   Upstream's #25253 fixed the same early return in `queue_material2d_meshes`.
 - **The lists of 2D wireframes to specialize again** are emptied in each frame.
   In upstream, `check_wireframe_entities_needing_specialization` only appends to them, since #22966 dropped the line that cleared the list it had then.
