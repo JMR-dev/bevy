@@ -3,6 +3,7 @@
 **Files:** `crates/bevy_inspector/src/observers.rs`.
 
 New files that belong to this: everything in `crates/bevy_render_noop_tests/`, and `crates/bevy_render/tests/dirty_specializations.rs`.
+`vulkan-device-tests.sh` and `vulkan-device-tests-skips.txt` in `.github/scripts/`, which belong to the [Vulkan backend](vulkan-backend.md), also run and count three of the crate's tests.
 
 ## What differs
 
@@ -15,6 +16,10 @@ Upstream runs its renderer only on a GPU, so no test of the workspace builds a c
 The crate runs the whole renderer on wgpu's noop backend, which draws nothing and still validates every call.
 Its tests follow upstream's code closely on purpose: a merge that breaks a shader, a pass order or a cleanup should fail them.
 
+The atmosphere can't load on the noop backend, so three tests run it on a real device that needs no GPU: Mesa's software driver for Vulkan, lavapipe.
+There Bevy makes its device as it does for a game, the driver compiles the shaders, and the Vulkan validation layer that the job installs checks the calls.
+These tests run only on Linux, in CI's job `vulkan-device-tests`.
+
 ## What the tests can't see
 
 - A pixel, and what a driver makes of a shader.
@@ -24,10 +29,12 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   Only the device without optional features draws meshes directly, and there a lost mesh shows in the instances.
   Three faults of this kind were planted and passed every test, as they must:
   every mesh read the first material of its bind group, the shaders were told that there is no directional light, and no point or spot light reached the GPU's list.
-- Whatever needs a texture format to be usable as a storage texture. The noop adapter names no use for any format.
-  So the atmosphere plugin never loads, and none of its passes or shaders are tested.
-  Ambient occlusion, mip generation and the texture of motion vectors take the paths of a GPU without such formats.
-  Only a stand-in for wgpu's adapter could change that, and the crate has none.
+- On the noop backend, whatever needs a texture format to be usable as a storage texture. The noop adapter names no use for any format.
+  So the atmosphere plugin doesn't load there. `tests/software_device.rs` tests it on Mesa's software driver instead:
+  one scene with its passes, shaders and environment map, the place of `render_sky` in the pass order, and what its environment map leaves behind.
+  Nothing else runs on that driver. Ambient occlusion, mip generation and the texture of motion vectors take the paths of a GPU without such formats in every test.
+- The atmosphere on Windows and on macOS, and with Bevy's other choices of paths: the three tests run on one driver, on Linux.
+  While `vulkan-device-tests` isn't in the ruleset of the main branch, a pull request can also be merged although they fail: see [GitHub workflows](github-workflows.md).
 - The passes of meshlets, of Solari and of DLSS. Their plugins aren't added.
 
 ## In a merge
@@ -46,7 +53,20 @@ Its tests follow upstream's code closely on purpose: a merge that breaks a shade
   If a new wgpu words them differently, every scene fails. The failure says so first if no pass was logged, or if passes were logged and no draw in any of them.
   It can't say so if only one kind of draw is worded differently: then the scenes with that kind fail with fewer draws.
 - `renderer` also names the plugins that give up on each device, by the warning in which each says "not loaded".
-  A plugin that is new in that list no longer has its passes tested. If the atmosphere plugin leaves the list, the limit above is gone: add a scene for it.
+  A plugin that is new in that list no longer has its passes tested.
+  If the atmosphere plugin leaves the list, it loads on the noop backend: move the tests of `software_device` to the other test programs, where they run on every platform.
+- `software_device` needs Mesa's software driver, and its tests are ignored unless they are asked for. CI runs them with `.github/scripts/vulkan-device-tests.sh`.
+  To run them alone, let the Vulkan loader see only that driver. Its file is `lvp_icd.json` on Ubuntu, and has the processor in its name on some systems:
+  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test -p bevy_render_noop_tests --test software_device -- --ignored --nocapture`.
+  Once built, they take 15 to 30 seconds. They ask wgpu for an adapter that renders on the processor, so they never render on a GPU.
+  Without the driver, each prints a line that starts with `SKIP:` and counts as passed.
+  With `BEVY_VULKAN_DEVICE_TESTS=1`, as the script sets it, each fails instead, and the script also fails on a skip and if fewer than three tests passed.
+- The list of passes in `software_device` is the one of CI's Mesa, 26.2.4. Mesa 26.3.2 gives the same.
+  Bevy chooses its paths by the features and limits that a driver offers. A Mesa that offers others gives other passes, and the test fails and prints the new list.
+  `runs-on: ubuntu-26.04` in `vulkan-device-tests.yml` keeps Mesa from changing with `ubuntu-latest`, but Ubuntu can update it within a release.
+  Then the job fails in a pull request that has nothing to do with it. Look at what changed, as for the other lists, and replace the list in a pull request of its own.
+- An error that the Vulkan validation layer reports fails these tests too: wgpu logs it as an error, and a frame fails on any logged error.
+  That is by wgpu's code. No planted fault has shown it, since wgpu's own checks stopped each one first.
 - The lists have to be the same on every platform. Bevy binds materials bindlessly if the device allows enough samplers for a slab of them, and a slab is smaller on macOS than elsewhere.
   So the default device allows enough for either size, and `renderer` checks that it binds `StandardMaterial` bindlessly and that the minimal device doesn't.
   A new choice by a constant that differs by platform needs the same care.

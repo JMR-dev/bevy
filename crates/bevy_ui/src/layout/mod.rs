@@ -164,23 +164,29 @@ pub fn update_ui_roots(
 }
 
 /// For any entity with a [`TextFont`], set [`EmSize`] to the font size resolved
-/// into pixels when the `TextFont`, render target or `RemSize` changes. Nodes
-/// without `TextFont` keep their `EmSize` intact. If `TextFont` is removed the
-/// `EmSize` remains unchanged.
+/// into pixels when the `TextFont`, render target or `RemSize` changes, or when
+/// the entity gets its `Node`. Nodes without `TextFont` keep their `EmSize`
+/// intact. If `TextFont` is removed the `EmSize` remains unchanged.
 ///
 /// Runs in [`UiSystems::Layout`](`super::UiSystems::Layout`).
 pub fn sync_font_size_to_em_size(
-    mut em_size_query: Query<
-        (&mut EmSize, Ref<TextFont>, Ref<ComputedUiRenderTargetInfo>),
-        With<Node>,
-    >,
+    mut em_size_query: Query<(
+        &mut EmSize,
+        Ref<TextFont>,
+        Ref<ComputedUiRenderTargetInfo>,
+        Ref<Node>,
+    )>,
     rem_size: Res<RemSize>,
 ) {
     // `Val::Rem` resolves from rem size so need to recalc when this changes
     let rem_size_changed = rem_size.is_changed();
 
-    for (mut em_size, text_font, computed_ui_render_target_info) in em_size_query.iter_mut() {
-        if text_font.is_changed() || computed_ui_render_target_info.is_changed() || rem_size_changed
+    for (mut em_size, text_font, computed_ui_render_target_info, node) in em_size_query.iter_mut() {
+        // An entity that got its `Node` only now wasn't looked at when the others last changed.
+        if node.is_added()
+            || text_font.is_changed()
+            || computed_ui_render_target_info.is_changed()
+            || rem_size_changed
         {
             em_size.set_if_neq(EmSize::from_font_size(
                 &text_font.font_size,
@@ -683,7 +689,8 @@ fn update_uinode_geometry_recursive(
         local_transform.translation += local_center;
         inherited_transform *= local_transform;
 
-        if inherited_transform != **global_transform {
+        let moved = inherited_transform != **global_transform;
+        if moved {
             *global_transform = inherited_transform.into();
         }
 
@@ -760,8 +767,12 @@ fn update_uinode_geometry_recursive(
             child_stack.extend(children);
             let end = child_stack.len();
 
-            let inherited_force_update =
-                force_update || computed_layout.layout_dirty() || computed_layout.self_dirty();
+            // The node can have moved with nothing else about it changed, if it left a
+            // `GhostNode` for the ghost's parent. Its descendants have to follow it.
+            let inherited_force_update = force_update
+                || moved
+                || computed_layout.layout_dirty()
+                || computed_layout.self_dirty();
             for child_index in start..end {
                 update_uinode_geometry_recursive(
                     root,

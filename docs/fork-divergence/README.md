@@ -30,6 +30,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [Curves and shapes](curves-and-shapes.md)
 - [Diagnostics](diagnostics.md)
 - [GitHub workflows](github-workflows.md)
+- [Incremental UI layout](incremental-ui-layout.md)
 - [Input and window](input-and-window.md)
 - [`Once` and `OnceLock` without `std`](platform-without-std.md)
 - [Reflection of `Moment`](moment-reflection.md)

@@ -6,12 +6,21 @@
 # the test needs: a mistake in the tests' own search for features looks the same.
 #
 # Mesa 26.2.4, from Ubuntu 26.04
+#
+# The tests that share memory through DMA buffers have no lines for the case that they can't.
+# The runners have /dev/udmabuf, through which the driver makes such buffers, and the workflow
+# lets the tests open it. Without it, eleven tests skip themselves for `no
+# VK_EXT_image_drm_format_modifier` or `DMA_BUF_EXT: export`, and the job fails. Then find out
+# what became of the device file before listing them
 
 # How many tests have to run in each crate, whether they skip themselves or not. Without this,
-# nobody would notice if the script found none. A little below the real numbers, 564 and 29, so
+# nobody would notice if the script found none. A little below the real numbers, 578 and 29, so
 # that a few tests can go. If more were removed on purpose, lower the number
-MINIMUM: bevy_vulkan_rhi: 550
+MINIMUM: bevy_vulkan_rhi: 564
 MINIMUM: bevy_vulkan: 27
+# The renderer's tests of the atmosphere, in tests/software_device.rs of the crate. This is the
+# real number: there are only three, and they need nothing but Mesa's software driver
+MINIMUM: bevy_render_noop_tests: 3
 
 SKIP: a_compute_queue_records_no_lists_for_rendering: the role has no family of its own
 SKIP: a_compute_queue_refuses_only_graphics_commands: the role has no family of its own
@@ -194,17 +203,3 @@ SKIP: structure_builds_refuse_another_devices_micromap: no VK_EXT_opacity_microm
 SKIP: video_usages_need_a_profile: no VK_KHR_video_queue
 SKIP: views_have_handles_and_addresses: no VK_NVX_image_view_handle
 SKIP: views_of_rate_images_are_flat: no VK_KHR_fragment_shading_rate
-
-# Only where the driver can't open /dev/udmabuf. The workflow tries to allow it. If a run shows
-# that it does, remove these
-SKIP: an_import_takes_the_descriptor_once_memory_is_allocated: no VK_EXT_image_drm_format_modifier
-SKIP: blits_take_a_modifier_that_has_their_features: no VK_EXT_image_drm_format_modifier
-SKIP: closes_the_descriptor_of_a_failed_import_once: no VK_EXT_image_drm_format_modifier
-SKIP: host_copies_refuse_images_tiled_differently: no VK_EXT_image_drm_format_modifier
-SKIP: makes_images_with_drm_format_modifiers: no VK_EXT_image_drm_format_modifier
-SKIP: mutable_modifier_images_list_their_view_formats: no VK_EXT_image_drm_format_modifier
-SKIP: refuses_a_dma_buf_smaller_than_the_image: no VK_EXT_image_drm_format_modifier
-SKIP: refuses_imports_whose_layout_does_not_fit: no VK_EXT_image_drm_format_modifier
-SKIP: resolves_refuse_a_modifier_that_cannot_be_rendered_to: no VK_EXT_image_drm_format_modifier
-SKIP: shares_an_image_through_a_dma_buf: no VK_EXT_image_drm_format_modifier
-SKIP: shares_buffer_memory_through_opaque_fds_and_dma_bufs: DMA_BUF_EXT: export

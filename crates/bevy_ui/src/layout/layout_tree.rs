@@ -559,6 +559,17 @@ impl<'a> UiLayoutTree<'a, '_, '_> {
         &self.layout(node_id).ui_children
     }
 
+    /// Lays out a node that isn't displayed, and all below it.
+    ///
+    /// `round_layout` gets to a node that is out of flow only through its containing block's
+    /// list of such nodes, and a node that isn't displayed is in no such list. So its rounded
+    /// layout is written here, as taffy's own tree does. Otherwise the node would keep the
+    /// rounded layout of a time when it was displayed, or have none at all.
+    fn compute_hidden_layout(&mut self, node_id: NodeId) -> LayoutOutput {
+        self.layout_mut(node_id).set_rounded(Layout::with_order(0));
+        compute_hidden_layout(self, node_id)
+    }
+
     #[inline(always)]
     fn compute_child_layout_with_context(
         &mut self,
@@ -567,7 +578,7 @@ impl<'a> UiLayoutTree<'a, '_, '_> {
         block_ctx: Option<&mut taffy::BlockContext<'_>>,
     ) -> LayoutOutput {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
-            return compute_hidden_layout(self, node_id);
+            return self.compute_hidden_layout(node_id);
         }
 
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
@@ -575,7 +586,7 @@ impl<'a> UiLayoutTree<'a, '_, '_> {
             let style = tree.style(node_id);
 
             let mut output = match (style.display, has_children) {
-                (Display::None, _) => compute_hidden_layout(tree, node_id),
+                (Display::None, _) => tree.compute_hidden_layout(node_id),
                 (Display::Block, true) => compute_block_layout(tree, node_id, inputs, block_ctx),
                 (Display::Flex, true) => compute_flexbox_layout(tree, node_id, inputs),
                 (Display::Grid, true) => compute_grid_layout(tree, node_id, inputs),

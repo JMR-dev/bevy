@@ -17,7 +17,11 @@
     </style>
   </head>
   <script type="module">
-    const build = new URLSearchParams(location.search).get('build');
+    const parameters = new URLSearchParams(location.search);
+    const build = parameters.get('build');
+    if (parameters.has('record')) {
+      await import('/safari/recorder.js');
+    }
     const { default: init } = await import(`/builds/${build}/wasm_example.js`);
 
     // Right after it started, Chromium can find no GPU, but does a moment later. Bevy asks only once
