@@ -2,7 +2,7 @@
 
 **Files:** `crates/bevy_inspector/src/observers.rs`.
 
-New files that belong to this: everything in `crates/bevy_render_noop_tests/`.
+New files that belong to this: everything in `crates/bevy_render_noop_tests/`, and `crates/bevy_render/tests/dirty_specializations.rs`.
 `vulkan-device-tests.sh` and `vulkan-device-tests-skips.txt` in `.github/scripts/`, which belong to the [Vulkan backend](vulkan-backend.md), also run and count three of the crate's tests.
 
 ## What differs
@@ -41,7 +41,7 @@ These tests run only on Linux, in CI's job `vulkan-device-tests`.
 
 - Keep both sides of the list in `observers.rs`, in alphabetical order.
   The test `the_engine_crate_list_is_sorted_and_matches_the_workspace` in `bevy_inspector` finds a missing name.
-- Run `cargo test -p bevy_render_noop_tests`. It needs no GPU and takes about two minutes.
+- Run `cargo test -p bevy_render_noop_tests`. It needs no GPU and takes about three minutes.
 - A failure of `renderer` or `faults` is a fault in the merged renderer, or a change to the API that the crate's `src/` uses: `RenderCreation::manual` and `PipelineCache::pipelines`.
 - A frame also fails when the asset server announces a load that failed.
   For a built-in file, that usually means that a plugin asks for it and no longer embeds it.
@@ -78,6 +78,25 @@ These tests run only on Linux, in CI's job `vulkan-device-tests`.
   A listed leftover that is gone fails the test too.
 - `shader_defs` compares the def names of Rust and of the shaders with the list in `tests/shader_defs/known.rs`.
   A listed name that is gone, or that got its other side, fails the test too.
+- `specialize_queue` runs one scenario against each of the six pairs of systems that specialize and queue:
+  those of the main pass, the prepass, shadows, 2D meshes, and the wireframes of 3D and of 2D meshes.
+  After each step, its entity has to be in the bin, or be the sorted item, that an entity gets which is spawned in the same state just now.
+  A failure names the pair and the step. Usually a change reached some of the six copies and not all, or forgot one of the ways in which an entity changes.
+  - "Frames without a change leave … marked" means that entities or views are specialized again in every frame.
+    The numbers are those of `DirtySpecializations` and of `DirtyWireframeSpecializations` after a frame in which nothing changed.
+  - "It is drawn, and … entities are still tried again" means that a kind's pending queue, such as `PendingMeshMaterialQueues`, isn't empty though nothing waits for an asset.
+    Each kind names its queue in `pending`. The queues are only looked at while the entity is drawn: while it waits for a mesh or a texture, it is in its queue by design.
+  - Each kind in `tests/specialize_queue/kinds.rs` lists in `replaced_by` the changes of a camera that its pipelines depend on.
+    If upstream makes a pipeline depend on more or on less, the test says so: change the list.
+  - The scenario finds an entity in the bins of a phase, which hold the meshes only while Bevy draws directly. So its 3D cameras have `NoIndirectDrawing`.
+    With indirect drawing the meshes are in batch sets, whose contents are private to `bevy_render`, and the test stops with "holds meshes for multi-draw".
+  - It holds meshes and textures back with `RenderAssetBytesPerFrame`. While that allows no bytes, Bevy sends nothing with a size to the GPU.
+    If upstream sends one asset in each frame anyway, the steps about a late mesh find the entity drawn too early.
+  - The wireframe kinds put `Mesh3dWireframe` and `Mesh2dWireframe` on the entity themselves, where Bevy makes them from `Wireframe` and its colors.
+    If `Wireframe` is removed and inserted in one frame, Bevy's system replaces such a material by the global one, so no step does that.
+  - What a pipeline is made of isn't compared, only whether two entities have the same one.
+- `crates/bevy_render/tests/dirty_specializations.rs` checks the iterators of `DirtySpecializations`, which hand those systems their entities, on lists that `RenderVisibleEntitiesClass` makes.
+  It uses public fields and functions only. If upstream changes them, change the test's helpers. If an iterator yields other entities, look at the six pairs of systems first.
 
 ## Goes away when
 

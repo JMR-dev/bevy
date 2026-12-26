@@ -36,6 +36,7 @@ Use one file for each difference, so that pull requests don't conflict with each
 - [`Once` and `OnceLock` without `std`](platform-without-std.md)
 - [Reflection of `Moment`](moment-reflection.md)
 - [Renderer tests without a GPU](renderer-tests.md)
+- [Specialization of 2D meshes and wireframes](2d-specialization.md)
 - [Textures in `let`](textures-in-let.md)
 - [Threads in transform propagation](transform-threads.md)
 - [`Transform::align` with opposite second axes](transform-align.md)
